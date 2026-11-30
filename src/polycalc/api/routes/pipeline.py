@@ -113,7 +113,13 @@ def ask_ai(uid: str, request: Request):
     db, settings = request.app.state.db, request.app.state.settings
     with db.session() as s:
         config = P.get_pipeline(s, uid).config
-    return ai_help.ask(P.diagnosis(db, settings, uid), config)
+    from ...manuals.library import full_text
+
+    diag = P.diagnosis(db, settings, uid)
+    for d in diag.get("diagnoses", []):
+        for m in d.get("manual") or []:  # a IA recebe o trecho inteiro, não só o resumo da busca
+            m["text"] = full_text(settings.home, m["entry"], m["location"]) or m.get("snippet")
+    return ai_help.ask(diag, config)
 
 
 @router.post("/pipeline/{uid}/retry", status_code=202)

@@ -1,6 +1,6 @@
 // Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
 import { stateLabel } from "./states.js";
-import { diagnosisSection } from "./diagnosis.js";
+import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
 import { draftKey } from "./session.js";
@@ -831,7 +831,39 @@ export async function viewEnvironment(app) {
         h("a", { href: "#/install" }, "Como instalar cada programa")),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Programa", "Caminho", "Status", "Resolvido"].map((c) => h("th", {}, c)))), h("tbody", {}, toolRows))),
       h("div", { class: "row end", style: { marginTop: "10px" } }, saveBtn)),
-    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard()));
+    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard()),
+    await manualsCard(app));
+}
+
+// Biblioteca de manuais: baixados da fonte oficial para a pasta de dados (nunca vão no git) e indexados para busca.
+async function manualsCard(app) {
+  const data = await api.get("/api/manuals");
+  const busy = data.manuals.some((m) => m.progress?.state === "baixando");
+  const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+  const rows = data.manuals.map((m) => h("tr", {},
+    h("td", {}, h("strong", {}, m.name), h("div", { class: "small muted" }, m.license)),
+    h("td", { class: "small" }, (m.stages || []).join(", ") || "—"),
+    h("td", { class: "small" }, m.progress?.state === "baixando" ? "baixando…" : m.progress?.state === "falhou" ? `falhou: ${m.progress.error}`
+      : m.downloaded ? `${m.files} arquivo(s) · ${mb(m.bytes)} · ${m.chunks} trechos` : "não baixado"),
+    h("td", {}, m.id.startsWith("local-") ? null : h("button", { class: "ghost small", disabled: busy, onclick: async () => {
+      await api.post("/api/manuals/download", { ids: [m.id] }); toast(`Baixando ${m.name}…`); viewEnvironment(app); } }, m.downloaded ? "atualizar" : "baixar"))));
+  const results = h("div", { class: "stack" });
+  const q = h("input", { type: "search", placeholder: "ex.: SCF not converged, nroots, OMP stack size, qsub mem" });
+  const run = async () => {
+    if (!q.value.trim()) return;
+    const r = await api.get(`/api/manuals/search?q=${encodeURIComponent(q.value)}&limit=10`);
+    mount(results, r.results.length ? manualRefs(r.results) : h("p", { class: "small muted" }, "Nada encontrado nos manuais baixados."));
+    results.querySelector("details")?.setAttribute("open", "");
+  };
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+  if (busy) setTimeout(() => { if (location.hash.startsWith("#/env")) viewEnvironment(app); }, 5000);
+  return h("div", { class: "card" },
+    h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Manuais dos programas"), h("span", { class: "spacer" }),
+      h("button", { disabled: busy, onclick: async () => { await api.post("/api/manuals/download", {}); toast("Baixando todos os manuais…"); viewEnvironment(app); } }, "baixar todos")),
+    h("p", { class: "small muted" }, "Baixados da fonte oficial para a pasta de dados deste computador (não vão no repositório). " +
+      "O diagnóstico de falhas e a consulta à IA usam estes trechos. Manual que você já tem: polycalc manuais importar arquivo --programa nome."),
+    h("div", { class: "row" }, q, h("button", { class: "secondary", onclick: run }, "buscar")), results,
+    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Manual", "Etapas", "Situação", ""].map((c) => h("th", {}, c)))), h("tbody", {}, rows))));
 }
 
 // ---------------------------------------------------------------------------

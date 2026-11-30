@@ -30,6 +30,8 @@ dependencies = [
 dev = ["pytest>=8", "httpx>=0.27"]
 # Consulta opcional à IA sobre falhas de cálculo (E17-S02)
 ia = ["anthropic"]
+# Biblioteca de manuais: leitura dos manuais em PDF (ORCA, DFTB+, std2)
+manuais = ["pypdf"]
 
 [project.scripts]
 polycalc = "polycalc.cli:main"
@@ -38,7 +40,7 @@ polycalc = "polycalc.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-polycalc = ["web/*", "web/assets/*", "db/migrations/*.mako", "pipeline/catalogs/*.json"]
+polycalc = ["web/*", "web/assets/*", "db/migrations/*.mako", "pipeline/catalogs/*.json", "manuals/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

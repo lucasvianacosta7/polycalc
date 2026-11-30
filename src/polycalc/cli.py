@@ -79,7 +79,68 @@ def main(argv: list[str] | None = None) -> int:
     e7.add_argument("--n-min-linear", type=int, default=5, help="menor n da reta em 1/n (padrão 5)")
     e7.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
 
+    man = sub.add_parser("manuais", help="biblioteca de manuais dos programas (baixar, importar, buscar)")
+    man.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
+    man_sub = man.add_subparsers(dest="manuais_command", required=True)
+    man_sub.add_parser("status", help="o que está baixado e indexado")
+    m_dl = man_sub.add_parser("baixar", help="baixa da fonte oficial e indexa (sem nomes: todos)")
+    m_dl.add_argument("ids", nargs="*", help="ex.: orca-6.1 xtb-docs std2")
+    m_imp = man_sub.add_parser("importar", help="importa um manual que você já tem (PDF, HTML, Markdown, texto)")
+    m_imp.add_argument("arquivo")
+    m_imp.add_argument("--programa", required=True, help="ex.: orca, xtb, stda")
+    m_imp.add_argument("--nome", default=None)
+    m_imp.add_argument("--versao", default=None)
+    man_sub.add_parser("indexar", help="refaz o índice de busca de tudo que está baixado")
+    m_bus = man_sub.add_parser("buscar", help="busca nos manuais")
+    m_bus.add_argument("texto")
+    m_bus.add_argument("--programa", default=None)
+    m_bus.add_argument("--etapa", default=None, help="xtb, stda, dft, tddft, dftb, ff, scan, cluster")
+    m_bus.add_argument("-n", type=int, default=5)
+
     args = parser.parse_args(argv)
+
+    if args.command == "manuais":
+        from pathlib import Path
+
+        from . import manuals as M
+        from .config import load_settings
+
+        home = load_settings(Path(args.home) if args.home else None).home
+        cmd = args.manuais_command
+        if cmd == "status":
+            for m in M.status(home):
+                state = f"{m['files']} arquivo(s), {m['bytes'] / 1e6:.1f} MB, {m['chunks']} trechos" if m["downloaded"] else "não baixado"
+                print(f"{m['id']:14} {m['program']:10} {state:40} {m['license']}")
+            return 0
+        if cmd == "baixar":
+            def show(eid: str, state: str) -> None:
+                print(f"  {eid}: {state}", flush=True)
+            done = M.download(home, args.ids or None, progress=show)
+            for r in done:
+                print(f"{r['id']}: " + (f"{r['files']} arquivo(s), {r['bytes'] / 1e6:.1f} MB, {r['chunks']} trechos" if r["ok"]
+                                        else f"FALHOU — {r['error']}"))
+            return 0 if all(r["ok"] for r in done) else 1
+        if cmd == "importar":
+            try:
+                r = M.import_file(home, args.arquivo, args.programa, args.nome, args.versao)
+            except (ValueError, RuntimeError) as exc:
+                print(f"Recusado: {exc}", file=sys.stderr)
+                return 1
+            print(f"{r['id']}: {r['chunks']} trechos indexados.")
+            return 0
+        if cmd == "indexar":
+            for eid, n in M.rebuild_index(home).items():
+                print(f"{eid}: {n} trechos")
+            return 0
+        programs = [args.programa] if args.programa else list(M.STAGE_PROGRAMS.get(args.etapa, ())) if args.etapa else None
+        hits = M.search(home, args.texto, programs, args.n)
+        if not hits:
+            print("Nada encontrado (os manuais estão baixados? polycalc manuais status).")
+            return 1
+        for h in hits:
+            print(f"[{h['title']} · {h['location'] or h['section']}]  {h['link'] or ''}")
+            print("   " + h["snippet"].replace("[[", "«").replace("]]", "»").replace("\n", " "))
+        return 0
 
     if args.command == "estagio7":
         from pathlib import Path

@@ -100,3 +100,12 @@ nos datasets.
 - **Vigia (quando o cluster é consultado):** uma vez ao abrir o app; quando chega o e-mail de término ou falha do job; quando você clica em *Consultar cluster*; e, se ligada em Ambiente, numa consulta de reserva espaçada: a primeira depois de 50% do tempo pedido à fila (`walltime`), e o intervalo dobra a cada consulta, de 2 h até 12 h. A reserva vem ligada no Linux e desligada no Mac e no Windows. Jobs do mesmo perfil são consultados numa conexão só (no Linux e no Mac o `ssh` reaproveita a conexão por 2 minutos). Se o job saiu da fila sem terminar (Slurm: `squeue`/`sacct`; PBS: `qstat`), o pipeline vira `failed`, o que existe é baixado e importado. Ao terminar, importa sozinho, monta uma tabela consolidada (Datasets) e grava um aviso (lista "Avisos", toast e central de notificações do sistema; `POLYCALC_DESKTOP_NOTIFY=0` desliga). Ao abrir o app ele confere o que ficou pendente. Credencial: o perfil precisa estar desbloqueado na sessão (senha ou frase da chave, só em memória); se não estiver, o vigia avisa em vez de falhar em silêncio.
 - **E-mail do Slurm (opcional):** perfil com "E-mail de aviso" faz o script pedir `--mail-type=END,FAIL`. Em Ambiente, "Aviso por e-mail do cluster" liga a leitura da caixa (IMAP): só o assunto das mensagens novas, só o número do job; a senha fica na memória.
 - **Gráficos:** a aba Análises do projeto lê os resultados importados.
+
+## Manuais dos programas
+
+**Ambiente → Manuais dos programas** (ou `polycalc manuais baixar`) baixa da fonte oficial os manuais de ORCA, xtb,
+g-xTB, std2/stda, xtb4stda, DFTB+, RDKit, Open Babel, Torque, OpenPBS, Slurm e Open MPI para `<dados>/manuais/`, com
+a licença de cada um. Nada disso vai no repositório. A busca da tela e `polycalc manuais buscar "texto" --etapa dft`
+devolvem o trecho, a seção ou página e o link oficial. Na falha de uma etapa, o diagnóstico já traz os trechos que
+tratam do erro, e a consulta à IA os recebe com a fonte, para citar. Um manual que você já tem (PDF, HTML, Markdown,
+texto) entra com `polycalc manuais importar arquivo --programa nome`.

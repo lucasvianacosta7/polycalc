@@ -1,0 +1,273 @@
+{
+  "_comment": "Manuais dos programas do pipeline. Nada daqui vai no git: o PolyCalc baixa cada manual da fonte oficial para a pasta de dados de quem usa (manuais/). 'license' é a licença declarada pela fonte; 'redistribute' diz se o arquivo pode ser repassado a terceiros.",
+  "entries": [
+    {
+      "id": "orca-6.1",
+      "program": "orca",
+      "name": "ORCA 6.1 — manual (versão HTML oficial)",
+      "version": "6.1",
+      "stages": [
+        "dft",
+        "tddft"
+      ],
+      "license": "Manual público da FACCTS (sem licença de redistribuição declarada)",
+      "redistribute": false,
+      "home": "https://www.faccts.de/docs/orca/6.1/manual/",
+      "source": {
+        "type": "crawl",
+        "start": "https://www.faccts.de/docs/orca/6.1/manual/index.html",
+        "base": "https://www.faccts.de/docs/orca/6.1/manual/",
+        "include": "^contents/(?!appendix/detailedchangelog).*\\.html$",
+        "max_pages": 1000
+      }
+    },
+    {
+      "id": "xtb-docs",
+      "program": "xtb",
+      "name": "xtb — documentação (xtb, CREST, CENSO, GFN-FF, sTDA-xTB)",
+      "version": "main",
+      "stages": [
+        "xtb",
+        "md",
+        "scan",
+        "stda"
+      ],
+      "license": "CC-BY-SA-4.0",
+      "redistribute": true,
+      "home": "https://xtb-docs.readthedocs.io/",
+      "source": {
+        "type": "github",
+        "repo": "grimme-lab/xtb_docs",
+        "ref": "main",
+        "include": "^(README\\.rst|source/.*\\.rst)$"
+      }
+    },
+    {
+      "id": "g-xtb",
+      "program": "gxtb",
+      "name": "g-xTB — README",
+      "version": "main",
+      "stages": [
+        "xtb"
+      ],
+      "license": "GPL-3.0",
+      "redistribute": true,
+      "home": "https://github.com/grimme-lab/g-xtb",
+      "source": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/grimme-lab/g-xtb/main/README.md",
+        "format": "md"
+      }
+    },
+    {
+      "id": "std2",
+      "program": "stda",
+      "name": "std2 / stda — manual",
+      "version": "master",
+      "stages": [
+        "stda"
+      ],
+      "license": "LGPL-3.0",
+      "redistribute": true,
+      "home": "https://github.com/Theoretical-Chemistry-Group-UCLouvain/std2",
+      "source": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/Theoretical-Chemistry-Group-UCLouvain/std2/master/std2_manual.pdf",
+        "format": "pdf"
+      }
+    },
+    {
+      "id": "xtb4stda",
+      "program": "xtb4stda",
+      "name": "xtb4stda — README",
+      "version": "master",
+      "stages": [
+        "stda"
+      ],
+      "license": "LGPL-3.0",
+      "redistribute": true,
+      "home": "https://github.com/grimme-lab/xtb4stda",
+      "source": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/grimme-lab/xtb4stda/master/README.md",
+        "format": "md"
+      }
+    },
+    {
+      "id": "crest",
+      "program": "crest",
+      "name": "CREST — página de manual e README",
+      "version": "master",
+      "stages": [],
+      "license": "LGPL-3.0",
+      "redistribute": true,
+      "home": "https://github.com/crest-lab/crest",
+      "source": {
+        "type": "files",
+        "files": [
+          {
+            "url": "https://raw.githubusercontent.com/crest-lab/crest/master/docs/man/crest.adoc",
+            "format": "adoc"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/crest-lab/crest/master/README.md",
+            "format": "md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dftbplus",
+      "program": "dftbplus",
+      "name": "DFTB+ — manual (última versão)",
+      "version": "latest",
+      "stages": [
+        "dftb"
+      ],
+      "license": "LGPL-3.0 (manual distribuído com o DFTB+)",
+      "redistribute": true,
+      "home": "https://dftbplus.org/",
+      "source": {
+        "type": "file",
+        "url": "https://github.com/dftbplus/dftbplus/releases/latest/download/manual.pdf",
+        "format": "pdf"
+      }
+    },
+    {
+      "id": "rdkit-book",
+      "program": "rdkit",
+      "name": "RDKit — The RDKit Book, Getting Started e Cookbook",
+      "version": "master",
+      "stages": [
+        "oligomer",
+        "ff",
+        "desc"
+      ],
+      "license": "BSD-3-Clause",
+      "redistribute": true,
+      "home": "https://www.rdkit.org/docs/",
+      "source": {
+        "type": "github",
+        "repo": "rdkit/rdkit",
+        "ref": "master",
+        "include": "^Docs/Book/[^/]*\\.(rst|md)$"
+      }
+    },
+    {
+      "id": "openbabel",
+      "program": "openbabel",
+      "name": "Open Babel — documentação",
+      "version": "master",
+      "stages": [
+        "ff"
+      ],
+      "license": "sem licença declarada no repositório da documentação (Open Babel é GPL-2.0)",
+      "redistribute": false,
+      "home": "https://open-babel.readthedocs.io/",
+      "source": {
+        "type": "github",
+        "repo": "openbabel/documentation",
+        "ref": "master",
+        "include": "\\.rst$"
+      }
+    },
+    {
+      "id": "torque",
+      "program": "torque",
+      "name": "Torque (PBS) — páginas de manual dos comandos",
+      "version": "master",
+      "stages": [
+        "cluster"
+      ],
+      "license": "OpenPBS v2.3 Software License",
+      "redistribute": true,
+      "home": "https://github.com/adaptivecomputing/torque",
+      "source": {
+        "type": "github",
+        "repo": "adaptivecomputing/torque",
+        "ref": "master",
+        "include": "^doc/man1/[^/]+$",
+        "format": "troff"
+      }
+    },
+    {
+      "id": "openpbs",
+      "program": "openpbs",
+      "name": "OpenPBS — páginas de manual dos comandos",
+      "version": "master",
+      "stages": [
+        "cluster"
+      ],
+      "license": "AGPL-3.0",
+      "redistribute": true,
+      "home": "https://github.com/openpbs/openpbs",
+      "source": {
+        "type": "github",
+        "repo": "openpbs/openpbs",
+        "ref": "master",
+        "include": "^doc/man1/[^/]+\\.1B$",
+        "format": "troff"
+      }
+    },
+    {
+      "id": "slurm",
+      "program": "slurm",
+      "name": "Slurm — páginas dos comandos",
+      "version": "atual",
+      "stages": [
+        "cluster"
+      ],
+      "license": "GPL-2.0",
+      "redistribute": true,
+      "home": "https://slurm.schedmd.com/",
+      "source": {
+        "type": "files",
+        "files": [
+          {
+            "url": "https://slurm.schedmd.com/sbatch.html",
+            "format": "html"
+          },
+          {
+            "url": "https://slurm.schedmd.com/squeue.html",
+            "format": "html"
+          },
+          {
+            "url": "https://slurm.schedmd.com/sacct.html",
+            "format": "html"
+          },
+          {
+            "url": "https://slurm.schedmd.com/scontrol.html",
+            "format": "html"
+          },
+          {
+            "url": "https://slurm.schedmd.com/scancel.html",
+            "format": "html"
+          },
+          {
+            "url": "https://slurm.schedmd.com/srun.html",
+            "format": "html"
+          }
+        ]
+      }
+    },
+    {
+      "id": "openmpi-4.1",
+      "program": "openmpi",
+      "name": "Open MPI 4.1 — mpirun",
+      "version": "4.1",
+      "stages": [
+        "dft",
+        "tddft",
+        "cluster"
+      ],
+      "license": "BSD-3-Clause",
+      "redistribute": true,
+      "home": "https://www.open-mpi.org/doc/v4.1/",
+      "source": {
+        "type": "file",
+        "url": "https://www.open-mpi.org/doc/v4.1/man1/mpirun.1.php",
+        "format": "html"
+      }
+    }
+  ]
+}

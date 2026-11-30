@@ -968,9 +968,20 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
         pipe = get_pipeline(s, uid)
         config, root, profile_name = pipe.config, Path(pipe.package_dir or "/nonexistent"), pipe.profile_name
     found = D.diagnose(root, config, config.get("scheduler_state"))
-    plan = D.plan(config, found, _profile(settings, profile_name))
+    profile = _profile(settings, profile_name)
+    plan = D.plan(config, found, profile)
     autos = sum(1 for c in config.get("corrections") or [] if c.get("auto"))
-    return {"diagnoses": [d.as_dict() for d in found], "plan": plan.as_dict(),
+    from ..manuals import excerpts_for
+
+    items = []
+    for d in found:
+        item = d.as_dict()
+        # Trechos dos manuais: as linhas de erro (em inglês, como nos manuais) pesam mais que o título.
+        evidence = "\n".join(str(d.evidence).splitlines()[-8:])
+        item["manual"] = excerpts_for(settings.home, d.stage, f"{evidence}\n{d.rule.replace('_', ' ')}",
+                                      scheduler=(profile or {}).get("scheduler"))
+        items.append(item)
+    return {"diagnoses": items, "plan": plan.as_dict(),
             "corrections": config.get("corrections") or [], "auto_fix": config.get("auto_fix", True),
             "auto_left": max(0, D.MAX_AUTO_RETRIES - autos)}
 

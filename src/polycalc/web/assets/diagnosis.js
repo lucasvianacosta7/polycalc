@@ -21,7 +21,24 @@ function item(d) {
     h("div", { class: "small muted" }, where(d)),
     h("p", { class: "small" }, d.explanation),
     h("pre", { class: "code" }, d.evidence),
-    h("p", { class: "small" }, h("strong", {}, "O que fazer: "), d.fix));
+    h("p", { class: "small" }, h("strong", {}, "O que fazer: "), d.fix),
+    manualRefs(d.manual));
+}
+
+// Trechos dos manuais oficiais (biblioteca local) que tratam do erro; o link abre a página do manual.
+export function manualRefs(refs) {
+  if (!refs || !refs.length) return null;
+  return h("details", { class: "manual-refs" }, h("summary", { class: "small" }, `No manual (${refs.length} trecho${refs.length > 1 ? "s" : ""})`),
+    refs.map((m) => h("div", { class: "small", style: { marginTop: "6px" } },
+      h("div", {}, h("strong", {}, m.title), ` · ${m.location || m.section || ""} `,
+        m.local ? h("a", { href: m.local, target: "_blank", rel: "noopener" }, "abrir aqui") : null,
+        m.link ? [" · ", h("a", { href: m.link, target: "_blank", rel: "noopener noreferrer" }, "fonte")] : null),
+      h("div", { class: "muted" }, ...highlight(m.snippet)))));
+}
+
+function highlight(snippet) {
+  return String(snippet || "").split(/(\[\[.*?\]\])/).map((part) =>
+    part.startsWith("[[") ? h("mark", {}, part.slice(2, -2)) : part);
 }
 
 export function diagnosisSection(p, reopen) {

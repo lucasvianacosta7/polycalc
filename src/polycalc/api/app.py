@@ -26,7 +26,7 @@ from ..runners import LocalRunner, Runner
 from ..services import access
 from ..services.errors import ServiceError
 from ..services.sessions import COOKIE, LoginThrottle, SessionStore
-from .routes import analysis, auth, calculations, datasets, meta, pipeline, plans, structures, timing, updates, watch
+from .routes import analysis, auth, calculations, datasets, manuals, meta, pipeline, plans, structures, timing, updates, watch
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 _STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -188,7 +188,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None,
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         path = request.url.path
-        if path not in _DOCS:
+        if path not in _DOCS and not path.startswith("/api/manuals/file/"):  # PDF do manual abre no leitor do navegador
             response.headers["Content-Security-Policy"] = CSP
         if path.startswith("/api/"):
             # PC do lab compartilhado: dados da API não ficam no cache do navegador.
@@ -204,7 +204,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None,
     async def _chem_unavailable(_: Request, exc: ChemistryUnavailable):
         return JSONResponse(status_code=503, content={"error": {"message": str(exc), "code": "RDKIT_UNAVAILABLE"}})
 
-    for router in (auth.router, timing.router, analysis.router, meta.router, structures.router, calculations.router, datasets.router, pipeline.router, plans.router, updates.router, watch.router):
+    for router in (auth.router, timing.router, analysis.router, meta.router, structures.router, calculations.router, datasets.router, pipeline.router, plans.router, updates.router, watch.router, manuals.router):
         app.include_router(router, prefix="/api")
 
     if WEB_DIR.is_dir():
