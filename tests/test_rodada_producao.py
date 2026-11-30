@@ -210,3 +210,10 @@ def test_profile_modules_and_env_exports_in_submit_script():
     for bad in ("X=$(rm -rf ~)", "X=a b", 'X="a"', "X=a;rm", "1X=a", "X=`id`"):
         with pytest.raises(ValueError):
             inputs.parse_env_exports(bad)
+
+
+def test_orca_runs_in_node_scratch_when_configured():
+    prm = {**default_config()["stages"]["dft"]["params"], "functional": "B97-3c", "task": "Opt"}
+    script = inputs.orca_stage_script("dft", prm)
+    assert 'if [ -n "${POLYCALC_SCRATCH:-}" ]' in script and 'cd "$w" && "$ORCA" dft.inp > dft.out' in script
+    assert '"$w"/*.gbw' in script and 'rm -rf "$w"' in script and "grep -q 'ORCA TERMINATED NORMALLY' dft.out" in script
