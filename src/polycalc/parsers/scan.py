@@ -93,7 +93,7 @@ def parse_xtb_scan(folder: str | Path) -> ParseResult:
                derived_from="maior energia relativa da varredura")
     result.add("scan_syn_minus_anti_kcal_mol", round((planar_syn["energy_Eh"] - planar_anti["energy_Eh"]) * HARTREE_TO_KCAL, 3),
                "kcal/mol", source_file=log.name, derived_from="E(menor diedro) − E(maior diedro)")
-    result.metadata.update(profile=profile, bond_type=meta.get("bond_type"), atoms=atoms,
+    result.metadata.update(profile=sorted(valid, key=lambda p: p["dihedral_deg"]), bond_type=meta.get("bond_type"), atoms=atoms,
                            preferred="anti" if best["dihedral_deg"] > 90 else "syn")
     lo, hi = min(p["dihedral_deg"] for p in valid), max(p["dihedral_deg"] for p in valid)
     if hi - lo < 120:

@@ -38,6 +38,11 @@ cálculo, manifesto e pós-processamento. Guia em [`docs/PRODUCAO.md`](docs/PROD
 - Tabela de orbitais por spin (g-xTB): alpha e beta iguais somam a ocupação; antes acusava birradical falso.
 - Horários do banco (UTC sem fuso) apareciam como hora local na tela.
 - Reenvio (correção automática) regrava os inputs do ORCA com o N de cada oligômero.
+- O retorno do cluster (nível "resumo" e "importantes") traz os arquivos da rodada de produção: marcadores
+  `.polycalc_*` (tentativas, hessiana, máquina, tempo), `.not_applicable`, `NOT_CONVERGED`, `props_alpb_*.out`,
+  `xtbscan.log`, `dihedral.json`, `tda_*.dat` e `stda_*.out`. Sem eles, o portão C não rodava na importação e a
+  varredura aparecia como "não encontrada".
+- A varredura grava no perfil a energia relativa de cada ponto.
 
 ### Limitações
 - A etapa de varredura e os laços novos do xTB só existem no `run.sh` (bash); o script do Windows não os tem.
