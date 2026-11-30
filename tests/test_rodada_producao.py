@@ -198,3 +198,15 @@ def test_scan_input_and_profile(tmp_path):
     r = parse_xtb_scan(tmp_path)
     assert not r.errors and r.metadata["preferred"] == "anti" and r.get("scan_min_dihedral_deg") == 180.0
     assert r.get("scan_syn_minus_anti_kcal_mol") > 0 and r.metadata["bond_type"] == "tiofeno|tiofeno"
+
+
+def test_profile_modules_and_env_exports_in_submit_script():
+    profile = {"ntasks": 16, "mem": "96gb", "modules": "orca-6.1.1",
+               "env_exports": "XTB4STDAHOME=$HOME/xtb4stda\nLD_LIBRARY_PATH=$HOME/local/lib:${LD_LIBRARY_PATH}"}
+    script = inputs.submit_script("pbs", "PIPE-X", profile)
+    assert script.index(". /etc/profile") < script.index("module load orca-6.1.1")
+    assert 'export XTB4STDAHOME="$HOME/xtb4stda"' in script and 'LD_LIBRARY_PATH="$HOME/local/lib:${LD_LIBRARY_PATH}"' in script
+    assert "/etc/profile" not in inputs.submit_script("pbs", "PIPE-X", {"ntasks": 4})
+    for bad in ("X=$(rm -rf ~)", "X=a b", 'X="a"', "X=a;rm", "1X=a", "X=`id`"):
+        with pytest.raises(ValueError):
+            inputs.parse_env_exports(bad)

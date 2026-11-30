@@ -5,7 +5,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 
 ## [Não lançado]
 
-Nada ainda.
+### Adicionado
+- Perfil de cluster: **variáveis de ambiente** (uma por linha, `NOME=valor`, podendo citar `$HOME` e outras
+  variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
+
+### Corrigido
+- `module load` no script de submissão: o job roda em bash simples, sem a função `module`; agora o `/etc/profile` é
+  carregado antes quando o perfil tem módulos.
 
 ## [1.1.0] — 2026-11-30
 

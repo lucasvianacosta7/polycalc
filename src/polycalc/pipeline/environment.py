@@ -125,7 +125,7 @@ def tool_env(settings: Settings) -> dict:
 # --------------------------------------------------------------------------- #
 
 PROFILE_FIELDS = ("name", "host", "port", "username", "auth", "key_path", "scheduler", "partition", "account",
-                  "ntasks", "walltime", "mem", "remote_dir", "modules", "binaries", "notify_email")
+                  "ntasks", "walltime", "mem", "remote_dir", "modules", "binaries", "notify_email", "env_exports")
 _SESSION_SECRETS: dict[str, str] = {}  # o único lugar onde uma credencial existe: memória deste processo
 _LOCK = threading.Lock()
 
@@ -212,6 +212,10 @@ def save_profile(settings: Settings, data: dict) -> dict:
     if "mem" not in data:  # cliente que não conhece o campo (tela antiga, script) não apaga a memória gravada
         profile["mem"] = (_read_profiles(settings).get(name) or {}).get("mem")
     profile["mem"] = scheduler_mem(profile.get("mem"))  # "64gb": vai no #PBS -l mem=
+    from .inputs import parse_env_exports  # import tardio: inputs não depende deste módulo
+
+    profile["env_exports"] = (data.get("env_exports") or "").strip() or None
+    parse_env_exports(profile["env_exports"])  # recusa já ao gravar (ValueError vira mensagem na tela)
     with _LOCK:
         profiles = _read_profiles(settings)
         profiles[name] = profile
