@@ -513,9 +513,13 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   done
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
+  local t0; t0=$(date +%s)
+  hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true
   if ( cd "$ROOT/$mol/$dir" && set -e && $fn ); then
+    echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
     echo "completed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: concluída"
   else
+    echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
     echo "failed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: FALHOU"
   fi
 }}

@@ -584,6 +584,9 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
     warnings: list[str] = []
     normalized = default_config()
     incoming = (config or {}).get("stages", {})
+    provenance = (config or {}).get("provenance")
+    if isinstance(provenance, dict):  # ex.: SHA-256 do CSV de SMILES congelado (estágio 0); só texto e números
+        normalized["provenance"] = {str(k)[:64]: v for k, v in provenance.items() if isinstance(v, (str, int, float))}
     fetch = (config or {}).get("fetch", FETCH_DEFAULT)
     if fetch not in FETCH_LEVELS:
         errors.append(f"Nível de extração desconhecido: {fetch}.")

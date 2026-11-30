@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shlex
 import shutil
 import subprocess
@@ -610,9 +611,96 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
         pipe.finished_at = utcnow()
         result = {"imported": new_runs, "status": pipe.status}
+        profile_name = pipe.profile_name
+    try:  # manifesto por cálculo: nunca derruba a importação
+        profile = env.get_profile(settings, profile_name) if profile_name else None
+        result["manifest"] = str(write_calc_manifest(root, config, dirs, profile=profile))
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("polycalc.pipeline").warning("manifesto_calculos.csv não foi gravado: %s", exc)
     if announce:
         finalize(db, settings, uid)
     return result
+
+
+MANIFEST_INPUTS = {"xtb": "input.xyz", "stda": "geom.xyz", "dftb": "geom.gen", "dft": "geom.xyz", "tddft": "geom.xyz",
+                   "md": "geom.xyz", "scan": "dimero.xyz"}
+MANIFEST_COMMAND = {"xtb": "xtb.out", "dft": "dft.inp", "tddft": "tddft.inp", "stda": "stda.out", "md": "md.inp", "scan": "scan.inp"}
+
+
+def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | None = None,
+                        profile: dict | None = None) -> Path:
+    """``manifesto_calculos.csv``: uma linha por cálculo (oligômero × etapa) com identidade, entrada, execução e portões.
+
+    É o dado da curva custo × acurácia (tempo de parede) e da exclusão pré-registrada (status dos portões)."""
+    import csv
+    import hashlib
+    import re
+
+    def sha(path: Path) -> str | None:
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+    def read(path: Path) -> str:
+        return path.read_text(errors="replace").strip() if path.is_file() else ""
+
+    manifest = json.loads(read(root / "manifest.json") or "{}")
+    olig = {o["dir"]: o for o in manifest.get("oligomers", [])} if not oligomers else oligomers
+    monomer = manifest.get("monomer") or {}
+    rows = []
+    for mol_dir in dirs:
+        info = olig.get(mol_dir, {})
+        for sid in ("ff", *EXEC_STAGES):
+            if sid != "ff" and not config["stages"].get(sid, {}).get("enabled"):
+                continue
+            folder = root / mol_dir / inputs.STAGE_DIRS[sid]
+            if not folder.is_dir() or (folder / ".not_applicable").is_file():
+                continue
+            prm = config["stages"][sid]["params"]
+            gate_files = sorted(folder.glob("gate_*.json"))
+            gate_info = [json.loads(read(g)) for g in gate_files]
+            checks: dict = {}
+            for g in gate_info:
+                checks.update(g.get("checks") or {})
+            command = ""
+            cmd_file = folder / MANIFEST_COMMAND.get(sid, "")
+            if sid == "xtb" and cmd_file.is_file():
+                m = re.search(r"program call\s*:\s*(.+)", read(cmd_file))
+                command = m.group(1).strip() if m else ""
+            elif sid in ("dft", "tddft", "scan", "md") and cmd_file.is_file():
+                command = " | ".join(line for line in read(cmd_file).splitlines() if line.strip())[:2000]
+            elif sid == "ff":
+                rep = json.loads(read(folder / "ff_report.json") or "{}")
+                command = f"{rep.get('builder')} · {rep.get('method_used') or rep.get('method')} · confôrmero {rep.get('unit_conformer_id')}"
+                checks.update({"connectivity_preserved": rep.get("connectivity_ok"), "electrons_even": rep.get("electrons_even"),
+                               "dihedrals_deg": ";".join(str(d.get("final_deg")) for d in rep.get("dihedrals") or [])})
+            cores = prm.get("nprocs") or prm.get("threads")
+            rows.append({
+                "polimero": monomer.get("name"), "variante": monomer.get("variant"), "n": info.get("n_units"),
+                "inchikey": info.get("inchikey"), "smiles": info.get("smiles"),
+                "sha256_csv_smiles": (config.get("provenance") or {}).get("csv_sha256"),
+                "etapa": sid, "status": read(folder / ".polycalc_status") or None,
+                "geometria_origem": prm.get("geometry") or ("00_ff" if sid in ("xtb", "scan") else None),
+                "sha256_xyz_entrada": sha(folder / MANIFEST_INPUTS.get(sid, "geom.xyz")) if sid != "ff" else sha(folder / "geom.xyz"),
+                "carga": prm.get("charge"), "multiplicidade": prm.get("multiplicity") or (None if "uhf" not in prm else int(prm["uhf"]) + 1),
+                "comando_ou_input": command, "maquina": read(folder / ".polycalc_host") or None,
+                "perfil": (profile or {}).get("name"), "nucleos": cores, "memoria": (profile or {}).get("mem"),
+                "tempo_parede_s": checks.get("walltime_s") or (float(read(folder / ".polycalc_wall_s"))
+                                                              if read(folder / ".polycalc_wall_s").isdigit() else None),
+                "portao": ",".join(g.get("gate", "") for g in gate_info) or None,
+                "portao_passou": all(g.get("passed") for g in gate_info) if gate_info else None,
+                "falhas_portao": " | ".join(f for g in gate_info for f in g.get("failures", [])) or None,
+                "gradiente_final": checks.get("final_gradient_Eh_bohr"), "ciclos": checks.get("cycles"),
+                "tentativas": checks.get("attempts"), "hessiana": checks.get("hessian"),
+                "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
+                "gap_ks_Eh": checks.get("ks_gap_Eh"), "scf_estavel": checks.get("scf_stable"),
+                "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
+            })
+    out = root / "manifesto_calculos.csv"
+    keys = list(rows[0]) if rows else ["polimero"]
+    with open(out, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=keys)
+        writer.writeheader()
+        writer.writerows(rows)
+    return out
 
 
 def finalize(db: Database, settings: Settings, uid: str, failure: str | None = None) -> None:
