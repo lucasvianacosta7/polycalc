@@ -63,8 +63,11 @@ def protocol_signature(module: str, software: dict, metadata: dict, parameters: 
             sig += f" | geometria: {parameters['geometry']}"
         return sig
     if module == "stda":
-        return (f"stda {metadata.get('stda_version', '?')} | faixa: {metadata.get('spectral_range_eV', '?')} eV"
-                f" | ax: {metadata.get('ax_DF', '?')} | geometria: {parameters.get('geometry', '?')}")
+        sig = (f"stda {metadata.get('stda_version', '?')} | faixa: {metadata.get('spectral_range_eV', '?')} eV"
+               f" | ax: {metadata.get('ax_DF', '?')} | geometria: {parameters.get('geometry', '?')}")
+        if parameters.get("method") == "rpa":  # sTD-DFT (-rpa) e sTDA são protocolos diferentes: um não substitui o outro
+            sig += " | resposta: sTD-DFT (-rpa)"
+        return sig
     return f"{software.get('name', module)} {software.get('version', '?')}"
 
 

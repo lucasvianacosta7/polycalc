@@ -71,7 +71,7 @@ def short_label(module: str, signature: str | None, geometry: str | None) -> str
         level = "/".join(x for x in (method, basis) if x) or "?"
         return ("TD-DFT " if module == "tddft" else "DFT ") + level + suffix
     if module == "stda":
-        return "sTDA" + suffix
+        return ("sTD-DFT-xTB" if "-rpa" in signature else "sTDA") + suffix
     return module + suffix
 
 
