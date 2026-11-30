@@ -609,6 +609,22 @@ function confirmReset() {
 // Estados de pipeline em que a tela volta a ler a lista/janela sozinha (só GET; a consulta ao cluster é só por botão).
 const LIVE = ["preparing", "running", "collecting"];
 const resultsHref = (projectUid) => `#/p/${projectUid}/analysis`;
+// IRIS (lote 2): "Ver resultados" só quando há execução registrada (lista e janela), com o nome no aria-label (vários
+// links iguais na lista).
+const hasResults = (r) => Boolean(r.project_uid && r.run_uids && r.run_uids.length);
+const resultsLabel = (r) => `Ver resultados de ${r.name} nos gráficos`;
+
+// IRIS (lote 2): a leitura periódica redesenha só quando algo mudou e, quando redesenha, devolve o foco do teclado ao
+// elemento equivalente (mesmo data-focus). Antes, a cada 2,5–3 s o link ou o botão focado era recriado e o foco se perdia.
+function keepFocus(host, render) {
+  const active = document.activeElement;
+  const key = active && typeof host.contains === "function" && host.contains(active) && active.getAttribute
+    ? active.getAttribute("data-focus") : null;
+  render();
+  if (!key) return;
+  const again = host.querySelector(`[data-focus="${key}"]`);
+  if (again) again.focus();
+}
 
 // UX v2, lote 2: lista "Execuções" com um laço só de atualização. O temporizador vai para ctx.pollers, que a troca de
 // rota limpa (app.js: stopPollers); cada nova leitura cancela a anterior, e nada volta a ler com a lista fora da tela.
@@ -618,19 +634,25 @@ export function recentRuns(ctx = {}) {
   const pollers = ctx.pollers || new Set();
   let timer = null;
   let visits = 0;
+  let drawnSig = null;
   const stop = () => { if (timer !== null) { clearTimeout(timer); pollers.delete(timer); timer = null; } };
   async function draw() {
     stop();
     const mine = ++visits;
     const runs = await api.get("/api/pipeline?limit=12");
     if (mine !== visits) return;  // outra leitura começou depois desta
-    mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
-      h("button", { class: "run-item", onclick: () => showPipeline(r.uid) },
-        h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
-        h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
-        stageDots(r)),
-      r.project_uid && r.run_uids.length ? h("a", { class: "run-link small", href: resultsHref(r.project_uid) }, "Ver resultados") : null))
-      : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda."));
+    const sig = JSON.stringify(runs.map((r) => [r.uid, r.name, r.status, r.mode, r.created_at, r.project_uid, (r.run_uids || []).length, r.stage_status]));
+    if (sig !== drawnSig) {
+      drawnSig = sig;
+      keepFocus(host, () => mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
+        h("button", { class: "run-item", "data-focus": `run:${r.uid}`, onclick: () => showPipeline(r.uid) },
+          h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
+          h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
+          stageDots(r)),
+        hasResults(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+          "aria-label": resultsLabel(r) }, "Ver resultados") : null))
+        : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
+    }
     if (runs.some((r) => LIVE.includes(r.status))) {
       timer = setTimeout(() => { pollers.delete(timer); timer = null; if (host.isConnected !== false) draw(); }, 2500);
       pollers.add(timer);
@@ -670,6 +692,7 @@ export async function showPipeline(uid) {
   const diagHost = h("div");
   const linksHost = h("span", { class: "row" });
   let drawnStatus = null;
+  let drawnLinks = null;
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
     mount(statusHost, badge(p.status));
@@ -683,9 +706,14 @@ export async function showPipeline(uid) {
       drawnStatus = p.status;
       mount(diagHost, diagnosisSection(p, () => showPipeline(uid)));
     }
-    mount(linksHost,
-      p.project_uid ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), onclick: () => closeModal() }, "Ver resultados") : null,
-      p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas no projeto`) : null);
+    const links = `${p.project_uid}|${p.run_uids.length}`;
+    if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
+      drawnLinks = links;
+      keepFocus(linksHost, () => mount(linksHost,
+        hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
+          "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
+        p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas no projeto`) : null));
+    }
   }
   const modal = document.getElementById("modal");
   function schedule() {

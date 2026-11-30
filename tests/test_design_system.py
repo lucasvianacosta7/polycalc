@@ -412,9 +412,19 @@ def test_ux2_runs_list_leaves_no_timer_behind(ux2_pipeline):
 
 
 def test_ux2_pipeline_links_to_the_charts(ux2_pipeline):
-    assert ux2_pipeline["modal"]["results"] == ["#/p/PRJ-TESTE/analysis"]
+    # IRIS (lote 2): na janela, a mesma condição da lista: sem execução registrada (ainda rodando), sem link.
+    assert ux2_pipeline["modal"]["results"] == []
+    assert ux2_pipeline["modal"]["after"]["results"] == [["#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
     # Na lista, só o pipeline que já tem execuções registradas ganha o link (o que roda ainda não tem resultado).
-    assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis"]]
+    assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
+
+
+def test_ux2_periodic_reading_keeps_keyboard_focus(ux2_pipeline):
+    """IRIS (lote 2): a leitura de 2,5–3 s não recria o link focado; se a lista mudou, o foco volta ao link equivalente."""
+    lst = ux2_pipeline["focus"]["list"]
+    assert lst["sameRedraws"] == 0 and lst["sameFocused"] is True             # nada mudou: nada é redesenhado
+    assert lst["changedRedraws"] == 1 and lst["changedFocusKey"] == "results:PIPE-VELHO" and lst["changedFocusIsNew"] is True
+    assert ux2_pipeline["focus"]["modal"] == {"linkKept": True, "timers": 1}
 
 
 def test_ux2_pipeline_table_shows_scan(ux2_pipeline):

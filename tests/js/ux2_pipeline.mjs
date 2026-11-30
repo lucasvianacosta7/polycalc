@@ -1,4 +1,6 @@
 // UX v2, lote 2: lista "Execuções" e janela do pipeline num DOM mínimo, com API falsa de dados SINTÉTICOS.
+// Revisão IRIS do lote 2: "Ver resultados" só com execução registrada, nome no aria-label e foco do teclado mantido
+// quando a leitura periódica volta (sem redesenho se nada mudou; com redesenho, o foco volta ao elemento equivalente).
 // Uso: node ux2_pipeline.mjs <pasta web/assets>  → imprime um JSON com o que a tela fez (temporizadores, links, colunas).
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -31,9 +33,13 @@ class Element extends Node {
       remove: (c) => { el.className = list().filter((x) => x !== c).join(" "); }, toggle() {} };
   }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-  querySelector() { return null; }
+  contains(n) { while (n) { if (n === this) return true; n = n.parentNode; } return false; }
+  querySelector(sel) {
+    const m = /^\[data-focus="(.*)"\]$/.exec(sel);
+    return m ? walk(this).find((e) => e.getAttribute("data-focus") === m[1]) || null : null;
+  }
   querySelectorAll() { return []; }
-  focus() {}
+  focus() { document.activeElement = this; }
   remove() { if (this.parentNode) { this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this); this.parentNode = null; } }
 }
 globalThis.Node = Node;
@@ -95,7 +101,7 @@ await runs.draw();
 await runs.draw();                       // segunda leitura (ex.: depois de enviar) não soma outro laço
 out.list = {
   timersAfterTwoDraws: timers.size, pollers: ctx.pollers.size,
-  links: find(runs.host, (e) => e.tagName === "a").map((a) => [a.textContent, a.getAttribute("href")]),
+  links: find(runs.host, (e) => e.tagName === "a").map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("aria-label")]),
 };
 for (const id of ctx.pollers) clearInterval(id);   // o que app.js faz em route() → stopPollers()
 ctx.pollers.clear();
@@ -107,6 +113,29 @@ const before = calls.length;
 await fireAll();
 out.list.readsAfterDetach = calls.length - before;
 out.list.timersAfterDetach = timers.size;
+
+// 1b) Foco do teclado na lista: leitura igual não redesenha; leitura diferente redesenha e devolve o foco.
+const ctx2 = { pollers: new Set() };
+const runs2 = recentRuns(ctx2);
+body.append(runs2.host);
+await runs2.draw();
+let redraws = 0;
+const realList = runs2.host.replaceChildren.bind(runs2.host);
+runs2.host.replaceChildren = (...items) => { redraws++; realList(...items); };
+const oldLink = find(runs2.host, (e) => e.getAttribute("data-focus") === "results:PIPE-VELHO")[0];
+oldLink.focus();
+await fireAll();                                   // mesma resposta da API
+out.focus = { list: { sameRedraws: redraws, sameFocused: document.activeElement === oldLink } };
+pipeStatus = "collecting";                         // a resposta muda (estado do pipeline que roda)
+await fireAll();
+out.focus.list.changedRedraws = redraws;
+out.focus.list.changedFocusKey = document.activeElement && document.activeElement.getAttribute("data-focus");
+out.focus.list.changedFocusIsNew = document.activeElement !== oldLink && document.activeElement.isConnected;
+for (const id of ctx2.pollers) clearInterval(id);
+ctx2.pollers.clear();
+runs2.host.remove();
+pipeStatus = "running";
+document.activeElement = null;
 
 // 2) Janela do pipeline: link para os gráficos, coluna scan, e atualização sem reabrir.
 await showPipeline("PIPE-TESTE");
@@ -125,7 +154,18 @@ out.modal.after = {
   badge: find(modalBody, (e) => e.tagName === "span" && e.className.startsWith("badge")).map((e) => e.textContent)[0],
   runsText: find(modalBody, (e) => e.tagName === "span" && e.textContent.includes("execuções registradas")).map((e) => e.textContent),
   timers: timers.size,               // concluído: o laço para sozinho
+  results: find(modalBody, (e) => e.tagName === "a" && e.textContent === "Ver resultados").map((a) => [a.getAttribute("href"), a.getAttribute("aria-label")]),
 };
+// Foco na janela: com execuções registradas e o pipeline ainda coletando, a leitura de 3 s não recria o link focado.
+pipeStatus = "collecting";
+await showPipeline("PIPE-TESTE");
+await settle();
+const modalLink = find(modalBody, (e) => e.getAttribute("data-focus") === "results")[0];
+modalLink.focus();
+await fireAll();
+out.focus.modal = { linkKept: modalLink.isConnected && document.activeElement === modalLink, timers: timers.size };
+timers.clear();
+document.activeElement = null;
 // Janela fechada com o pipeline rodando: o laço não lê de novo.
 pipeStatus = "running";
 await showPipeline("PIPE-TESTE");
