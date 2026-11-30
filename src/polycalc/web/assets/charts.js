@@ -67,7 +67,8 @@ export function xyChart({ series, lines = [], xLabel, yLabel, logX = false, logY
   const pad = { l: padLeft, r: 16, t: 14, b: 46 };
   const all = series.flatMap((sr) => sr.points).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)
     && (!logX || p.x > 0) && (!logY || p.y > 0));
-  const svg = s("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": ariaLabel || "Gráfico" });
+  // UX v2: nunca ampliado acima de 1× (no cartão largo o texto de 11 px virava ~17 px); encolhe em tela estreita.
+  const svg = s("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, role: "img", style: `max-width:${width}px`, "aria-label": ariaLabel || "Gráfico" });
   if (!all.length) {
     svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, "Sem dados para este gráfico."));
     return svg;
@@ -137,17 +138,24 @@ export function xyChart({ series, lines = [], xLabel, yLabel, logX = false, logY
 export function levelDiagram(data, labels, { showExperimental = true } = {}) {
   const polymers = data.polymers;
   const slots = labels.length + (showExperimental ? 1 : 0);
-  const slotW = 30, groupGap = 22, pad = { l: 56, r: 12, t: 16, b: 96 };
+  const slotW = 30, minGap = 22, minWidth = 760, pad = { l: 56, r: 12, t: 16, b: 96 };
   const groupW = slots * slotW;
-  const width = Math.max(520, pad.l + pad.r + polymers.length * (groupW + groupGap));
   const height = 400;
+  // UX v2: largura mínima de 760 (o espaço que sobra vai para o intervalo entre polímeros); acima disso, a do
+  // conteúdo. Sempre em 1×: nem ampliado no cartão largo nem espremido; em tela estreita, rola em .chart-scroll.
+  const n = Math.max(1, polymers.length);
+  const groupGap = Math.max(minGap, (minWidth - pad.l - pad.r - n * groupW) / n);
+  // Nome na horizontal quando cabe na coluna (12 px ≈ 7,2 px por caractere); senão, inclinado como antes.
+  const flat = polymers.every((p) => String(p.polymer).length * 7.2 <= groupW + groupGap - 6);
+  if (flat) pad.b = 40;
   const values = [];
   for (const p of polymers) {
     for (const sr of p.series) if (labels.includes(sr.label)) values.push(sr.homo, sr.lumo);
     if (showExperimental) values.push(p.experimental.homo?.mean, p.experimental.lumo?.mean);
   }
   const finite = values.filter((v) => Number.isFinite(v));
-  const svg = s("svg", { class: "chart levels", viewBox: `0 0 ${width} ${height}`, role: "img", style: `min-width:${width}px`,
+  const width = finite.length ? Math.round(pad.l + pad.r + polymers.length * (groupW + groupGap)) : minWidth;
+  const svg = s("svg", { class: "chart levels", viewBox: `0 0 ${width} ${height}`, role: "img", style: `min-width:${width}px;max-width:${width}px`,
     "aria-label": `Níveis de energia HOMO e LUMO de ${polymers.length} polímeros, N = ${data.n_units}` });
   if (!finite.length) {
     svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, "Sem níveis para mostrar com esta seleção."));
@@ -184,8 +192,9 @@ export function levelDiagram(data, labels, { showExperimental = true } = {}) {
         if (e[key]) svg.append(bar(x, Y(e[key].mean), "experimental", `${p.polymer} · Experimental · ${name} ${fmtNumber(e[key].mean, 2)} eV (${e[key].n} medida${e[key].n > 1 ? "s" : ""}${e[key].std !== null ? `, ± ${fmtNumber(e[key].std, 2)}` : ""})`, true));
       }
     }
-    const tx = x0 + groupW / 2, ty = height - pad.b + 12;
-    svg.append(s("text", { class: "category", x: tx, y: ty, "text-anchor": "end", transform: `rotate(-50 ${tx} ${ty})` }, p.polymer));
+    const tx = x0 + groupW / 2, ty = height - pad.b + (flat ? 20 : 12);
+    svg.append(flat ? s("text", { class: "category", x: tx, y: ty, "text-anchor": "middle" }, p.polymer)
+      : s("text", { class: "category", x: tx, y: ty, "text-anchor": "end", transform: `rotate(-50 ${tx} ${ty})` }, p.polymer));
   });
   return svg;
 }

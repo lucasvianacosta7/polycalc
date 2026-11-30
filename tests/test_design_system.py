@@ -244,3 +244,82 @@ def test_e14_charts_are_labelled_and_have_table_equivalents():
         assert "dataTable(" in body or "table([" in body, f"{view} sem tabela equivalente"
         assert "ariaLabel" in body or "levelDiagram(" in body, f"{view} sem resumo acessível"
     assert "origin-note" in analysis_js                            # a origem de cada série é dita em texto
+
+
+# ---------------------------------------------------------------- UX v2, lote 1A: gráfico (só tela)
+
+
+def test_ux2_chart_css_and_chip_defined_once():
+    """SVG centrado e nunca ampliado além do viewBox; texto de gráfico ≥ 12 px; .chip (seletores) definido uma vez."""
+    chart = re.search(r"\.chart\s*\{([^}]*)\}", CSS).group(1)
+    assert "max-width" in chart and "margin-inline: auto" in chart and "display: block" in chart
+    for sel in (r"\.chart text", r"\.chart \.category"):
+        size = re.search(sel + r"\s*\{[^}]*font-size:\s*([\d.]+)px", CSS)
+        assert size and float(size.group(1)) >= 12, sel
+    charts = (WEB / "assets" / "charts.js").read_text(encoding="utf-8")
+    assert charts.count("max-width:${width}px") == 2           # xyChart e levelDiagram
+    assert len(re.findall(r"(?m)^\.chip\s*\{", CSS)) == 1
+    assert re.search(r"(?m)^\.stage-chip\s*\{", CSS)
+    tracking = (WEB / "assets" / "tracking.js").read_text(encoding="utf-8")
+    assert "`chip ${" not in tracking and tracking.count("`stage-chip ${") == 3
+
+
+@pytest.fixture(scope="module")
+def ux2_screen() -> dict:
+    """Aba Análises aberta num DOM mínimo, com API falsa de dados sintéticos (tests/js/ux2_analysis.mjs)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado: a aba Análises é verificada onde houver node")
+    harness = Path(__file__).resolve().parent / "js" / "ux2_analysis.mjs"
+    out = subprocess.run([node, str(harness), str(WEB / "assets")], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(out.stdout)
+
+
+def test_ux2_levels_open_on_the_most_complete_n(ux2_screen):
+    """4 polímeros em N = 1 e 1 em N = 2: abre em N = 1 com os 4 (antes: o maior N, com 1 de 4)."""
+    lv = ux2_screen["levels"]
+    assert lv["n"] == ["1"]
+    assert lv["categories"] == ["D18", "P3HT", "PM6", "PTQ10"]
+    assert lv["notes"] == ["Parcial com N = 1: D18 e PM6 sem TD-DFT teste/base."]   # o que falta é dito
+    assert lv["legends"] == 0 and lv["chipSwatches"] == 2                              # cor no botão, sem legenda repetida
+
+
+def test_ux2_spectra_open_with_every_polymer_that_has_one(ux2_screen):
+    """Abre sobrepondo P3HT e PTQ10 (antes: D18, o 1º em ordem alfabética, com gráfico vazio) e diz quem falta."""
+    spec = ux2_screen["spectra"]
+    assert spec["curves"] == ["P3HT", "PTQ10"]
+    assert spec["notes"] == ["Sem espectro com N = 1: D18, PM6.",
+                             "Fora de 250–1200 nm (só a cauda aparece): P3HT, 1 de 2 estados; PTQ10, 1 de 2 estados."]
+    assert spec["xMax"] < 1200                                            # eixo segue a curva, não a grade inteira
+    assert spec["table"] == {"head": ["Polímero", "Protocolo", "Estado", "λ (nm)", "E (eV)", "f"], "first": ["P3HT", "TD-DFT teste/base"]}
+    assert spec["origin"] == ["Gaussiana, FWHM 25 nm. Só para visualização; não é previsão experimental."]
+    assert ux2_screen["spectraOne"]["aria"].startswith("Espectros calculados de P3HT, N = 1")
+
+
+def test_ux2_no_fake_curve_without_states_in_the_window(ux2_screen):
+    """Sem estado entre 250 e 1200 nm a curva seria só a cauda esticada pela normalização: vira aviso, não curva."""
+    big = ux2_screen["big"]
+    assert "A01" not in big["curves"] and len(big["curves"]) == 6          # A01 não ocupa vaga
+    assert big["notes"][0] == "A01: nenhum estado entre 250 e 1200 nm; curva não mostrada."
+    assert ux2_screen["blindOnly"]["curves"] == []
+    assert ux2_screen["blindOnly"]["empty"] == ["A01: nenhum estado entre 250 e 1200 nm; curva não mostrada."]
+
+
+def test_ux2_spectra_reading_stops_at_six_polymers(ux2_screen):
+    """10 polímeros com espectro: lê até achar 6 desenháveis (A01…A07), não os 10; e avisa que há mais."""
+    assert ux2_screen["big"]["calls"] == 7
+    assert ux2_screen["big"]["muted"] == ["Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”."]
+
+
+def test_ux2_charts_are_drawn_at_1x(ux2_screen):
+    assert ux2_screen["spectra"]["style"] == "max-width:960px"
+    lv = ux2_screen["levels"]
+    w = int(lv["viewBox"].split()[2])
+    assert w == 760 and lv["style"] == f"min-width:{w}px;max-width:{w}px" and lv["rotated"] == 0   # nomes na horizontal
+    assert ux2_screen["single"] == {"viewBox": "0 0 760 400", "style": "min-width:760px;max-width:760px"}
+    assert ux2_screen["many"] == {"viewBox": "0 0 2308 400", "rotated": 20}   # 56 + 12 + 20 × (3 × 30 + 22); nomes longos inclinados
+
+
+def test_ux2_levels_are_read_once_per_n(ux2_screen):
+    """A escolha do N padrão lê os níveis de cada N uma vez; o gráfico reaproveita a mesma leitura."""
+    assert ux2_screen["calls"].count("levels?n=1") == 1

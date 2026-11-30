@@ -317,9 +317,9 @@ td.smiles { font-family: var(--sans); font-variant-numeric: tabular-nums; font-s
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: var(--radius); z-index: 60; font-size: 13px; max-width: 90vw; }
 .toast.error { background: var(--fail); color: var(--on-accent); }
 
-.chart { width: 100%; height: auto; }
+.chart { display: block; margin-inline: auto; width: 100%; max-width: 760px; height: auto; } /* UX v2: centrado e nunca ampliado acima de 1× (o JS põe o max-width exato do viewBox) */
 .chart .axis { stroke: var(--border); }
-.chart text { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
+.chart text { fill: var(--muted); font-size: 12px; font-family: var(--sans); }
 .chart .curve { fill: none; stroke: var(--brand-cyan); stroke-width: 2; }
 .chart .stick { stroke: var(--head); stroke-width: 1.5; }
 
@@ -558,7 +558,7 @@ fieldset.visibility .check input { margin-top: 3px; }
 .chart .level { stroke-width: 3; stroke-linecap: round; }
 .chart .gap { stroke-width: 1; opacity: 0.45; }
 .chart .point-label { font-size: 10px; fill: var(--muted); }
-.chart .category { font-size: 11px; fill: var(--text); }
+.chart .category { font-size: 12px; fill: var(--text); }
 .chart .series-1 { stroke: var(--series-1); } .chart .mark.series-1 { fill: var(--series-1); }
 .chart .series-2 { stroke: var(--series-2); } .chart .mark.series-2 { fill: var(--series-2); }
 .chart .series-3 { stroke: var(--series-3); } .chart .mark.series-3 { fill: var(--series-3); }
@@ -575,6 +575,9 @@ fieldset.visibility .check input { margin-top: 3px; }
 .swatch.series-3 { border-color: var(--series-3); } .swatch.series-4 { border-color: var(--series-4); }
 .swatch.series-5 { border-color: var(--series-5); } .swatch.series-6 { border-color: var(--series-6); }
 .swatch.experimental { border-color: var(--text); }
+/* UX v2: a cor da série vai no próprio botão do protocolo (a legenda repetia os botões) */
+.chip .swatch { width: 10px; border-top-width: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 0 2px var(--surface); }
+.chip.on.with-swatch, .chip.on.with-swatch:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .analysis-controls { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: flex-end; margin-bottom: var(--space-3); }
 .analysis-controls > div { min-width: 140px; }
 .analysis-controls label { font-size: 12px; color: var(--muted); }
@@ -610,16 +613,17 @@ details.panel textarea { width: 100%; font-family: var(--sans); font-variant-num
 .plan-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); margin: 6px 0; }
 .plan-bar.big { height: 14px; }
 .plan-bar .seg { display: block; height: 100%; }
-.seg.done, .chip.done, button.chip.done:hover:not(:disabled) { background: var(--ok); color: var(--on-accent); }
-.seg.warning, .chip.warning, button.chip.warning:hover:not(:disabled) { background: var(--warn); color: var(--on-accent); }
-.seg.running, .chip.running, button.chip.running:hover:not(:disabled) { background: var(--info); color: var(--on-accent); }
-.seg.queued, .chip.queued, button.chip.queued:hover:not(:disabled) { background: var(--info-soft); color: var(--info-text); }
-.seg.failed, .chip.failed, button.chip.failed:hover:not(:disabled) { background: var(--fail); color: var(--on-accent); }
-.seg.not_started, .chip.not_started, button.chip.not_started:hover:not(:disabled) { background: var(--surface-2); color: var(--muted); }
-.chip { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-control); font-weight: 700; font-size: 13px; font-style: normal; cursor: pointer; font-family: var(--sans); font-variant-numeric: tabular-nums; }
-button.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.seg.done, .stage-chip.done, button.stage-chip.done:hover:not(:disabled) { background: var(--ok); color: var(--on-accent); }
+.seg.warning, .stage-chip.warning, button.stage-chip.warning:hover:not(:disabled) { background: var(--warn); color: var(--on-accent); }
+.seg.running, .stage-chip.running, button.stage-chip.running:hover:not(:disabled) { background: var(--info); color: var(--on-accent); }
+.seg.queued, .stage-chip.queued, button.stage-chip.queued:hover:not(:disabled) { background: var(--info-soft); color: var(--info-text); }
+.seg.failed, .stage-chip.failed, button.stage-chip.failed:hover:not(:disabled) { background: var(--fail); color: var(--on-accent); }
+.seg.not_started, .stage-chip.not_started, button.stage-chip.not_started:hover:not(:disabled) { background: var(--surface-2); color: var(--muted); }
+/* UX v2: célula de status do Acompanhamento; antes era um 2º .chip que sobrescrevia o .chip dos seletores */
+.stage-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-control); font-weight: 700; font-size: 13px; font-style: normal; cursor: pointer; font-family: var(--sans); font-variant-numeric: tabular-nums; }
+button.stage-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .plan-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; }
-.plan-legend .chip { min-width: 20px; height: 18px; font-size: 11px; cursor: default; }
+.plan-legend .stage-chip { min-width: 20px; height: 18px; font-size: 11px; cursor: default; }
 .plan-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .plan-card { text-align: left; display: flex; flex-direction: column; align-items: stretch; gap: 2px; cursor: pointer; font: inherit; color: inherit; }
 .plan-card .plan-bar { width: 100%; }

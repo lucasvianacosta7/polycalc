@@ -31,13 +31,13 @@ export function progressBar(summary, { big = false } = {}) {
 
 function legendRow(summary) {
   return h("div", { class: "plan-legend small" }, ORDER.map((k) => h("span", {},
-    h("i", { class: `chip ${k}`, "aria-hidden": "true" }, STATUS[k][1]), ` ${STATUS[k][0]} `, h("strong", {}, summary[k]))));
+    h("i", { class: `stage-chip ${k}`, "aria-hidden": "true" }, STATUS[k][1]), ` ${STATUS[k][0]} `, h("strong", {}, summary[k]))));
 }
 
 function cellDetail(c, row, item, ctx) {
   openModal(
     h("h2", {}, `${row.polymer} · ${ctx.labels[row.stage] || row.stage} · N = ${c.n}`),
-    h("p", {}, h("span", { class: `chip ${c.status}` }, STATUS[c.status][1]), " ", STATUS[c.status][0],
+    h("p", {}, h("span", { class: `stage-chip ${c.status}` }, STATUS[c.status][1]), " ", STATUS[c.status][0],
       c.stage_status ? h("span", { class: "muted small" }, ` (etapa no pipeline: ${c.stage_status})`) : null,
       c.at ? h("span", { class: "muted small" }, ` · ${parseDate(c.at).toLocaleString("pt-BR")}`) : null),
     (c.errors || []).length ? h("div", {}, h("h3", {}, "Erros"), c.errors.map((e) => h("div", { class: "callout fail" }, e))) : null,
@@ -56,7 +56,7 @@ function calcItem(item, filter, ctx) {
   const rows = item.rows.filter((r) => filter === "all" || r.cells.some((c) => (filter === "failed" ? c.status === "failed" : !["done", "warning"].includes(c.status))));
   const title = `${item.polymer === "*" ? "Todos os polímeros" : item.polymer} · ${VARIANT[item.variant]} · N ${nLabel(ns)}`;
   const chip = (c, row) => h("button", {
-    class: `chip ${c.status}`, title: STATUS[c.status][0], "aria-label": `${row.polymer}, ${row.stage}, N ${c.n}: ${STATUS[c.status][0]}`,
+    class: `stage-chip ${c.status}`, title: STATUS[c.status][0], "aria-label": `${row.polymer}, ${row.stage}, N ${c.n}: ${STATUS[c.status][0]}`,
     onclick: () => cellDetail(c, row, item, ctx),
   }, STATUS[c.status][1]);
   // O nome do polímero aparece só na primeira etapa dele: a grade de polímeros × etapas fica legível.
