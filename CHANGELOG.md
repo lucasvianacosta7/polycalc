@@ -17,6 +17,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Corrigido
+- ORCA no disco local do nó: com `POLYCALC_SCRATCH` nas variáveis do perfil (ex.: `POLYCALC_SCRATCH=/tmp`), cada
+  etapa ORCA roda numa pasta temporária do nó e só as saídas leves (`.out`, `.xyz`, `.gbw`, `.hess`, NTO, espectro)
+  voltam. No /home em rede, um B97-3c de 12 átomos com 16 processos levava ~30 s por iteração de SCF.
 - `module load` no script de submissão: o job roda em bash simples, sem a função `module`; agora o `/etc/profile` é
   carregado antes quando o perfil tem módulos.
 

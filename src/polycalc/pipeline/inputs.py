@@ -475,13 +475,31 @@ def orca_tddft_input(prm: dict, n_units: int | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+# O que volta do disco local do nó para a pasta do pacote (o resto, como integrais e temporários, fica lá e é apagado).
+ORCA_KEEP = ("*.out", "*.err", "*.xyz", "*.gbw", "*.hess", "*.property.txt", "*.json", "*.nto", "*.spectrum*", "*_trj.xyz")
+
+
 def orca_stage_script(stage: str, prm: dict) -> str:
+    """ORCA na pasta da etapa ou, com ``POLYCALC_SCRATCH`` definido (perfil do cluster), no disco local do nó.
+
+    Rodar no /home em rede é lento: com 16 processos, cada iteração de SCF espera a escrita dos temporários."""
     geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
     name = "dft" if stage == "dft" else "tddft"
     check = "test -s dft.xyz || test -s dft.out" if stage == "dft" else "grep -q 'ABSORPTION SPECTRUM' tddft.out"
     start = _start_geometry(prm, "dft.xyz", geom, "geom.xyz") if stage == "dft" else f"cp {geom} geom.xyz"
-    return "\n".join([start, f'"$ORCA" {name}.inp > {name}.out 2> {name}.err',
-                      f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out", check])
+    keep = " ".join(f'"$w"/{pattern}' for pattern in ORCA_KEEP)
+    return "\n".join([
+        start,
+        'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
+        f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
+        f'  rm -rf "$w"; mkdir -p "$w" && cp {name}.inp geom.xyz "$w"/',
+        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) || true',
+        f"  cp {keep} . 2>/dev/null || true",
+        '  rm -rf "$w"',
+        "else",
+        f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err',
+        "fi",
+        f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out", check])
 
 
 # --------------------------------------------------------------------------- #
