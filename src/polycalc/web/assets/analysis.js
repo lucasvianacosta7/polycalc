@@ -15,6 +15,20 @@ const PAIRS = ["HOMO→LUMO", "HOMO−1→LUMO", "HOMO→LUMO+1", "HOMO−1→LU
 const EXP_DEFAULT = { homo: "HOMO_eV", lumo: "LUMO_eV", gap: "Eg_eV", e_opt: "Eg_eV" };
 const EXP_LABEL = { HOMO_eV: "HOMO experimental", LUMO_eV: "LUMO experimental", Eg_eV: "Eg experimental",
   Eg_electro_eV: "Eg eletroquímico", lambda_max_nm: "λmax", lambda_onset_nm: "λonset", lambda_max2_nm: "λmax 2" };
+// UX v2 (1B): nome curto de cada etapa do pipeline, para a faixa de cobertura.
+const STAGE_NAME = { ff: "geometria", xtb: "xTB", stda: "sTDA", dftb: "DFTB", dft: "DFT", tddft: "TD-DFT", md: "MD", scan: "varredura" };
+// IRIS (1B): "ready" é pacote pronto para baixar (modo pacote): ninguém executa, não é "rodando".
+const READY_TEXT = "pacote pronto; execute e importe os resultados";
+const MISSING_WHY = { running: "rodando", ready: READY_TEXT, failed: "o pipeline falhou", no_n: "sem cálculo neste N",
+  no_levels: "sem HOMO/LUMO", no_spectrum: "sem sTDA nem TD-DFT" };
+const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
+// "D18 e PM6 (rodando); PTQ10 (sem cálculo neste N)": agrupa por motivo, na ordem em que os motivos aparecem.
+const whyText = (missing) => {
+  const groups = new Map();
+  for (const m of missing) groups.set(m.reason, [...(groups.get(m.reason) || []), m.polymer]);
+  return [...groups].map(([why, names]) => (why ? `${andList(names)} (${MISSING_WHY[why] || why})` : andList(names))).join("; ");
+};
+const F_MIN = 0.01;  // mesmo limiar de SpectrumSettings.oscillator_threshold: curva só com algum estado de f ≥ 0,01 no eixo
 const query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== "")).toString();
 
 function picker(label, options, value, onChange) {
@@ -72,11 +86,27 @@ export async function tabAnalysis(project, body) {
     return p;
   };
   const levelsUrl = (n) => `${base}/analysis/levels?${query({ n_units: n, variant: st.variant, polymers: polyParam() })}`;
-  const spectraUrl = (p, fwhm = st.fwhm) => `${base}/analysis/spectra?${query({ polymer: p, n_units: st.n, variant: st.variant, fwhm_nm: fwhm })}`;
+  const spectraUrl = (p, fwhm = st.fwhm, win = null) => `${base}/analysis/spectra?${query({ polymer: p, n_units: st.n, variant: st.variant, fwhm_nm: fwhm,
+    window_min_nm: win ? win[0] : null, window_max_nm: win ? win[1] : null })}`;
+  // UX v2 (1B): quem tem espectro em cada N vem do servidor (overview.coverage); sem isso, lê polímero por polímero.
+  const withSpectrum = (pool) => {
+    const cov = ov.coverage && ov.coverage[String(st.n)];
+    return cov ? pool.filter((p) => cov.spectra_polymers.includes(p)) : pool;
+  };
   const shown = () => st.polymers || ov.polymers;
   const missingNote = (names, what) => (names.length
     ? h("div", { class: "callout warn small", role: "note" }, `${what} com N = ${st.n}: ${names.join(", ")}.`) : null);
-  const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
+  // UX v2 (1B): "Sem HOMO/LUMO com N = 2: D18 e PM6 (rodando); PTQ10 (sem cálculo neste N)."
+  const whyNote = (missing, what) => (missing.length
+    ? h("div", { class: "callout warn small", role: "note" }, `${what} com N = ${st.n}: ${whyText(missing)}.`) : null);
+  // IRIS (1B): nos Espectros, o mesmo motivo dos Níveis (rodando, pacote pronto, falhou, sem cálculo neste N).
+  const stateOf = new Map((ov.status || []).map((x) => [x.polymer, x.state]));
+  const spectrumWhy = (p) => {
+    const state = stateOf.get(p);
+    if (["running", "ready", "failed"].includes(state)) return state;
+    const names = ov.coverage && ov.coverage[String(st.n)] && ov.coverage[String(st.n)].names;
+    return names ? (names.includes(p) ? "no_spectrum" : "no_n") : null;   // servidor antigo: sem motivo
+  };
 
   // N padrão = o N com mais polímeros com resultado (empate: o maior N). Antes era 4 ou o maior N, que num teste em
   // andamento é o menos completo. Se o servidor já disser qual é (default_n), vale o do servidor.
@@ -139,7 +169,8 @@ export async function tabAnalysis(project, body) {
         hasExp ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExp, onchange: (e) => { st.showExp = e.target.checked; draw(); } }), "mostrar experimental") : null),
       h("div", {}, h("label", {}, "Protocolos (até 6)"), checks),
       hasExp && st.showExp ? legend([{ label: "Experimental", cls: "experimental", dashed: true }]) : null,
-      missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
+      data.missing ? whyNote(data.missing, "Sem HOMO/LUMO")
+        : missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
       partialNote,
       h("div", { class: "chart-scroll" }, levelDiagram(data, chosen, { showExperimental: hasExp && st.showExp })),
       h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais; no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
@@ -151,53 +182,67 @@ export async function tabAnalysis(project, body) {
   async function drawSpectra() {
     // UX v2: sem escolha, sobrepõe os polímeros com espectro neste N (até 6), um protocolo por vez (o que mais polímeros têm).
     const pool = st.polymers ? st.polymers : st.specAll ? ov.polymers : [st.polymer];
-    // Só conta como vaga quem tem estado dentro do eixo (quem não tem vira aviso, não curva).
-    const drawable = (d) => d.series.some((sr) => sr.sticks.length);
-    const { parts: fetched, complete } = await spectraOf(pool, 6, st.fwhm, drawable);
+    // 1B: a janela do eixo vem do servidor, ajustada aos estados (só exibição). Só conta como vaga quem tem algum estado
+    // com f ≥ 0,01 no eixo (sugestão da THEMIS): quem não tem vira aviso, não curva.
+    const bright = (sr) => sr.sticks.some((x) => (x.oscillator_strength ?? 0) >= F_MIN);
+    // THEMIS (1B): "sem estado claro" vem de n_bright === 0 (todos os estados), não dos estados do eixo. Com estado claro
+    // fora de 50–2000 nm, o aviso diz isso. Servidor antigo (sem n_bright): decide pelos estados do eixo.
+    const dark = (sr) => (Number.isInteger(sr.n_bright) ? sr.n_bright === 0 : !bright(sr));
+    const drawable = (d) => d.series.some(bright);
+    const candidates = withSpectrum(pool);
+    const { parts: fetched, complete } = await spectraOf(candidates, 6, st.fwhm, drawable);
+    // Sem espectro = o servidor já disse que não tem (coverage) ou a leitura voltou vazia; quem não foi lido não entra.
+    const noSpectrum = pool.filter((p) => !candidates.includes(p) || fetched.some((d) => d.polymer === p && !d.series.length));
     const withSpec = fetched.filter((d) => d.series.length);
     let slots = 0;
-    const parts = withSpec.filter((d) => !drawable(d) || ++slots <= 6);
+    let parts = withSpec.filter((d) => !drawable(d) || ++slots <= 6);
     const labels = [...new Set(parts.flatMap((d) => d.series.map((sr) => sr.label)))].sort();
     const cover = (l) => parts.filter((d) => d.series.some((sr) => sr.label === l)).length;
     let label = st.specLabel;
     if (label === null || (label && !labels.includes(label))) label = parts.length > 1 && labels.length ? labels.reduce((a, b) => (cover(b) > cover(a) ? b : a)) : "";
     const multi = parts.length > 1;
     const tag = (sr) => (multi && !label ? `${sr.polymer} · ${sr.label}` : multi ? sr.polymer : sr.label);
-    const curves = parts.flatMap((d) => d.series.filter((sr) => !label || sr.label === label).map((sr) => ({ ...sr, polymer: d.polymer })));
-    // Sem nenhum estado entre 250 e 1200 nm, a "curva" seria só a cauda de picos fora do eixo, esticada até 1 pela
-    // normalização: não se desenha; diz-se por quê.
-    const blind = curves.filter((sr) => !sr.sticks.length);
-    const drawn = curves.filter((sr) => sr.sticks.length).slice(0, 6);
+    const pick = (ps) => ps.flatMap((d) => d.series.filter((sr) => !label || sr.label === label).map((sr) => ({ ...sr, polymer: d.polymer })));
+    let curves = pick(parts);
+    // Curvas sobrepostas com janelas diferentes: pede de novo no eixo comum (a soma de gaussianas é a mesma, só a grade muda).
+    const wins = curves.filter(bright).map((sr) => sr.window_nm).filter(Boolean);
+    if (wins.length > 1 && new Set(wins.map((w) => w.join("-"))).size > 1) {
+      const win = [Math.min(...wins.map((w) => w[0])), Math.max(...wins.map((w) => w[1]))];
+      const again = await Promise.all(parts.map((d) => get(spectraUrl(d.polymer, st.fwhm, win)).then((x) => ({ ...x, polymer: d.polymer }))));
+      parts = again;
+      curves = pick(parts);
+    }
+    const blind = curves.filter((sr) => !bright(sr));
+    const drawn = curves.filter(bright).slice(0, 6);
     const nDrawable = curves.length - blind.length;
-    // Janela de exibição: onde alguma curva passa de 1% do próprio máximo, com margem de 2 × FWHM, dentro da grade
-    // calculada. Só muda o eixo do gráfico; a curva, os estados e a ciência são os mesmos do servidor.
-    const keep = drawn.flatMap((sr) => {
-      const top = Math.max(1e-12, ...sr.intensity);
-      return sr.wavelength_nm.filter((x, k) => sr.intensity[k] >= 0.01 * top);
-    });
-    const grid = drawn.flatMap((sr) => [sr.wavelength_nm[0], sr.wavelength_nm[sr.wavelength_nm.length - 1]]);
-    const xDomain = keep.length
-      ? [Math.max(Math.min(...grid), Math.min(...keep) - 2 * st.fwhm), Math.min(Math.max(...grid), Math.max(...keep) + 2 * st.fwhm)] : undefined;
+    const xDomain = drawn.length && drawn[0].window_nm ? [Math.min(...drawn.map((sr) => sr.window_nm[0])), Math.max(...drawn.map((sr) => sr.window_nm[1]))] : undefined;
     const series = drawn.map((sr, i) => {
       const top = Math.max(1e-12, ...sr.intensity);
-      return { label: tag(sr), cls: seriesClass(i), line: true, markers: false,
-        points: sr.wavelength_nm.map((x, k) => ({ x, y: st.normalize ? sr.intensity[k] / top : sr.intensity[k] }))
-          .filter((pt) => !xDomain || (pt.x >= xDomain[0] && pt.x <= xDomain[1])) };
+      // IRIS: as séries 1 e 2 são dois azuis; a 2ª vai tracejada para não depender só da cor.
+      return { label: tag(sr), cls: seriesClass(i), line: true, markers: false, dashed: i === 1,
+        points: sr.wavelength_nm.map((x, k) => ({ x, y: st.normalize ? sr.intensity[k] / top : sr.intensity[k] })) };
     });
-    // O servidor alarga todos os estados, mas o eixo calculado vai de 250 a 1200 nm: de um estado fora dele só a cauda
-    // aparece. "Cortada" só quando a curva ainda passa de 1% do máximo na borda da grade.
     const who = (sr) => (!multi ? sr.label : label ? sr.polymer : `${sr.polymer} · ${sr.label}`);
-    const out = drawn.filter((sr) => sr.n_states > sr.sticks.length).map((sr) => `${who(sr)}, ${sr.n_states - sr.sticks.length} de ${sr.n_states} estados`);
-    const cut = drawn.filter((sr) => {
-      const top = Math.max(1e-12, ...sr.intensity);
-      return sr.intensity[0] > 0.01 * top || sr.intensity[sr.intensity.length - 1] > 0.01 * top;
-    }).map(who);
+    const outside = (sr) => (sr.n_below ?? 0) + (sr.n_above ?? 0);
+    const out = drawn.filter((sr) => outside(sr) > 0).map((sr) => `${who(sr)}, ${outside(sr)} de ${sr.n_states} estados${sr.n_bright_outside ? "" : " (todos com f < 0,01)"}`);
+    const cut = drawn.filter((sr) => sr.cut).map(who);
     const rows = drawn.flatMap((sr) => sr.sticks.map((stick) => ({ polymer: sr.polymer, label: sr.label, ...stick })));
     const fwhm = h("input", { id: "an-fwhm", type: "number", min: 1, max: 200, step: 1, value: st.fwhm,
       onchange: (e) => { st.fwhm = Math.min(200, Math.max(1, Number(e.target.value) || 25)); draw(); } });
     const where = pool.length === 1 ? ` para ${pool[0]}` : "";
     const blindName = (sr) => (multi ? who(sr) : labels.length > 1 && !label ? `${sr.polymer} · ${sr.label}` : sr.polymer);
-    const blindText = blind.length ? `${andList(blind.map(blindName))}: nenhum estado entre 250 e 1200 nm; curva não mostrada.` : "";
+    const notShown = (n) => (n > 1 ? "curvas não mostradas" : "curva não mostrada");
+    const darkOnes = blind.filter(dark), offAxis = blind.filter((sr) => !dark(sr));
+    const blindText = [
+      darkOnes.length ? `${andList(darkOnes.map(blindName))}: nenhum estado com f ≥ 0,01; ${notShown(darkOnes.length)}.` : "",
+      offAxis.length ? `${andList(offAxis.map(blindName))}: estado com f ≥ 0,01 fora do eixo possível (50–2000 nm); ${notShown(offAxis.length)}.` : "",
+    ].filter(Boolean).join(" ");
+    // IRIS: os avisos de cima viram um só (quem não tem espectro, quem não tem o protocolo, quem não tem estado claro).
+    const noSpecText = pool.length > 1 && noSpectrum.length
+      ? `Sem espectro com N = ${st.n}: ${whyText(noSpectrum.map((p) => ({ polymer: p, reason: spectrumWhy(p) })))}.` : "";
+    const lacking = label ? parts.filter((d) => !d.series.some((sr) => sr.label === label)).map((d) => d.polymer) : [];
+    const lackText = lacking.length ? `Sem ${label} com N = ${st.n}: ${lacking.join(", ")}.` : "";
+    const top = [noSpecText, lackText, drawn.length ? blindText : ""].filter(Boolean).join(" ");
     return [
       h("div", { class: "analysis-controls" },
         st.polymers ? h("div", { class: "small muted" }, `Polímeros marcados acima: ${st.polymers.length}.`)
@@ -207,19 +252,17 @@ export async function tabAnalysis(project, body) {
         nPicker(), variantPicker(),
         h("div", {}, h("label", { for: "an-fwhm" }, "Largura FWHM (nm)"), fwhm),
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva")),
-      pool.length > 1 ? missingNote(fetched.filter((d) => !d.series.length).map((d) => d.polymer), "Sem espectro") : null,
-      label ? missingNote(parts.filter((d) => !d.series.some((sr) => sr.label === label)).map((d) => d.polymer), `Sem ${label}`) : null,
+      top ? h("div", { class: "callout warn small", role: "note" }, top) : null,
       !complete ? h("p", { class: "small muted" }, "Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”.") : null,
       nDrawable > 6 ? h("p", { class: "small muted" }, `Mostrando 6 de ${nDrawable} curvas. Escolha um protocolo.`) : null,
-      drawn.length && blind.length ? h("div", { class: "callout warn small", role: "note" }, blindText) : null,
       drawn.length ? legend(series) : null,
       drawn.length
         ? xyChart({ series, xDomain, width: 960, xLabel: "Comprimento de onda (nm)", yLabel: st.normalize ? "Intensidade normalizada" : "Intensidade (força de oscilador alargada)",
           ariaLabel: `Espectros calculados${parts.length === 1 ? ` de ${parts[0].polymer}` : ""}, N = ${st.n}${label ? `, ${label}` : ""}: ${series.map((sr) => sr.label).join("; ")}`, xTickFormat: (v) => fmtNumber(v, 0) })
         : h("div", { class: "empty" }, blind.length ? blindText : `Nenhum espectro (sTDA ou TD-DFT)${where} com N = ${st.n}.`),
-      out.length ? h("div", { class: "callout warn small", role: "note" },
-        `Fora de 250–1200 nm (só a cauda aparece): ${out.join("; ")}.${cut.length ? ` Curva cortada na borda: ${andList(cut)}.` : ""}`) : null,
-      h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Só para visualização; não é previsão experimental.`),
+      out.length || cut.length ? h("div", { class: "callout warn small", role: "note" },
+        [out.length ? `Fora do eixo (só a cauda aparece): ${out.join("; ")}.` : "", cut.length ? `Curva cortada na borda: ${andList(cut)}.` : ""].filter(Boolean).join(" ")) : null,
+      h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental. Descritores e CSV usam a janela de 250–1200 nm.`),
       rows.length ? dataTable([{ label: "Polímero", key: "polymer" }, { label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
         { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados") : null,
     ];
@@ -378,7 +421,7 @@ export async function tabAnalysis(project, body) {
 
   async function drawTransitions() {
     if (!ov.polymers.includes(st.polymer)) {  // UX v2: abre no primeiro polímero que tem espectro neste N
-      const first = (await spectraOf(ov.polymers, 1, 25)).parts.find((d) => d.series.length);
+      const first = (await spectraOf(withSpectrum(ov.polymers), 1, 25)).parts.find((d) => d.series.length);
       st.polymer = first ? first.polymer : ov.polymers[0];
     }
     const sp = await get(spectraUrl(st.polymer, 25));
@@ -436,8 +479,38 @@ export async function tabAnalysis(project, body) {
       "a geometria calculada não tem a mesma fórmula do oligômero cadastrado (por exemplo, faltam hidrogênios nas pontas da cadeia). ",
       "Os gráficos mostram esses resultados como estão. Antes de tirar conclusões, veja as ressalvas na aba Cálculos.")
     : null;
-  mount(body, h("div", { class: "stack" }, mismatch, nav, host));
+  mount(body, h("div", { class: "stack" }, coverageStrip(ov), mismatch, nav, host));
   await draw();
+}
+
+// UX v2 (1B): faixa de cobertura no topo: quantos polímeros do projeto terminaram e quem ainda roda (e em quê).
+// Um polímero rodando não tem resultado novo no banco até o pacote inteiro terminar; a faixa diz isso.
+// Revisão IRIS: pacote pronto (modo pacote) não é "rodando"; polímero sem pipeline e sem resultado é citado (faixa de aviso);
+// cada polímero rodando leva as próprias etapas (polímeros com as mesmas etapas ficam juntos).
+export function coverageStrip(ov) {
+  const status = ov.status || [];
+  if (!status.length) return null;
+  const has = (x) => ov.polymers.includes(x.polymer);
+  const done = status.filter((x) => x.state === "done" || (x.state === "none" && has(x)));
+  const running = status.filter((x) => x.state === "running");
+  const ready = status.filter((x) => x.state === "ready");
+  const failed = status.filter((x) => x.state === "failed");
+  const noCalc = status.filter((x) => x.state === "none" && !has(x));
+  const names = (xs) => andList(xs.map((x) => x.polymer));
+  const byStages = new Map();
+  for (const x of running) {
+    const stages = x.running.map((r) => `${STAGE_NAME[r.stage] || r.stage}${r.n_units ? `, N = ${r.n_units}` : ""}`).join("; ");
+    byStages.set(stages, [...(byStages.get(stages) || []), x]);
+  }
+  const parts = [`${done.length} de ${status.length} polímeros concluídos`];
+  for (const [stages, xs] of byStages) parts.push(`${names(xs)} rodando${stages ? ` (${stages})` : ""}`);
+  if (ready.length) parts.push(`${names(ready)}: ${READY_TEXT}`);
+  if (failed.length) parts.push(`${names(failed)}: o último pipeline falhou`);
+  if (noCalc.length) parts.push(`${names(noCalc)} sem cálculo`);
+  const warn = running.length || ready.length || failed.length || noCalc.length;
+  return h("div", { class: `coverage-strip${warn ? " partial" : ""}`, role: "status" },
+    h("strong", {}, parts[0]), parts.slice(1).map((x) => h("span", {}, ` · ${x}`)),
+    running.length ? h("span", { class: "small muted" }, " · resultados novos entram quando o pipeline do polímero termina") : null);
 }
 
 // ---------------------------------------------------------------------------

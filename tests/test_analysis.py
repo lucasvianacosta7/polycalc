@@ -188,3 +188,179 @@ def test_i3_analysis_of_private_project_is_hidden(client, settings):
             assert other.get(f"/api/projects/{private['uid']}/{path}").status_code == 404
 
 
+
+
+# ---------------------------------------------------------------- UX v2, lote 1B: gráfico, servidor (dados sintéticos)
+
+
+def _xtb(polymer, n):
+    return {**rec(polymer, n, "xTB GFN2", module="xtb", homo=-5.0, lumo=-3.0), "n_states": 0}
+
+
+def test_ux2_default_n_is_the_most_complete():
+    recs = [_xtb("P3HT", 1), _xtb("P3HT", 2), _xtb("PTQ10", 1), _xtb("PM6", 1), _xtb("D18", 1)]
+    ov = analysis.overview(recs, {})
+    assert ov["default_n"] == 1                                         # antes: o maior N (2), com 1 de 4
+    assert ov["coverage"]["1"]["levels"] == 4 and ov["coverage"]["2"]["levels"] == 1
+    tie = analysis.overview([_xtb("A", 1), _xtb("A", 2)], {})
+    assert tie["default_n"] == 2                                        # empate: o maior N
+
+
+def test_ux2_levels_names_what_is_missing():
+    recs = [_xtb("P3HT", 1), _xtb("P3HT", 2), _xtb("PTQ10", 1), _xtb("PM6", 1), _xtb("D18", 1)]
+    status = {"D18": {"state": "running"}, "PM6": {"state": "failed"}}
+    out = analysis.levels(recs, {}, n_units=2, variant="truncated", expected=["D18", "P3HT", "PM6", "PTQ10"], status=status)
+    assert [p["polymer"] for p in out["polymers"]] == ["P3HT"]
+    assert out["missing"] == [{"polymer": "D18", "reason": "running"}, {"polymer": "PM6", "reason": "failed"},
+                              {"polymer": "PTQ10", "reason": "no_n"}]
+    assert analysis.levels(recs, {}, n_units=2, variant="truncated")["missing"] == []   # sem lista esperada, nada a dizer
+
+
+def test_ux2_spectrum_display_window_holds_the_peak():
+    states = [{"state": 1, "energy_eV": 5.99, "wavelength_nm": 207.0, "oscillator_strength": 0.4}]
+    cur = analysis.display_spectrum(states, fwhm_nm=25)
+    k = cur["intensity"].index(max(cur["intensity"]))
+    assert 0 < k < len(cur["intensity"]) - 1 and cur["wavelength_nm"][0] < 207 < cur["wavelength_nm"][-1]
+    assert cur["window_nm"] == [150.0, 260.0] and cur["sticks"] == states and not cur["cut"]
+
+
+def test_ux2_display_window_follows_bright_states_only():
+    """Estados escuros (f < 0,01) não esticam o eixo; ficam fora e são contados; a curva soma todos os estados."""
+    from polycalc.parsers.spectra import gaussian_broaden
+
+    states = [{"state": 1, "energy_eV": 3.1, "wavelength_nm": 400.0, "oscillator_strength": 0.8},
+              {"state": 2, "energy_eV": 1.2, "wavelength_nm": 1033.0, "oscillator_strength": 0.001},
+              {"state": 3, "energy_eV": 8.0, "wavelength_nm": 155.0, "oscillator_strength": 0.005}]
+    cur = analysis.display_spectrum(states, fwhm_nm=25)
+    assert cur["window_nm"] == [350.0, 450.0]
+    assert (cur["n_below"], cur["n_above"], cur["n_bright_outside"], cur["n_bright"]) == (1, 1, 0, 1)
+    same = gaussian_broaden([s["wavelength_nm"] for s in states], [s["oscillator_strength"] for s in states],
+                            cur["wavelength_nm"], 25)
+    assert cur["intensity"] == pytest.approx(list(same.round(6)), abs=1e-6)   # mesma soma de gaussianas da ciência
+    common = analysis.display_spectrum(states, 25, window_nm=(300.0, 700.0))
+    assert common["window_nm"] == [300.0, 700.0] and len(common["wavelength_nm"]) == 401
+
+
+def test_ux2_science_window_untouched():
+    from polycalc.parsers.spectra import DEFAULT_SETTINGS, summarize_states
+
+    assert (DEFAULT_SETTINGS.wavelength_min_nm, DEFAULT_SETTINGS.wavelength_max_nm) == (250.0, 1200.0)
+    assert DEFAULT_SETTINGS.oscillator_threshold == 0.01 and DEFAULT_SETTINGS.wavelength_step_nm == 1.0
+    states = [{"state": 1, "energy_eV": 5.99, "wavelength_nm": 207.0, "oscillator_strength": 0.4}]
+    analysis.display_spectrum(states)
+    out = summarize_states(states)
+    assert out["n_states_in_window"] == 0 and out["strongest_state_in_window"] is None   # descritor continua na janela 250–1200
+
+
+@pytest.fixture()
+def lab_1b(client):
+    """Projeto com 3 polímeros: P3HT com ff, rdkit, xTB e TD-DFT (N = 1); PTQ10 com xTB (N = 1); D18 rodando no cluster."""
+    from polycalc.db import CalculationRun, ExcitedState, PipelineRun, Project, Result
+
+    from .test_api import new_project, seed
+
+    uid = new_project(client)
+    olig = {name: seed(client, uid, name, "truncated", {1: "C4H4S"}) for name in ("P3HT", "PTQ10", "D18")}
+    db = client.app.state.db
+    with db.session() as s:
+        project = s.query(Project).filter_by(uid=uid).one()
+        from polycalc.db import Oligomer
+
+        def oid(name):
+            return s.query(Oligomer).filter_by(uid=olig[name][1]).one().id
+
+        def add(name, module, results=(), states=()):
+            r = CalculationRun(oligomer_id=oid(name), module=module, mode="imported", status="completed",
+                               protocol_signature=f"{module} teste")
+            s.add(r)
+            s.flush()
+            for key, value in results:
+                s.add(Result(run_id=r.id, oligomer_id=r.oligomer_id, module=module, key=key, value=value, status="ok"))
+            for st in states:
+                s.add(ExcitedState(run_id=r.id, **st))
+
+        for module in ("ff", "rdkit", "mordred"):
+            add("P3HT", module, [("n_atoms", 9.0)])
+        for name in ("P3HT", "PTQ10"):
+            add(name, "xtb", [("IP_eV", 6.0), ("EA_eV", 3.0), ("fundamental_gap_eV", 3.0)])
+        add("P3HT", "tddft", [("HOMO_eV", -5.5), ("LUMO_eV", -2.0), ("gap_eV", 3.5)],
+            [{"state": 1, "energy_eV": 6.2, "wavelength_nm": 200.0, "oscillator_strength": 0.5},
+             {"state": 2, "energy_eV": 5.0, "wavelength_nm": 248.0, "oscillator_strength": 0.002}])
+        d18 = s.query(Oligomer).filter_by(uid=olig["D18"][1]).one()
+        s.add(PipelineRun(project_id=project.id, monomer_id=d18.template.monomer_id, name="D18", mode="remote",
+                          status="running", stage_status={"D18_truncated_N1": {"xtb": "done", "tddft": "running"}}))
+    return uid
+
+
+def test_ux2_only_quantum_modules_reach_the_charts(client, lab_1b):
+    ov = client.get(f"/api/projects/{lab_1b}/analysis/overview").json()
+    assert {lb["module"] for lb in ov["labels"]} <= {"xtb", "dft", "tddft", "stda"}   # ff, rdkit, mordred fora
+    assert ov["default_n"] == 1 and ov["coverage"]["1"]["spectra_polymers"] == ["P3HT"]
+    assert ov["pending"] == ["D18"]
+    d18 = next(x for x in ov["status"] if x["polymer"] == "D18")
+    assert d18["state"] == "running" and d18["running"] == [{"stage": "tddft", "n_units": 1}]
+    lv = client.get(f"/api/projects/{lab_1b}/analysis/levels?n_units=1").json()
+    assert [p["polymer"] for p in lv["polymers"]] == ["P3HT", "PTQ10"]
+    assert lv["missing"] == [{"polymer": "D18", "reason": "running"}]
+    only = client.get(f"/api/projects/{lab_1b}/analysis/levels?n_units=1&polymers=P3HT").json()
+    assert only["missing"] == []                                        # filtro de polímeros vale para o "falta"
+
+
+def test_ux2_spectra_endpoint_uses_the_display_window(client, lab_1b):
+    sp = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1").json()
+    (sr,) = sp["series"]
+    assert sr["window_nm"] == [150.0, 250.0] and sr["wavelength_nm"][0] == 150.0     # antes: 250 (pico em 200 fora)
+    assert [x["state"] for x in sr["sticks"]] == [1, 2] and sr["n_states"] == 2
+    common = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1&window_min_nm=100&window_max_nm=600").json()
+    assert common["series"][0]["window_nm"] == [100.0, 600.0]
+    bad = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1&window_min_nm=10&window_max_nm=600")
+    assert bad.status_code == 400
+    run = sr["run_uid"]
+    one = client.get(f"/api/runs/{run}/spectrum").json()
+    assert one["window_nm"] == [150.0, 250.0] and "note" in one
+
+
+# ---------------------------------------------------------------- UX v2, lote 1B: correções das revisões (THEMIS, IRIS, AEGIS)
+
+
+@pytest.mark.parametrize(("wl", "window"), [(2300.0, (1900.0, 2000.0)), (30.0, (50.0, 150.0)), (1990.0, (1900.0, 2000.0)),
+                                             (60.0, (50.0, 150.0)), (207.0, (150.0, 260.0))])
+def test_ux2_display_window_never_inverts_nor_shrinks(wl, window):
+    """THEMIS 1: o recorte em 50–2000 nm desloca a janela (lo < hi, vão ≥ 100 nm); antes, 2300 nm dava (2250, 2000)."""
+    states = [{"state": 1, "energy_eV": 1239.84 / wl, "wavelength_nm": wl, "oscillator_strength": 0.5}]
+    lo, hi = analysis.display_window(states, 25)
+    assert (lo, hi) == window and lo < hi and hi - lo >= analysis.DISPLAY_MIN_SPAN_NM
+    assert analysis.DISPLAY_LIMITS_NM[0] <= lo and hi <= analysis.DISPLAY_LIMITS_NM[1]
+    cur = analysis.display_spectrum(states, 25)
+    assert len(cur["wavelength_nm"]) == hi - lo + 1 and cur["n_bright"] == 1
+    if not lo <= wl <= hi:                                        # estado claro existe, só está fora do eixo possível
+        assert cur["sticks"] == [] and cur["n_bright_outside"] == 1
+
+
+def test_ux2_package_ready_is_its_own_state(client, lab_1b):
+    """IRIS (1B): pipeline em ``ready`` (pacote pronto para baixar) não é "rodando" nem entra em ``pending``."""
+    from polycalc.db import MonomerUnit, PipelineRun, Project
+
+    db = client.app.state.db
+    with db.session() as s:
+        project = s.query(Project).filter_by(uid=lab_1b).one()
+        ptq = s.query(MonomerUnit).filter_by(project_id=project.id, name="PTQ10").one()
+        s.add(PipelineRun(project_id=project.id, monomer_id=ptq.id, name="PTQ10", mode="package", status="ready",
+                          stage_status={"PTQ10_truncated_N2": {"xtb": "pending"}}))
+    ov = client.get(f"/api/projects/{lab_1b}/analysis/overview").json()
+    assert ov["pending"] == ["D18"]                                     # PTQ10 não "roda"
+    assert next(x for x in ov["status"] if x["polymer"] == "PTQ10")["state"] == "ready"
+    lv = client.get(f"/api/projects/{lab_1b}/analysis/levels?n_units=2").json()
+    assert {"polymer": "PTQ10", "reason": "ready"} in lv["missing"]
+    assert ov["coverage"]["1"]["names"] == ["P3HT", "PTQ10"]           # quem tem algum resultado em N = 1
+
+
+@pytest.mark.parametrize("fwhm", ["0", "-5", "201", "1e9", "nan", "inf"])
+def test_ux2_run_spectrum_rejects_bad_fwhm(client, lab_1b, fwhm):
+    """AEGIS (1B): /runs/{uid}/spectrum com FWHM fora de 1–200 nm responde 400, como a rota spectra (antes, 0 dava 500)."""
+    run = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1").json()["series"][0]["run_uid"]
+    r = client.get(f"/api/runs/{run}/spectrum?fwhm_nm={fwhm}")
+    assert r.status_code == 400 and "FWHM" in r.json()["error"]["message"]
+    bad = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1&fwhm_nm={fwhm}")
+    assert bad.status_code == 400
+    assert client.get(f"/api/runs/{run}/spectrum?fwhm_nm=200").status_code == 200

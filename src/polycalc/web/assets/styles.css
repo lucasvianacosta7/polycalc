@@ -263,6 +263,9 @@ td.smiles { font-family: var(--sans); font-variant-numeric: tabular-nums; font-s
 .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 13px; }
 .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
 .callout.fail { border-color: var(--fail); background: var(--fail-soft); }
+/* UX v2 (1B): faixa de cobertura da aba Análises (quantos polímeros terminaram e quem ainda roda) */
+.coverage-strip { border-left: 3px solid var(--ok); background: var(--ok-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 14px; }
+.coverage-strip.partial { border-color: var(--warn); background: var(--warn-soft); }
 .callout ul { margin: 4px 0 0 18px; padding: 0; }
 
 /* ---------- workflow steps ---------- */

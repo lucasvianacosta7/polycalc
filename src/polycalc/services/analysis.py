@@ -18,12 +18,25 @@ from collections import defaultdict
 
 import numpy as np
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from ..db import CalculationRun, MonomerUnit, Oligomer, Project, RepeatUnitTemplate, TimingSample
+from ..db import CalculationRun, MonomerUnit, Oligomer, PipelineRun, Project, RepeatUnitTemplate, TimingSample
+from ..parsers.spectra import DEFAULT_SETTINGS, gaussian_broaden
 from ..parsers.timing import classify_keywords
+from .errors import ServiceError
 
 VALID = ("completed", "completed_with_warnings")
+# UX v2 (1B): só estes módulos têm grandeza ou espectro para os gráficos. ff, rdkit, mordred, scan, md e dftb ficam de
+# fora da coleta (antes entravam como "protocolos" sem nenhum gráfico e custavam tempo a cada troca de seletor).
+CHART_MODULES = ("xtb", "dft", "tddft", "stda")
+# Estado de pipeline ainda sem resultado final no banco (o resultado só entra quando o pacote inteiro termina).
+PIPELINE_ACTIVE = ("preparing", "submitted", "running", "collecting")
+# Modo pacote: o zip está pronto para baixar e ninguém está executando (revisão IRIS do 1B). Não é "rodando": quem
+# usa o pacote precisa executá-lo e importar os resultados.
+PIPELINE_PACKAGE_READY = "ready"
+PIPELINE_DONE = ("completed", "completed_with_warnings")
+# Largura FWHM aceita nos espectros (nm), nas duas rotas: fora disso a gaussiana degenera (0 divide; inf/NaN).
+FWHM_LIMITS_NM = (1.0, 200.0)
 MIN_POINTS = 3
 QUANTITIES = {
     "homo": {"label": "HOMO", "unit": "eV"},
@@ -82,7 +95,8 @@ def collect(s: Session, project: Project) -> list[dict]:
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
             .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
             .where(MonomerUnit.project_id == project.id, CalculationRun.status.in_(VALID),
-                   CalculationRun.superseded.is_(False))
+                   CalculationRun.superseded.is_(False), CalculationRun.module.in_(CHART_MODULES))
+            .options(selectinload(CalculationRun.results), selectinload(CalculationRun.states))
             .order_by(CalculationRun.created_at))
     latest: dict[tuple, dict] = {}
     for run, oligomer, monomer in s.execute(stmt):
@@ -140,7 +154,63 @@ def _too_few(n: int) -> str:
     return f"São precisos {MIN_POINTS} pontos para a estatística; há {n}."
 
 
-def overview(records: list[dict], exp_summary: dict) -> dict:
+def _has_levels(record: dict) -> bool:
+    return _value(record, "homo") is not None or _value(record, "lumo") is not None
+
+
+def coverage(records: list[dict]) -> dict:
+    """Por N: quantos polímeros têm HOMO/LUMO e quantos têm espectro (e quais), para abrir no N mais completo."""
+    out: dict[str, dict] = {}
+    for n in sorted({r["n_units"] for r in records}):
+        rows = [r for r in records if r["n_units"] == n]
+        with_levels = sorted({r["polymer"] for r in rows if _has_levels(r)})
+        with_spectrum = sorted({r["polymer"] for r in rows if r.get("n_states", 0) > 0})
+        names = sorted({r["polymer"] for r in rows})
+        out[str(n)] = {"polymers": len(names), "levels": len(with_levels), "spectra": len(with_spectrum),
+                       "names": names, "levels_polymers": with_levels, "spectra_polymers": with_spectrum}
+    return out
+
+
+def default_n(cov: dict) -> int | None:
+    """N com mais polímeros com HOMO/LUMO (empate: o maior N); sem HOMO/LUMO em nenhum N, o N com mais polímeros."""
+    if not cov:
+        return None
+    return int(max(cov, key=lambda n: (cov[n]["levels"], cov[n]["polymers"], int(n))))
+
+
+def project_status(s: Session, project: Project) -> dict[str, dict]:
+    """Situação de cada polímero pelo pipeline mais recente: ``running``, ``ready``, ``failed``, ``done`` ou ``none``.
+
+    ``ready`` = pacote pronto para download (modo pacote): ninguém executa; falta rodar o pacote e importar.
+
+    Só leitura. Um pipeline remoto só grava resultados quando o pacote inteiro termina: enquanto roda, o polímero não
+    tem resultado novo e a tela precisa dizer isso em vez de deixá-lo sumir.
+    """
+    names = s.execute(select(MonomerUnit.id, MonomerUnit.name).where(MonomerUnit.project_id == project.id)).all()
+    by_id = {mid: name for mid, name in names}
+    out: dict[str, dict] = {name: {"polymer": name, "state": "none", "pipeline_uid": None, "running": []}
+                            for name in sorted(set(by_id.values()))}
+    rows = s.scalars(select(PipelineRun).where(PipelineRun.project_id == project.id)
+                     .order_by(PipelineRun.created_at, PipelineRun.id))
+    for pipe in rows:
+        name = by_id.get(pipe.monomer_id) if pipe.monomer_id is not None else None
+        if name is None:
+            continue
+        state = ("running" if pipe.status in PIPELINE_ACTIVE else "ready" if pipe.status == PIPELINE_PACKAGE_READY
+                 else "done" if pipe.status in PIPELINE_DONE else "failed" if pipe.status == "failed" else "none")
+        running = sorted({(sid, _n_of(mol)) for mol, stages in (pipe.stage_status or {}).items()
+                          for sid, st in (stages or {}).items() if st == "running"}, key=lambda x: (x[1] or 0, x[0]))
+        out[name] = {"polymer": name, "state": state, "pipeline_uid": pipe.uid,
+                     "running": [{"stage": sid, "n_units": n} for sid, n in running]}
+    return out
+
+
+def _n_of(mol_dir: str) -> int | None:
+    m = re.search(r"_N(\d+)$", mol_dir or "")
+    return int(m.group(1)) if m else None
+
+
+def overview(records: list[dict], exp_summary: dict, status: dict[str, dict] | None = None) -> dict:
     labels: dict[str, dict] = {}
     for r in records:
         item = labels.setdefault(r["label"], {"label": r["label"], "module": r["module"], "n_runs": 0,
@@ -148,7 +218,9 @@ def overview(records: list[dict], exp_summary: dict) -> dict:
         item["n_runs"] += 1
         item["quantities"] |= set(r["quantities"])
         item["n_units"].add(r["n_units"])
-        item["has_spectrum"] = item["has_spectrum"] or r["n_states"] > 0
+        item["has_spectrum"] = item["has_spectrum"] or r.get("n_states", 0) > 0
+    cov = coverage(records)
+    status = status or {}
     return {
         "n_units": sorted({r["n_units"] for r in records}),
         "variants": sorted({r["variant"] for r in records}),
@@ -162,10 +234,30 @@ def overview(records: list[dict], exp_summary: dict) -> dict:
         # como estão, mas o aviso precisa aparecer junto (nada é corrigido nem escondido em silêncio).
         "n_runs": len(records),
         "n_structure_mismatch": sum(1 for r in records if r.get("structure_match") is False),
+        # UX v2 (1B): cobertura por N, o N mais completo e a situação de cada polímero do projeto (pipeline).
+        "coverage": cov,
+        "default_n": default_n(cov),
+        "status": [status[k] for k in sorted(status)],
+        "pending": sorted(k for k, v in status.items() if v["state"] == "running"),
     }
 
 
-def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str | None = None) -> dict:
+def _missing(records: list[dict], present: set[str], expected: list[str] | None, status: dict[str, dict] | None,
+             *, n_units: int, variant: str | None) -> list[dict]:
+    """Polímeros esperados que não aparecem neste N, com o motivo (nada some em silêncio)."""
+    status = status or {}
+    here = {r["polymer"] for r in _select(records, n_units=n_units, variant=variant)}
+    out = []
+    for polymer in sorted(set(expected or []) - present):
+        state = status.get(polymer, {}).get("state")
+        reason = (state if state in ("running", "ready", "failed")
+                  else "no_levels" if polymer in here else "no_n")
+        out.append({"polymer": polymer, "reason": reason})
+    return out
+
+
+def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str | None = None,
+           expected: list[str] | None = None, status: dict[str, dict] | None = None) -> dict:
     chosen = _select(records, n_units=n_units, variant=variant)
     by_polymer: dict[tuple, list[dict]] = defaultdict(list)
     for r in chosen:
@@ -181,8 +273,10 @@ def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str
                         if polymer in exp_summary and key in exp_summary[polymer]}
         if series or experimental:
             polymers.append({"polymer": polymer, "variant": var, "series": series, "experimental": experimental})
+    present = {p["polymer"] for p in polymers if p["series"]}
     return {"n_units": n_units, "variant": variant, "polymers": polymers,
-            "labels": sorted({x["label"] for p in polymers for x in p["series"]})}
+            "labels": sorted({x["label"] for p in polymers for x in p["series"]}),
+            "missing": _missing(records, present, expected, status, n_units=n_units, variant=variant)}
 
 
 def parity(records: list[dict], quantity: str, x_label: str, y_label: str, *, n_units: int, variant: str | None = None) -> dict:
@@ -248,16 +342,92 @@ def run_walltimes(s: Session) -> dict[str, float]:
                                            .where(TimingSample.source == "run"))}
 
 
-def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
-            fwhm_nm: float = 25.0) -> dict:
-    from ..parsers.spectra import SpectrumSettings, broadened_spectrum
+# Limites do eixo de exibição do espectro (nm). Fora disso o gráfico não estica a janela.
+DISPLAY_LIMITS_NM = (50.0, 2000.0)
+DISPLAY_MIN_SPAN_NM = 100.0
 
+
+def display_window(states: list[dict], fwhm_nm: float, threshold: float = DEFAULT_SETTINGS.oscillator_threshold) -> tuple[float, float]:
+    """Janela **só de exibição**: dos estados com f ≥ limiar (sem nenhum, todos), com margem de 2 × FWHM, em múltiplos de 10 nm."""
+    valid = [st for st in states if _finite(st.get("wavelength_nm")) and st["wavelength_nm"] > 0
+             and _finite(st.get("oscillator_strength"))]
+    basis = [st for st in valid if st["oscillator_strength"] >= threshold] or valid
+    if not basis:
+        return DEFAULT_SETTINGS.wavelength_min_nm, DEFAULT_SETTINGS.wavelength_max_nm
+    wls = [st["wavelength_nm"] for st in basis]
+    lo = math.floor((min(wls) - 2 * fwhm_nm) / 10) * 10
+    hi = math.ceil((max(wls) + 2 * fwhm_nm) / 10) * 10
+    if hi - lo < DISPLAY_MIN_SPAN_NM:
+        mid = (lo + hi) / 2
+        lo, hi = math.floor((mid - DISPLAY_MIN_SPAN_NM / 2) / 10) * 10, math.ceil((mid + DISPLAY_MIN_SPAN_NM / 2) / 10) * 10
+    return _clamp_window(lo, hi)
+
+
+def _clamp_window(lo: float, hi: float) -> tuple[float, float]:
+    """Põe a janela dentro de 50–2000 nm **deslocando-a**, sem invertê-la e sem ficar menor que 100 nm (THEMIS, 1B).
+
+    Ex.: estado claro a 2300 nm → (1900, 2000), com o estado fora do eixo e contado; a 30 nm → (50, 150).
+    """
+    lo_limit, hi_limit = DISPLAY_LIMITS_NM
+    if lo < lo_limit:
+        lo, hi = lo_limit, max(hi, lo_limit + DISPLAY_MIN_SPAN_NM)
+    if hi > hi_limit:
+        lo, hi = min(lo, hi_limit - DISPLAY_MIN_SPAN_NM), hi_limit
+    return float(max(lo, lo_limit)), float(hi)
+
+
+def check_fwhm(fwhm_nm: float) -> float:
+    """FWHM aceita pelas rotas de espectro (1–200 nm); fora disso, erro de pedido (400), nunca 500 (AEGIS, 1B)."""
+    lo, hi = FWHM_LIMITS_NM
+    if not (isinstance(fwhm_nm, (int, float)) and lo <= fwhm_nm <= hi):
+        raise ServiceError(f"A largura (FWHM) deve ficar entre {lo:.0f} e {hi:.0f} nm.")
+    return float(fwhm_nm)
+
+
+def _finite(v) -> bool:
+    return isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def display_spectrum(states: list[dict], fwhm_nm: float = DEFAULT_SETTINGS.gaussian_fwhm_nm,
+                     window_nm: tuple[float, float] | None = None,
+                     threshold: float = DEFAULT_SETTINGS.oscillator_threshold) -> dict:
+    """Curva alargada para o **gráfico**, numa janela ajustada aos estados (UX v2, 1B).
+
+    Mesma soma de gaussianas de ``parsers.spectra`` (``gaussian_broaden``, todos os estados entram), só que numa grade
+    que contém os estados com f ≥ limiar. A janela científica (250–1200 nm de ``DEFAULT_SETTINGS``), os descritores de
+    ``summarize_states``, o CSV e os presets **não mudam**: esta função só serve ao desenho.
+    """
+    lo, hi = window_nm or display_window(states, fwhm_nm, threshold)
+    step = DEFAULT_SETTINGS.wavelength_step_nm
+    grid = np.arange(lo, hi + step / 2, step)
+    intensity = gaussian_broaden([st["wavelength_nm"] for st in states], [st["oscillator_strength"] for st in states],
+                                 grid, fwhm_nm)
+    inside = [st for st in states if lo <= st["wavelength_nm"] <= hi]
+    outside = [st for st in states if not lo <= st["wavelength_nm"] <= hi]
+    top = float(intensity.max()) if intensity.size else 0.0
+    return {
+        "wavelength_nm": grid.round(3).tolist(), "intensity": intensity.round(6).tolist(), "fwhm_nm": fwhm_nm,
+        "window_nm": [lo, hi], "sticks": inside, "n_states": len(states),
+        "n_bright": sum(1 for st in states if (st.get("oscillator_strength") or 0) >= threshold),
+        "n_below": sum(1 for st in outside if st["wavelength_nm"] < lo),
+        "n_above": sum(1 for st in outside if st["wavelength_nm"] > hi),
+        "n_bright_outside": sum(1 for st in outside if (st.get("oscillator_strength") or 0) >= threshold),
+        # Curva ainda alta na borda (> 1 % do máximo): a janela foi limitada e há pico cortado.
+        "cut": bool(top > 0 and (intensity[0] > 0.01 * top or intensity[-1] > 0.01 * top)),
+        "threshold": threshold,
+    }
+
+
+def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
+            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None) -> dict:
     stmt = (select(CalculationRun, MonomerUnit)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
             .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
             .where(MonomerUnit.project_id == project.id, MonomerUnit.name == polymer, Oligomer.n_units == n_units,
-                   CalculationRun.status.in_(VALID), CalculationRun.superseded.is_(False))
+                   CalculationRun.status.in_(VALID), CalculationRun.superseded.is_(False),
+                   CalculationRun.module.in_(("stda", "tddft")))
+            .options(selectinload(CalculationRun.states))
             .order_by(CalculationRun.created_at))
     latest: dict[tuple, dict] = {}
     for run, monomer in s.execute(stmt):
@@ -268,12 +438,8 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         if not states:
             continue
         label = short_label(run.module, run.protocol_signature, (run.parameters or {}).get("geometry"))
-        curve = broadened_spectrum(states, SpectrumSettings(gaussian_fwhm_nm=fwhm_nm))
-        latest[(monomer.variant, label)] = {
-            "label": label, "module": run.module, "variant": monomer.variant, "run_uid": run.uid,
-            "wavelength_nm": curve["wavelength_nm"], "intensity": curve["intensity"],
-            "sticks": [st for st in states if 250 <= st["wavelength_nm"] <= 1200], "n_states": len(states),
-        }
+        latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
+                                            "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
             "series": [latest[k] for k in sorted(latest)],
             "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
