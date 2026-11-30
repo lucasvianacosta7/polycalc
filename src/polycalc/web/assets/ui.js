@@ -179,9 +179,15 @@ export function fmt(value, digits = 4) {
   return String(value);
 }
 
+// O banco guarda as datas em UTC sem fuso ("2026-11-30T14:37:32"); sem o "Z", o navegador as leria como hora local.
+export function parseDate(iso) {
+  const text = String(iso);
+  return new Date(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text}Z` : text);
+}
+
 export function fmtDate(iso) {
   if (!iso) return "—";
-  const d = new Date(iso);
+  const d = parseDate(iso);
   return d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
