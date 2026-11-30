@@ -56,46 +56,71 @@ FEATURE_UNITS = {
 # Blocos do notebook de origem (lógica literal)
 # --------------------------------------------------------------------------- #
 
+def _orbital_block(text: str, header: re.Match) -> dict | None:
+    tail = text[header.end():]
+    stop_positions = [p for p in [tail.lower().find("hl-gap"), tail.lower().find("fermi-level")] if p >= 0]
+    block = tail[: min(stop_positions)] if stop_positions else tail[:50000]
+
+    orbital_energies: dict[int, float] = {}
+    orbital_labels: dict[str, int] = {}
+    occupations: dict[int, float] = {}
+
+    for line in block.splitlines():
+        match = re.match(r"^\s*(\d+)\s+(.*)$", line)
+        if match is None:
+            continue
+        orbital_index = int(match.group(1))
+        values = extract_numbers(match.group(2))
+        if len(values) < 2:
+            continue
+        orbital_energies[orbital_index] = values[-1]
+        if len(values) >= 3:
+            occupations[orbital_index] = values[0]
+        for label in ["HOMO", "LUMO"]:
+            if re.search(rf"\(\s*{label}\s*\)", line, flags=re.IGNORECASE):
+                orbital_labels[label] = orbital_index
+
+    if not {"HOMO", "LUMO"}.issubset(orbital_labels):
+        return None
+    homo, lumo = orbital_labels["HOMO"], orbital_labels["LUMO"]
+    required = [homo - 1, homo, lumo, lumo + 1]
+    if not all(i in orbital_energies for i in required):
+        return None
+    return {
+        "HOMO_eV": orbital_energies[homo],
+        "LUMO_eV": orbital_energies[lumo],
+        "HOMO_minus_1_eV": orbital_energies[homo - 1],
+        "LUMO_plus_1_eV": orbital_energies[lumo + 1],
+        "_homo_occupation": occupations.get(homo),
+        "_lumo_occupation": occupations.get(lumo),
+    }
+
+
+def _spin_of(text: str, header: re.Match) -> str:
+    line_start = text.rfind("\n", 0, header.start()) + 1
+    first = text[line_start:header.start()].strip().split()
+    return first[0].lower() if first else ""
+
+
 def extract_orbital_features(text: str) -> dict:
+    """HOMO/LUMO da última tabela de orbitais.
+
+    Com a função de onda impressa por spin (g-xTB do xtb 6.7.1+: tabelas "alpha" e "beta", ocupação 1,0 em cada),
+    a camada fechada aparece como alpha e beta iguais: a ocupação do HOMO/LUMO é a soma das duas, senão a camada
+    fechada pareceria birradical."""
     headers = list(re.finditer(r"Energy/Eh\s+Energy/eV", text, flags=re.IGNORECASE))
-    for header in reversed(headers):
-        tail = text[header.end():]
-        stop_positions = [p for p in [tail.lower().find("hl-gap"), tail.lower().find("fermi-level")] if p >= 0]
-        block = tail[: min(stop_positions)] if stop_positions else tail[:50000]
-
-        orbital_energies: dict[int, float] = {}
-        orbital_labels: dict[str, int] = {}
-        occupations: dict[int, float] = {}
-
-        for line in block.splitlines():
-            match = re.match(r"^\s*(\d+)\s+(.*)$", line)
-            if match is None:
-                continue
-            orbital_index = int(match.group(1))
-            values = extract_numbers(match.group(2))
-            if len(values) < 2:
-                continue
-            orbital_energies[orbital_index] = values[-1]
-            if len(values) >= 3:
-                occupations[orbital_index] = values[0]
-            for label in ["HOMO", "LUMO"]:
-                if re.search(rf"\(\s*{label}\s*\)", line, flags=re.IGNORECASE):
-                    orbital_labels[label] = orbital_index
-
-        if not {"HOMO", "LUMO"}.issubset(orbital_labels):
+    for i in range(len(headers) - 1, -1, -1):
+        found = _orbital_block(text, headers[i])
+        if found is None:
             continue
-        homo, lumo = orbital_labels["HOMO"], orbital_labels["LUMO"]
-        required = [homo - 1, homo, lumo, lumo + 1]
-        if not all(i in orbital_energies for i in required):
-            continue
-        return {
-            "HOMO_eV": orbital_energies[homo],
-            "LUMO_eV": orbital_energies[lumo],
-            "HOMO_minus_1_eV": orbital_energies[homo - 1],
-            "LUMO_plus_1_eV": orbital_energies[lumo + 1],
-            "_homo_occupation": occupations.get(homo),
-            "_lumo_occupation": occupations.get(lumo),
-        }
+        if i > 0 and _spin_of(text, headers[i]) == "beta" and _spin_of(text, headers[i - 1]) == "alpha":
+            alpha = _orbital_block(text, headers[i - 1])
+            same = alpha is not None and all(abs(alpha[k] - found[k]) < 1e-3 for k in ("HOMO_eV", "LUMO_eV"))
+            if alpha is not None and same:
+                for key in ("_homo_occupation", "_lumo_occupation"):
+                    a, b = alpha.get(key), found.get(key)
+                    found[key] = None if a is None and b is None else (a or 0.0) + (b or 0.0)
+        return found
     return {}
 
 
