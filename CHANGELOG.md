@@ -17,6 +17,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Corrigido
+- O retorno "resumo" traz a geometria de entrada de cada etapa (`geom.xyz`), para o portão D conferir a
+  conectividade da otimização DFT, e os orbitais naturais de transição (`*.nto`).
 - sTDA e sTD-DFT-xTB (`-rpa`) do mesmo oligômero tinham a mesma assinatura de protocolo: com o método "os dois", o
   segundo importado marcava o primeiro como substituído. Agora são protocolos distintos ("sTDA" e "sTD-DFT-xTB").
 - ORCA no disco local do nó: com `POLYCALC_SCRATCH` nas variáveis do perfil (ex.: `POLYCALC_SCRATCH=/tmp`), cada

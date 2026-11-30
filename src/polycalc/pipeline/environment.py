@@ -253,7 +253,7 @@ class RemoteError(RuntimeError):
 # O PC da estação é pequeno, por isso o padrão é o menor. Teto por arquivo nos dois primeiros níveis.
 FETCH_PATTERNS = {
     "summary": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "xtb.out", "props.out", "props_alpb_*.out", "xtbopt.xyz",
-                "dft.out", "dft.xyz", "tddft.out", "*stda.out", "stda_*.out", "*spectrum.dat", "tda.dat", "tda_*.dat",
+                "dft.out", "dft.xyz", "geom.xyz", "tddft.out", "*.nto", "*stda.out", "stda_*.out", "*spectrum.dat", "tda.dat", "tda_*.dat",
                 "detailed.out", "band.out", "dftb.out", "md.out", "md.inp", "xtb.trj", "xtbscan.log", "dihedral.json"),
     "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
                   "*.hsd", "*.trj", "*.json"),
