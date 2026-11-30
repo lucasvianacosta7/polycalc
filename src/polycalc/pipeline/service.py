@@ -684,10 +684,10 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     scheduler = profile.get("scheduler") or "slurm"
     q = shlex.quote(remote_dir)
     if scheduler == "slurm":
-        code, out, err = conn.run(f"cd {q} && sbatch submit_slurm.sh")
+        code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && sbatch submit_slurm.sh")
         job_id = out.strip().split()[-1] if code == 0 and out.strip() else None
     elif scheduler == "pbs":
-        code, out, err = conn.run(f"cd {q} && qsub submit_pbs.sh")
+        code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && qsub submit_pbs.sh")
         job_id = out.strip() if code == 0 else None
     else:
         exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items())

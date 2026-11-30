@@ -26,6 +26,7 @@ from ..db import Database, PipelineRun, Project
 from ..platform import os_name
 from . import environment as env
 from . import notify, service
+from .inputs import SCHEDULER_ENV
 
 log = logging.getLogger("polycalc.watcher")
 FAIL_STATES = ("FAILED", "TIMEOUT", "CANCELLED", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL", "DEADLINE", "PREEMPTED",
@@ -49,11 +50,11 @@ def job_number(job_id: str | None) -> str:
 
 def _slurm_state(conn, job_id: str) -> str | None:
     """``squeue`` (na fila) e, se saiu da fila, ``sacct`` (como terminou)."""
-    code, out, _ = conn.run(f"squeue -h -j {int(job_id)} -o %T 2>/dev/null")
+    code, out, _ = conn.run(f"{SCHEDULER_ENV}squeue -h -j {int(job_id)} -o %T 2>/dev/null")
     state = (out or "").strip().splitlines()
     if code == 0 and state and state[0].strip():
         return state[0].strip().upper()
-    code, out, _ = conn.run(f"sacct -j {int(job_id)} -n -X -P -o State 2>/dev/null")
+    code, out, _ = conn.run(f"{SCHEDULER_ENV}sacct -j {int(job_id)} -n -X -P -o State 2>/dev/null")
     lines = (out or "").strip().splitlines()
     if code == 0 and lines and lines[0].strip():
         return lines[0].split()[0].strip().upper()
@@ -67,10 +68,10 @@ def _pbs_state(conn, job_id: str) -> str | None:
     o job (Torque guarda os terminados por poucos minutos), devolve ``NOT_IN_QUEUE``.
     """
     q = shlex.quote(job_id)
-    code, out, err = conn.run(f"qstat -f {q} 2>&1")
+    code, out, err = conn.run(f"{SCHEDULER_ENV}qstat -f {q} 2>&1")
     if code != 0 or not _PBS_STATE.search(out or ""):
         first = f"{out or ''} {err or ''}"
-        code, out, err = conn.run(f"qstat -xf {q} 2>&1")
+        code, out, err = conn.run(f"{SCHEDULER_ENV}qstat -xf {q} 2>&1")
         if code != 0 or not _PBS_STATE.search(out or ""):
             gone = _PBS_UNKNOWN.search(first) or _PBS_UNKNOWN.search(f"{out or ''} {err or ''}")
             return "NOT_IN_QUEUE" if gone else None  # sem resposta clara (servidor fora do ar): não conclui nada

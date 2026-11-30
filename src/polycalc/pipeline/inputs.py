@@ -45,6 +45,11 @@ def elements_of(formula: str) -> list[str]:
 # xTB
 # --------------------------------------------------------------------------- #
 
+# Comandos do escalonador (sbatch, qsub, squeue, qstat...) rodam por ssh sem shell de login; em clusters que só põem
+# o escalonador no PATH pelo /etc/profile.d (ex.: Torque em /opt/torque/bin), o comando não existiria.
+SCHEDULER_ENV = "[ -r /etc/profile ] && . /etc/profile >/dev/null 2>&1; "
+
+
 # Sem IP/EA verticais: GFN-FF não tem níveis eletrônicos; o --vipea do xtb não foi validado com o g-xTB (--gxtb).
 NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
 

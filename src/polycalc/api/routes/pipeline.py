@@ -10,6 +10,7 @@ from sqlalchemy import select
 from ... import platform
 from ...db import PipelineRun, Project
 from ...pipeline import environment as env
+from ...pipeline.inputs import SCHEDULER_ENV
 from ...services import access
 from ...pipeline import service as P
 from ...pipeline.schema import default_config, schema
@@ -229,7 +230,7 @@ def delete_profile(name: str, request: Request):
 def test_profile(name: str, request: Request):
     try:
         profile = env.get_profile(request.app.state.settings, name)
-        code, out, err = env.connect(profile).run("echo polycalc-ok && hostname && (command -v sbatch || command -v qsub || true)", timeout=30)
+        code, out, err = env.connect(profile).run(SCHEDULER_ENV + "echo polycalc-ok && hostname && (command -v sbatch || command -v qsub || true)", timeout=30)
     except (ValueError, env.RemoteError, OSError) as exc:
         return {"ok": False, "message": str(exc)}
     except Exception as exc:  # timeouts, autenticação
