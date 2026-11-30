@@ -21,7 +21,9 @@ SYSTEM = (
     "sustenta; (2) a mudança concreta no input (palavra-chave, bloco %, parâmetro do xtb ou diretiva do "
     "escalonador). Se as linhas não bastam para concluir, diga isso e diga o que faltaria ver.\n"
     "Separe o que só ajuda a convergência ou o recurso (não muda o resultado) do que muda o modelo — funcional, "
-    "base, carga, multiplicidade, temperatura eletrônica: esses ficam marcados como decisão do pesquisador."
+    "base, carga, multiplicidade, temperatura eletrônica: esses ficam marcados como decisão do pesquisador.\n"
+    "Quando vierem trechos dos manuais oficiais, apoie a resposta neles e cite a fonte entre colchetes, como "
+    "[ORCA 6.1 — manual, p. 123]. Não invente palavra-chave que não esteja no manual ou na saída."
 )
 
 
@@ -34,6 +36,12 @@ def build_prompt(diagnosis: dict, config: dict) -> str:
         where = " / ".join(x for x in (d.get("mol_dir"), d.get("stage"), d.get("file")) if x) or "job"
         lines += [f"- [{d['rule']}] {d['title']} ({where})", "  Evidência:", *("    " + l for l in str(d["evidence"]).splitlines())]
     lines += ["", "Parâmetros das etapas envolvidas:", json.dumps(params, ensure_ascii=False, indent=1, default=str)]
+    refs = [(d.get("rule"), m) for d in items for m in (d.get("manual") or [])]
+    if refs:
+        lines += ["", "Trechos dos manuais oficiais (biblioteca local do PolyCalc):"]
+        for rule, m in refs[:6]:
+            body = m.get("text") or m.get("snippet") or ""
+            lines += [f"[{m.get('title')}, {m.get('location') or m.get('section')}] (para {rule})", *("    " + l for l in body.splitlines()[:40])]
     resubmit = (diagnosis.get("plan") or {}).get("resubmit")
     if resubmit:
         lines.append(f"Recursos já ajustados para o reenvio: {resubmit}")

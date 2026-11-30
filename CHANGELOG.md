@@ -6,6 +6,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Biblioteca de manuais** dos programas do pipeline (ORCA 6.1, xtb e CREST/CENSO, g-xTB, std2/stda, xtb4stda,
+  DFTB+, RDKit, Open Babel, Torque, OpenPBS, Slurm e Open MPI): `polycalc manuais baixar|importar|indexar|buscar|status`
+  e cartão em **Ambiente**. Os manuais são baixados da fonte oficial para a pasta de dados (nunca vão no repositório) e
+  indexados por seção ou página (SQLite FTS5). O diagnóstico de falhas mostra os trechos do manual que tratam do erro,
+  pelo programa da etapa e pelo escalonador do perfil, e a consulta à IA recebe esses trechos com a fonte. Manual
+  que você já tem: `polycalc manuais importar arquivo --programa nome`. PDF precisa do `pypdf` (`pip install
+  polycalc[manuais]`).
 - Perfil de cluster: **variáveis de ambiente** (uma por linha, `NOME=valor`, podendo citar `$HOME` e outras
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
