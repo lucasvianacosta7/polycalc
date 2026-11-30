@@ -53,13 +53,56 @@ export async function tabAnalysis(project, body) {
     return;
   }
   const st = {
-    sub: "levels", n: ov.n_units.includes(4) ? 4 : ov.n_units[ov.n_units.length - 1],
+    sub: "levels", n: null,
     variant: ov.variants.length === 1 ? ov.variants[0] : (ov.variants.includes("truncated") ? "truncated" : ov.variants[0]),
-    quantity: "homo", fwhm: 25, normalize: true, xAxis: "inv", polymer: ov.polymers[0], showExp: true,
+    quantity: "homo", fwhm: 25, normalize: true, xAxis: "inv", polymer: null, showExp: true,
     levelLabels: null, x: null, y: null, convLabel: null, convPolymer: "", expKey: null,
     polymers: null,  // E22: polímeros nos gráficos (null = todos)
+    specAll: true, specLabel: null,  // UX v2: espectro abre com todos os polímeros que têm espectro, um protocolo por vez
   };
   const polyParam = () => (st.polymers ? st.polymers.join(",") : null);
+  // UX v2: leituras desta aba guardadas por 30 s, para trocar de seletor sem repetir a mesma consulta.
+  const memo = new Map();
+  const get = (url) => {
+    const hit = memo.get(url);
+    if (hit && Date.now() - hit.at < 30000) return hit.p;
+    const p = api.get(url);
+    memo.set(url, { at: Date.now(), p });
+    p.catch(() => memo.delete(url));
+    return p;
+  };
+  const levelsUrl = (n) => `${base}/analysis/levels?${query({ n_units: n, variant: st.variant, polymers: polyParam() })}`;
+  const spectraUrl = (p, fwhm = st.fwhm) => `${base}/analysis/spectra?${query({ polymer: p, n_units: st.n, variant: st.variant, fwhm_nm: fwhm })}`;
+  const shown = () => st.polymers || ov.polymers;
+  const missingNote = (names, what) => (names.length
+    ? h("div", { class: "callout warn small", role: "note" }, `${what} com N = ${st.n}: ${names.join(", ")}.`) : null);
+  const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
+
+  // N padrão = o N com mais polímeros com resultado (empate: o maior N). Antes era 4 ou o maior N, que num teste em
+  // andamento é o menos completo. Se o servidor já disser qual é (default_n), vale o do servidor.
+  if (Number.isInteger(ov.default_n) && ov.n_units.includes(ov.default_n)) st.n = ov.default_n;
+  else if (ov.n_units.length === 1) st.n = ov.n_units[0];
+  else {
+    const counts = await Promise.all(ov.n_units.map((n) => get(levelsUrl(n))
+      .then((d) => d.polymers.filter((p) => p.series.length).length).catch(() => -1)));
+    let top = -2;
+    ov.n_units.forEach((n, i) => { if (counts[i] >= top) { top = counts[i]; st.n = n; } });
+  }
+
+  // Espectro de cada polímero neste N (a mesma leitura serve aos Espectros e às Transições). Lê só até achar `need`
+  // polímeros com espectro: cada bloco pede o que ainda falta, em paralelo (num projeto grande, não lê todos).
+  async function spectraOf(polymers, need = 6, fwhm = st.fwhm, counts = (d) => d.series.length > 0) {
+    const out = [];
+    let found = 0, i = 0;
+    while (i < polymers.length && found < need) {
+      const block = polymers.slice(i, i + need - found);
+      i += block.length;
+      const parts = await Promise.all(block.map((p) => get(spectraUrl(p, fwhm)).then((d) => ({ ...d, polymer: p }))));
+      out.push(...parts);
+      found += parts.filter(counts).length;
+    }
+    return { parts: out, complete: i >= polymers.length };
+  }
   const host = h("div");
   const nav = h("div", { class: "seg", role: "group", "aria-label": "Tipo de análise" });
   const withQ = (q) => ov.labels.filter((l) => l.quantities.includes(q)).map((l) => l.label);
@@ -70,13 +113,22 @@ export async function tabAnalysis(project, body) {
   const quantityPicker = (allowed) => picker("Grandeza", allowed.map((q) => [q, ov.quantities[q].label]), st.quantity, (v) => { st.quantity = v; draw(); });
 
   async function drawLevels() {
-    const data = await api.get(`${base}/analysis/levels?${query({ n_units: st.n, variant: st.variant , polymers: polyParam()})}`);
+    const data = await get(levelsUrl(st.n));
     if (!st.levelTouched) st.levelLabels = data.labels.slice(0, 4);  // sem escolha explícita, mostra os protocolos deste N
     const chosen = st.levelLabels.filter((l) => data.labels.includes(l));
     const hasExp = data.polymers.some((p) => p.experimental.homo || p.experimental.lumo);
     const checks = h("div", { class: "chips", role: "group", "aria-label": "Protocolos no diagrama" },
-      data.labels.map((label) => h("button", { type: "button", class: `chip ${chosen.includes(label) ? "on" : ""}`, "aria-pressed": String(chosen.includes(label)),
-        onclick: () => { st.levelTouched = true; st.levelLabels = chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label].slice(-6); draw(); } }, label)));
+      data.labels.map((label) => h("button", { type: "button", class: `chip with-swatch ${chosen.includes(label) ? "on" : ""}`, "aria-pressed": String(chosen.includes(label)),
+        onclick: () => { st.levelTouched = true; st.levelLabels = chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label].slice(-6); draw(); } },
+      chosen.includes(label) ? h("i", { class: `swatch ${seriesClass(chosen.indexOf(label))}`, "aria-hidden": "true" }) : null, label)));
+    // UX v2: polímero no diagrama sem algum dos protocolos marcados (ex.: só xTB enquanto o DFT roda) é dito, não some.
+    const partial = new Map();
+    for (const p of data.polymers.filter((x) => x.series.length)) {
+      const lack = chosen.filter((l) => !p.series.some((sr) => sr.label === l));
+      if (lack.length) partial.set(lack.join("\u0000"), [...(partial.get(lack.join("\u0000")) || []), p.polymer]);
+    }
+    const partialNote = partial.size ? h("div", { class: "callout warn small", role: "note" },
+      [...partial].map(([lack, names]) => `Parcial com N = ${st.n}: ${andList(names)} sem ${andList(lack.split("\u0000"))}.`).join(" ")) : null;
     const rows = data.polymers.flatMap((p) => [
       ...p.series.filter((sr) => chosen.includes(sr.label)).map((sr) => ({ polymer: p.polymer, source: sr.label, homo: sr.homo, lumo: sr.lumo, gap: sr.gap, note: Object.values(sr.origin)[0] || "" })),
       ...(p.experimental.homo || p.experimental.lumo ? [{ polymer: p.polymer, source: "Experimental", homo: p.experimental.homo?.mean ?? null,
@@ -86,7 +138,9 @@ export async function tabAnalysis(project, body) {
       h("div", { class: "analysis-controls" }, nPicker(), variantPicker(),
         hasExp ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExp, onchange: (e) => { st.showExp = e.target.checked; draw(); } }), "mostrar experimental") : null),
       h("div", {}, h("label", {}, "Protocolos (até 6)"), checks),
-      legend([...chosen.map((label, i) => ({ label, cls: seriesClass(i) })), ...(hasExp && st.showExp ? [{ label: "Experimental", cls: "experimental", dashed: true }] : [])]),
+      hasExp && st.showExp ? legend([{ label: "Experimental", cls: "experimental", dashed: true }]) : null,
+      missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
+      partialNote,
       h("div", { class: "chart-scroll" }, levelDiagram(data, chosen, { showExperimental: hasExp && st.showExp })),
       h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais; no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
       dataTable([{ label: "Polímero", key: "polymer" }, { label: "Origem", key: "source" }, { label: "HOMO (eV)", class: "num", render: (r) => eV(r.homo) },
@@ -95,33 +149,79 @@ export async function tabAnalysis(project, body) {
   }
 
   async function drawSpectra() {
-    if (!ov.polymers.includes(st.polymer)) st.polymer = ov.polymers[0];
-    const overlay = st.polymers && st.polymers.length ? st.polymers.slice(0, 6) : [st.polymer];
-    const parts = await Promise.all(overlay.map((p) => api.get(`${base}/analysis/spectra?${query({ polymer: p, n_units: st.n, variant: st.variant, fwhm_nm: st.fwhm })}`)
-      .then((d) => ({ ...d, series: d.series.map((sr) => ({ ...sr, label: overlay.length > 1 ? `${p} · ${sr.label}` : sr.label })) }))));
-    const data = { ...parts[0], series: parts.flatMap((d) => d.series) };
-    const series = data.series.map((sr, i) => {
+    // UX v2: sem escolha, sobrepõe os polímeros com espectro neste N (até 6), um protocolo por vez (o que mais polímeros têm).
+    const pool = st.polymers ? st.polymers : st.specAll ? ov.polymers : [st.polymer];
+    // Só conta como vaga quem tem estado dentro do eixo (quem não tem vira aviso, não curva).
+    const drawable = (d) => d.series.some((sr) => sr.sticks.length);
+    const { parts: fetched, complete } = await spectraOf(pool, 6, st.fwhm, drawable);
+    const withSpec = fetched.filter((d) => d.series.length);
+    let slots = 0;
+    const parts = withSpec.filter((d) => !drawable(d) || ++slots <= 6);
+    const labels = [...new Set(parts.flatMap((d) => d.series.map((sr) => sr.label)))].sort();
+    const cover = (l) => parts.filter((d) => d.series.some((sr) => sr.label === l)).length;
+    let label = st.specLabel;
+    if (label === null || (label && !labels.includes(label))) label = parts.length > 1 && labels.length ? labels.reduce((a, b) => (cover(b) > cover(a) ? b : a)) : "";
+    const multi = parts.length > 1;
+    const tag = (sr) => (multi && !label ? `${sr.polymer} · ${sr.label}` : multi ? sr.polymer : sr.label);
+    const curves = parts.flatMap((d) => d.series.filter((sr) => !label || sr.label === label).map((sr) => ({ ...sr, polymer: d.polymer })));
+    // Sem nenhum estado entre 250 e 1200 nm, a "curva" seria só a cauda de picos fora do eixo, esticada até 1 pela
+    // normalização: não se desenha; diz-se por quê.
+    const blind = curves.filter((sr) => !sr.sticks.length);
+    const drawn = curves.filter((sr) => sr.sticks.length).slice(0, 6);
+    const nDrawable = curves.length - blind.length;
+    // Janela de exibição: onde alguma curva passa de 1% do próprio máximo, com margem de 2 × FWHM, dentro da grade
+    // calculada. Só muda o eixo do gráfico; a curva, os estados e a ciência são os mesmos do servidor.
+    const keep = drawn.flatMap((sr) => {
       const top = Math.max(1e-12, ...sr.intensity);
-      return { label: sr.label, cls: seriesClass(i), line: true, markers: false,
-        points: sr.wavelength_nm.map((x, k) => ({ x, y: st.normalize ? sr.intensity[k] / top : sr.intensity[k] })) };
+      return sr.wavelength_nm.filter((x, k) => sr.intensity[k] >= 0.01 * top);
     });
-    const rows = data.series.flatMap((sr) => sr.sticks.map((stick) => ({ label: sr.label, ...stick })));
+    const grid = drawn.flatMap((sr) => [sr.wavelength_nm[0], sr.wavelength_nm[sr.wavelength_nm.length - 1]]);
+    const xDomain = keep.length
+      ? [Math.max(Math.min(...grid), Math.min(...keep) - 2 * st.fwhm), Math.min(Math.max(...grid), Math.max(...keep) + 2 * st.fwhm)] : undefined;
+    const series = drawn.map((sr, i) => {
+      const top = Math.max(1e-12, ...sr.intensity);
+      return { label: tag(sr), cls: seriesClass(i), line: true, markers: false,
+        points: sr.wavelength_nm.map((x, k) => ({ x, y: st.normalize ? sr.intensity[k] / top : sr.intensity[k] }))
+          .filter((pt) => !xDomain || (pt.x >= xDomain[0] && pt.x <= xDomain[1])) };
+    });
+    // O servidor alarga todos os estados, mas o eixo calculado vai de 250 a 1200 nm: de um estado fora dele só a cauda
+    // aparece. "Cortada" só quando a curva ainda passa de 1% do máximo na borda da grade.
+    const who = (sr) => (!multi ? sr.label : label ? sr.polymer : `${sr.polymer} · ${sr.label}`);
+    const out = drawn.filter((sr) => sr.n_states > sr.sticks.length).map((sr) => `${who(sr)}, ${sr.n_states - sr.sticks.length} de ${sr.n_states} estados`);
+    const cut = drawn.filter((sr) => {
+      const top = Math.max(1e-12, ...sr.intensity);
+      return sr.intensity[0] > 0.01 * top || sr.intensity[sr.intensity.length - 1] > 0.01 * top;
+    }).map(who);
+    const rows = drawn.flatMap((sr) => sr.sticks.map((stick) => ({ polymer: sr.polymer, label: sr.label, ...stick })));
     const fwhm = h("input", { id: "an-fwhm", type: "number", min: 1, max: 200, step: 1, value: st.fwhm,
       onchange: (e) => { st.fwhm = Math.min(200, Math.max(1, Number(e.target.value) || 25)); draw(); } });
+    const where = pool.length === 1 ? ` para ${pool[0]}` : "";
+    const blindName = (sr) => (multi ? who(sr) : labels.length > 1 && !label ? `${sr.polymer} · ${sr.label}` : sr.polymer);
+    const blindText = blind.length ? `${andList(blind.map(blindName))}: nenhum estado entre 250 e 1200 nm; curva não mostrada.` : "";
     return [
       h("div", { class: "analysis-controls" },
-        st.polymers && st.polymers.length ? h("div", { class: "small muted" }, `Sobrepondo ${Math.min(6, st.polymers.length)} polímero(s) marcados acima.`)
-          : picker("Polímero", ov.polymers.map((p) => [p, p]), st.polymer, (v) => { st.polymer = v; draw(); }), nPicker(), variantPicker(),
+        st.polymers ? h("div", { class: "small muted" }, `Polímeros marcados acima: ${st.polymers.length}.`)
+          : picker("Polímero", [["*", "todos com espectro"], ...ov.polymers.map((p) => [p, p])], st.specAll ? "*" : st.polymer,
+            (v) => { st.specAll = v === "*"; if (!st.specAll) st.polymer = v; draw(); }),
+        labels.length > 1 ? picker("Protocolo", [["", "todos"], ...labels.map((l) => [l, l])], label, (v) => { st.specLabel = v; draw(); }) : null,
+        nPicker(), variantPicker(),
         h("div", {}, h("label", { for: "an-fwhm" }, "Largura FWHM (nm)"), fwhm),
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva")),
-      data.series.length ? legend(series) : null,
-      data.series.length
-        ? xyChart({ series, xLabel: "Comprimento de onda (nm)", yLabel: st.normalize ? "Intensidade normalizada" : "Intensidade (força de oscilador alargada)",
-          ariaLabel: `Espectros calculados de ${st.polymer}, N = ${st.n}: ${data.series.map((sr) => sr.label).join("; ")}`, xTickFormat: (v) => fmtNumber(v, 0) })
-        : h("div", { class: "empty" }, `Nenhum espectro (sTDA ou TD-DFT) para ${st.polymer} com N = ${st.n}.`),
-      h("p", { class: "origin-note" }, `${data.note} Gaussiana com FWHM de ${fmtNumber(data.fwhm_nm, 0)} nm sobre os estados excitados de cada execução.`),
-      dataTable([{ label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
-        { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados"),
+      pool.length > 1 ? missingNote(fetched.filter((d) => !d.series.length).map((d) => d.polymer), "Sem espectro") : null,
+      label ? missingNote(parts.filter((d) => !d.series.some((sr) => sr.label === label)).map((d) => d.polymer), `Sem ${label}`) : null,
+      !complete ? h("p", { class: "small muted" }, "Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”.") : null,
+      nDrawable > 6 ? h("p", { class: "small muted" }, `Mostrando 6 de ${nDrawable} curvas. Escolha um protocolo.`) : null,
+      drawn.length && blind.length ? h("div", { class: "callout warn small", role: "note" }, blindText) : null,
+      drawn.length ? legend(series) : null,
+      drawn.length
+        ? xyChart({ series, xDomain, width: 960, xLabel: "Comprimento de onda (nm)", yLabel: st.normalize ? "Intensidade normalizada" : "Intensidade (força de oscilador alargada)",
+          ariaLabel: `Espectros calculados${parts.length === 1 ? ` de ${parts[0].polymer}` : ""}, N = ${st.n}${label ? `, ${label}` : ""}: ${series.map((sr) => sr.label).join("; ")}`, xTickFormat: (v) => fmtNumber(v, 0) })
+        : h("div", { class: "empty" }, blind.length ? blindText : `Nenhum espectro (sTDA ou TD-DFT)${where} com N = ${st.n}.`),
+      out.length ? h("div", { class: "callout warn small", role: "note" },
+        `Fora de 250–1200 nm (só a cauda aparece): ${out.join("; ")}.${cut.length ? ` Curva cortada na borda: ${andList(cut)}.` : ""}`) : null,
+      h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Só para visualização; não é previsão experimental.`),
+      rows.length ? dataTable([{ label: "Polímero", key: "polymer" }, { label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
+        { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados") : null,
     ];
   }
 
@@ -162,6 +262,7 @@ export async function tabAnalysis(project, body) {
           `${out.n_values} valores importados de ${out.n_polymers} polímeros (${out.keys.join(", ")}).`,
           out.unmatched.length ? h("div", {}, "Nomes sem unidade correspondente no projeto: ", h("strong", {}, out.unmatched.join(", ")), ". Use o mapa de nomes e importe de novo.") : null));
         Object.assign(ov, await api.get(`${base}/analysis/overview`));
+        memo.clear();  // os níveis trazem o experimental: não reaproveitar a leitura antiga
         if (!out.unmatched.length) draw();
       } catch (err) { toast(err.message, "error"); } finally { send.disabled = false; }
     } }, "Importar tabela");
@@ -276,8 +377,11 @@ export async function tabAnalysis(project, body) {
   }
 
   async function drawTransitions() {
-    if (!ov.polymers.includes(st.polymer)) st.polymer = ov.polymers[0];
-    const sp = await api.get(`${base}/analysis/spectra?${query({ polymer: st.polymer, n_units: st.n, variant: st.variant, fwhm_nm: 25 })}`);
+    if (!ov.polymers.includes(st.polymer)) {  // UX v2: abre no primeiro polímero que tem espectro neste N
+      const first = (await spectraOf(ov.polymers, 1, 25)).parts.find((d) => d.series.length);
+      st.polymer = first ? first.polymer : ov.polymers[0];
+    }
+    const sp = await get(spectraUrl(st.polymer, 25));
     const runs = sp.series.filter((sr) => sr.run_uid);
     const controls = h("div", { class: "analysis-controls" },
       picker("Polímero", ov.polymers.map((p) => [p, p]), st.polymer, (v) => { st.polymer = v; st.trRun = null; draw(); }), nPicker(), variantPicker(),
