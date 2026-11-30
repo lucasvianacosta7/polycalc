@@ -617,11 +617,35 @@ def omp_stacksize(mem: str | None, ntasks: int) -> str | None:
     return f"{int(max(256, min(4096, total_mb / (2 * max(1, ntasks)))))}M"
 
 
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_VALUE = re.compile(r"^[A-Za-z0-9_./:@+=,~{}$-]+$")
+
+
+def parse_env_exports(text: str | None) -> list[tuple[str, str]]:
+    """Variáveis extras do perfil, uma por linha (``NOME=valor``). O valor pode citar outras variáveis ($HOME,
+    ${LD_LIBRARY_PATH}), mas não aspas, espaços, crases, ponto e vírgula nem ``$(``: nada além de atribuir caminhos."""
+    out = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, value = line.partition("=")
+        name, value = name.strip().removeprefix("export ").strip(), value.strip()
+        if not sep or not _ENV_NAME.match(name) or not _ENV_VALUE.match(value) or "$(" in value:
+            raise ValueError(f"Variável de ambiente inválida: {line[:60]!r}. Use NOME=valor, sem espaços nem aspas.")
+        out.append((name, value))
+    return out
+
+
 def submit_script(scheduler: str, uid: str, profile: dict) -> str:
-    modules = "\n".join(f"module load {shlex.quote(m.strip())}"
-                         for m in (profile.get("modules") or "").split(",") if m.strip())
+    module_list = [m.strip() for m in (profile.get("modules") or "").split(",") if m.strip()]
+    # 'module' é uma função do shell de login: o job roda em bash simples, então carrega o /etc/profile antes.
+    modules = "\n".join((["[ -r /etc/profile ] && . /etc/profile >/dev/null 2>&1"] if module_list else [])
+                         + [f"module load {shlex.quote(m)}" for m in module_list])
     exports = "\n".join(f"export {k}={_double_quoted(str(v))}"
                          for k, v in (profile.get("binaries") or {}).items() if v and k.isidentifier())
+    extra = "\n".join(f'export {k}="{v}"' for k, v in parse_env_exports(profile.get("env_exports")))
+    exports = "\n".join(filter(None, [exports, extra]))
     ntasks = int(profile.get("ntasks") or 1)
     walltime = scheduler_value("Tempo máximo", profile.get("walltime")) or "24:00:00"
     profile = {**profile, "partition": scheduler_value("Partição/fila", profile.get("partition")),

@@ -718,7 +718,10 @@ function profileForm(existing, onSaved) {
       f("notify_email", "E-mail de aviso (Slurm ou PBS)", { type: "email", placeholder: "voce@instituicao.br" })),
     h("details", { class: "advanced" }, h("summary", {}, "Caminhos dos programas no cluster"),
       h("div", { class: "field-row", style: { marginTop: "8px" } }, binNames.map((b) => h("div", {}, h("label", {}, b),
-        h("input", { name: `bin_${b}`, value: v.binaries?.[b] || "", placeholder: b === "ORCA" ? "/opt/orca/orca (absoluto)" : "" }))))),
+        h("input", { name: `bin_${b}`, value: v.binaries?.[b] || "", placeholder: b === "ORCA" ? "/opt/orca/orca (absoluto)" : "" })))),
+      h("div", { style: { marginTop: "8px" } }, h("label", {}, "Variáveis de ambiente (uma por linha, NOME=valor)"),
+        h("textarea", { name: "env_exports", rows: 3, placeholder: "XTB4STDAHOME=$HOME/xtb4stda\nLD_LIBRARY_PATH=$HOME/local/lib:${LD_LIBRARY_PATH}" },
+          v.env_exports || ""))),
     h("p", { class: "small muted" }, "Senhas e frases de chave ficam só na memória, nesta sessão: não vão para arquivo, banco nem chaveiro, e somem ao sair ou fechar o PolyCalc. Você as informa de novo na próxima sessão."),
     h("div", { class: "row end" }, h("button", { type: "submit" }, "Salvar perfil")));
   form.addEventListener("submit", async (e) => {
