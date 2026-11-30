@@ -51,14 +51,17 @@ def get_experimental(uid: str, s: Session = Depends(get_session)):
 
 @router.get("/projects/{uid}/analysis/overview")
 def overview(uid: str, s: Session = Depends(get_session)):
-    _, records, exp = _context(s, uid)
-    return analysis.overview(records, exp)
+    project, records, exp = _context(s, uid)
+    return analysis.overview(records, exp, analysis.project_status(s, project))
 
 
 @router.get("/projects/{uid}/analysis/levels")
 def levels(uid: str, n_units: int, variant: str | None = None, polymers: str | None = None, s: Session = Depends(get_session)):
-    _, records, exp = _context(s, uid, polymers)
-    return analysis.levels(records, exp, n_units=n_units, variant=variant)
+    project, records, exp = _context(s, uid, polymers)
+    status = analysis.project_status(s, project)
+    chosen = {p.strip() for p in polymers.split(",") if p.strip()} if polymers else None
+    expected = [p for p in status if chosen is None or p in chosen]
+    return analysis.levels(records, exp, n_units=n_units, variant=variant, expected=expected, status=status)
 
 
 @router.get("/projects/{uid}/analysis/parity")
@@ -91,7 +94,14 @@ def cost(uid: str, quantity: str, exp_key: str, n_units: int, variant: str | Non
 
 @router.get("/projects/{uid}/analysis/spectra")
 def spectra(uid: str, polymer: str, n_units: int, variant: str | None = None, fwhm_nm: float = 25.0,
-            s: Session = Depends(get_session)):
+            window_min_nm: float | None = None, window_max_nm: float | None = None, s: Session = Depends(get_session)):
+    """``window_min_nm``/``window_max_nm``: eixo comum ao sobrepor polímeros (só exibição; sem eles, ajustado aos estados)."""
     if not 1 <= fwhm_nm <= 200:
         raise ServiceError("A largura (FWHM) deve ficar entre 1 e 200 nm.")
-    return analysis.spectra(s, svc.get_project(s, uid), polymer, n_units, variant=variant, fwhm_nm=fwhm_nm)
+    window = None
+    if window_min_nm is not None or window_max_nm is not None:
+        lo, hi = analysis.DISPLAY_LIMITS_NM
+        if window_min_nm is None or window_max_nm is None or not lo <= window_min_nm < window_max_nm <= hi:
+            raise ServiceError(f"A janela do gráfico deve ter início e fim entre {lo:.0f} e {hi:.0f} nm.")
+        window = (float(window_min_nm), float(window_max_nm))
+    return analysis.spectra(s, svc.get_project(s, uid), polymer, n_units, variant=variant, fwhm_nm=fwhm_nm, window_nm=window)

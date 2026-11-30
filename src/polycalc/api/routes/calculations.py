@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from ...db import CalculationRun, Job, MonomerUnit, Oligomer
 from ...db.models import RepeatUnitTemplate, new_uid
 from ...modules import MODULES
-from ...parsers.spectra import broadened_spectrum
 from ...services import calculations as calc
 from ...services import structures as svc
 from ...services.errors import NotFound, ServiceError
@@ -168,7 +167,7 @@ def run_transitions(uid: str, s: Session = Depends(get_session)):
 
 @router.get("/runs/{uid}/spectrum")
 def run_spectrum(uid: str, fwhm_nm: float = 25.0, s: Session = Depends(get_session)):
-    from ...parsers.spectra import SpectrumSettings
+    from ...services.analysis import display_spectrum
 
     run = s.scalar(select(CalculationRun).where(CalculationRun.uid == uid))
     if run is None:
@@ -177,8 +176,8 @@ def run_spectrum(uid: str, fwhm_nm: float = 25.0, s: Session = Depends(get_sessi
                "oscillator_strength": st.oscillator_strength} for st in run.states]
     if not states:
         raise ServiceError("Esta execução não tem estados excitados.")
-    spectrum = broadened_spectrum(states, SpectrumSettings(gaussian_fwhm_nm=fwhm_nm))
-    spectrum["sticks"] = [s_ for s_ in states if 250 <= s_["wavelength_nm"] <= 1200]
+    # UX v2 (1B): eixo ajustado aos estados (só exibição); a janela científica de 250–1200 nm não muda.
+    spectrum = display_spectrum(states, fwhm_nm)
     spectrum["note"] = "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."
     return spectrum
 

@@ -17,6 +17,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Corrigido
+- Análises (UX v2, lote 1B): o espectro é desenhado numa janela **só de exibição** ajustada aos estados com f ≥ 0,01
+  (margem de 2 × FWHM); antes a janela fixa de 250–1200 nm cortava os oligômeros pequenos. A janela científica, os
+  descritores (`summarize_states`), os presets e o CSV não mudam. A aba abre no N mais completo dito pelo servidor,
+  mostra quantos polímeros terminaram e quem ainda roda, e diz por que cada polímero falta no diagrama de níveis.
+  A coleta das análises ignora módulos sem gráfico (ff, RDKit, Mordred, scan) e ficou ~8× mais rápida.
 - xTB: a mensagem "GEOMETRY OPTIMIZATION CONVERGED AFTER N CYCLES" (além de "ITERATIONS") conta como convergida; antes
   esses cálculos ficavam sem status de convergência nem número de ciclos.
 - O retorno "resumo" traz a geometria de entrada de cada etapa (`geom.xyz`), para o portão D conferir a

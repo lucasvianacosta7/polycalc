@@ -288,26 +288,32 @@ def test_ux2_spectra_open_with_every_polymer_that_has_one(ux2_screen):
     """Abre sobrepondo P3HT e PTQ10 (antes: D18, o 1º em ordem alfabética, com gráfico vazio) e diz quem falta."""
     spec = ux2_screen["spectra"]
     assert spec["curves"] == ["P3HT", "PTQ10"]
-    assert spec["notes"] == ["Sem espectro com N = 1: D18, PM6.",
-                             "Fora de 250–1200 nm (só a cauda aparece): P3HT, 1 de 2 estados; PTQ10, 1 de 2 estados."]
+    # 1B: quem não tem espectro e ainda roda é dito; o eixo é a janela de exibição do servidor (não 250–1200).
+    assert spec["notes"] == ["Sem espectro com N = 1: D18 (rodando), PM6 (rodando).",
+                             "Fora do eixo (só a cauda aparece): P3HT, 1 de 2 estados (todos com f < 0,01); "
+                             "PTQ10, 1 de 2 estados (todos com f < 0,01)."]
     assert spec["xMax"] < 1200                                            # eixo segue a curva, não a grade inteira
     assert spec["table"] == {"head": ["Polímero", "Protocolo", "Estado", "λ (nm)", "E (eV)", "f"], "first": ["P3HT", "TD-DFT teste/base"]}
-    assert spec["origin"] == ["Gaussiana, FWHM 25 nm. Só para visualização; não é previsão experimental."]
+    assert spec["origin"] == ["Gaussiana, FWHM 25 nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental."]
     assert ux2_screen["spectraOne"]["aria"].startswith("Espectros calculados de P3HT, N = 1")
 
 
-def test_ux2_no_fake_curve_without_states_in_the_window(ux2_screen):
-    """Sem estado entre 250 e 1200 nm a curva seria só a cauda esticada pela normalização: vira aviso, não curva."""
+def test_ux2_no_fake_curve_without_a_bright_state(ux2_screen):
+    """Sem estado de f ≥ 0,01 no eixo a curva seria cauda ou ruído esticado pela normalização: vira aviso, não curva.
+
+    1B (sugestão da THEMIS): o critério deixou de ser "algum estado no eixo" e passou a ser "algum estado com f ≥ 0,01".
+    """
     big = ux2_screen["big"]
     assert "A01" not in big["curves"] and len(big["curves"]) == 6          # A01 não ocupa vaga
-    assert big["notes"][0] == "A01: nenhum estado entre 250 e 1200 nm; curva não mostrada."
+    assert big["notes"][0] == "A01: nenhum estado com f ≥ 0,01; curva não mostrada."
     assert ux2_screen["blindOnly"]["curves"] == []
-    assert ux2_screen["blindOnly"]["empty"] == ["A01: nenhum estado entre 250 e 1200 nm; curva não mostrada."]
+    assert ux2_screen["blindOnly"]["empty"] == ["A01: nenhum estado com f ≥ 0,01; curva não mostrada."]
 
 
 def test_ux2_spectra_reading_stops_at_six_polymers(ux2_screen):
     """10 polímeros com espectro: lê até achar 6 desenháveis (A01…A07), não os 10; e avisa que há mais."""
     assert ux2_screen["big"]["calls"] == 7
+    assert ux2_screen["big"]["commonAxisCalls"] <= 7                       # 1B: 2ª leitura só para o eixo comum
     assert ux2_screen["big"]["muted"] == ["Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”."]
 
 
@@ -323,3 +329,30 @@ def test_ux2_charts_are_drawn_at_1x(ux2_screen):
 def test_ux2_levels_are_read_once_per_n(ux2_screen):
     """A escolha do N padrão lê os níveis de cada N uma vez; o gráfico reaproveita a mesma leitura."""
     assert ux2_screen["calls"].count("levels?n=1") == 1
+
+
+# ---------------------------------------------------------------- UX v2, lote 1B: gráfico, servidor (tela)
+
+
+def test_ux2_coverage_strip_says_who_is_still_running(ux2_screen):
+    strip = ux2_screen["strip"]
+    assert strip["role"] == "status" and "partial" in strip["cls"]
+    assert strip["text"].startswith("2 de 4 polímeros concluídos · D18 e PM6 rodando (TD-DFT, N = 1)")
+    assert re.search(r"(?m)^\.coverage-strip\s*\{", CSS) and re.search(r"(?m)^\.coverage-strip\.partial\s*\{", CSS)
+
+
+def test_ux2_levels_missing_comes_with_the_reason(ux2_screen):
+    assert ux2_screen["levelsN2"]["notes"] == ["Sem HOMO/LUMO com N = 2: D18 e PM6 (rodando); PTQ10 (sem cálculo neste N)."]
+
+
+def test_ux2_spectra_read_only_polymers_with_spectrum_and_share_one_axis(ux2_screen):
+    """Com a cobertura do servidor, D18 e PM6 (sem espectro) não são lidos; P3HT e PTQ10 voltam num eixo comum."""
+    first = [c for c in ux2_screen["calls"] if c.startswith("spectra") and "&w=" not in c]
+    common = [c for c in ux2_screen["calls"] if "&w=" in c]
+    assert len(first) == 2 and common == ["spectra?n=1&w=250-390"] * 2
+    assert ux2_screen["calls"].count("levels?n=1") == 1 and ux2_screen["calls"][:2] == ["overview", "levels?n=1"]
+
+
+def test_ux2_second_series_is_dashed(ux2_screen):
+    """IRIS: séries 1 e 2 são dois azuis; a 2ª tracejada (curva e legenda) não depende só da cor."""
+    assert ux2_screen["spectra"]["dashed"] == [False, True] and ux2_screen["spectra"]["legendDashed"] == 1
