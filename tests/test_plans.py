@@ -215,3 +215,10 @@ def test_screen_files_are_always_revalidated(lab):
     r = lab["c"].get("/assets/tracking.js")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
     assert "Acompanhamento" in lab["c"].get("/assets/app.js").text
+
+
+def test_ux2_pipeline_knows_its_project(lab):
+    """UX v2, lote 2: a janela e a lista do pipeline ligam aos gráficos do projeto (``#/p/<uid>/analysis``)."""
+    uid = pipeline(lab, "FUR", [1], {"xtb": "running"})
+    assert lab["c"].get(f"/api/pipeline/{uid}").json()["project_uid"] == lab["project"]
+    assert {p["uid"]: p["project_uid"] for p in lab["c"].get("/api/pipeline?limit=5").json()}[uid] == lab["project"]

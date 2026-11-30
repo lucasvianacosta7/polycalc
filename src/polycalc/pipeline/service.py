@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import select
+from sqlalchemy.orm import object_session
 
 from .. import __version__, platform
 from ..files import atomic_write_text
@@ -42,9 +43,18 @@ FINAL = ("completed", "completed_with_warnings", "failed")
 # Serialização
 # --------------------------------------------------------------------------- #
 
+def _project_uid(p: PipelineRun) -> str | None:
+    """UID do projeto do pipeline (UX v2, lote 2: a tela liga o pipeline aos gráficos do projeto). Só leitura."""
+    s = object_session(p)
+    if s is None or p.project_id is None:
+        return None
+    return s.scalar(select(Project.uid).where(Project.id == p.project_id))
+
+
 def pipeline_dict(p: PipelineRun) -> dict:
     return {
         "uid": p.uid, "name": p.name, "mode": p.mode, "status": p.status, "config": p.config,
+        "project_uid": _project_uid(p),
         "warnings": p.warnings or [], "errors": p.errors or [], "oligomer_uids": p.oligomer_uids or [],
         "molecule_dirs": p.molecule_dirs or {}, "stage_status": p.stage_status or {},
         "has_zip": bool(p.zip_path and Path(p.zip_path).is_file()), "package_dir": p.package_dir,
