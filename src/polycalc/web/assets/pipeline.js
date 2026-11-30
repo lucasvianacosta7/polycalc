@@ -1,0 +1,887 @@
+// Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
+import { stateLabel } from "./states.js";
+import { diagnosisSection } from "./diagnosis.js";
+import { molecule3d } from "./molview.js";
+import { api } from "./api.js";
+import { draftKey } from "./session.js";
+import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, toast } from "./ui.js";
+
+const FETCH_OPTIONS = [
+  ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no cluster; é o que menos pesa no PC."],
+  ["important", "os arquivos mais importantes", "Soma entradas, logs, geometrias e trajetórias leves (cada arquivo com menos de 20 MB). O que é pesado (.gbw, densidades, cubos) fica no cluster."],
+  ["full", "os arquivos completos", "Copia a pasta inteira do cálculo para este PC. Pode ocupar gigabytes: use só se houver espaço."],
+];
+// Memória do PBS (revisão de UX A1): o que o campo faz, em uma frase, e a conta que o pesquisador precisa fazer.
+const MEM_HELP = "Memória pedida ao PBS (#PBS -l mem=), usada só com PBS. Precisa cobrir núcleos × MaxCore das etapas do ORCA: se faltar, o nó encerra o cálculo. Vazio = não pede memória (vale a padrão da fila). Com Slurm este campo não é usado.";
+
+// Resumo do que o perfil pede ao escalonador (revisão de UX A1): confere-se antes de clicar em "Enviar ao cluster".
+function profileSummary(p) {
+  if (!p) return [];
+  const gb = /^(\d+)gb$/i.exec(p.mem || "");
+  const queue = p.scheduler === "none" ? "sem fila (nohup)" : String(p.scheduler).toUpperCase();
+  const parts = [queue, `${p.ntasks ?? 1} núcleos`,
+    p.scheduler === "pbs" && p.mem ? (gb ? `${gb[1]} GB` : p.mem) : null,
+    p.scheduler !== "none" ? p.walltime : null].filter(Boolean);
+  const out = [h("p", { class: "small muted", style: { margin: "6px 0 0" } }, parts.join(" · "))];
+  if (p.scheduler === "pbs" && !p.mem) {
+    out.push(h("div", { class: "callout warn small", style: { marginTop: "6px" } },
+      "Este perfil PBS não pede memória: o PBS dá a memória padrão da fila, que pode ser pouca para DFT e TD-DFT. Preencha em ",
+      h("a", { href: "#/env" }, "Ambiente"), ", editando o perfil."));
+  }
+  return out;
+}
+
+const MODES = [
+  ["package", "Pacote para download", "Gera geometria + entradas + run.sh; você roda onde quiser e importa de volta.", "Offline / ZIP"],
+  ["local", "Executar neste computador", "Usa os programas instalados aqui (configure em Ambiente).", "Este PC"],
+  ["remote", "Enviar ao cluster", "Envia por SSH e submete na fila (SLURM/PBS) com um perfil de acesso.", "SSH / Fila"],
+];
+
+function loadDraft() {
+  try { return JSON.parse(localStorage.getItem(draftKey()) || "null"); } catch { return null; }
+}
+function saveDraft(draft) {
+  try { localStorage.setItem(draftKey(), JSON.stringify(draft)); } catch { /* sem storage */ }
+}
+
+const DRAFT_VERSION = 4; // 2: padrões novos e etapas reordenadas (2026-11-11); rascunho antigo não sobrepõe
+
+// Botão "?" de cada campo: abre, logo abaixo do rótulo, a explicação curta e as ressalvas das opções.
+function helpButton(prm, id, open, onToggle) {
+  return h("button", { type: "button", class: `help-btn ${open ? "on" : ""}`, "aria-expanded": String(open), "aria-controls": id,
+    "aria-label": `Ajuda: ${prm.label}`, title: "Ajuda", onclick: (e) => { e.stopPropagation(); onToggle(); } }, "?");
+}
+
+function helpBubble(prm, id) {
+  const notes = (prm.options || []).filter((o) => o.note);
+  return h("div", { class: "help-bubble", id, role: "note" },
+    h("p", {}, prm.help),
+    notes.length ? h("ul", {}, notes.map((o) => h("li", {}, h("strong", {}, o.label), ": ", o.note))) : null);
+}
+
+function isEmpty(value) {
+  return value === null || value === undefined || value === "" || (Array.isArray(value) && value.some((v) => v === null || v === ""));
+}
+
+function visible(prm, values) {
+  if (prm.hide_if && Object.entries(prm.hide_if).some(([k, blocked]) => blocked.includes(values[k]))) return false;
+  if (!prm.show_if) return true;
+  return Object.entries(prm.show_if).every(([k, allowed]) => allowed.includes(values[k]));
+}
+
+// ---------------------------------------------------------------------------
+// Controles de parâmetro
+// ---------------------------------------------------------------------------
+
+function control(prm, values, onChange) {
+  const value = values[prm.key];
+  const set = (v) => { values[prm.key] = v; onChange(); };
+  switch (prm.type) {
+    case "select": {
+      const groups = [...new Set(prm.options.map((o) => o.group).filter(Boolean))];
+      const optionEl = (o) => h("option", { value: JSON.stringify(o.value), selected: JSON.stringify(o.value) === JSON.stringify(value) }, o.label);
+      const sel = h("select", { onchange: (e) => set(JSON.parse(e.target.value)) },
+        value === null || value === undefined ? h("option", { value: "null", selected: true }, "— escolha —") : null,
+        groups.length ? groups.map((g) => h("optgroup", { label: g }, prm.options.filter((o) => o.group === g).map(optionEl)))
+          .concat(prm.options.filter((o) => !o.group).map(optionEl)) : prm.options.map(optionEl));
+      return sel;
+    }
+    case "number":
+      return h("input", { type: "number", value: value ?? "", step: prm.step ?? "any", min: prm.min, max: prm.max,
+        oninput: (e) => set(e.target.value === "" ? null : Number(e.target.value)) });
+    case "text": {
+      const input = h("input", { value: value ?? "", placeholder: prm.placeholder || "", oninput: (e) => set(e.target.value) });
+      if (!prm.suggestions) return input;
+      const listId = `sug-${prm.suggestions.length}-${prm.suggestions[0]}`;
+      input.setAttribute("list", listId);
+      return h("span", { class: "with-list" }, input, h("datalist", { id: listId }, prm.suggestions.map((v) => h("option", { value: v }))));
+    }
+    case "textarea":
+      return h("textarea", { rows: 3, class: "mono", spellcheck: "false", placeholder: prm.placeholder || "", oninput: (e) => set(e.target.value) }, value ?? "");
+    case "toggle":
+      return switchEl(!!value, (v) => set(v));
+    case "chips-multi": {
+      const current = new Set(value || []);
+      return h("div", { class: "chips" }, prm.options.map((o) => h("button", { type: "button",
+        class: `chip ${current.has(o.value) ? "on" : ""}`, onclick: () => {
+          current.has(o.value) ? current.delete(o.value) : current.add(o.value);
+          set(prm.options.map((x) => x.value).filter((v) => current.has(v)));
+        } }, o.label)));
+    }
+    case "group-chips": {
+      const groups = [...new Set(prm.options.map((o) => o.group))];
+      const host = h("div", { class: "group-chips" });
+      let active = prm.options.find((o) => o.value === value)?.group || groups[0];
+      const draw = () => mount(host,
+        h("div", { class: "seg small" }, groups.map((g) => h("button", { type: "button", class: g === active ? "on" : "",
+          onclick: () => { active = g; draw(); } }, g))),
+        h("div", { class: "chips" }, prm.options.filter((o) => o.group === active).map((o) => h("button", { type: "button",
+          class: `chip ${o.value === value ? "on" : ""}`, title: o.note || "", onclick: () => set(o.value) }, o.label))));
+      draw();
+      return host;
+    }
+    case "vector3":
+    case "vector4": {
+      const n = prm.type === "vector3" ? 3 : 4;
+      const arr = Array.isArray(value) ? [...value] : Array(n).fill(null);
+      return h("div", { class: "vector" }, arr.map((v, i) => h("input", { type: "number", step: prm.step ?? "any", value: v ?? "",
+        oninput: (e) => { arr[i] = e.target.value === "" ? null : Number(e.target.value); set([...arr]); } })));
+    }
+    case "layers":
+      return layersEditor(value || [], (layers) => set(layers));
+    default:
+      return h("span", { class: "muted" }, "?");
+  }
+}
+
+function switchEl(on, onToggle, { disabled = false, label = "" } = {}) {
+  return h("button", { type: "button", class: `switch ${on ? "on" : ""}`, role: "switch", "aria-checked": String(on),
+    "aria-label": label, disabled, onclick: (e) => { e.stopPropagation(); onToggle(!on); } }, h("span"));
+}
+
+function layersEditor(layers, onChange) {
+  const host = h("div", { class: "layers" });
+  const draw = () => {
+    mount(host,
+      h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["#", "Função", "Material", "Espessura (nm)", "n,k", "Arquivo n,k (λ n k)", ""].map((c) => h("th", {}, c)))),
+        h("tbody", {}, layers.map((l, i) => h("tr", {},
+          h("td", {}, i + 1),
+          h("td", {}, h("select", { onchange: (e) => { l.role = e.target.value; onChange(layers); } },
+            ["substrato", "anodo", "catodo", "HTL", "ETL", "ativa", "outra"].map((r) => h("option", { value: r, selected: r === l.role }, r)))),
+          h("td", {}, h("input", { value: l.material || "", oninput: (e) => { l.material = e.target.value; onChange(layers); } })),
+          h("td", {}, l.role === "substrato" ? h("span", { class: "muted small" }, "semi-infinito")
+            : h("input", { type: "number", value: l.thickness_nm ?? "", style: { width: "90px" },
+              oninput: (e) => { l.thickness_nm = e.target.value === "" ? null : Number(e.target.value); onChange(layers); } })),
+          h("td", {}, h("select", { onchange: (e) => { l.nk = e.target.value; onChange(layers); draw(); } },
+            h("option", { value: "db", selected: l.nk === "db" }, "base Lumerical"), h("option", { value: "file", selected: l.nk === "file" }, "arquivo"))),
+          h("td", {}, l.nk === "file" ? h("input", { value: l.nk_file || "", placeholder: "/caminho/nk.txt",
+            oninput: (e) => { l.nk_file = e.target.value; onChange(layers); } }) : h("span", { class: "muted small" }, "nome do material = base")),
+          h("td", {}, h("button", { type: "button", class: "ghost icon", title: "remover",
+            onclick: () => { layers.splice(i, 1); onChange(layers); draw(); } }, "✕"))))))),
+      h("button", { type: "button", class: "ghost", onclick: () => { layers.push({ role: "outra", material: "", thickness_nm: null, nk: "file" }); onChange(layers); draw(); } }, "+ camada"));
+  };
+  draw();
+  return host;
+}
+
+// ---------------------------------------------------------------------------
+// Resumo compacto de cada etapa (quando recolhida)
+// ---------------------------------------------------------------------------
+
+function stageSummary(stage, values) {
+  const label = (key) => {
+    const prm = stage.params.find((p) => p.key === key);
+    const v = values[key];
+    const o = prm?.options?.find((x) => x.value === v);
+    return o ? o.label : v;
+  };
+  // Método composto (3c) já traz a base: o resumo não repete uma base que não vai para a entrada.
+  const level = () => (visible(stage.params.find((p) => p.key === "basis"), values) ? `${label("functional")}/${values.basis}` : label("functional"));
+  switch (stage.id) {
+    case "oligomer": return `N = ${(values.n_units || []).join(", ") || "—"}`;
+    case "ff": return `${label("method")} · ${values.n_conformers} conformeros`;
+    case "xtb": return `${label("method")} · ${values.opt_level} · ${values.etemp} K · ${values.solvation === "none" ? "gás" : `${values.solvation} ${values.solvent || "?"}`}${values.vipea ? " · IP/EA" : ""}`;
+    case "stda": return `${label("method")} · até ${values.energy_window} eV · geometria ${values.geometry}`;
+    case "dftb": return `${values.sk_set} · ${values.periodic ? "periódico" : "molécula"} · ${label("task")}`;
+    case "dft": return `${level()} · ${label("task")}`;
+    case "tddft": return `${level()} · ${values.nroots} estados · ${values.tda ? "TDA" : "RPA"}`;
+    case "md": return `${label("engine")} · ${values.temperature} K · ${values.time_ps} ps · ${values.solvation === "none" ? "gás" : `${values.solvation} ${values.solvent || "?"}`}`;
+    default: return "";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tela
+// ---------------------------------------------------------------------------
+
+export async function viewPipeline(app, ctx) {
+  const [schema, projects] = await Promise.all([api.get("/api/pipeline/schema"), api.get("/api/projects")]);
+  const draft = loadDraft();
+  const config = structuredClone(schema.default_config);
+  if (draft?.config?.fetch) config.fetch = draft.config.fetch;
+  if (draft?.config && draft.v === DRAFT_VERSION) {
+    for (const [sid, st] of Object.entries(draft.config.stages || {})) {
+      if (!config.stages[sid]) continue;
+      config.stages[sid].enabled = st.enabled;
+      Object.assign(config.stages[sid].params, st.params);
+    }
+  }
+  const state = {
+    name: draft?.name || "", variant: draft?.variant || "full", smiles: draft?.smiles || "",
+    tail: draft?.tail ?? null, head: draft?.head ?? null, mode: draft?.mode || "package", profile: draft?.profile || "",
+    project: draft?.project || "", all: false, expanded: new Set(), help: new Set(), preview: null,
+  };
+  const persist = () => saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config });
+
+  // ---------- estrutura ----------
+  const nameIn = h("input", { value: state.name, placeholder: "nome / código (ex.: Polimero1)", oninput: (e) => { state.name = e.target.value; persist(); recheck(); } });
+  // Cadeias laterais (E19): checkbox + janela com as duas versões; o pipeline corta de verdade quando marcado.
+  state.capWith = state.variant === "truncated_h" ? "H" : (draft?.capWith || "CH3");
+  const capBox = h("input", { type: "checkbox", checked: state.variant !== "full", onchange: () => setCapped(capBox.checked) });
+  const variantIn = h("label", { class: "check-inline", title: "Troca as cadeias laterais alquílicas por CH3 (mesma regra do lote)" },
+    capBox, " Remover cadeias laterais");
+  const sideHost = h("div", { class: "side-chains" });
+  let sideKey = null;
+  let sideData = null;
+  function setCapped(on) {
+    state.variant = on ? (state.capWith === "H" ? "truncated_h" : "truncated") : "full";
+    capBox.checked = on;
+    persist(); renderSide(); recheck();
+  }
+  async function drawSideChains(pv) {
+    const template = pv?.repeat_unit?.template_smiles;
+    if (!template) { sideKey = null; mount(sideHost); return; }
+    if (sideKey !== template) {
+      sideKey = template; sideData = null;
+      mount(sideHost, h("p", { class: "small muted" }, "Comparando a unidade com e sem cadeias laterais…"));
+      try { sideData = await api.post("/api/structures/side-chains", { template_smiles: template }); }
+      catch (err) { mount(sideHost, h("div", { class: "callout warn" }, err.message)); return; }
+      if (sideKey !== template) return;
+    }
+    renderSide();
+  }
+  function renderSide() {
+    const d = sideData;
+    if (!d) return;
+    const capped = state.variant !== "full";
+    const capKey = state.capWith === "H" ? "capped_h" : "capped";
+    const pane = (key, label) => {
+      const chosen = (key !== "full") === capped;
+      return h("button", { type: "button", class: `side-pane${chosen ? " chosen" : ""}`, "aria-pressed": String(chosen),
+        onclick: () => setCapped(key !== "full") },
+      h("div", { class: "row small" }, h("strong", {}, label), h("span", { class: "spacer" }),
+        chosen ? h("span", { class: "badge completed" }, "vai para o cálculo") : null),
+      h("div", { class: "side-svg", html: d[key].depiction.svg }),
+      h("div", { class: "small muted mono" }, `${d[key].formula} · ${d[key].n_heavy_atoms} átomos pesados`));
+    };
+    const view3d = h("div");
+    const nSel = h("select", { "aria-label": "Unidades na prévia 3D", style: { width: "auto" } }, [1, 2, 3, 4].map((n) => h("option", { value: n }, `N = ${n}`)));
+    const show3d = h("button", { type: "button", class: "secondary small", onclick: async (e) => {
+      e.target.disabled = true;
+      mount(view3d, h("p", { class: "small muted" }, "Gerando a geometria 3D…"));
+      try {
+        const template = d[capped ? capKey : "full"].template_smiles;
+        const g = await api.post("/api/structures/geometry", { template_smiles: template, n_units: Number(nSel.value) });
+        const label = `${state.name || "unidade"} ${capped ? "sem cadeias laterais" : "com cadeias laterais"}, N = ${g.n_units}`;
+        mount(view3d, molecule3d(g, { title: label, filename: `${(state.name || "unidade").replace(/\W+/g, "_")}_${capped ? `capeada_${state.capWith}` : "completa"}_N${g.n_units}.xyz` }));
+      } catch (err) { mount(view3d, h("div", { class: "callout warn" }, err.message)); }
+      e.target.disabled = false;
+    } }, "Ver em 3D");
+    mount(sideHost, h("div", { class: "side-card" },
+      h("div", { class: "row" }, glyph("sidechain", "glyph glyph-inline"), h("strong", {}, "Cadeias laterais"),
+        helpTip("Cadeias laterais alquílicas (hexil, octil, 2-etil-hexil…) deixam a molécula maior e o cálculo mais caro, e mudam pouco os níveis eletrônicos do esqueleto conjugado. Removidas, elas viram CH3 (metila) ou H. Grupos ligados ao anel por O, S ou N ficam (ex.: O-CH3).", "cadeias laterais"),
+        h("span", { class: "spacer" }),
+        h("span", { class: "small muted" }, "clique numa das versões para escolher")),
+      capped && d.changed ? h("div", { class: "row small", role: "radiogroup", "aria-label": "Capear as pontas cortadas com" },
+        h("span", {}, "Capear com:"),
+        ["CH3", "H"].map((c) => h("label", { class: "row small" },
+          h("input", { type: "radio", name: "cap-with", value: c, checked: state.capWith === c,
+            onchange: () => { state.capWith = c; setCapped(true); } }), c === "CH3" ? " CH3 (metila)" : " H"))) : null,
+      d.changed ? h("p", { class: "small" }, `Ao remover: ${d.removed.join(", ")} viram ${state.capWith}.`)
+        : h("p", { class: "small muted" }, "Esta unidade não tem cadeia lateral alquílica: as duas versões são iguais."),
+      h("div", { class: "side-panes" }, pane("full", "Com cadeias laterais"), pane(capKey, `Sem cadeias laterais (${state.capWith})`)),
+      h("div", { class: "row", style: { marginTop: "8px" } }, show3d, nSel,
+        h("span", { class: "small muted" }, "Campo de força MMFF94, a mesma construção do pipeline. Arraste para girar.")),
+      view3d));
+  }
+  const smilesIn = h("input", { class: "smiles-input", value: state.smiles, placeholder: "Cole o SMILES da unidade monomérica",
+    spellcheck: "false", autocomplete: "off" });
+  const viewer = h("div", { class: "viewer-host" });
+  const unitInfo = h("div", { class: "unit-info" });
+
+  async function refreshStructure() {
+    const smi = state.smiles.trim();
+    if (!smi) { mount(viewer, h("div", { class: "empty soft" }, glyph("ring"), "A estrutura aparece aqui. Depois, clique na ponta de entrada (cauda) e na ponta de saída (cabeça).")); mount(unitInfo); drawSideChains(null); return; }
+    try {
+      state.preview = await api.post("/api/structures/preview", { smiles: smi, tail_idx: state.tail, head_idx: state.head });
+    } catch (err) {
+      mount(viewer, h("div", { class: "callout warn" }, err.message)); return;
+    }
+    renderStructure();
+    recheck();
+  }
+  const refreshSoon = debounce(() => { state.tail = state.head = null; refreshStructure(); persist(); }, 450);
+  smilesIn.addEventListener("input", (e) => { state.smiles = e.target.value; refreshSoon(); });
+
+  function pick(idx) {
+    if (state.tail === idx) state.tail = null;
+    else if (state.head === idx) state.head = null;
+    else if (state.tail === null) state.tail = idx;
+    else if (state.head === null) state.head = idx;
+    else state.head = idx;
+    persist();
+    refreshStructure();
+  }
+
+  function renderStructure() {
+    const pv = state.preview;
+    if (!pv.valid) {
+      mount(viewer, h("div", { class: "callout fail" }, pv.error.message));
+      mount(unitInfo);
+      drawSideChains(null);
+      return;
+    }
+    if (pv.kind === "wildcard_smiles") {
+      mount(viewer, moleculeViewer(pv.depiction, { selection: { tail: pv.repeat_unit?.tail_atom_idx, head: pv.repeat_unit?.head_atom_idx } }));
+    } else {
+      mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true }));
+    }
+    const step = pv.kind === "wildcard_smiles" ? "Pontas lidas do SMILES ([*:1] e [*:2])."
+      : state.tail === null ? "Clique na ponta de ENTRADA — cauda [*:1]"
+        : state.head === null ? "Agora a ponta de SAÍDA — cabeça [*:2]" : "Pontas definidas.";
+    mount(unitInfo,
+      h("div", { class: "row" }, h("strong", { class: "step-hint" }, step), h("span", { class: "spacer" }),
+        state.tail !== null ? badge("tail", `[*:1] átomo ${state.tail}`) : null,
+        state.head !== null ? badge("head", `[*:2] átomo ${state.head}`) : null,
+        pv.kind !== "wildcard_smiles" && state.tail !== null && state.head !== null
+          ? h("button", { class: "ghost small", onclick: () => { [state.tail, state.head] = [state.head, state.tail]; persist(); refreshStructure(); } }, "⇄ inverter") : null),
+      pv.repeat_unit ? h("div", { class: "mono small muted template" }, pv.repeat_unit.template_smiles) : null,
+      pv.unit_error ? h("div", { class: "callout fail" }, pv.unit_error.message) : null,
+      (pv.summary?.warnings || []).length ? h("div", { class: "callout warn" }, pv.summary.warnings.join(" ")) : null);
+    drawSideChains(pv);
+  }
+
+  // ---------- etapas ----------
+  const stagesHost = h("div", { class: "stages" });
+  function drawStages() {
+    mount(stagesHost, schema.stages.map((stage) => {
+      const st = config.stages[stage.id];
+      const open = state.expanded.has(stage.id);
+      const toggle = stage.always_on ? h("span", { class: "switch on fixed", title: "sempre ativa" }, h("span"))
+        : switchEl(st.enabled, (v) => { st.enabled = v; if (v) state.expanded.add(stage.id); persist(); drawStages(); recheck(); }, { label: stage.title });
+      const head = h("div", { class: "stage-head", onclick: () => { open ? state.expanded.delete(stage.id) : state.expanded.add(stage.id); drawStages(); } },
+        toggle,
+        h("div", { class: "stage-title" },
+          h("div", {}, h("strong", {}, stage.title),
+            stage.program ? h("span", { class: "prog" }, stage.program) : null),
+          h("div", { class: "small muted" }, st.enabled ? stageSummary(stage, st.params) : stage.summary)),
+        h("span", { class: `chev ${open ? "open" : ""}` }, "›"));
+      let body = null;
+      if (open) {
+        const basic = stage.params.filter((p) => !p.advanced && visible(p, st.params));
+        const adv = stage.params.filter((p) => p.advanced && visible(p, st.params));
+        const field = (prm) => {
+          const key = `${stage.id}.${prm.key}`;
+          const helpId = `help-${stage.id}-${prm.key}`;
+          const helpOpen = state.help.has(key);
+          const required = prm.source === null && !prm.optional && prm.type !== "toggle" && isEmpty(st.params[prm.key]);
+          return h("div", { class: `param ${prm.type === "textarea" ? "wide" : ""}` },
+            h("div", { class: "param-head" },
+              h("label", {}, prm.label, prm.unit && !prm.label.includes("(") ? h("span", { class: "hint" }, ` (${prm.unit})`) : null),
+              prm.help ? helpButton(prm, helpId, helpOpen, () => { helpOpen ? state.help.delete(key) : state.help.add(key); drawStages(); }) : null,
+              required ? h("span", { class: "req" }, "obrigatório") : null),
+            helpOpen ? helpBubble(prm, helpId) : null,
+            control(prm, st.params, () => {
+              // DFT: B97-3c é padrão só para otimização; ponto único exige escolha explícita do funcional.
+              if (stage.id === "dft" && prm.key === "task") {
+                const fn = stage.params.find((x) => x.key === "functional");
+                if (st.params.task === "SP" && st.params.functional === fn.default) st.params.functional = null;
+                else if (st.params.task !== "SP" && !st.params.functional) st.params.functional = fn.default;
+                drawStages();
+              }
+              persist(); drawStagesSoon(); recheck();
+            }));
+        };
+        body = h("div", { class: `stage-body ${st.enabled ? "" : "muted-body"}` },
+          h("p", { class: "small muted" }, stage.summary),
+          h("div", { class: "params" }, basic.map(field)),
+          adv.length ? h("details", { class: "advanced" }, h("summary", {}, `Avançado (${adv.length})`), h("div", { class: "params" }, adv.map(field))) : null,
+          (stage.notes || []).map((n) => h("p", { class: "small note" }, n)));
+      }
+      return h("div", { class: `stage ${st.enabled ? "on" : ""}` }, head, body);
+    }));
+  }
+  const drawStagesSoon = debounce(drawStages, 600);
+
+  // ---------- execução ----------
+  const modeHost = h("div");
+  const checkHost = h("div", { class: "checks" });
+  const submitErrHost = h("div", { class: "submit-error" });
+  const runBtn = h("button", { class: "primary big" }, "Gerar pacote");
+  let tools = null;
+  let profiles = [];
+
+  async function loadEnv() {
+    [tools, { profiles }] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles")]);
+    drawMode();
+  }
+
+  function drawMode() {
+    let extra = null;
+    if (state.mode === "local" && tools) {
+      extra = h("div", { class: "tools-inline" }, Object.entries(tools).filter(([k]) => k !== "LUMERICAL").map(([k, t]) =>
+        h("span", { class: `tool ${t.found ? "ok" : "no"}`, title: t.resolved || "não encontrado" }, t.found ? "●" : "○", " ", t.label)),
+        h("a", { href: "#/env" }, "configurar programas"), h("a", { href: "#/install" }, "como instalar"));
+    }
+    if (state.mode === "remote") {
+      const profSummary = h("div", { class: "prof-summary", role: "status" });
+      const drawProfSummary = () => mount(profSummary, ...profileSummary(profiles.find((p) => p.name === state.profile)));
+      drawProfSummary();
+      const cur = profiles.find((p) => p.name === state.profile);
+      extra = h("div", {}, h("div", { class: "row" },
+        h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; persist(); drawMode(); recheck(); } },
+          h("option", { value: "" }, profiles.length ? "— perfil de acesso —" : "nenhum perfil cadastrado"),
+          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} · ${p.username}@${p.host} (${p.scheduler})`))),
+        cur ? badge(cur.unlocked ? "completed" : "queued", cur.unlocked ? "Desbloqueado" : "Bloqueado") : null,
+        cur ? h("button", { type: "button", class: "ghost", onclick: () => unlockDialog(cur, loadEnv) }, cur.unlocked ? "trocar senha" : "desbloquear") : null,
+        h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { await loadEnv(); state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
+        h("a", { href: "#/env" }, "gerenciar")),
+        profSummary,
+        h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "small" }, "Ao terminar, trazer para este PC"),
+          h("select", { onchange: (e) => { config.fetch = e.target.value; persist(); drawMode(); } },
+            FETCH_OPTIONS.map(([v, l]) => h("option", { value: v, selected: v === (config.fetch || "summary") }, l)))),
+        h("p", { class: "small muted" }, FETCH_OPTIONS.find(([v]) => v === (config.fetch || "summary"))[2]));
+    }
+    mount(modeHost,
+      h("div", { class: "mode-cards", role: "group", "aria-label": "Modo de execução" },
+        MODES.map(([id, label, summary, tag], index) => {
+          const active = id === state.mode;
+          return h("button", { type: "button", class: `mode-card ${active ? "on" : ""}`, "aria-pressed": String(active),
+            onclick: () => { state.mode = id; mount(submitErrHost); persist(); drawMode(); recheck(); } },
+            h("div", { class: "mode-card-head" }, h("strong", {}, label), h("span", { class: "mode-pill" }, tag)),
+            h("span", { class: "mode-card-desc" }, summary),
+            h("span", { class: "mode-code", "aria-hidden": "true" }, `M-${String(index + 1).padStart(2, "0")}`));
+        })),
+      extra);
+    runBtn.textContent = { package: "Gerar pacote", local: "Executar", remote: "Enviar ao cluster" }[state.mode];
+  }
+
+  function payload() {
+    const pv = state.preview;
+    return {
+      name: state.name.trim(), variant: state.variant, smiles: state.smiles.trim(),
+      tail_idx: pv?.kind === "monomer_smiles" ? state.tail : null, head_idx: pv?.kind === "monomer_smiles" ? state.head : null,
+      project_uid: state.project || null, mode: state.mode, profile: state.profile || null, config,
+    };
+  }
+
+  const recheck = debounce(async () => {
+    mount(submitErrHost);
+    if (state.all) {  // lote: o servidor confere cada polímero; aqui só precisa do projeto
+      runBtn.disabled = !state.project;
+      mount(checkHost, state.project
+        ? h("div", { class: "ok-line" }, "✓ Um pipeline por polímero do projeto, na variante escolhida.")
+        : h("ul", { class: "issues" }, h("li", {}, "Escolha um projeto.")));
+      return;
+    }
+    const issues = [];
+    if (!state.smiles.trim()) issues.push("Informe o SMILES.");
+    else if (state.preview && !state.preview.valid) issues.push("SMILES inválido.");
+    else if (state.preview?.kind === "monomer_smiles" && (state.tail === null || state.head === null)) issues.push("Selecione as duas pontas na estrutura.");
+    let res = { errors: [], warnings: [] };
+    try { res = await api.post("/api/pipeline/preflight", payload()); } catch (err) { issues.push(err.message); }
+    const errors = [...issues, ...res.errors.filter((e) => !(issues.length && /SMILES/.test(e)))];
+    runBtn.disabled = errors.length > 0;
+    drawFlow(errors.length === 0);
+    mount(checkHost,
+      errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
+      res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
+  }, 350);
+
+  runBtn.addEventListener("click", async () => {
+    mount(submitErrHost);
+    runBtn.disabled = true;
+    try {
+      if (state.all) {
+        const out = await api.post("/api/pipeline/batch", { project_uid: state.project, variant: state.variant,
+          mode: state.mode, profile: state.profile || null, config });
+        toast(`${out.created.length} pipeline(s) iniciado(s)` + (out.failed.length ? `; ${out.failed.length} com problema: ${out.failed.map((f) => `${f.name} (${f.reason})`).join(" · ")}` : "."),
+          out.failed.length ? "error" : undefined);
+        drawRuns();
+        return;
+      }
+      const res = await api.post("/api/pipeline", payload());
+      toast(`Pipeline ${res.uid} iniciado.`);
+      drawRuns();
+      showPipeline(res.uid);
+    } catch (err) {
+      const detail = err.payload?.error?.detail;
+      const what = { package: "gerar o pacote", local: "executar neste computador", remote: "enviar ao cluster" }[state.mode];
+      const msg = `Não foi possível ${what}: ${Array.isArray(detail) ? detail.join(" · ") : err.message}`;
+      mount(submitErrHost, h("div", { class: "callout fail", role: "alert" }, msg));
+      toast(msg, "error");
+    } finally { runBtn.disabled = false; }
+  });
+
+  // ---------- execuções recentes ----------
+  const runsHost = h("div", { class: "runs" });
+  async function drawRuns() {
+    const runs = await api.get("/api/pipeline?limit=12");
+    mount(runsHost, runs.length ? runs.map((r) => h("button", { class: "run-item", onclick: () => showPipeline(r.uid) },
+      h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
+      h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
+      stageDots(r))) : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda."));
+    if (runs.some((r) => ["preparing", "running", "collecting"].includes(r.status))) setTimeout(drawRuns, 2500);
+  }
+
+  // ---------- lista de SMILES: vários polímeros de uma vez (E16-S01) ----------
+  function parseList(text) {
+    return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((line) => {
+      const cols = line.split(/[\t,;]\s*/).map((c) => c.trim());
+      const [name, smiles, capped] = cols;
+      return { name, smiles, ...(capped ? { capped_smiles: capped } : {}) };
+    });
+  }
+  function listPanel() {
+    const area = h("textarea", { rows: 5, spellcheck: "false", placeholder: "Polimero1, [*:1]c1cc(OCCCCCC)c([*:2])s1\nOutroPolimero, [*:1]...[*:2]" });
+    const out = h("div", { class: "small" });
+    const go = h("button", { type: "button", onclick: async () => {
+      const polymers = parseList(area.value);
+      if (!polymers.length) return toast("Cole ao menos uma linha: nome, SMILES.", "error");
+      if (!state.project) return toast("Escolha um projeto (acima, ao lado do nome).", "error");
+      go.disabled = true;
+      try {
+        const res = await api.post("/api/pipeline/batch", { project_uid: state.project, variant: state.variant === "full" ? "truncated" : state.variant,
+          mode: state.mode, profile: state.profile || null, config, polymers });
+        mount(out, h("p", {}, `${res.created.length} polímero(s) iniciado(s).`),
+          res.failed.length ? h("ul", { class: "issues" }, res.failed.map((f) => h("li", {}, `${f.name || "(sem nome)"}: ${f.reason}`))) : null);
+        drawRuns();
+      } catch (err) { toast(err.message, "error"); } finally { go.disabled = false; }
+    } }, "Rodar a lista");
+    return h("details", { class: "panel" }, h("summary", { class: "panel-head" }, h("h2", {}, "Ou uma lista de polímeros")),
+      h("p", { class: "small muted" }, "Uma linha por polímero: nome, SMILES da unidade com [*:1] e [*:2] (e, se quiser, o SMILES já capeado). A capeada com CH3 é calculada sozinha. Os cálculos quânticos rodam na capeada, os descritores na completa, com as etapas e o modo escolhidos abaixo. O projeto vem do seletor da Estrutura."),
+      area, h("div", { class: "row end", style: { marginTop: "8px" } }, go), out);
+  }
+
+  // ---------- avisos ----------
+  const alertsHost = h("div", { class: "alerts" });
+  async function drawAlerts() {
+    const list = await api.get("/api/notifications").catch(() => []);
+    mount(alertsHost, list.length ? list.slice(0, 6).map((n) => h("a", { class: `alert ${n.kind}`, href: n.link || "#/", title: n.message },
+      h("strong", {}, n.title), h("div", { class: "small muted" }, `${fmtDate(n.created_at)}${n.read ? "" : " · novo"}`)))
+      : h("div", { class: "empty soft" }, "Nenhum aviso."));
+    if (list.some((n) => !n.read)) api.post("/api/notifications/read", {}).catch(() => {});
+  }
+
+  const projectSel = h("select", { onchange: (e) => { state.project = e.target.value; persist(); recheck(); } },
+    h("option", { value: "" }, "projeto: Pipeline (padrão)"),
+    projects.map((p) => h("option", { value: p.uid, selected: p.uid === state.project }, `projeto: ${p.name}`)));
+
+  // Indicador de etapas (revisão de UX 2026-11-18): onde o pesquisador está e o que falta, sem quebrar a página única.
+  const flowHost = h("nav", { class: "flow-steps", "aria-label": "Etapas do novo cálculo" });
+  function drawFlow(ready) {
+    const pv = state.preview;
+    const unitOk = !!pv?.valid && (pv.kind === "wildcard_smiles" || (state.tail !== null && state.head !== null));
+    const enabled = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).length;
+    const side = state.variant === "full" ? "mantidas" : `removidas (${state.capWith})`;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const step = (n, label, done, target) => h("a", { href: `#${target}`, class: done ? "done" : "todo",
+      onclick: (e) => { e.preventDefault(); document.getElementById(target)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" }); } },
+    h("span", { class: "n" }, done ? "✓" : n), label);
+    mount(flowHost,
+      step(1, unitOk ? "Estrutura e pontas" : "Estrutura: falta definir", unitOk, "sec-estrutura"),
+      step(2, `Cadeias laterais ${side}`, unitOk, "sec-estrutura"),
+      step(3, `Etapas (${enabled} ligadas)`, enabled > 0, "sec-etapas"),
+      step(4, ready ? "Pronto para executar" : "Execução: veja o que falta", ready, "sec-execucao"));
+  }
+  mount(app,
+    h("div", { class: "page-head" },
+      h("div", {}, h("p", { class: "eyebrow" }, "Fluxo principal"), h("h1", {}, "Novo cálculo"), h("p", { class: "muted" }, "Do SMILES aos resultados: estrutura, etapas e execução.")),
+      h("a", { class: "button secondary", href: "#/install" }, "Guia de instalação")),
+    flowHost,
+    h("div", { class: "pipeline-layout" },
+      h("div", { class: "pipeline-main" },
+        h("section", { class: "panel", id: "sec-estrutura" },
+          h("div", { class: "panel-head" }, h("span", { class: "num" }, "01"), h("h2", {}, "Estrutura")),
+          h("div", { class: "struct-row" }, smilesIn),
+          h("div", { class: "struct-row two" }, nameIn, variantIn, projectSel),
+          viewer, unitInfo, legend(), sideHost),
+        listPanel(),
+        h("section", { class: "panel", id: "sec-etapas" },
+          h("div", { class: "panel-head" }, h("span", { class: "num" }, "02"), h("h2", {}, "Etapas"),
+            h("span", { class: "spacer" }), h("span", { class: "small muted" }, "ligue as etapas e ajuste os parâmetros"),
+            h("button", { class: "ghost small", onclick: () => { if (confirmReset()) { saveDraft(null); location.reload(); } } }, "restaurar padrões")),
+          stagesHost),
+        h("section", { class: "panel", id: "sec-execucao" },
+          h("div", { class: "panel-head" }, h("span", { class: "num" }, "03"), h("h2", {}, "Execução")),
+          h("label", { class: "check-row" },
+            h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; recheck(); } }),
+            " Aplicar a todos os polímeros do projeto escolhido (na variante escolhida)"),
+          modeHost, checkHost, submitErrHost, h("div", { class: "row end" }, runBtn))),
+      h("aside", { class: "pipeline-side" }, h("h3", {}, "Avisos"), alertsHost, h("h3", {}, "Execuções"), runsHost,
+        h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Histórico e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")))));
+
+  drawStages();
+  drawRuns();
+  drawAlerts();
+  await loadEnv();
+  await refreshStructure();
+  recheck();
+}
+
+function confirmReset() {
+  try { return window.confirm("Restaurar a configuração padrão (descarta o rascunho atual)?"); } catch { return true; }
+}
+
+function stageDots(r) {
+  const mols = Object.entries(r.stage_status || {});
+  if (!mols.length) return null;
+  return h("div", { class: "dots" }, mols.map(([mol, stages]) => h("div", { class: "dot-row", title: mol },
+    h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
+    Object.entries(stages).map(([sid, st]) => h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${stateLabel(st)}`, "aria-label": `${sid}: ${stateLabel(st)}` })))));
+}
+
+// ---------------------------------------------------------------------------
+// Detalhe de uma execução
+// ---------------------------------------------------------------------------
+
+export async function showPipeline(uid) {
+  const p = await api.get(`/api/pipeline/${uid}`);
+  const stages = ["ff", "xtb", "stda", "dftb", "dft", "tddft"].filter((s) => s === "ff" || p.enabled_stages.includes(s));
+  const viewerHost = h("div");
+  const tree = await api.get(`/api/pipeline/${uid}/tree`).catch(() => []);
+  const importPath = h("input", { placeholder: p.package_dir || "/caminho/do/pacote/executado" });
+  openModal(
+    h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${p.name} · ${uid}`), h("span", { class: "spacer" }), badge(p.status)),
+    h("p", { class: "small muted" }, `${MODES.find((m) => m[0] === p.mode)?.[1]}${p.remote_job_id ? ` · job ${p.remote_job_id}` : ""} · criado ${fmtDate(p.created_at)}`),
+    [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+    h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
+      h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
+        stages.map((s) => h("td", {}, st[s] ? badge(st[s]) : "—"))))))),
+    diagnosisSection(p, () => showPipeline(uid)),
+    h("div", { class: "row", style: { marginTop: "12px" } },
+      p.package_dir ? h("a", { class: "button secondary", href: `/api/pipeline/${uid}/download` }, "⬇ baixar pacote (.zip)") : null,
+      p.mode === "remote" ? h("button", { class: "secondary", onclick: async (e) => {
+        e.target.disabled = true;
+        try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
+        e.target.disabled = false;
+      } }, "↻ consultar cluster") : null,
+      p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas — veja em Histórico`) : null),
+    p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar resultados de um pacote já executado"),
+      h("div", { class: "row", style: { marginTop: "8px" } }, h("div", { style: { flex: 1 } }, importPath),
+        h("button", { onclick: async (e) => {
+          e.target.disabled = true;
+          try { const r = await api.post(`/api/pipeline/${uid}/import`, { path: importPath.value || null }); toast(`${r.imported.length} resultados importados.`); showPipeline(uid); }
+          catch (err) { toast(err.message, "error"); }
+          e.target.disabled = false;
+        } }, "Importar"))) : null,
+    tree.length ? h("div", { class: "files" }, h("h3", { style: { marginTop: "14px" } }, "Arquivos do pacote"),
+      h("div", { class: "file-browser" },
+        h("div", { class: "file-list" }, tree.map((f) => h("button", { class: "file", onclick: async () => {
+          const text = await fetch(`/api/pipeline/${uid}/file?path=${encodeURIComponent(f)}`).then((r) => r.text());
+          mount(viewerHost, h("div", { class: "small muted mono" }, f), h("pre", { class: "code" }, text));
+        } }, f))),
+        viewerHost)) : null);
+  const first = tree.find((f) => f === "run.sh");
+  if (first) mount(viewerHost, h("div", { class: "small muted mono" }, first), h("pre", { class: "code" }, await fetch(`/api/pipeline/${uid}/file?path=run.sh`).then((r) => r.text())));
+  if (["preparing", "running", "collecting"].includes(p.status)) {
+    setTimeout(() => { if (!document.getElementById("modal").hidden) showPipeline(uid); }, 3000);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Perfis de cluster e ambiente
+// ---------------------------------------------------------------------------
+
+function unlockDialog(profile, onDone) {
+  const input = h("input", { type: "password", autocomplete: "new-password", required: true, placeholder: profile.auth === "password" ? "senha do cluster" : "frase da chave (deixe vazio se não tiver)" });
+  const form = h("form", { class: "stack", autocomplete: "off" },
+    h("h2", {}, `Desbloquear ${profile.name}`),
+    h("p", { class: "small muted" }, `${profile.username}@${profile.host}. A credencial fica só na memória desta sessão: não é gravada em lugar nenhum e é apagada ao sair do PolyCalc.`),
+    input, h("div", { class: "row end" }, h("button", { type: "submit" }, "Desbloquear")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api.post(`/api/environment/profiles/${encodeURIComponent(profile.name)}/unlock`, { secret: input.value }); closeModal(); toast(`${profile.name} desbloqueado nesta sessão.`); onDone?.(); }
+    catch (err) { toast(err.message, "error"); }
+  });
+  openModal(form);
+}
+
+function profileForm(existing, onSaved) {
+  const v = existing || { port: 22, auth: "key", scheduler: "slurm", ntasks: 24, walltime: "24:00:00" };
+  const f = (key, label, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name: key, value: v[key] ?? "", ...attrs }));
+  const auth = h("select", { name: "auth" }, h("option", { value: "key", selected: v.auth === "key" }, "chave SSH (recomendado)"),
+    h("option", { value: "password", selected: v.auth === "password" }, "senha"));
+  const sched = h("select", { name: "scheduler" }, ["slurm", "pbs", "none"].map((s) => h("option", { value: s, selected: v.scheduler === s }, s === "none" ? "sem fila (nohup)" : s.toUpperCase())));
+  const binNames = ["XTB", "GXTB", "XTB4STDA", "STDA", "DFTBPLUS", "ORCA"];
+  // Memória do PBS (#PBS -l mem=): a tela fala em GB e envia "<n>gb". Valor gravado em outra unidade (pela API)
+  // aparece como dica e é mantido se o campo ficar vazio, para salvar a tela não apagar a memória.
+  const memGb = /^(\d+)gb$/.exec(v.mem || "")?.[1] ?? "";
+  const memOther = v.mem && !memGb ? v.mem : "";
+  const form = h("form", { class: "stack", autocomplete: "off" },
+    h("h2", {}, existing ? `Perfil ${v.name}` : "Novo perfil de cluster"),
+    h("p", { class: "form-subhead", style: { borderTop: "0", paddingTop: "0", marginTop: "0" } }, "Acesso SSH"),
+    h("div", { class: "field-row" }, f("name", "Nome do perfil", { required: true, readonly: !!existing }), f("host", "Host", { required: true, placeholder: "cluster.universidade.br" }),
+      f("port", "Porta", { type: "number" }), f("username", "Usuário", { required: true })),
+    h("div", { class: "field-row" }, h("div", {}, h("label", {}, "Autenticação"), auth), f("key_path", "Chave privada", { placeholder: "~/.ssh/id_ed25519" }),
+      h("div", {}, h("label", {}, "Senha ou frase da chave ", h("span", { class: "hint" }, "(só nesta sessão, nunca gravada)")), h("input", { name: "password", type: "password", autocomplete: "new-password", placeholder: v.unlocked ? "•••••• (informada nesta sessão)" : "" }))),
+    h("p", { class: "form-subhead" }, "Recursos da fila"),
+    h("div", { class: "field-row" }, h("div", {}, h("label", {}, "Escalonador"), sched), f("partition", "Partição / fila"), f("account", "Conta (opcional)"),
+      f("ntasks", "Núcleos (por trabalho)", { type: "number" }), f("walltime", "Tempo máximo"),
+      h("div", {}, h("label", {}, "Memória total (GB)", helpTip(MEM_HELP, "memória total")), h("input", { name: "mem", type: "number", min: 1, step: 1, value: memGb,
+        placeholder: memOther ? `atual: ${memOther}` : "ex.: 64" }))),
+    h("p", { class: "form-subhead" }, "Ambiente remoto"),
+    h("div", { class: "field-row" }, f("remote_dir", "Pasta remota de trabalho", { placeholder: "/scratch/usuario/polycalc", required: true }),
+      f("modules", "Módulos a carregar", { placeholder: "orca/6.1.1, xtb/6.7.1" }),
+      f("notify_email", "E-mail de aviso (Slurm ou PBS)", { type: "email", placeholder: "voce@instituicao.br" })),
+    h("details", { class: "advanced" }, h("summary", {}, "Caminhos dos programas no cluster"),
+      h("div", { class: "field-row", style: { marginTop: "8px" } }, binNames.map((b) => h("div", {}, h("label", {}, b),
+        h("input", { name: `bin_${b}`, value: v.binaries?.[b] || "", placeholder: b === "ORCA" ? "/opt/orca/orca (absoluto)" : "" }))))),
+    h("p", { class: "small muted" }, "Senhas e frases de chave ficam só na memória, nesta sessão: não vão para arquivo, banco nem chaveiro, e somem ao sair ou fechar o PolyCalc. Você as informa de novo na próxima sessão."),
+    h("div", { class: "row end" }, h("button", { type: "submit" }, "Salvar perfil")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    const binaries = {};
+    for (const b of binNames) { if (data[`bin_${b}`]) binaries[b] = data[`bin_${b}`]; delete data[`bin_${b}`]; }
+    data.binaries = binaries;
+    data.mem = data.mem ? `${data.mem}gb` : memOther;
+    if (!data.password) delete data.password;
+    try {
+      const saved = await api.post("/api/environment/profiles", data);
+      toast(`Perfil ${saved.name} salvo.`);
+      closeModal();
+      onSaved?.(saved);
+    } catch (err) { toast(err.message, "error"); }
+  });
+  openModal(form);
+}
+
+async function scheduleCard() {
+  const cfg = await api.get("/api/watch/schedule");
+  const f = (name, label, value, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name, type: "number", value, ...attrs }));
+  const enabled = h("input", { type: "checkbox", name: "enabled", checked: cfg.enabled });
+  const form = h("form", { class: "stack", autocomplete: "off" },
+    h("label", { class: "check-row" }, enabled, " Consultar o cluster sozinho, de tempos em tempos (reserva)"),
+    h("div", { class: "field-row" },
+      f("first_fraction", "1ª consulta após (% do tempo pedido)", Math.round(cfg.first_fraction * 100), { min: 1, max: 100, step: 1 }),
+      f("min_hours", "Intervalo inicial (h)", cfg.min_hours, { min: 0.5, step: 0.5 }),
+      f("max_hours", "Intervalo máximo (h)", cfg.max_hours, { min: 0.5, step: 0.5 })),
+    h("div", { class: "row end" }, h("button", { type: "submit" }, "Salvar")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    try {
+      await api.put("/api/watch/schedule", { enabled: enabled.checked, first_fraction: Number(d.first_fraction) / 100,
+        min_hours: Number(d.min_hours), max_hours: Number(d.max_hours) });
+      toast("Consulta automática salva.");
+    } catch (err) { toast(err.message, "error"); }
+  });
+  return h("div", { class: "card" }, h("h2", {}, "Quando o PolyCalc consulta o cluster"),
+    h("p", { class: "small muted" }, "Sempre: uma vez ao abrir o app, quando chega o e-mail de término ou falha do job e quando você clica em ",
+      h("em", {}, "Consultar cluster"), ". A consulta de reserva é para quem deixa o app ligado (o PC do laboratório): a primeira acontece depois da fração escolhida do tempo pedido à fila, e o intervalo dobra a cada consulta até o máximo. Jobs do mesmo cluster são consultados juntos, numa conexão só."),
+    form);
+}
+
+async function mailCard() {
+  const st = await api.get("/api/watch/mail");
+  const f = (name, label, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name, ...attrs }));
+  const form = h("form", { class: "stack", autocomplete: "off" },
+    h("div", { class: "field-row" }, f("host", "Servidor IMAP", { required: true, placeholder: "imap.gmail.com", value: st.host || "" }),
+      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", { required: true, value: st.user || "" }),
+      f("password", "Senha do e-mail", { type: "password", required: true, autocomplete: "new-password" })),
+    h("div", { class: "row end" },
+      st.configured ? h("button", { type: "button", class: "ghost", onclick: async () => { await api.del("/api/watch/mail"); toast("Leitura do e-mail desligada."); location.reload(); } }, "desligar") : null,
+      h("button", { type: "submit" }, st.configured ? "Atualizar" : "Ligar")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    try { await api.post("/api/watch/mail", { ...d, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
+    catch (err) { toast(err.message, "error"); }
+  });
+  return h("div", { class: "card" }, h("h2", {}, "Aviso por e-mail do cluster"),
+    h("p", { class: "small muted" }, "Se o Slurm ou o PBS manda e-mail quando o cálculo termina ou falha, ligue aqui: o PolyCalc consulta aquele job na hora, sem precisar de consultas periódicas. ",
+      "Só o assunto das mensagens novas é lido, e só o número do job é usado. A senha fica na memória do app, não é gravada, e some quando o PolyCalc fecha. Em Gmail use uma senha de app."),
+    st.configured ? h("p", { class: "small" }, `✓ Lendo ${st.user} em ${st.host}.`) : null, form);
+}
+
+export async function viewEnvironment(app) {
+  const [tools, prof] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles")]);
+  const inputs = {};
+  const toolRows = Object.entries(tools).filter(([k]) => k !== "LUMERICAL").map(([k, t]) => {
+    inputs[k] = h("input", { value: t.configured, placeholder: `${t.default_binary} (PATH)` });
+    return h("tr", {}, h("td", {}, h("strong", {}, t.label)), h("td", {}, inputs[k]),
+      h("td", {}, t.found ? h("span", { class: "badge completed", title: t.resolved }, "encontrado") : h("span", { class: "badge warn" }, "não encontrado")),
+      h("td", { class: "mono small muted" }, t.resolved || ""));
+  });
+  const saveBtn = h("button", { onclick: async () => {
+    const values = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]));
+    try { await api.put("/api/environment/tools", values); toast("Programas salvos."); viewEnvironment(app); }
+    catch (err) { toast(err.message, "error"); }
+  } }, "Salvar caminhos");
+  mount(app,
+    h("div", { class: "page-head" }, h("div", {}, h("p", { class: "eyebrow" }, "Infraestrutura e credenciais"), h("h1", {}, "Ambiente"),
+      h("p", { class: "muted" }, "Perfis de acesso a clusters, programas para execução local e consulta automática."))),
+    h("div", { class: "card" },
+      h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Perfis de cluster"), h("span", { class: "spacer" }),
+        h("button", { onclick: () => profileForm(null, () => viewEnvironment(app)) }, "+ novo perfil")),
+      h("p", { class: "small muted" }, `Credenciais só na memória desta sessão (nada é gravado) · senha ou chave com frase ${prof.paramiko ? "disponível" : "requer 'paramiko'"}.`),
+      prof.profiles.length ? h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Perfil", "Acesso", "Escalonador · fila", "Pasta remota", ""].map((c) => h("th", {}, c)))),
+        h("tbody", {}, prof.profiles.map((p) => h("tr", {},
+          h("td", {}, h("strong", {}, p.name)),
+          h("td", { class: "mono small" }, h("span", {}, `${p.username}@${p.host}:${p.port} · ${p.auth === "key" ? "chave" : "senha"} `),
+            badge(p.unlocked ? "completed" : "queued", p.unlocked ? "Desbloqueado" : "Bloqueado")),
+          h("td", {}, `${p.scheduler}${p.partition ? ` · ${p.partition}` : ""}${p.scheduler === "pbs" && /^\d+gb$/i.test(p.mem || "") ? ` · ${p.mem.slice(0, -2)} GB` : ""}`), h("td", { class: "mono small" }, p.remote_dir || "—"),
+          h("td", {}, h("div", { class: "row" },
+            h("button", { class: "ghost small", onclick: async (e) => { e.target.disabled = true; const r = await api.post(`/api/environment/profiles/${encodeURIComponent(p.name)}/test`); toast(r.ok ? `Conexão OK: ${r.message}` : `Falhou: ${r.message}`, r.ok ? "info" : "error"); e.target.disabled = false; } }, "testar"),
+            h("button", { class: "ghost small", onclick: () => unlockDialog(p, () => viewEnvironment(app)) }, p.unlocked ? "trocar senha" : "desbloquear"),
+            p.unlocked ? h("button", { class: "ghost small", onclick: async () => { await api.del(`/api/environment/profiles/${encodeURIComponent(p.name)}/unlock`); viewEnvironment(app); } }, "bloquear") : null,
+            h("button", { class: "ghost small", onclick: () => profileForm(p, () => viewEnvironment(app)) }, "editar"),
+            h("button", { class: "ghost small", "aria-label": `Remover o perfil ${p.name}`, onclick: async () => {
+              if (!window.confirm(`Remover o perfil «${p.name}»? A senha desta sessão também é esquecida.`)) return;
+              await api.del(`/api/environment/profiles/${encodeURIComponent(p.name)}`); viewEnvironment(app); } }, "remover")))))))) : h("div", { class: "empty soft" }, glyph("repeat"), "Nenhum perfil cadastrado.")),
+    h("div", { class: "card" }, h("h2", {}, "Programas neste computador"),
+      h("p", { class: "small muted" }, "Deixe em branco para procurar no PATH. Para o ORCA paralelo use o caminho absoluto. ",
+        h("a", { href: "#/install" }, "Como instalar cada programa")),
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Programa", "Caminho", "Status", "Resolvido"].map((c) => h("th", {}, c)))), h("tbody", {}, toolRows))),
+      h("div", { class: "row end", style: { marginTop: "10px" } }, saveBtn)),
+    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard()));
+}
+
+// ---------------------------------------------------------------------------
+// Instalação: o que cada programa faz, se foi encontrado aqui e como instalar (Linux primeiro)
+// ---------------------------------------------------------------------------
+
+const SYSTEM_LABEL = { linux: "Linux", macos: "macOS", windows: "Windows" };
+const TOOL_STATE = { found: ["completed", "Encontrado"], missing: ["failed", "Não encontrado"], unavailable: ["skipped", "Não existe para este sistema"] };
+
+function steps(list) {
+  if (!list || !list.length) return h("p", { class: "small muted" }, "Este programa não existe para este sistema. Rode a etapa no Linux ou no cluster.");
+  return h("ol", { class: "install-steps" }, list.map((st) => h("li", {}, st.text,
+    st.command ? h("div", { class: "cmd" }, h("code", {}, st.command),
+      h("button", { type: "button", class: "ghost small", "aria-label": `Copiar comando: ${st.command}`,
+        onclick: async () => { try { await navigator.clipboard.writeText(st.command); toast("Comando copiado."); } catch { toast("Não foi possível copiar; selecione o texto.", "error"); } } }, "copiar")) : null)));
+}
+
+export async function viewInstall(app) {
+  const guide = await api.get("/api/environment/install-guide");
+  let system = guide.os;
+  const titles = Object.fromEntries((await api.get("/api/pipeline/schema")).stages.map((s) => [s.id, s.title]));
+  const host = h("div");
+  const needed = guide.programs.filter((p) => !p.optional);
+  const found = needed.filter((p) => p.state === "found").length;
+
+  function draw() {
+    mount(host,
+      h("div", { class: "seg", role: "group", "aria-label": "Sistema operacional" }, guide.systems.map((s) => h("button", { type: "button",
+        class: s === system ? "on" : "", "aria-pressed": String(s === system), onclick: () => { system = s; draw(); } },
+      SYSTEM_LABEL[s], s === guide.os ? " (este computador)" : ""))),
+      h("div", { class: "card" }, h("h2", {}, "1. PolyCalc"),
+        h("p", { class: "small muted" }, "O próprio aplicativo: ambiente conda com RDKit e Mordred. Se você está lendo esta tela, já está instalado aqui."),
+        steps(guide.base[system])),
+      h("div", { class: "card" }, h("h2", {}, "2. Programas de cálculo"),
+        h("p", { class: "small muted" }, "Instale só o que for usar: cada etapa pede o seu programa. Etapas enviadas ao cluster usam os programas de lá."),
+        guide.programs.map((p) => {
+          const [status, label] = TOOL_STATE[p.state];
+          return h("section", { class: "install-item" },
+            h("div", { class: "row" }, h("h3", {}, p.label), p.optional ? h("span", { class: "small muted" }, "opcional") : null,
+              h("span", { class: "spacer" }), system === guide.os ? badge(status, label) : null),
+            h("p", {}, p.used_for, " ", h("span", { class: "muted" }, `Etapas: ${p.stages.map((s) => titles[s] || s).join(", ")}. ${p.license}`)),
+            system === guide.os && p.path ? h("p", { class: "mono small muted" }, p.path) : null,
+            p.state === "found" && system === guide.os ? null : steps(p.steps[system]),
+            h("p", { class: "small muted" }, "Para conferir no terminal: ", h("code", {}, p.check)));
+        })),
+      h("div", { class: "card" }, h("h2", {}, "3. Acesso aos clusters"), h("p", {}, guide.cluster),
+        h("p", {}, h("a", { href: "#/env" }, "Abrir Ambiente"), " para informar caminhos de programas e perfis de cluster.")));
+  }
+  draw();
+  mount(app,
+    h("div", { class: "install-hero" }, blueprintSchematicBg(),
+      h("div", { class: "page-head", style: { marginBottom: 0 } }, h("div", {}, h("p", { class: "eyebrow" }, "Guia do ambiente local"), h("h1", {}, "Instalação"),
+        h("p", { class: "muted", style: { marginBottom: 0 } }, `Neste computador (${SYSTEM_LABEL[guide.os] || guide.os}): ${found} de ${needed.length} programas necessários encontrados. `,
+          "Depois de instalar, recarregue esta página.")))),
+    host);
+}

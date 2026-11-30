@@ -1,0 +1,513 @@
+"""Programas externos (execução local) e perfis de acesso a clusters.
+
+Segurança:
+- os perfis ficam em ``$POLYCALC_HOME/credentials.json`` com permissão 600;
+- **credenciais (senha ou frase da chave) nunca são gravadas**: nem nesse arquivo, nem no chaveiro do sistema.
+  Ficam só na memória do servidor, por perfil, até o PolyCalc fechar ou o pesquisador sair (``lock_all``);
+- a API nunca devolve credenciais, apenas ``unlocked``; mensagens e logs não as contêm.
+- autenticação recomendada: chave SSH (``ssh``/``scp`` do sistema, BatchMode). Senha, ou chave com frase,
+  exige o pacote opcional ``paramiko``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from ..config import Settings
+from ..logs import register_secret
+from ..platform import os_name, restrict_permissions
+
+TOOLS = {
+    "XTB": ("xtb", "xTB (GFN-xTB)"),
+    "GXTB": ("gxtb", "g-xTB"),
+    "XTB4STDA": ("xtb4stda", "xtb4stda"),
+    "STDA": ("stda", "stda (std2)"),
+    "DFTBPLUS": ("dftb+", "DFTB+"),
+    "ORCA": ("orca", "ORCA (caminho absoluto)"),
+    "OBABEL": ("obabel", "Open Babel"),
+    "LUMERICAL": ("fdtd-solutions", "Lumerical FDTD"),
+}
+
+
+def _tools_file(settings: Settings) -> Path:
+    return settings.home / "tools.json"
+
+
+# Achado pelo nome no PATH, um ``orca`` pode ser outro programa (no Mac do lab era o app Orca, em Electron).
+# O ORCA de química sempre traz os módulos na mesma pasta do executável; sem eles, não é o ORCA.
+ORCA_MODULES = ("orca_scf", "orca_scf.exe", "orca_scf_mpi", "orca_scf_mpi.exe")
+
+
+def _not_orca(path: str) -> bool:
+    folder = Path(path).resolve().parent
+    return not any((folder / name).exists() for name in ORCA_MODULES)
+
+
+def bundled_path() -> str:
+    """Pastas de programas do próprio ambiente do PolyCalc (instalador stand-alone ou conda).
+
+    Vêm antes do PATH: os programas que o instalador traz têm versão fixa, e o mesmo cálculo dá o mesmo
+    resultado em qualquer máquina. Funciona sem ``conda activate`` (atalho do menu, duplo clique)."""
+    prefix = Path(sys.prefix)
+    folders = [Path(sys.executable).parent, prefix / "bin", prefix / "Library" / "bin", prefix / "Scripts"]
+    return os.pathsep.join(dict.fromkeys(str(f) for f in folders if f.is_dir()))
+
+
+def load_tools(settings: Settings) -> dict:
+    path = _tools_file(settings)
+    configured = json.loads(path.read_text()) if path.is_file() else {}
+    bundled = bundled_path()
+    out = {}
+    for key, (binary, label) in TOOLS.items():
+        value = configured.get(key) or ""
+        resolved = shutil.which(value) if value else (shutil.which(binary, path=bundled) or shutil.which(binary))
+        if value and not resolved and Path(value).is_file() and os.access(value, os.X_OK):
+            resolved = value
+        note = None
+        # Só na busca automática: o caminho escolhido em Ambiente → Programas é decisão do pesquisador.
+        if key == "ORCA" and resolved and not value and _not_orca(resolved):
+            note = (f"{resolved} não é o ORCA de química: a pasta dele não tem os módulos do ORCA (orca_scf…). "
+                    "Informe o caminho do ORCA em Ambiente → Programas.")
+            resolved = None
+        out[key] = {"label": label, "configured": value, "default_binary": binary, "resolved": resolved,
+                    "found": bool(resolved), "note": note}
+    return out
+
+
+# Programas que só existem em alguns sistemas (o resto presume-se disponível; "faltando" é só não achar no PATH).
+TOOL_SYSTEMS = {"GXTB": ("linux",)}
+
+
+def tool_report(settings: Settings, system: str) -> list[dict]:
+    """Programas por sistema: encontrado (com caminho), não encontrado, ou indisponível neste sistema."""
+    out = []
+    for key, info in load_tools(settings).items():
+        if system not in TOOL_SYSTEMS.get(key, (system,)):
+            state, path = "unavailable", None
+        elif info["found"]:
+            state, path = "found", info["resolved"]
+        else:
+            state, path = "missing", None
+        out.append({"key": key, "label": info["label"], "state": state, "path": path,
+                    "only_on": TOOL_SYSTEMS.get(key), "note": info["note"]})
+    return out
+
+
+def save_tools(settings: Settings, values: dict) -> dict:
+    current = json.loads(_tools_file(settings).read_text()) if _tools_file(settings).is_file() else {}
+    for key, value in values.items():
+        if key in TOOLS:
+            current[key] = (value or "").strip()
+    _tools_file(settings).write_text(json.dumps(current, indent=2))
+    return load_tools(settings)
+
+
+def tool_env(settings: Settings) -> dict:
+    env = dict(os.environ)
+    for key, info in load_tools(settings).items():
+        if info["resolved"]:
+            env[key] = info["resolved"]
+    params = Path(sys.prefix) / "share" / "stda"  # parâmetros do xtb4stda que o instalador do Linux traz
+    if "XTB4STDAHOME" not in env and params.is_dir():
+        env["XTB4STDAHOME"] = str(params)
+    return env
+
+
+# --------------------------------------------------------------------------- #
+# Perfis de cluster
+# --------------------------------------------------------------------------- #
+
+PROFILE_FIELDS = ("name", "host", "port", "username", "auth", "key_path", "scheduler", "partition", "account",
+                  "ntasks", "walltime", "mem", "remote_dir", "modules", "binaries", "notify_email")
+_SESSION_SECRETS: dict[str, str] = {}  # o único lugar onde uma credencial existe: memória deste processo
+_LOCK = threading.Lock()
+
+try:  # pragma: no cover - opcional
+    import paramiko  # type: ignore
+
+    PARAMIKO = True
+except ImportError:  # pragma: no cover
+    paramiko = None
+    PARAMIKO = False
+
+
+def _cred_file(settings: Settings) -> Path:
+    return settings.home / "credentials.json"
+
+
+def _read_profiles(settings: Settings) -> dict:
+    path = _cred_file(settings)
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def _write_profiles(settings: Settings, data: dict) -> None:
+    path = _cred_file(settings)
+    path.write_text(json.dumps(data, indent=2))
+    restrict_permissions(path)
+
+
+def get_password(name: str) -> str | None:
+    return _SESSION_SECRETS.get(name)
+
+
+def unlock(name: str, secret: str) -> None:
+    """Guarda a credencial na memória, só para esta sessão. Nunca vai a disco, banco, chaveiro ou log."""
+    if not secret:
+        raise ValueError("Informe a senha (ou a frase da chave).")
+    register_secret(secret)
+    with _LOCK:
+        _SESSION_SECRETS[name] = secret
+
+
+def lock(name: str) -> None:
+    with _LOCK:
+        _SESSION_SECRETS.pop(name, None)
+
+
+def lock_all() -> None:
+    with _LOCK:
+        _SESSION_SECRETS.clear()
+
+
+def public_profile(profile: dict) -> dict:
+    data = {k: profile.get(k) for k in PROFILE_FIELDS}
+    data["unlocked"] = profile["name"] in _SESSION_SECRETS
+    return data
+
+
+def list_profiles(settings: Settings) -> list[dict]:
+    return [public_profile(p) for p in _read_profiles(settings).values()]
+
+
+def save_profile(settings: Settings, data: dict) -> dict:
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise ValueError("Dê um nome ao perfil.")
+    if not data.get("host") or not data.get("username"):
+        raise ValueError("Informe host e usuário.")
+    profile = {k: data.get(k) for k in PROFILE_FIELDS}
+    profile["name"] = name
+    profile["port"] = int(data.get("port") or 22)
+    profile["auth"] = data.get("auth") or "key"
+    profile["scheduler"] = data.get("scheduler") or "slurm"
+    profile["binaries"] = {k: v for k, v in (data.get("binaries") or {}).items() if k in TOOLS and v}
+    from .inputs import valid_email  # import tardio: inputs não depende deste módulo
+
+    profile["notify_email"] = (data.get("notify_email") or "").strip() or None
+    if profile["notify_email"] and not valid_email(profile["notify_email"]):
+        raise ValueError("E-mail de aviso inválido.")
+    from .inputs import scheduler_value  # import tardio: inputs não depende deste módulo
+
+    for key, label in (("partition", "Partição/fila"), ("account", "Conta"), ("walltime", "Tempo máximo")):
+        profile[key] = scheduler_value(label, profile.get(key))
+    from .inputs import scheduler_mem  # import tardio: inputs não depende deste módulo
+
+    if "mem" not in data:  # cliente que não conhece o campo (tela antiga, script) não apaga a memória gravada
+        profile["mem"] = (_read_profiles(settings).get(name) or {}).get("mem")
+    profile["mem"] = scheduler_mem(profile.get("mem"))  # "64gb": vai no #PBS -l mem=
+    with _LOCK:
+        profiles = _read_profiles(settings)
+        profiles[name] = profile
+        _write_profiles(settings, profiles)
+    if data.get("password"):  # digitada agora: vale só nesta sessão
+        unlock(name, data["password"])
+    return public_profile(profile)
+
+
+def delete_profile(settings: Settings, name: str) -> None:
+    with _LOCK:
+        profiles = _read_profiles(settings)
+        profiles.pop(name, None)
+        _write_profiles(settings, profiles)
+    lock(name)
+
+
+def get_profile(settings: Settings, name: str) -> dict:
+    profile = _read_profiles(settings).get(name)
+    if not profile:
+        raise ValueError(f"Perfil de cluster '{name}' não encontrado.")
+    return profile
+
+
+# --------------------------------------------------------------------------- #
+# Transporte SSH
+# --------------------------------------------------------------------------- #
+
+class RemoteError(RuntimeError):
+    pass
+
+
+# Busca de resultados: os arquivos completos (.gbw, densidades, cubos, temporários) ficam no cluster. O nível
+# padrão ("summary") traz só o que os parsers leem; "important" soma entradas, logs e geometrias; "full" traz tudo.
+# O PC da estação é pequeno, por isso o padrão é o menor. Teto por arquivo nos dois primeiros níveis.
+FETCH_PATTERNS = {
+    "summary": (".polycalc_status", "xtb.out", "props.out", "xtbopt.xyz", "dft.out", "dft.xyz", "tddft.out", "*stda.out",
+                "*spectrum.dat", "tda.dat", "detailed.out", "band.out", "dftb.out", "md.out", "md.inp", "xtb.trj"),
+    "important": (".polycalc_status", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat", "*.hsd", "*.trj", "*.json"),
+    "full": None,
+}
+# Só depois de uma falha (E17), e não é escolha do usuário: logs de erro do programa e do escalonador.
+DIAGNOSIS_PATTERNS = (".polycalc_status", "*.err", "*.log", "slurm-*.out", "pc-*.o*")
+RESULT_MAX_MB = 20
+
+
+def fetch_results(conn, remote: str, local_parent: Path, level: str = "summary", max_mb: int = RESULT_MAX_MB) -> int:
+    """Baixa de ``remote`` (um tar.gz montado no cluster) para ``local_parent`` o que o nível pede; devolve os bytes."""
+    import io
+    import tarfile
+
+    levels = {**FETCH_PATTERNS, "diagnosis": DIAGNOSIS_PATTERNS}
+    if level not in levels:
+        raise ValueError(f"Nível de extração desconhecido: {level}")
+    remote_path = Path(remote)
+    patterns = levels[level]
+    if patterns is None:
+        pack = f"tar czf - {shlex.quote(remote_path.name)}"
+    else:
+        names = " -o ".join(f"-name {shlex.quote(p)}" for p in patterns)
+        pack = (f"find {shlex.quote(remote_path.name)} -type f \\( {names} \\) -size -{max_mb * 1024}k -print0 "
+                "| tar czf - --null -T -")
+    code, data, err = conn.run_bytes(f"cd {shlex.quote(str(remote_path.parent))} && {pack}")
+    if code:
+        raise RemoteError(f"Falha ao buscar resultados: {err.strip() or code}")
+    local_parent.mkdir(parents=True, exist_ok=True)
+    base = local_parent.resolve()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            if not member.isfile() or not (base / member.name).resolve().is_relative_to(base):
+                continue  # só arquivos comuns, e nunca fora da pasta de destino
+            tar.extract(member, local_parent)
+    return len(data)
+
+
+class SystemSSH:
+    """ssh/scp do sistema com chave (sem senha, BatchMode)."""
+
+    def __init__(self, profile: dict):
+        self.p = profile
+        self.target = f"{profile['username']}@{profile['host']}"
+        # yes, não accept-new: servidor desconhecido é recusado; a primeira chave é confirmada pelo terminal (revisão de segurança A4)
+        self.base = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20"]
+        if profile.get("key_path"):
+            self.base += ["-i", os.path.expanduser(profile["key_path"])]
+        if os_name() != "windows":  # vários comandos seguidos usam uma conexão só (o OpenSSH do Windows não tem isso)
+            self.base += ["-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/polycalc-ssh-%C", "-o", "ControlPersist=120"]
+
+    def run(self, command: str, timeout: int = 120) -> tuple[int, str, str]:
+        proc = subprocess.run(["ssh", "-p", str(self.p["port"]), *self.base, self.target, command],
+                              capture_output=True, text=True, timeout=timeout)
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def put_dir(self, local: Path, remote_parent: str) -> None:
+        code, _, err = self.run(f"mkdir -p {shlex.quote(remote_parent)}")
+        if code:
+            raise RemoteError(f"Não foi possível criar {remote_parent}: {err.strip()}")
+        proc = subprocess.run(["scp", "-r", "-P", str(self.p["port"]), *self.base, str(local),
+                               f"{self.target}:{remote_parent}/"], capture_output=True, text=True, timeout=3600)
+        if proc.returncode:
+            raise RemoteError(f"Falha no envio (scp): {proc.stderr.strip()}")
+
+    def run_bytes(self, command: str, timeout: int = 3600) -> tuple[int, bytes, str]:
+        proc = subprocess.run(["ssh", "-p", str(self.p["port"]), *self.base, self.target, command],
+                              capture_output=True, timeout=timeout)
+        return proc.returncode, proc.stdout, proc.stderr.decode(errors="replace")
+
+    def get_results(self, remote: str, local_parent: Path, level: str = "summary") -> int:
+        return fetch_results(self, remote, local_parent, level)
+
+
+class ParamikoSSH:  # pragma: no cover - depende de paramiko
+    """Autenticação por senha (ou chave com senha) via paramiko."""
+
+    def __init__(self, profile: dict, password: str | None):
+        # A chave do servidor é conferida no known_hosts do computador antes de a senha sair (E11-S05, AC-11-6):
+        # sem isso, um servidor falso na rede receberia a senha do cluster.
+        host, port, user = profile["host"], int(profile["port"]), profile["username"]
+        self.client = paramiko.SSHClient()
+        known = os.path.expanduser("~/.ssh/known_hosts")
+        if os.path.isfile(known):
+            self.client.load_host_keys(known)
+        self.client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        try:
+            self.client.connect(host, port=port, username=user, password=password,
+                                key_filename=os.path.expanduser(profile["key_path"]) if profile.get("key_path") else None,
+                                timeout=20, allow_agent=False, look_for_keys=False)
+        except paramiko.BadHostKeyException as exc:
+            raise RemoteError(f"A chave do servidor {host} mudou desde a última conexão. Pode ser um servidor falso: "
+                              "não conectei e a senha não foi enviada. Confirme com a administração do cluster antes "
+                              "de corrigir o known_hosts.") from exc
+        except paramiko.SSHException as exc:
+            if "not found in known_hosts" not in str(exc):
+                raise
+            raise RemoteError(f"A chave do servidor {host} ainda não é conhecida neste computador (a senha não foi "
+                              f"enviada). Confirme uma vez pelo terminal: ssh -p {port} {user}@{host} , confira a "
+                              "impressão digital, responda 'yes' e tente de novo no PolyCalc.") from exc
+        self.sftp = self.client.open_sftp()
+
+    def run(self, command: str, timeout: int = 120):
+        _, stdout, stderr = self.client.exec_command(command, timeout=timeout)
+        code = stdout.channel.recv_exit_status()
+        return code, stdout.read().decode(), stderr.read().decode()
+
+    def put_dir(self, local: Path, remote_parent: str) -> None:
+        self.run(f"mkdir -p {shlex.quote(remote_parent)}")
+        for path in sorted(local.rglob("*")):
+            rel = path.relative_to(local.parent).as_posix()
+            target = f"{remote_parent}/{rel}"
+            if path.is_dir():
+                self.run(f"mkdir -p {shlex.quote(target)}")
+            else:
+                self.run(f"mkdir -p {shlex.quote(str(Path(target).parent))}")
+                self.sftp.put(str(path), target)
+
+    def run_bytes(self, command: str, timeout: int = 3600) -> tuple[int, bytes, str]:
+        _, stdout, stderr = self.client.exec_command(command, timeout=timeout)
+        data = stdout.read()
+        return stdout.channel.recv_exit_status(), data, stderr.read().decode(errors="replace")
+
+    def get_results(self, remote: str, local_parent: Path, level: str = "summary") -> int:
+        return fetch_results(self, remote, local_parent, level)
+
+
+def connect(profile: dict):
+    secret = get_password(profile["name"])
+    if profile.get("auth") == "password":
+        if not secret:
+            raise RemoteError(f"Informe a senha do perfil '{profile['name']}' nesta sessão (Ambiente → perfis → desbloquear). "
+                              "Ela fica só na memória e não é gravada.")
+        if not PARAMIKO:
+            raise RemoteError("Autenticação por senha requer o pacote 'paramiko' (pip install paramiko). "
+                              "Recomendado: usar chave SSH.")
+        return ParamikoSSH(profile, secret)
+    if secret and PARAMIKO:  # chave protegida por frase: a frase digitada nesta sessão abre a chave
+        return ParamikoSSH(profile, secret)
+    return SystemSSH(profile)
+
+
+# --------------------------------------------------------------------------- #
+# Guia de instalação (tela "Instalação"; Linux primeiro)
+# --------------------------------------------------------------------------- #
+
+# v1: macOS e Linux. O suporte a Windows (run.ps1) fica guardado, fora da tela.
+GUIDE_SYSTEMS = ("linux", "macos")
+
+
+def _step(text: str, command: str | None = None) -> dict:
+    return {"text": text, "command": command}
+
+
+_CONDA = "No terminal, com o ambiente do PolyCalc ativo (conda activate polycalc):"
+_PATH_HINT = "Se o programa ficar fora do PATH, informe o caminho completo em Ambiente → Programas."
+
+BASE_GUIDE = {
+    "linux": [
+        _step("Instale o Miniforge (conda) para o seu usuário: https://github.com/conda-forge/miniforge"),
+        _step("Na pasta do PolyCalc, crie o ambiente (fixa o RDKit 2025.09.3 de referência):",
+              "conda env create -f environment.yml"),
+        _step("Ative o ambiente e instale o PolyCalc:", 'conda activate polycalc && pip install -e ".[dev]"'),
+        _step("Confira o que foi encontrado neste computador:", "polycalc check"),
+        _step("Inicie e abra http://127.0.0.1:8765 no navegador:", "polycalc serve"),
+    ],
+    "macos": [
+        _step("Mesmos passos do Linux, com o Miniforge para macOS (Apple Silicon ou Intel)."),
+        _step("Crie o ambiente, instale e inicie:",
+              'conda env create -f environment.yml && conda activate polycalc && pip install -e ".[dev]" && polycalc serve'),
+    ],
+}
+
+# Fontes: páginas oficiais de cada programa. Os comandos de conda usam o canal conda-forge.
+PROGRAM_GUIDE: dict[str, dict] = {
+    "XTB": {
+        "used_for": "Otimização de geometria, IP/EA verticais e dinâmica molecular.",
+        "stages": ["xtb", "md"], "license": "Livre (LGPL).", "check": "xtb --version",
+        "steps": {
+            "linux": [_step(_CONDA, "conda install -c conda-forge xtb"), _step(_PATH_HINT)],
+            "macos": [_step(_CONDA, "conda install -c conda-forge xtb")],
+        },
+    },
+    "XTB4STDA": {
+        "used_for": "Função de onda sTDA-xTB, primeiro passo dos estados excitados sTDA.",
+        "stages": ["stda"], "license": "Livre (LGPL).", "check": "xtb4stda --version",
+        "steps": {
+            "linux": [
+                _step("Baixe o executável xtb4stda em https://github.com/grimme-lab/stda/releases e torne-o executável:",
+                      "chmod +x xtb4stda"),
+                _step("Copie os arquivos de parâmetros .param_stda1.xtb e .param_stda2.xtb (mesma página) para a sua pasta pessoal."),
+                _step("Aponte a variável XTB4STDAHOME para a pasta dos parâmetros:", 'export XTB4STDAHOME="$HOME"'),
+                _step(_PATH_HINT),
+            ],
+            "macos": [_step("Não há executável oficial para macOS: rode esta etapa no Linux ou no cluster.")],
+        },
+    },
+    "STDA": {
+        "used_for": "Espectro de excitações sTDA / sTD-DFT (segundo passo, depois do xtb4stda).",
+        "stages": ["stda"], "license": "Livre (LGPL).", "check": "stda -h",
+        "steps": {
+            "linux": [
+                _step("Baixe o executável stda em https://github.com/grimme-lab/stda/releases e torne-o executável:",
+                      "chmod +x stda"),
+                _step(_PATH_HINT),
+            ],
+            "macos": [_step("Não há executável oficial para macOS: rode esta etapa no Linux ou no cluster.")],
+        },
+    },
+    "DFTBPLUS": {
+        "used_for": "Cálculo tight-binding DFTB (molécula ou célula periódica).",
+        "stages": ["dftb"], "license": "Livre (LGPL).", "check": "dftb+ --version",
+        "steps": {
+            "linux": [
+                _step(_CONDA, "conda install -c conda-forge dftbplus"),
+                _step("Baixe o conjunto Slater–Koster (ex.: 3ob-3-1) em https://dftb.org/parameters e informe a pasta "
+                      "no campo 'Pasta dos arquivos .skf' da etapa."),
+            ],
+            "macos": [_step(_CONDA, "conda install -c conda-forge dftbplus"),
+                      _step("Baixe o conjunto Slater–Koster em https://dftb.org/parameters.")],
+        },
+    },
+    "ORCA": {
+        "used_for": "DFT e TD-DFT.",
+        "stages": ["dft", "tddft"], "license": "Gratuito para uso acadêmico, com cadastro.", "check": "orca (mostra a ajuda)",
+        "steps": {
+            "linux": [
+                _step("Cadastre-se e baixe o ORCA 6 para Linux em https://orcaforum.kofo.mpg.de (instituição acadêmica)."),
+                _step("Descompacte numa pasta sua, por exemplo ~/programas/orca."),
+                _step("Para rodar em paralelo, instale a versão do OpenMPI indicada nas notas da versão do ORCA."),
+                _step("Em Ambiente → Programas, informe o caminho completo do executável (o ORCA paralelo exige isso)."),
+            ],
+            "macos": [_step("Baixe o ORCA 6 para macOS no mesmo site e informe o caminho completo em Ambiente → Programas.")],
+        },
+    },
+    "OBABEL": {
+        "used_for": "Só para o campo de força GAFF na pré-otimização. Opcional.",
+        "stages": ["ff"], "license": "Livre (GPL).", "check": "obabel -V", "optional": True,
+        "steps": {s: [_step(_CONDA, "conda install -c conda-forge openbabel")] for s in GUIDE_SYSTEMS},
+    },
+    "GXTB": {
+        "used_for": "Método g-xTB na etapa xTB. Opcional; só existe para Linux.",
+        "stages": ["xtb"], "license": "Livre para uso acadêmico.", "check": "gxtb -h", "optional": True,
+        "steps": {
+            "linux": [
+                _step("Baixe o executável em https://github.com/grimme-lab/g-xtb e torne-o executável:", "chmod +x gxtb"),
+                _step("Copie os arquivos de parâmetros para a sua pasta pessoal, como descrito no README do g-xTB."),
+                _step(_PATH_HINT),
+            ],
+        },
+    },
+}
+
+
+def install_guide(settings: Settings, system: str) -> dict:
+    """Programas de cálculo, para que servem, se foram encontrados aqui e como instalar em cada sistema."""
+    programs = [{**row, **PROGRAM_GUIDE[row["key"]], "optional": PROGRAM_GUIDE[row["key"]].get("optional", False)}
+                for row in tool_report(settings, system) if row["key"] in PROGRAM_GUIDE]
+    shown = system if system in GUIDE_SYSTEMS else GUIDE_SYSTEMS[0]  # sistema fora da v1: mostra o guia do Linux
+    return {"os": shown, "systems": list(GUIDE_SYSTEMS), "base": BASE_GUIDE, "programs": programs,
+            "cluster": "Para enviar cálculos aos clusters, este computador precisa do cliente SSH (já vem no Linux e no macOS) "
+                       "e, quando o cluster exigir, da VPN conectada. Os acessos ficam em Ambiente → Perfis de cluster."}

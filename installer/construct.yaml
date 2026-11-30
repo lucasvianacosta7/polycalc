@@ -1,0 +1,43 @@
+# Receita do instalador stand-alone (conda constructor). Use installer/build.sh, que preenche @VERSION@.
+# Seletores [linux] / [osx] / [win] escolhem o que entra em cada sistema.
+name: PolyCalc
+version: "@VERSION@"
+company: PolyCalc
+# O instalador é só a camada runtime. O código do PolyCalc vem do repositório por tag assinada
+# (`polycalc setup`), em ~/PolyCalc/versions/<tag>/, e ~/PolyCalc/current aponta para a ativa. Sem root.
+# Linux e macOS usam o mesmo layout (~/PolyCalc).
+default_prefix: ${HOME}/PolyCalc/runtime
+channels:
+  - conda-forge
+specs:
+  - python 3.11.*
+  - pip
+  - git                  # atualização pelo repositório (fetch de tags por HTTPS, worktree)
+  - openssh              # ssh-keygen (verificação da tag assinada) e ssh (se o repositório for acessado por SSH)
+  # química e dados (versões dos notebooks de referência)
+  - rdkit 2025.09.3
+  - mordredcommunity 2.0.7
+  - numpy
+  - pandas
+  - openpyxl
+  - openbabel            # campo de força GAFF e conversões
+  # programa web
+  - fastapi
+  - uvicorn
+  - sqlalchemy >=2.0
+  - alembic >=1.20,<2
+  - python-multipart
+  - paramiko             # cluster com senha (a senha fica só na memória da sessão)
+  # programas de cálculo que existem no conda-forge (conferido em 2026-11-18)
+  - xtb 6.7.1            # Linux e macOS
+  # DFTB+ fica de fora: no conda-forge ele pede tblite 0.3 e o xTB 6.7.1 pede 0.4/0.6 (não convivem no mesmo
+  # ambiente; conferido no build de 2026-11-18). A etapa DFTB+ é opcional e roda no cluster.
+extra_files:
+  - supervisor.py          # vira ~/PolyCalc/bin/polycalc-supervisor.py (fora das atualizações)
+  - lab_git.py             # vira ~/PolyCalc/bin/lab_git.py: busca e confere as tags assinadas (fora das atualizações)
+  - polycalc-launcher.sh   # vira ~/PolyCalc/bin/polycalc
+  - runtime.json           # versão da camada runtime (cada tag declara min_runtime)
+post_install: post_install.sh
+installer_type: sh       # .sh nos dois sistemas: o .pkg do macOS instala fora de ~/PolyCalc
+register_python: false
+initialize_conda: false

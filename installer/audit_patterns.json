@@ -1,0 +1,172 @@
+{
+  "_comment": "Auditoria de conteúdo antes de publicar. 'block' impede a publicação; 'warn' vai para o relatório e exige leitura humana. 'allow' (por regra) lista exemplos aceitos. 'synthetic_in_tests': a regra não vale em tests/ (exemplos falsos de segredo usados pelos próprios testes). Regras com vocabulário de um laboratório ficam num arquivo privado fora do git (POLYCALC_AUDIT_PRIVATE).",
+  "allowed_paths": [
+    "^polycalc/",
+    "^polycalc-[0-9]+\\.[0-9]+\\.[0-9]+\\.dist-info/"
+  ],
+  "allowed_extensions": [
+    ".py",
+    ".js",
+    ".css",
+    ".html",
+    ".json",
+    ".mako",
+    ".txt",
+    ".typed",
+    ""
+  ],
+  "forbidden_paths": [
+    {
+      "id": "testes",
+      "regex": "(^|/)tests?/"
+    },
+    {
+      "id": "docs",
+      "regex": "(^|/)docs/"
+    },
+    {
+      "id": "pacote_de_padroes",
+      "regex": "(^|/)presets(/|\\.json$)"
+    },
+    {
+      "id": "dados_ou_resultados",
+      "regex": "\\.(ipynb|csv|tsv|xyz|out|inp|log|dat|sqlite3?|db|xlsx?|ods|parquet|feather|h5|hdf5|npz|npy|pkl|pickle|trj|gbw|densities|cube|hess|molden|fchk|chk|mol2?|sdf|pdb|cif|gjf|com|engrad|spectrum|zip|tar|t?gz|bz2|xz|7z|pdf|png|jpe?g|svg|tiff?)$"
+    },
+    {
+      "id": "chaves_ou_segredos",
+      "regex": "(\\.(pem|key|p12|pfx|minisig|env)$|(^|/)id_(rsa|ed25519)|(^|/)\\.env)"
+    }
+  ],
+  "repo_forbidden_paths": [
+    {
+      "id": "pacote_de_padroes",
+      "regex": "(^|/)presets(/|\\.json$)"
+    },
+    {
+      "id": "snapshot_golden",
+      "regex": "_golden\\.json$"
+    },
+    {
+      "id": "dados_em_tests_reference",
+      "regex": "(^|/)tests/reference/"
+    },
+    {
+      "id": "dados_ou_resultados",
+      "regex": "\\.(ipynb|csv|tsv|xyz|out|inp|log|dat|sqlite3?|db|xlsx?|ods|parquet|feather|h5|hdf5|npz|npy|pkl|pickle|trj|gbw|densities|cube|hess|molden|fchk|chk|mol2?|sdf|pdb|cif|gjf|com|engrad|spectrum|zip|tar|t?gz|bz2|xz|7z|pdf|png|jpe?g|svg|tiff?)$",
+      "allow": [
+        "^exemplos/polimeros_teste\\.csv$"
+      ]
+    },
+    {
+      "id": "chaves_ou_segredos",
+      "regex": "(\\.(pem|key|p12|pfx|minisig|env)$|(^|/)id_(rsa|ed25519)|(^|/)\\.env)"
+    }
+  ],
+  "block": [
+    {
+      "id": "chave_privada",
+      "regex": "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+      "why": "chave privada",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "chave_minisign",
+      "regex": "minisign encrypted secret key",
+      "why": "chave secreta do minisign",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "token_github",
+      "regex": "\\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
+      "why": "token do GitHub",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "token_anthropic",
+      "regex": "\\bsk-ant-[A-Za-z0-9_-]{20,}",
+      "why": "chave de API",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "token_aws",
+      "regex": "\\bAKIA[0-9A-Z]{16}\\b",
+      "why": "chave da AWS",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "token_slack",
+      "regex": "\\bxox[abprs]-[A-Za-z0-9-]{10,}",
+      "why": "token do Slack",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "senha_no_codigo",
+      "regex": "(?i)\\b(password|passwd|senha|secret|token)\\s*[:=]\\s*[\"'][^\"'\\s{}<>]{8,}[\"']",
+      "why": "senha ou segredo literal",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "arquivo_de_dados",
+      "regex": "\\b[A-Za-z0-9]+_[0-9]+(_[A-Za-z]+)*\\.(out|inp|xyz)\\b",
+      "why": "nome de arquivo de dados do laboratório",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "chave_putty",
+      "regex": "PuTTY-User-Key-File",
+      "why": "chave privada PuTTY",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "host_academico",
+      "regex": "\\b[a-z0-9-]+(\\.[a-z0-9-]+)*\\.br\\b",
+      "allow": [
+        "^cluster\\.universidade\\.br$",
+        "^instituicao\\.br$"
+      ],
+      "why": "endereço real de cluster/servidor acadêmico",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "ip_privado",
+      "regex": "\\b(10|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d{1,3}\\.\\d{1,3}(\\.\\d{1,3})?\\b",
+      "why": "IP de rede interna",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "caminho_pessoal",
+      "regex": "/(home|Users)/(?!usuario\\b)[a-z0-9_]+",
+      "why": "caminho de pasta pessoal",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "email",
+      "regex": "[\\w.+-]+@[\\w-]+\\.[\\w.]+",
+      "allow": [
+        "^voce@instituicao\\.br$",
+        "@example\\."
+      ],
+      "why": "e-mail real",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "chave_google",
+      "regex": "\\bAIza[0-9A-Za-z_-]{35}\\b",
+      "why": "chave de API do Google",
+      "synthetic_in_tests": true
+    },
+    {
+      "id": "jwt",
+      "regex": "\\beyJ[\\w-]{10,}\\.[\\w-]{10,}\\.",
+      "why": "token JWT",
+      "synthetic_in_tests": true
+    }
+  ],
+  "warn": [
+    {
+      "id": "notebook",
+      "regex": "\\b[\\w-]+\\.ipynb\\b",
+      "why": "nome de notebook interno citado como referência"
+    }
+  ]
+}

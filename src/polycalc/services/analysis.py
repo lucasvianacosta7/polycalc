@@ -1,0 +1,315 @@
+"""Dados para os gráficos de análise (E14, AC-14-1..6).
+
+As grandezas comparáveis entre métodos são quatro, cada uma com a origem escrita:
+
+- ``homo`` / ``lumo`` / ``gap``: do DFT e do TD-DFT vêm da tabela de orbitais (``HOMO_eV``, ``LUMO_eV``, ``gap_eV``);
+  do xTB vêm de ``-IP`` e ``-EA`` verticais (``--vipea``) e do gap fundamental ``IP - EA``.
+- ``e_opt``: energia da primeira excitação permitida (sTDA e TD-DFT).
+
+Toda estatística (r de Pearson, MAE, regressão em 1/N) é calculada aqui, com numpy, e coberta por teste com valores
+conferidos à mão. Valor ausente continua ausente: nunca vira zero e nunca entra numa estatística.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db import CalculationRun, MonomerUnit, Oligomer, Project, RepeatUnitTemplate, TimingSample
+from ..parsers.timing import classify_keywords
+
+VALID = ("completed", "completed_with_warnings")
+MIN_POINTS = 3
+QUANTITIES = {
+    "homo": {"label": "HOMO", "unit": "eV"},
+    "lumo": {"label": "LUMO", "unit": "eV"},
+    "gap": {"label": "Gap HOMO–LUMO", "unit": "eV"},
+    "e_opt": {"label": "1ª excitação permitida", "unit": "eV"},
+}
+# Grandeza calculada → propriedade experimental usada no diagrama de níveis.
+EXPERIMENTAL_FOR = {"homo": "HOMO_eV", "lumo": "LUMO_eV", "gap": "Eg_eV"}
+
+
+def quantities_of(module: str, values: dict) -> dict:
+    out: dict[str, dict] = {}
+
+    def put(name, value, origin):
+        if value is not None and math.isfinite(value):
+            out[name] = {"value": float(value), "origin": origin}
+
+    if module == "xtb":
+        ip, ea = values.get("IP_eV"), values.get("EA_eV")
+        put("homo", -ip if ip is not None else None, "−IP vertical (xTB --vipea)")
+        put("lumo", -ea if ea is not None else None, "−EA vertical (xTB --vipea)")
+        put("gap", values.get("fundamental_gap_eV"), "IP − EA (xTB --vipea)")
+    elif module in ("dft", "tddft"):
+        put("homo", values.get("HOMO_eV"), "orbital HOMO (ORCA, estado fundamental)")
+        put("lumo", values.get("LUMO_eV"), "orbital LUMO (ORCA, estado fundamental)")
+        put("gap", values.get("gap_eV"), "LUMO − HOMO (ORCA)")
+    if module in ("stda", "tddft"):
+        put("e_opt", values.get("first_allowed_energy_eV"), "primeira excitação com força de oscilador acima do limite")
+    return out
+
+
+def short_label(module: str, signature: str | None, geometry: str | None) -> str:
+    signature = signature or ""
+    suffix = f" · {geometry}" if geometry else ""
+    if module == "xtb":
+        gfn = re.search(r"--gfn\s*(\d)", signature)
+        name = "xTB GFN-FF" if "--gfnff" in signature else f"xTB GFN{gfn.group(1) if gfn else '2'}"
+        solvent = re.search(r"--(alpb|gbsa|cosmo)\s+(\S+)", signature)
+        return name + (f" · {solvent.group(1).upper()}({solvent.group(2)})" if solvent else "") + suffix
+    if module in ("dft", "tddft"):
+        parts = signature.split(" | ")
+        keywords = [p for p in parts if p.strip().startswith("!")]
+        method, basis, _ = classify_keywords(keywords, has_tddft_block=module == "tddft")
+        level = "/".join(x for x in (method, basis) if x) or "?"
+        return ("TD-DFT " if module == "tddft" else "DFT ") + level + suffix
+    if module == "stda":
+        return "sTDA" + suffix
+    return module + suffix
+
+
+def collect(s: Session, project: Project) -> list[dict]:
+    """Uma entrada por execução válida e não substituída do projeto (a mais recente por oligômero e protocolo)."""
+    stmt = (select(CalculationRun, Oligomer, MonomerUnit)
+            .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+            .where(MonomerUnit.project_id == project.id, CalculationRun.status.in_(VALID),
+                   CalculationRun.superseded.is_(False))
+            .order_by(CalculationRun.created_at))
+    latest: dict[tuple, dict] = {}
+    for run, oligomer, monomer in s.execute(stmt):
+        geometry = (run.parameters or {}).get("geometry")
+        label = short_label(run.module, run.protocol_signature, geometry)
+        values = {r.key: r.value for r in run.results}
+        check = (run.run_metadata or {}).get("structure_check") or {}
+        latest[(oligomer.id, label)] = {
+            "structure_match": check.get("match") if check.get("checked") else None,
+            "polymer": monomer.name, "variant": monomer.variant, "n_units": oligomer.n_units, "module": run.module,
+            "label": label, "protocol": run.protocol_signature, "geometry": geometry, "run_uid": run.uid,
+            "oligomer_uid": oligomer.uid, "status": run.status, "n_states": len(run.states),
+            "quantities": quantities_of(run.module, values),
+        }
+    return sorted(latest.values(), key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
+
+
+def _select(records: list[dict], *, n_units: int | None = None, variant: str | None = None, label: str | None = None) -> list[dict]:
+    return [r for r in records if (n_units is None or r["n_units"] == n_units)
+            and (variant is None or r["variant"] == variant) and (label is None or r["label"] == label)]
+
+
+def _value(record: dict, quantity: str) -> float | None:
+    item = record["quantities"].get(quantity)
+    return item["value"] if item and item.get("value") is not None else None
+
+
+def stats(xs: list[float], ys: list[float]) -> dict | None:
+    """r de Pearson, MAE, viés médio (y − x) e RMSE; ``None`` com menos de 3 pontos."""
+    if len(xs) < MIN_POINTS:
+        return None
+    x, y = np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
+    diff = y - x
+    r = None
+    if x.std() > 0 and y.std() > 0:
+        r = float(np.corrcoef(x, y)[0, 1])
+    return {"n": int(len(x)), "r": r, "mae": float(np.mean(np.abs(diff))), "bias": float(np.mean(diff)),
+            "rmse": float(np.sqrt(np.mean(diff ** 2)))}
+
+
+def fit_inverse_n(points: list[dict]) -> dict | None:
+    """Reta valor × 1/N (extrapolação para a cadeia longa); ``None`` com menos de 3 pontos (AC-08-4)."""
+    if len(points) < MIN_POINTS:
+        return None
+    x = np.asarray([1.0 / p["n"] for p in points])
+    y = np.asarray([p["value"] for p in points], dtype=float)
+    slope, intercept = np.polyfit(x, y, 1)
+    residual = float(np.sum((y - (intercept + slope * x)) ** 2))
+    total = float(np.sum((y - y.mean()) ** 2))
+    return {"slope": float(slope), "intercept": float(intercept), "r2": 1.0 - residual / total if total > 0 else 1.0,
+            "n": len(points)}
+
+
+def _too_few(n: int) -> str:
+    return f"São precisos {MIN_POINTS} pontos para a estatística; há {n}."
+
+
+def overview(records: list[dict], exp_summary: dict) -> dict:
+    labels: dict[str, dict] = {}
+    for r in records:
+        item = labels.setdefault(r["label"], {"label": r["label"], "module": r["module"], "n_runs": 0,
+                                               "quantities": set(), "n_units": set(), "has_spectrum": False})
+        item["n_runs"] += 1
+        item["quantities"] |= set(r["quantities"])
+        item["n_units"].add(r["n_units"])
+        item["has_spectrum"] = item["has_spectrum"] or r["n_states"] > 0
+    return {
+        "n_units": sorted({r["n_units"] for r in records}),
+        "variants": sorted({r["variant"] for r in records}),
+        "polymers": sorted({r["polymer"] for r in records}),
+        "labels": [{**v, "quantities": sorted(v["quantities"]), "n_units": sorted(v["n_units"])}
+                   for v in sorted(labels.values(), key=lambda v: v["label"])],
+        "quantities": QUANTITIES,
+        "experimental_keys": sorted({k for by_key in exp_summary.values() for k in by_key}),
+        "min_points": MIN_POINTS,
+        # Execuções cuja geometria não tem a fórmula do oligômero (ex.: faltam H nas pontas): entram nos gráficos
+        # como estão, mas o aviso precisa aparecer junto (nada é corrigido nem escondido em silêncio).
+        "n_runs": len(records),
+        "n_structure_mismatch": sum(1 for r in records if r.get("structure_match") is False),
+    }
+
+
+def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str | None = None) -> dict:
+    chosen = _select(records, n_units=n_units, variant=variant)
+    by_polymer: dict[tuple, list[dict]] = defaultdict(list)
+    for r in chosen:
+        by_polymer[(r["polymer"], r["variant"])].append(r)
+    polymers = []
+    for (polymer, var), rows in sorted(by_polymer.items()):
+        series = [{"label": r["label"], "module": r["module"], "run_uid": r["run_uid"],
+                   "homo": _value(r, "homo"), "lumo": _value(r, "lumo"), "gap": _value(r, "gap"),
+                   "origin": {q: r["quantities"][q]["origin"] for q in ("homo", "lumo", "gap") if q in r["quantities"]}}
+                  for r in sorted(rows, key=lambda r: r["label"])]
+        series = [x for x in series if x["homo"] is not None or x["lumo"] is not None]
+        experimental = {q: exp_summary[polymer][key] for q, key in EXPERIMENTAL_FOR.items()
+                        if polymer in exp_summary and key in exp_summary[polymer]}
+        if series or experimental:
+            polymers.append({"polymer": polymer, "variant": var, "series": series, "experimental": experimental})
+    return {"n_units": n_units, "variant": variant, "polymers": polymers,
+            "labels": sorted({x["label"] for p in polymers for x in p["series"]})}
+
+
+def parity(records: list[dict], quantity: str, x_label: str, y_label: str, *, n_units: int, variant: str | None = None) -> dict:
+    xs = {(r["polymer"], r["variant"]): _value(r, quantity) for r in _select(records, n_units=n_units, variant=variant, label=x_label)}
+    ys = {(r["polymer"], r["variant"]): _value(r, quantity) for r in _select(records, n_units=n_units, variant=variant, label=y_label)}
+    points = [{"polymer": k[0], "variant": k[1], "x": xs[k], "y": ys[k]} for k in sorted(xs)
+              if k in ys and xs[k] is not None and ys[k] is not None]
+    result = stats([p["x"] for p in points], [p["y"] for p in points])
+    return {"quantity": quantity, "x_label": x_label, "y_label": y_label, "n_units": n_units, "points": points,
+            "stats": result, "reason": None if result else _too_few(len(points))}
+
+
+def versus_experimental(records: list[dict], exp_summary: dict, quantity: str, exp_key: str, *, n_units: int,
+                        variant: str | None = None) -> dict:
+    by_label: dict[str, list[dict]] = defaultdict(list)
+    for r in _select(records, n_units=n_units, variant=variant):
+        calc = _value(r, quantity)
+        exp = exp_summary.get(r["polymer"], {}).get(exp_key)
+        if calc is None or exp is None:
+            continue
+        by_label[r["label"]].append({"polymer": r["polymer"], "variant": r["variant"], "calc": calc, "exp": exp["mean"],
+                                     "exp_std": exp["std"], "exp_n": exp["n"], "run_uid": r["run_uid"]})
+    series = []
+    for label in sorted(by_label):
+        points = sorted(by_label[label], key=lambda p: p["polymer"])
+        result = stats([p["exp"] for p in points], [p["calc"] for p in points])
+        series.append({"label": label, "points": points, "stats": result,
+                       "reason": None if result else _too_few(len(points))})
+    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "series": series}
+
+
+def convergence(records: list[dict], quantity: str, label: str, *, variant: str | None = None) -> dict:
+    by_polymer: dict[tuple, list[dict]] = defaultdict(list)
+    for r in _select(records, variant=variant, label=label):
+        value = _value(r, quantity)
+        if value is not None:
+            by_polymer[(r["polymer"], r["variant"])].append({"n": r["n_units"], "value": value, "run_uid": r["run_uid"]})
+    polymers = []
+    for (polymer, var), points in sorted(by_polymer.items()):
+        points.sort(key=lambda p: p["n"])
+        fit = fit_inverse_n(points)
+        polymers.append({"polymer": polymer, "variant": var, "points": points, "fit": fit,
+                         "reason": None if fit else f"São precisos {MIN_POINTS} pontos para a reta em 1/N; há {len(points)}."})
+    return {"quantity": quantity, "label": label, "polymers": polymers}
+
+
+def cost_accuracy(records: list[dict], exp_summary: dict, quantity: str, exp_key: str, walltimes: dict[str, float], *,
+                  n_units: int, variant: str | None = None) -> list[dict]:
+    """Por protocolo: MAE contra o experimental e tempo de parede mediano das execuções que têm tempo registrado."""
+    versus = versus_experimental(records, exp_summary, quantity, exp_key, n_units=n_units, variant=variant)
+    rows = []
+    for item in versus["series"]:
+        times = [walltimes[r["run_uid"]] for r in _select(records, n_units=n_units, variant=variant, label=item["label"])
+                 if r["run_uid"] in walltimes]
+        rows.append({"label": item["label"], "mae": item["stats"]["mae"] if item["stats"] else None,
+                     "n": len(item["points"]), "median_walltime_s": float(np.median(times)) if times else None,
+                     "n_timed": len(times)})
+    return rows
+
+
+def run_walltimes(s: Session) -> dict[str, float]:
+    return {ref: t for ref, t in s.execute(select(TimingSample.source_ref, TimingSample.walltime_s)
+                                           .where(TimingSample.source == "run"))}
+
+
+def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
+            fwhm_nm: float = 25.0) -> dict:
+    from ..parsers.spectra import SpectrumSettings, broadened_spectrum
+
+    stmt = (select(CalculationRun, MonomerUnit)
+            .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+            .where(MonomerUnit.project_id == project.id, MonomerUnit.name == polymer, Oligomer.n_units == n_units,
+                   CalculationRun.status.in_(VALID), CalculationRun.superseded.is_(False))
+            .order_by(CalculationRun.created_at))
+    latest: dict[tuple, dict] = {}
+    for run, monomer in s.execute(stmt):
+        if variant and monomer.variant != variant:
+            continue
+        states = [{"state": st.state, "energy_eV": st.energy_eV, "wavelength_nm": st.wavelength_nm,
+                   "oscillator_strength": st.oscillator_strength} for st in run.states]
+        if not states:
+            continue
+        label = short_label(run.module, run.protocol_signature, (run.parameters or {}).get("geometry"))
+        curve = broadened_spectrum(states, SpectrumSettings(gaussian_fwhm_nm=fwhm_nm))
+        latest[(monomer.variant, label)] = {
+            "label": label, "module": run.module, "variant": monomer.variant, "run_uid": run.uid,
+            "wavelength_nm": curve["wavelength_nm"], "intensity": curve["intensity"],
+            "sticks": [st for st in states if 250 <= st["wavelength_nm"] <= 1200], "n_states": len(states),
+        }
+    return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
+            "series": [latest[k] for k in sorted(latest)],
+            "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
+
+
+# --------------------------------------------------------------------------- #
+# Transições dos estados excitados (E23)
+# --------------------------------------------------------------------------- #
+
+def run_transitions(s: Session, run_uid: str) -> dict:
+    """Contribuições orbitais de cada estado, lidas na hora do arquivo de saída guardado na importação."""
+    from pathlib import Path
+
+    from ..db import RunFile
+    from ..parsers import transitions as T
+    from .errors import NotFound, ServiceError
+
+    run = s.scalar(select(CalculationRun).where(CalculationRun.uid == run_uid))
+    if run is None:
+        raise NotFound(f"Execução {run_uid} não encontrada.")
+    if run.module not in ("tddft", "stda"):
+        raise ServiceError("Só execuções de TD-DFT e sTDA têm estados excitados.", code="NOT_EXCITED")
+    role = "tddft_out" if run.module == "tddft" else "stda_out"
+    file = s.scalar(select(RunFile).where(RunFile.run_id == run.id, RunFile.role == role))
+    path = next((Path(p) for p in (file.stored_path, file.original_path) if p and Path(p).is_file()), None) if file else None
+    if path is None:
+        raise ServiceError("A saída desta execução não está neste computador (só o resumo foi importado).", code="NO_OUTPUT")
+    text = path.read_text(errors="replace")
+    parsed = T.orca_transitions(text) if run.module == "tddft" else T.stda_transitions(text)
+    states = T.labelled(parsed)
+    by_state = {st.state: st for st in run.states}
+    for st in states:  # força do oscilador e λ da tabela de absorção já importada (o ORCA não repete no bloco)
+        known = by_state.get(st["state"])
+        if known is not None:
+            st["f"] = known.oscillator_strength if st["f"] is None else st["f"]
+            st["wavelength_nm"] = st["wavelength_nm"] or known.wavelength_nm
+    return {"run_uid": run.uid, "module": run.module, "homo_index": parsed["homo"], "states": states,
+            "note": "Peso de cada par = contribuição na função de onda do estado (ORCA: já ao quadrado; sTDA: amplitude²). "
+                    "Rótulos relativos ao HOMO do cálculo."}

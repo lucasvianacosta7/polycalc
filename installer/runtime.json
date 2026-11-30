@@ -1,0 +1,1 @@
+{"runtime": 1, "_comment": "Versão da camada runtime (Python e dependências). Suba quando construct.yaml mudar de forma incompatível; cada tag assinada declara min_runtime."}

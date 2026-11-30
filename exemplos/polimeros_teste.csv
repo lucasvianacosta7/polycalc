@@ -1,0 +1,5 @@
+mol_name,smiles_F*
+P3HT,[*:1]c1sc([*:2])cc1CCCCCC
+PTQ10,[*:1]c1ccc(s1)-c1c(F)c(F)c([*:2])c2nc(OCC(CCCCCC)CCCCCCCC)cnc12
+PM6,[*:1]c1cc2c(-c3cc(F)c(CC(CC)CCCC)s3)c3sc(-c4ccc(s4)-c4c5C(=O)c6c(CC(CC)CCCC)sc(CC(CC)CCCC)c6C(=O)c5c(s4)-c4ccc([*:2])s4)cc3c(-c3cc(F)c(CC(CC)CCCC)s3)c2s1
+D18,[*:1]c1cc2c(-c3cc(F)c(CC(CC)CCCC)s3)c3sc(-c4c(CC(CCCC)CCCCCC)cc(s4)-c5cc6c(s5)c5sc(-c7cc(CC(CCCC)CCCCCC)c([*:2])s7)cc5c5nsnc65)cc3c(-c3cc(F)c(CC(CC)CCCC)s3)c2s1

@@ -1,0 +1,225 @@
+"""Linha de comando do PolyCalc.
+
+    polycalc serve [--host 127.0.0.1] [--port 8765] [--home ./polycalc_data]
+    polycalc check            # verifica RDKit/Mordred, versões e programas deste computador
+    polycalc db upgrade       # atualiza o banco (com backup, no SQLite)
+    polycalc timing scan PASTA   # lê os tempos de parede das saídas de uma pasta (base da estimativa)
+    polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def serve_warnings(host: str) -> list[str]:
+    if host in LOOPBACK:
+        return []
+    return [f"Aviso: com --host {host}, o PolyCalc ficará acessível na rede, sem senha. "
+            "Use só em rede confiável e acesse pelo endereço exato informado em --host."]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="polycalc", description="PolyCalc — modelagem computacional de polímeros")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    serve = sub.add_parser("serve", help="inicia a interface web e a API")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--home", default=None, help="diretório de dados (padrão: ./polycalc_data)")
+    serve.add_argument("--reload", action="store_true")
+
+    sub.add_parser("check", help="verifica dependências científicas")
+
+    user_cmd = sub.add_parser("user", help="pesquisadores")
+    user_sub = user_cmd.add_subparsers(dest="user_command", required=True)
+    reset = user_sub.add_parser("reset-password", help="define uma senha nova para um pesquisador")
+    reset.add_argument("name", help="nome do pesquisador, como aparece na tela de entrada")
+    maint = user_sub.add_parser("maintainer", help="marca quem mantém o PolyCalc (pode atualizar o programa pela tela)")
+    maint.add_argument("name", help="nome do pesquisador, como aparece na tela de entrada")
+    maint.add_argument("--remove", action="store_true", help="tira a marcação")
+
+    timing_cmd = sub.add_parser("timing", help="tempos de cálculo (base da estimativa)")
+    timing_sub = timing_cmd.add_subparsers(dest="timing_command", required=True)
+    scan = timing_sub.add_parser("scan", help="lê os tempos das saídas (ORCA, xtb) de uma pasta")
+    scan.add_argument("folder")
+    bench = timing_sub.add_parser("import-csv", help="importa uma tabela de benchmark (Functional, Basis, N_Atoms, Wall_Time_s...)")
+    bench.add_argument("csv")
+
+    export = sub.add_parser("export-geometries", help="junta as geometrias otimizadas de um pacote em xtbopt/ e dftopt/")
+    export.add_argument("package", help="pasta do pacote do pipeline")
+    export.add_argument("dest", help="pasta de destino")
+
+    db_cmd = sub.add_parser("db", help="banco de dados")
+    db_sub = db_cmd.add_subparsers(dest="db_command", required=True)
+    db_sub.add_parser("upgrade", help="atualiza o banco para a versão desta instalação")
+
+    presets_cmd = sub.add_parser("presets", help="pacote de padrões do laboratório (fora do git)")
+    presets_sub = presets_cmd.add_subparsers(dest="presets_command", required=True)
+    presets_sub.add_parser("status", help="mostra qual pacote de padrões está ativo")
+    p_install = presets_sub.add_parser("install", help="valida e instala o pacote de padrões do laboratório")
+    p_install.add_argument("file", help="presets.json levado ao PC (pen drive ou scp)")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "check":
+        import platform as py_platform
+
+        from . import __version__
+        from . import platform as plat
+        from .chem import RDKIT_AVAILABLE, rdkit_version
+        from .config import load_settings
+        from .descriptors.mordred_descriptors import MORDRED_AVAILABLE, software
+        from .pipeline import environment as env
+
+        system = plat.os_name()
+        print(f"PolyCalc {__version__}")
+        print(f"Sistema: {system} ({py_platform.platform()}) · scripts locais em {plat.local_script_name()}")
+        print(f"Python:  {py_platform.python_version()}")
+        print(f"RDKit:   {'OK ' + str(rdkit_version()) if RDKIT_AVAILABLE else 'NÃO INSTALADO'}")
+        print(f"Mordred: {'OK ' + str(software().get('version')) if MORDRED_AVAILABLE else 'NÃO INSTALADO'}")
+        if RDKIT_AVAILABLE and rdkit_version() != "2025.09.3":
+            print("Aviso: os CSVs de referência foram gerados com RDKit 2025.09.3; "
+                  "SMILES canônicos podem diferir em outras versões (InChIKeys não devem mudar).")
+        print("Programas de cálculo (instalados no PATH deste computador):")
+        for tool in env.tool_report(load_settings(), system):
+            if tool["state"] == "found":
+                print(f"  ✓ {tool['label']}: encontrado em {tool['path']}")
+            elif tool["state"] == "unavailable":
+                print(f"  – {tool['label']}: indisponível neste sistema (só {', '.join(tool['only_on'])})")
+            else:
+                print(f"  ✗ {tool['label']}: {tool['note'] or 'não encontrado'}")
+        if not RDKIT_AVAILABLE:
+            print("O RDKit é obrigatório. Crie o ambiente com:  conda env create -f environment.yml")
+        return 0 if RDKIT_AVAILABLE else 1
+
+    if args.command == "export-geometries":
+        from pathlib import Path
+
+        from .pipeline.service import export_geometries
+
+        package = Path(args.package)
+        if not package.is_dir():
+            print(f"Pasta do pacote não encontrada: {package}", file=sys.stderr)
+            return 1
+        report = export_geometries(package, Path(args.dest))
+        for name, r in report.items():
+            print(f"{name}: {len(r['copied'])} geometria(s) copiada(s) para {Path(args.dest) / name}")
+            if r["missing"]:
+                print(f"  faltam em {name}: {', '.join(r['missing'])}")
+        return 0
+
+    if args.command == "user":
+        import getpass
+
+        from .config import load_settings
+        from .db import Database
+        from .db.migrate import ensure_schema
+        from .services import users
+        from .services.errors import ServiceError
+
+        settings = load_settings()
+        db = Database(settings.db_url)
+        ensure_schema(settings, db.engine)
+        with db.session() as s:
+            found = users.find(s, args.name)
+            if found is None:
+                print(f"Pesquisador não encontrado: {args.name}", file=sys.stderr)
+                return 1
+            user_uid = found.uid
+        if args.user_command == "maintainer":
+            from .services import updates
+
+            updates.set_maintainer(settings, user_uid, not args.remove)
+            print(f"{args.name} {'não é mais' if args.remove else 'agora é'} mantenedor do PolyCalc neste computador.")
+            return 0
+        first = getpass.getpass(f"Nova senha para {args.name}: ")
+        if first != getpass.getpass("Repita a nova senha: "):
+            print("As senhas não conferem.", file=sys.stderr)
+            return 1
+        try:
+            with db.session() as s:
+                users.reset_password(s, args.name, first)
+        except ServiceError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print(f"Senha de {args.name} redefinida.")
+        return 0
+
+    if args.command == "timing":
+        from .config import load_settings
+        from .db import Database
+        from .db.migrate import ensure_schema
+        from .services import timing
+
+        settings = load_settings()
+        db = Database(settings.db_url)
+        ensure_schema(settings, db.engine)
+        try:
+            with db.session() as s:
+                if args.timing_command == "scan":
+                    r = timing.scan_folder(s, args.folder)
+                    print(f"{r['files_seen']} arquivos lidos · {r['added']} tempos novos · {r['already_known']} já conhecidos · "
+                          f"{r['skipped_failed']} sem terminação normal · {r['skipped_unknown']} não reconhecidos")
+                else:
+                    r = timing.import_benchmark_csv(s, args.csv)
+                    print(f"{r['added']} tempos novos · {r['already_known']} já conhecidos · {r['skipped_failed']} linhas sem sucesso ou sem tempo")
+        except (ValueError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
+
+    if args.command == "db":
+        from .config import load_settings
+        from .db.migrate import MigrationError, ensure_schema
+
+        try:
+            backup = ensure_schema(load_settings())
+        except MigrationError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print(f"Banco atualizado. Backup em {backup}" if backup else "O banco já está na versão mais recente.")
+        return 0
+
+    if args.command == "presets":
+        from pathlib import Path
+
+        from . import presets
+        from .config import load_settings
+        from .services.updates import source_root
+
+        settings = load_settings()
+        try:
+            if args.presets_command == "install":
+                info = presets.install(Path(args.file), settings.home)
+                print(f"Pacote de padrões '{info['name']}' {info['version']} instalado. "
+                      "Reinicie o PolyCalc para usar.")
+            st = presets.load(settings.home, repo_root=source_root())
+        except (presets.PresetsError, OSError) as exc:
+            print(f"Recusado: {exc}", file=sys.stderr)
+            return 1
+        print(st["message"])
+        return 0 if st["active"] or args.presets_command == "status" else 1
+
+    if args.command == "serve":
+        import uvicorn
+
+        if args.home:
+            os.environ["POLYCALC_HOME"] = args.home
+        os.environ["POLYCALC_HOST"] = args.host
+        os.environ["POLYCALC_PORT"] = str(args.port)
+        for warning in serve_warnings(args.host):
+            print(warning, file=sys.stderr)
+        print(f"PolyCalc em http://{args.host}:{args.port}  (dados: {os.environ.get('POLYCALC_HOME', './polycalc_data')})")
+        uvicorn.run("polycalc.api.app:create_app", factory=True, host=args.host, port=args.port, reload=args.reload)
+        return 0
+    return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

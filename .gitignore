@@ -1,0 +1,45 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+.DS_Store
+.ipynb_checkpoints/
+
+# Dados locais da aplicação (banco SQLite, uploads, exportações)
+polycalc_data/
+*.sqlite3
+.env
+.env.*
+!.env.example
+
+# Dados de teste privados (saídas reais de cálculo e tabelas de resultados): ficam só na máquina de quem os tem.
+tests/reference/
+tests/fixtures/xtb/
+tests/fixtures/stda/
+tests/fixtures/tddft/
+tests/fixtures/orca/
+tests/fixtures/db_v0_2.sqlite
+tests/fixtures/db_v0_2.counts.json
+
+# Padrões de um laboratório e snapshots com os mesmos valores nunca entram no git
+# (ficam fora do repositório, indicados por POLYCALC_PRESETS_FILE / POLYCALC_PRESETS_GOLDEN).
+presets/
+tests/fixtures/schema_*_golden.json
+
+# Notas de trabalho e ferramentas de agentes: fora do repositório público
+AGENTS.md
+CLAUDE.md
+.wize/
+.claude/
+.agents/
+
+# Executáveis do sTDA para o instalador do Linux (binários de terceiros; não vão para o git)
+installer/stda-bin/
+
+# Entregas locais (PDFs, zips de documentação)
+entregas/

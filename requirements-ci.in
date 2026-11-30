@@ -1,0 +1,7 @@
+# Ferramentas de build travadas no requirements-lock.txt. O CI instala o PolyCalc com
+# --no-build-isolation, então o build usa estas versões, e não a mais nova do PyPI.
+setuptools==84.2.1
+wheel==0.48.0
+# Lint e tipos no CI (ruff.toml, mypy.ini).
+ruff==0.17.6
+mypy==2.4.1

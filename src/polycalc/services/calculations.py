@@ -1,0 +1,553 @@
+"""Execuções computacionais: cálculo de descritores e importação de saídas (xTB, sTDA, DFT, TD-DFT)."""
+
+from __future__ import annotations
+
+import re
+import shutil
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+from typing import cast
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import __version__
+from ..config import Settings
+from ..db import CalculationRun, Database, ExcitedState, MonomerUnit, Oligomer, Result, RunFile
+from ..db.models import RepeatUnitTemplate, utcnow
+from ..modules import get_module
+from ..parsers.common import ParseResult, sha256_file
+from ..files import is_within
+from ..parsers.geometry import compare_formula, elements_from_orca_echo, elements_from_xyz
+from ..runners import JobContext
+from .errors import ServiceError
+from .structures import get_oligomer, get_project
+
+# --------------------------------------------------------------------------- #
+# Assinatura de protocolo — impede misturar configurações diferentes sem aviso
+# --------------------------------------------------------------------------- #
+
+_XTB_PATH_TOKEN = re.compile(r"^\S*(xtb|\.xyz|\.coord|\.mol|\.sdf)$", re.IGNORECASE)
+
+
+def _xtb_flags(program_call: str | None) -> str:
+    if not program_call:
+        return "?"
+    tokens = program_call.split()
+    return " ".join(t for t in tokens if not _XTB_PATH_TOKEN.match(t) and "/" not in t)
+
+
+def protocol_signature(module: str, software: dict, metadata: dict, parameters: dict) -> str:
+    if module == "xtb":
+        sig = f"xtb {metadata.get('xtb_version', '?')} | opt: {_xtb_flags(metadata.get('program_call'))}"
+        if metadata.get("props_program_call"):
+            sig += f" | props: {_xtb_flags(metadata.get('props_program_call'))}"
+        return sig
+    if module in ("dft", "tddft"):
+        keywords = " ".join(metadata.get("keywords") or []) or "?"
+        blocks = []
+        capture = False
+        for line in metadata.get("input_echo") or []:
+            low = line.strip().lower()
+            if low.startswith(("%tddft", "%tda", "%cis", "%scf", "%geom", "%method", "%basis", "%cpcm")):
+                capture = True
+            if capture:
+                blocks.append(line.strip())
+                if low == "end":
+                    capture = False
+        sig = f"ORCA {metadata.get('orca_version', '?')} | {keywords}"
+        if blocks:
+            sig += " | " + " ".join(blocks)
+        if parameters.get("geometry"):
+            sig += f" | geometria: {parameters['geometry']}"
+        return sig
+    if module == "stda":
+        return (f"stda {metadata.get('stda_version', '?')} | faixa: {metadata.get('spectral_range_eV', '?')} eV"
+                f" | ax: {metadata.get('ax_DF', '?')} | geometria: {parameters.get('geometry', '?')}")
+    return f"{software.get('name', module)} {software.get('version', '?')}"
+
+
+# --------------------------------------------------------------------------- #
+# Persistência de uma execução
+# --------------------------------------------------------------------------- #
+
+def _supersede_previous(s: Session, oligomer: Oligomer, module: str, signature: str | None, keep_id: int) -> None:
+    previous = s.scalars(
+        select(CalculationRun).where(
+            CalculationRun.oligomer_id == oligomer.id,
+            CalculationRun.module == module,
+            CalculationRun.protocol_signature == signature,
+            CalculationRun.id != keep_id,
+        )
+    ).all()
+    for run in previous:
+        run.superseded = True
+
+
+def store_parse_result(
+    s: Session,
+    settings: Settings,
+    oligomer: Oligomer,
+    parsed: ParseResult,
+    *,
+    file_roles: Mapping[str, Path | None],
+    parameters: dict,
+    software: dict,
+    source_dir: str | None,
+    copy_files: bool,
+    job_uid: str | None,
+    structure_check: dict | None = None,
+    mode: str = "imported",
+) -> CalculationRun:
+    metadata = dict(parsed.metadata)
+    warnings = list(parsed.warnings)
+    outside = {role for role, path in file_roles.items()
+               if path and source_dir and not is_within(source_dir, path)}
+    for role in sorted(outside):
+        warnings.append(f"O arquivo {Path(cast(Path, file_roles[role])).name} aponta para fora da pasta importada "
+                        "(link simbólico); não foi copiado nem registrado.")
+    if structure_check:
+        metadata["structure_check"] = structure_check
+        if structure_check.get("checked") and not structure_check.get("match"):
+            warnings.append(
+                f"A geometria do cálculo ({structure_check['observed']}) não corresponde à fórmula do oligômero "
+                f"({structure_check['expected']}). Confira se a pasta corresponde a esta estrutura/variante."
+            )
+    signature = protocol_signature(parsed.module, software, metadata, parameters)
+    run = CalculationRun(
+        oligomer_id=oligomer.id, module=parsed.module, mode=mode, parameters=parameters, software=software,
+        protocol_signature=signature, run_metadata=metadata, warnings=warnings, errors=list(parsed.errors),
+        source_dir=source_dir, job_uid=job_uid, started_at=utcnow(), finished_at=utcnow(),
+        polycalc_version=__version__,
+    )
+    if parsed.errors:
+        run.status = "failed"
+    else:
+        run.status = "completed_with_warnings" if warnings else "completed"
+    s.add(run)
+    s.flush()
+
+    storage = settings.files_dir / run.uid
+    for role, path in file_roles.items():
+        if not path:
+            continue
+        path = Path(path)
+        stored = None
+        if role in outside:
+            s.add(RunFile(run_id=run.id, role=role, original_path=str(path), stored_path=None))
+            continue
+        if copy_files and path.is_file():
+            storage.mkdir(parents=True, exist_ok=True)
+            stored = storage / path.name
+            shutil.copy2(path, stored)
+        s.add(RunFile(
+            run_id=run.id, role=role, original_path=str(path), stored_path=str(stored) if stored else None,
+            sha256=sha256_file(path) if path.is_file() else None,
+            size_bytes=path.stat().st_size if path.is_file() else None,
+        ))
+
+    for prop in parsed.properties:
+        s.add(Result(
+            run_id=run.id, oligomer_id=oligomer.id, module=parsed.module, key=prop.key, value=prop.value,
+            unit=prop.unit, status="ok" if prop.value is not None else "missing",
+            reason=prop.note if prop.value is None else None, source_file=prop.source_file,
+            derived_from=prop.derived_from,
+        ))
+    for st in parsed.states:
+        s.add(ExcitedState(
+            run_id=run.id, state=int(st["state"]), energy_eV=float(st["energy_eV"]),
+            wavelength_nm=float(st["wavelength_nm"]), oscillator_strength=float(st["oscillator_strength"]),
+            transition=st.get("transition"),
+        ))
+    if run.status != "failed":
+        _supersede_previous(s, oligomer, parsed.module, signature, run.id)
+        _record_timing(s, file_roles, run.uid)
+    s.flush()
+    return run
+
+
+# Arquivo principal de cada módulo, de onde sai o tempo de parede (AC-09-5).
+_TIMING_ROLES = ("main_out", "orca_out", "tddft_out")
+
+
+def _record_timing(s: Session, file_roles: Mapping, run_uid: str) -> None:
+    from . import timing
+
+    for role in _TIMING_ROLES:
+        path = file_roles.get(role)
+        if path and Path(path).is_file():
+            sample = timing.sample_from_output(Path(path), run_uid)
+            if sample:
+                timing.add_samples(s, [sample])
+            return
+
+
+# --------------------------------------------------------------------------- #
+# Importação de saídas a partir de uma pasta (convenções dos notebooks)
+# --------------------------------------------------------------------------- #
+
+DEFAULT_PATTERNS = {
+    "xtb": "{name}_{N}/GFN-XTB2",
+    "stda": "xtbopt_{name}_{N}",
+    "tddft": "dftopt_{name}_{N}",
+    "dft": "{name}_{N}",
+}
+
+
+def resolve_folder(root: Path, relative: str, *, confine: bool = True) -> Path | None:
+    """Resolve um caminho relativo comparando cada segmento sem diferenciar maiúsculas.
+
+    Com ``confine`` (padrão), devolve ``None`` se o resultado — seguindo links simbólicos — sair de ``root``.
+    """
+
+    current = root
+    for part in Path(relative).parts:
+        direct = current / part
+        if direct.is_dir():
+            current = direct
+            continue
+        if not current.is_dir():
+            return None
+        match = next((c for c in current.iterdir() if c.is_dir() and c.name.casefold() == part.casefold()), None)
+        if match is None:
+            return None
+        current = match
+    if not current.is_dir():
+        return None
+    return current if not confine or is_within(root, current) else None
+
+
+def _geometry_label(pattern: str) -> str | None:
+    for prefix in ("xtbopt", "dftopt"):
+        if pattern.lower().startswith(prefix):
+            return prefix
+    return None
+
+
+def parse_folder(module: str, folder: Path, name_n: str, *, orbital_table: str = "last") -> tuple[ParseResult, dict, Counter | None]:
+    """Lê os arquivos esperados de um módulo dentro da pasta de um cálculo."""
+
+    from ..parsers import orca, stda, xtb
+
+    if module == "xtb":
+        def child(filename):
+            return next((c for c in folder.iterdir() if c.is_file() and c.name.casefold() == filename.casefold()), None)
+
+        roles = {"main_out": child(f"{name_n}.out"), "props_out": child(f"{name_n}_props.out"),
+                 "opt_xyz": child("xtbopt.xyz")}
+        parsed = xtb.parse_xtb_run(roles["main_out"], roles["props_out"], roles["opt_xyz"])
+        elements = elements_from_xyz(roles["opt_xyz"]) if roles["opt_xyz"] else None
+        return parsed, roles, elements
+    if module == "stda":
+        found = stda.find_stda_files(folder)
+        roles = {"spectrum_dat": found["spectrum_dat"], "stda_out": found["stda_out"]}
+        if not found["spectrum_dat"]:
+            parsed = ParseResult(module="stda", errors=["Nenhum *spectrum.dat ou tda.dat encontrado."])
+            return parsed, roles, None
+        parsed = stda.parse_stda_run(found["spectrum_dat"], found["stda_out"])
+        geom = folder / "geom.xyz"
+        if geom.is_file():
+            roles["geometry_xyz"] = geom
+        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+    if module == "tddft":
+        out = orca.find_tddft_output(folder)
+        roles = {"tddft_out": out}
+        if out is None:
+            return ParseResult(module="tddft", errors=["Nenhum *tddft.out encontrado."]), roles, None
+        parsed = orca.parse_orca_tddft(out)
+        from ..parsers.common import read_text
+        return parsed, roles, elements_from_orca_echo(orca.extract_input_echo(read_text(out)))
+    if module == "dft":
+        outs = sorted(p for p in folder.glob("*.out") if "tddft" not in p.name.lower())
+        roles = {"orca_out": outs[0] if outs else None}
+        if not outs:
+            return ParseResult(module="dft", errors=["Nenhuma saída ORCA (*.out) encontrada."]), roles, None
+        xyz = sorted(folder.glob("*opt.xyz")) or sorted(folder.glob("*.xyz"))
+        parsed = orca.parse_orca_dft(outs[0], orbital_table=orbital_table, geometry_xyz=xyz[0] if xyz else None)
+        if xyz:
+            roles["geometry_xyz"] = xyz[0]
+        return parsed, roles, elements_from_xyz(xyz[0]) if xyz else None
+    raise ServiceError(f"O módulo '{module}' não aceita importação de saídas.")
+
+
+
+def software_from_metadata(module: str, metadata: dict) -> dict:
+    if module in ("xtb", "md"):
+        return {"name": "xtb", "version": metadata.get("xtb_version")}
+    if module == "stda":
+        return {"name": "stda", "version": metadata.get("stda_version")}
+    if module in ("dft", "tddft"):
+        return {"name": "ORCA", "version": metadata.get("orca_version")}
+    return {"name": module}
+
+
+def _project_oligomers(s: Session, project_uid: str, monomer_uids: list[str] | None, n_units: list[int] | None):
+    project = get_project(s, project_uid)
+    stmt = (
+        select(Oligomer)
+        .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+        .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+        .where(MonomerUnit.project_id == project.id)
+        .order_by(MonomerUnit.name, Oligomer.n_units)
+    )
+    if monomer_uids:
+        stmt = stmt.where(MonomerUnit.uid.in_(monomer_uids))
+    if n_units:
+        stmt = stmt.where(Oligomer.n_units.in_(n_units))
+    return project, s.scalars(stmt).all()
+
+
+def preview_folder_import(db: Database, payload: dict) -> dict:
+    """Mostra, sem gravar, quais oligômeros têm pasta correspondente."""
+
+    module = payload["module"]
+    root = Path(payload["root"]).expanduser()
+    if not root.is_dir():
+        raise ServiceError(f"Pasta não encontrada no servidor: {root}")
+    pattern = payload.get("folder_pattern") or DEFAULT_PATTERNS[module]
+    aliases = payload.get("aliases") or {}
+    rows = []
+    with db.session() as s:
+        _, oligomers = _project_oligomers(s, payload["project_uid"], payload.get("monomer_uids"), payload.get("n_units"))
+        for o in oligomers:
+            name = o.template.monomer.name
+            folder = None
+            used = None
+            outside = False
+            for candidate in [name, *([aliases[name]] if name in aliases else [])]:
+                rel = pattern.format(name=candidate, N=o.n_units)
+                folder = resolve_folder(root, rel, confine=False)
+                if folder and not is_within(root, folder):
+                    folder, outside = None, True
+                    continue
+                if folder:
+                    used = candidate
+                    break
+            rows.append({"oligomer_uid": o.uid, "polymer": name, "variant": o.template.monomer.variant,
+                         "n_units": o.n_units, "folder": str(folder) if folder else None, "name_used": used,
+                         "ambiguous": False, "outside": outside and not folder})
+    # A mesma pasta não pode alimentar duas estruturas diferentes (ex.: variantes full e truncated
+    # com o mesmo nome). Nesses casos nada é importado até o usuário escolher a variante.
+    by_folder: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["folder"]:
+            by_folder.setdefault(r["folder"], []).append(r)
+    n_ambiguous = 0
+    for group in by_folder.values():
+        if len(group) > 1:
+            for r in group:
+                r["ambiguous"] = True
+                n_ambiguous += 1
+    return {"module": module, "root": str(root), "pattern": pattern, "rows": rows,
+            "n_found": sum(1 for r in rows if r["folder"] and not r["ambiguous"]), "n_total": len(rows),
+            "n_ambiguous": n_ambiguous, "n_outside": sum(1 for r in rows if r["outside"])}
+
+
+def task_import_folder(db: Database, settings: Settings):
+    def run(ctx: JobContext, payload: dict) -> str:
+        module = payload["module"]
+        get_module(module)
+        preview = preview_folder_import(db, payload)
+        pattern = preview["pattern"]
+        geometry = payload.get("geometry") or _geometry_label(pattern)
+        rows = [r for r in preview["rows"] if r["folder"] and not r["ambiguous"]]
+        if preview["n_ambiguous"]:
+            ctx.log(f"{preview['n_ambiguous']} oligômero(s) ignorados: a mesma pasta corresponde a mais de uma "
+                    "variante com o mesmo nome. Filtre pela variante (full/truncated) e importe novamente.")
+        if preview["n_outside"]:
+            ctx.log(f"{preview['n_outside']} pasta(s) ignorada(s): o caminho leva para fora da pasta escolhida "
+                    "(link simbólico ou '..').")
+        ctx.set_total(len(rows))
+        ctx.log(f"{preview['n_found']} de {preview['n_total']} oligômeros com pasta correspondente.")
+        problems = 0
+        for i, row in enumerate(rows, start=1):
+            folder = Path(row["folder"])
+            name_n = f"{row['name_used']}_{row['n_units']}"
+            parsed, roles, elements = parse_folder(module, folder, name_n, orbital_table=payload.get("orbital_table", "last"))
+            with db.session() as s:
+                oligomer = get_oligomer(s, row["oligomer_uid"])
+                parameters = {"folder_pattern": pattern, "root": preview["root"], "name_used": row["name_used"]}
+                if geometry:
+                    parameters["geometry"] = geometry
+                if module == "dft":
+                    parameters["orbital_table"] = payload.get("orbital_table", "last")
+                run_obj = store_parse_result(
+                    s, settings, oligomer, parsed, file_roles=roles, parameters=parameters,
+                    software=software_from_metadata(module, parsed.metadata), source_dir=str(folder),
+                    copy_files=payload.get("copy_files", True), job_uid=ctx.job_uid,
+                    structure_check=compare_formula(oligomer.formula, elements),
+                )
+                if run_obj.status != "completed":
+                    problems += 1
+                line = f"{row['polymer']} N={row['n_units']}: {run_obj.status} ({run_obj.uid})"
+            ctx.log(line)
+            ctx.progress(i, f"{row['polymer']} N={row['n_units']}")
+        missing = preview["n_total"] - preview["n_found"] - preview["n_ambiguous"] - preview["n_outside"]
+        if missing:
+            ctx.log(f"{missing} oligômero(s) sem pasta correspondente — nada foi importado para eles.")
+        return ("completed_with_warnings" if (problems or missing or preview["n_ambiguous"] or preview["n_outside"])
+                else "completed")
+
+    return run
+
+
+def import_uploaded_files(db: Database, settings: Settings, oligomer_uid: str, module: str,
+                          files: dict[str, Path], parameters: dict | None = None) -> str:
+    """Importa arquivos enviados pela interface para um oligômero específico."""
+
+    from ..parsers import orca, stda, xtb
+    from ..parsers.common import read_text
+
+    parameters = dict(parameters or {})
+    elements = None
+    if module == "xtb":
+        parsed = xtb.parse_xtb_run(files.get("main_out"), files.get("props_out"), files.get("opt_xyz"))
+        if files.get("opt_xyz"):
+            elements = elements_from_xyz(files["opt_xyz"])
+    elif module == "stda":
+        if not files.get("spectrum_dat"):
+            raise ServiceError("Envie o arquivo *_spectrum.dat do sTDA.")
+        parsed = stda.parse_stda_run(files["spectrum_dat"], files.get("stda_out"))
+    elif module == "tddft":
+        if not files.get("tddft_out"):
+            raise ServiceError("Envie a saída ORCA do TD-DFT (*.out).")
+        parsed = orca.parse_orca_tddft(files["tddft_out"])
+        elements = elements_from_orca_echo(orca.extract_input_echo(read_text(files["tddft_out"])))
+    elif module == "dft":
+        if not files.get("orca_out"):
+            raise ServiceError("Envie a saída ORCA do DFT (*.out).")
+        parsed = orca.parse_orca_dft(files["orca_out"], orbital_table=parameters.get("orbital_table", "last"))
+        parameters.setdefault("orbital_table", "last")
+    else:
+        raise ServiceError(f"O módulo '{module}' não aceita importação de saídas.")
+
+    with db.session() as s:
+        oligomer = get_oligomer(s, oligomer_uid)
+        run = store_parse_result(
+            s, settings, oligomer, parsed, file_roles=files, parameters=parameters,
+            software=software_from_metadata(module, parsed.metadata), source_dir=None, copy_files=True,
+            job_uid=None, structure_check=compare_formula(oligomer.formula, elements),
+        )
+        return run.uid
+
+
+# --------------------------------------------------------------------------- #
+# Descritores RDKit / Mordred (calculados pela aplicação)
+# --------------------------------------------------------------------------- #
+
+def task_descriptors(db: Database, settings: Settings):
+    def run(ctx: JobContext, payload: dict) -> str:
+        from ..chem._rdkit import Chem, require_rdkit
+        from ..descriptors import mordred_descriptors, rdkit_descriptors
+
+        require_rdkit()
+        modules = [m for m in payload.get("modules", ["rdkit"]) if m in ("rdkit", "mordred")]
+        if "mordred" in modules:
+            mordred_descriptors.require_mordred()
+        uids = payload["oligomer_uids"]
+        ctx.set_total(len(uids) * len(modules))
+        done = 0
+        problems = 0
+        for uid in uids:
+            with db.session() as s:
+                oligomer = get_oligomer(s, uid)
+                label = f"{oligomer.template.monomer.name} N={oligomer.n_units}"
+                smiles = oligomer.smiles
+                oligomer_id = oligomer.id
+            for module in modules:
+                done += 1
+                if not smiles:
+                    ctx.log(f"{label}: oligômero sem estrutura válida — {module} ignorado.")
+                    problems += 1
+                    ctx.progress(done)
+                    continue
+                with db.session() as s:
+                    software = (rdkit_descriptors if module == "rdkit" else mordred_descriptors).software()
+                    run_obj = CalculationRun(
+                        oligomer_id=oligomer_id, module=module, mode="computed", status="running",
+                        parameters={"input": "SMILES do oligômero", "structure": "2D"},
+                        software=software, protocol_signature=protocol_signature(module, software, {}, {}),
+                        job_uid=ctx.job_uid, started_at=utcnow(), polycalc_version=__version__,
+                    )
+                    s.add(run_obj)
+                    s.flush()
+                    run_id, run_uid, signature = run_obj.id, run_obj.uid, run_obj.protocol_signature
+                try:
+                    mol = Chem.MolFromSmiles(smiles)
+                    calc_error = ""
+                    if module == "rdkit":
+                        values = rdkit_descriptors.calculate(mol)
+                    else:
+                        values, calc_error = mordred_descriptors.calculate(mol)
+                    n_missing = sum(1 for v in values if v.value is None)
+                    with db.session() as s:
+                        s.bulk_save_objects([
+                            Result(run_id=run_id, oligomer_id=oligomer_id, module=module, key=v.name, value=v.value,
+                                   unit=None, status="ok" if v.value is not None else "missing",
+                                   reason_type=v.reason_type, reason=(v.reason or None) and v.reason[:500])
+                            for v in values
+                        ])
+                        run_obj = s.get(CalculationRun, run_id)
+                        run_obj.run_metadata = {"n_descriptors": len(values), "n_missing": n_missing,
+                                                "calculator_error": calc_error or None}
+                        if calc_error:
+                            run_obj.status = "failed"
+                            run_obj.errors = [calc_error]
+                        else:
+                            run_obj.status = "completed"
+                            if n_missing:
+                                run_obj.warnings = [f"{n_missing} descritor(es) sem valor; motivos registrados por descritor."]
+                        run_obj.finished_at = utcnow()
+                        if run_obj.status != "failed":
+                            olig = s.get(Oligomer, oligomer_id)
+                            _supersede_previous(s, olig, module, signature, run_id)
+                    ctx.log(f"{label}: {module} {len(values)} descritores, {n_missing} ausentes ({run_uid}).")
+                except Exception as exc:
+                    problems += 1
+                    with db.session() as s:
+                        run_obj = s.get(CalculationRun, run_id)
+                        run_obj.status = "failed"
+                        run_obj.errors = [f"{type(exc).__name__}: {exc}"]
+                        run_obj.finished_at = utcnow()
+                    ctx.log(f"{label}: {module} falhou — {exc}")
+                ctx.progress(done, f"{label} · {module}")
+        return "completed_with_warnings" if problems else "completed"
+
+    return run
+
+
+# --------------------------------------------------------------------------- #
+# Serialização
+# --------------------------------------------------------------------------- #
+
+def run_dict(run: CalculationRun, deep: bool = False) -> dict:
+    o = run.oligomer
+    data = {
+        "uid": run.uid, "module": run.module, "mode": run.mode, "status": run.status,
+        "superseded": run.superseded, "protocol_signature": run.protocol_signature,
+        "parameters": run.parameters, "software": run.software, "warnings": run.warnings or [],
+        "errors": run.errors or [], "source_dir": run.source_dir, "job_uid": run.job_uid,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "oligomer_uid": o.uid, "polymer": o.template.monomer.name, "variant": o.template.monomer.variant,
+        "n_units": o.n_units, "n_results": len(run.results), "n_states": len(run.states),
+    }
+    if deep:
+        data["metadata"] = run.run_metadata
+        data["files"] = [
+            {"role": f.role, "original_path": f.original_path, "stored_path": f.stored_path, "sha256": f.sha256,
+             "size_bytes": f.size_bytes} for f in run.files
+        ]
+        limit = 400 if run.module != "mordred" else 2000
+        data["results"] = [
+            {"key": r.key, "value": r.value, "unit": r.unit, "status": r.status, "reason_type": r.reason_type,
+             "reason": r.reason, "source_file": r.source_file, "derived_from": r.derived_from}
+            for r in run.results[:limit]
+        ]
+        data["states"] = [
+            {"state": st.state, "energy_eV": st.energy_eV, "wavelength_nm": st.wavelength_nm,
+             "oscillator_strength": st.oscillator_strength, "transition": st.transition}
+            for st in sorted(run.states, key=lambda x: x.state)
+        ]
+    return data

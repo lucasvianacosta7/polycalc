@@ -1,0 +1,34 @@
+{
+  "orca_version": "6.1",
+  "note": "Lista de palavras-chave do ORCA 6.1 oferecidas nas listas do PolyCalc. Não substitui o manual: o que não estiver aqui entra pelos campos livres. Ainda não conferida linha a linha contra o manual (AC-03-3).",
+  "composites": ["B97-3c", "r2SCAN-3c", "PBEh-3c", "wB97X-3c", "B3LYP-3c", "HF-3c"],
+  "functionals": {
+    "Compostos (3c)": ["B97-3c", "r2SCAN-3c", "PBEh-3c", "wB97X-3c", "B3LYP-3c", "HF-3c"],
+    "LDA": ["HFS", "LSD", "VWN3", "PWLDA"],
+    "GGA": ["BP86", "BLYP", "OLYP", "GLYP", "XLYP", "PW91", "mPWPW", "mPWLYP", "PBE", "RPBE", "revPBE", "RPW86PBE", "PWP", "B97-D3"],
+    "meta-GGA": ["TPSS", "revTPSS", "M06L", "SCANfunc", "rSCAN", "r2SCAN", "B97M-V", "B97M-D3BJ", "B97M-D4"],
+    "Híbrido": ["B1LYP", "B3LYP", "B3LYP/G", "O3LYP", "X3LYP", "B1P86", "B3P86", "B3PW91", "PW1PW", "mPW1PW", "mPW1LYP", "PBE0", "revPBE0", "revPBE38", "BHANDHLYP"],
+    "meta-híbrido": ["TPSSh", "TPSS0", "M06", "M062X", "PW6B95", "r2SCANh", "r2SCAN0", "r2SCAN50"],
+    "Separação de alcance": ["CAM-B3LYP", "LC-BLYP", "LC-PBE", "wB97", "wB97X", "wB97X-D3", "wB97X-D3BJ", "wB97X-D4", "wB97X-V", "wB97M-V", "wB97M-D3BJ", "wB97M-D4", "wr2SCAN"],
+    "Duplo-híbrido": ["B2PLYP", "mPW2PLYP", "B2GP-PLYP", "B2K-PLYP", "B2T-PLYP", "PWPB95", "DSD-BLYP", "DSD-PBEP86", "DSD-PBEB95", "wB2PLYP", "wB2GP-PLYP", "PBE-QIDH", "PBE0-DH"]
+  },
+  "labels": {"wB97": "ωB97", "wB97X": "ωB97X", "wB97X-D3": "ωB97X-D3", "wB97X-D3BJ": "ωB97X-D3BJ", "wB97X-D4": "ωB97X-D4", "wB97X-V": "ωB97X-V",
+             "wB97M-V": "ωB97M-V", "wB97M-D3BJ": "ωB97M-D3BJ", "wB97M-D4": "ωB97M-D4", "wB97X-3c": "ωB97X-3c", "wr2SCAN": "ωr²SCAN",
+             "r2SCAN": "r²SCAN", "r2SCANh": "r²SCANh", "r2SCAN0": "r²SCAN0", "r2SCAN50": "r²SCAN50", "r2SCAN-3c": "r²SCAN-3c",
+             "wB2PLYP": "ωB2PLYP", "wB2GP-PLYP": "ωB2GP-PLYP", "LSD": "LSD (VWN5)"},
+  "basis_sets": {
+    "Karlsruhe (def2)": ["def2-SV(P)", "def2-SVP", "def2-TZVP(-f)", "def2-TZVP", "def2-TZVPP", "def2-QZVP", "def2-QZVPP"],
+    "def2 com difusas": ["def2-SVPD", "def2-TZVPD", "def2-TZVPPD", "def2-QZVPD", "def2-QZVPPD", "ma-def2-SV(P)", "ma-def2-SVP", "ma-def2-TZVP", "ma-def2-TZVPP", "ma-def2-QZVPP"],
+    "Dunning (cc)": ["cc-pVDZ", "cc-pVTZ", "cc-pVQZ", "cc-pV5Z", "aug-cc-pVDZ", "aug-cc-pVTZ", "aug-cc-pVQZ"],
+    "Pople": ["STO-3G", "3-21G", "6-31G", "6-31G(d)", "6-31G(d,p)", "6-31+G(d)", "6-31+G(d,p)", "6-31++G(d,p)", "6-311G", "6-311G(d)", "6-311G(d,p)", "6-311+G(d,p)", "6-311++G(d,p)", "6-311++G(2d,2p)", "6-311++G(3df,3pd)"],
+    "Jensen (pc)": ["pc-0", "pc-1", "pc-2", "pc-3", "pcseg-0", "pcseg-1", "pcseg-2", "pcseg-3", "aug-pcseg-1", "aug-pcseg-2"]
+  },
+  "dispersion": [["none", "nenhuma"], ["D3BJ", "D3(BJ)"], ["D3ZERO", "D3(0)"], ["D4", "D4"], ["NL", "VV10 (NL)"]],
+  "ri": [["RIJCOSX", "RIJCOSX"], ["RIJONX", "RIJONX"], ["RI", "RI-J"], ["RIJK", "RI-JK"], ["NORI", "sem RI"]],
+  "scf": ["SloppySCF", "LooseSCF", "NormalSCF", "StrongSCF", "TightSCF", "VeryTightSCF", "ExtremeSCF"],
+  "grids": ["DefGrid1", "DefGrid2", "DefGrid3"],
+  "tasks": [["Opt", "otimização"], ["SP", "ponto único"], ["LooseOpt", "otimização frouxa"], ["TightOpt", "otimização apertada"],
+            ["VeryTightOpt", "otimização muito apertada"], ["Opt Freq", "otimização + frequências"], ["Freq", "só frequências"]],
+  "solvents": ["chloroform", "chlorobenzene", "o-dichlorobenzene", "toluene", "o-xylene", "thf", "ch2cl2", "acetone", "acetonitrile",
+               "benzene", "ccl4", "cyclohexane", "dmf", "dmso", "ethanol", "hexane", "methanol", "octanol", "pyridine", "water"]
+}

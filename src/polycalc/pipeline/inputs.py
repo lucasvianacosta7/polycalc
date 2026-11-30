@@ -1,0 +1,604 @@
+"""Geração dos arquivos de entrada de cada programa a partir da configuração validada.
+
+Layout do pacote (um diretório por oligômero):
+
+    PIPE-XXXX/
+      manifest.json         configuração, origem de cada parâmetro, estruturas, versões
+      run.sh                executa todas as etapas ligadas, em ordem, para todos os oligômeros
+      submit_slurm.sh / submit_pbs.sh   (modo cluster)
+      tools/xyz2gen.py      conversor XYZ → GEN (DFTB+)
+      <POLÍMERO>_N<n>/
+        00_ff/geom.xyz      gerada pelo PolyCalc (RDKit/Open Babel)
+        01_xtb/  02_stda/  03_dftb/  04_dft/  05_tddft/  06_md/
+      lumerical/device.lsf
+
+Cada etapa grava ``.polycalc_status`` (running | completed | failed | skipped) e o
+``run.sh`` pula etapas cujo pré-requisito falhou.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from typing import cast
+
+STAGE_DIRS = {"ff": "00_ff", "xtb": "01_xtb", "stda": "02_stda", "dftb": "03_dftb", "dft": "04_dft", "tddft": "05_tddft",
+              "md": "06_md"}
+# Ordem de execução: o sTDA vem depois do DFT para poder usar a geometria do DFT.
+RUN_ORDER = ("xtb", "dftb", "dft", "stda", "tddft", "md")
+
+# Arquivo de geometria produzido por cada etapa, relativo à pasta da etapa
+GEOMETRY_OUTPUT = {"ff": "geom.xyz", "xtb": "xtbopt.xyz", "dft": "dft.xyz"}
+
+# 3ob-3-1: derivadas de Hubbard e momento angular máximo (documentação do conjunto 3ob)
+HUBBARD_3OB = {"H": -0.1857, "C": -0.1492, "N": -0.1535, "O": -0.1575, "F": -0.1623, "P": -0.14,
+               "S": -0.11, "Cl": -0.0697, "Br": -0.0573, "I": -0.0433}
+MAX_ANGULAR = {"H": "s", "C": "p", "N": "p", "O": "p", "F": "p", "Si": "p", "P": "d", "S": "d", "Cl": "d",
+               "Br": "d", "I": "d"}
+
+
+def elements_of(formula: str) -> list[str]:
+    return sorted(set(re.findall(r"([A-Z][a-z]?)", re.sub(r"[+-]\d*$", "", formula or ""))))
+
+
+# --------------------------------------------------------------------------- #
+# xTB
+# --------------------------------------------------------------------------- #
+
+def xtb_args(prm: dict, *, opt: bool) -> list[str]:
+    """Argumentos do xTB como tokens literais (cada shell cita do seu jeito)."""
+    method = prm["method"]
+    parts: list[str] = []
+    if method == "gfnff":
+        parts.append("--gfnff")
+    elif method in ("gfn0", "gfn1", "gfn2"):
+        parts += ["--gfn", method[-1]]
+    if opt:
+        parts += ["--opt", prm["opt_level"]]
+    parts += ["--chrg", str(int(prm["charge"])), "--uhf", str(int(prm["uhf"]))]
+    if method != "gfnff":
+        parts += ["--etemp", f"{prm['etemp']:g}"]
+    if prm.get("solvation") and prm["solvation"] != "none":
+        parts += [f"--{prm['solvation']}", prm.get("solvent") or ""]
+    if prm.get("acc") not in (None, "", 1, 1.0):
+        parts += ["--acc", f"{prm['acc']:g}"]
+    if opt:
+        parts += ["--iterations", str(int(prm["iterations"]))]
+        parts += xtb_cycles(prm)
+    # Texto livre do usuário: vira tokens, um a um (nunca expande $(), ;, crases...).
+    parts += shlex.split(prm.get("extra_args") or "")
+    return parts
+
+
+def xtb_cycles(prm: dict) -> list[str]:
+    """``--cycles N`` só quando o usuário fixa um limite; 0 deixa o xtb decidir (200 a 10000, pelos graus de liberdade)."""
+    cycles = int(prm.get("cycles") or 0)
+    return ["--cycles", str(cycles)] if cycles > 0 else []
+
+
+def xtb_vipea_args(prm: dict) -> list[str]:
+    """Argumentos do cálculo de IP/EA verticais na geometria final.
+
+    ``ipea``: GFN1 com a parametrização IPEA-xTB, que é para o que o ``--vipea`` foi feito (documentação do xtb).
+    ``same``: o mesmo método da otimização (``--gfn 2 ... --vipea``).
+    """
+    if prm.get("vipea_method") == "ipea":
+        prm = {**prm, "method": "gfn1"}
+    return xtb_args(prm, opt=False) + ["--vipea"]
+
+
+def xtb_flags(prm: dict, *, opt: bool) -> str:
+    return " ".join(shlex.quote(token) for token in xtb_args(prm, opt=opt))
+
+
+def _start_geometry(prm: dict, last: str, source: str, target: str) -> str:
+    """Geometria inicial da etapa; no reenvio de uma otimização que não convergiu, recomeça da última (E17)."""
+    if prm.get("restart_from_last"):
+        return f"if [ -s {last} ]; then cp {last} {target}; else cp {source} {target}; fi"
+    return f"cp {source} {target}"
+
+
+def xtb_stage_script(prm: dict) -> str:
+    lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=4G", "ulimit -s unlimited 2>/dev/null || true",
+             _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")]
+    if prm["method"] == "gxtb":
+        lines += [
+            f'echo {int(prm["charge"])} > .CHRG',
+            f'echo {int(prm["uhf"])} > .UHF',
+            " ".join(['"$XTB" input.xyz --driver "$GXTB -grad -c xtbdriver.xyz" --opt', shlex.quote(prm["opt_level"]),
+                      *xtb_cycles(prm), "> xtb.out 2> xtb.err"]),
+            '"$GXTB" -c xtbopt.xyz > gxtb_final.out 2>> xtb.err || true',
+        ]
+    else:
+        lines.append(f'"$XTB" input.xyz {xtb_flags(prm, opt=True)} > xtb.out 2> xtb.err')
+        if prm.get("vipea") and prm["method"] != "gfnff":
+            vipea = " ".join(shlex.quote(token) for token in xtb_vipea_args(prm))
+            lines.append(f'"$XTB" xtbopt.xyz {vipea} > props.out 2>> xtb.err')
+    lines.append("test -s xtbopt.xyz")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- #
+# Dinâmica molecular (xtb --md)
+# --------------------------------------------------------------------------- #
+
+def xtb_md_input(prm: dict) -> str:
+    """Bloco ``$md`` do xtb (documentação do xtb, "Molecular Dynamics"): tempos em ps e fs."""
+    keys = [("temp", f"{prm['temperature']:g}"), ("time", f"{prm['time_ps']:g}"), ("dump", f"{prm['dump_fs']:g}"),
+            ("step", f"{prm['step_fs']:g}"), ("hmass", f"{prm['hmass']:g}"), ("shake", str(int(prm["shake"]))),
+            ("nvt", "true" if prm.get("nvt") else "false")]
+    return "$md\n" + "".join(f"  {k}={v}\n" for k, v in keys) + "$end\n"
+
+
+def xtb_md_args(prm: dict) -> list[str]:
+    engine = prm["engine"]
+    parts = ["geom.xyz", "--md", "--input", "md.inp"]
+    parts += ["--gfnff"] if engine == "gfnff" else ["--gfn", engine[-1]]
+    parts += ["--chrg", str(int(prm["charge"])), "--uhf", str(int(prm["uhf"]))]
+    if prm.get("solvation") and prm["solvation"] != "none":
+        parts += [f"--{prm['solvation']}", prm.get("solvent") or ""]
+    return parts
+
+
+def md_stage_script(prm: dict) -> str:
+    geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
+    return "\n".join([
+        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=4G",
+        "ulimit -s unlimited 2>/dev/null || true",
+        f"cp {geom} geom.xyz",
+        f'"$XTB" {" ".join(shlex.quote(t) for t in xtb_md_args(prm))} > md.out 2> md.err',
+        "test -s xtb.trj",
+    ])
+
+
+# --------------------------------------------------------------------------- #
+# sTDA
+# --------------------------------------------------------------------------- #
+
+def stda_stage_script(prm: dict, charge: int) -> str:
+    geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
+    flags = ["-xtb", "-e", f"{prm['energy_window']:g}"]
+    if prm["method"] == "rpa":
+        flags.append("-rpa")
+    if prm.get("triplets"):
+        flags.append("-t")
+    return "\n".join([
+        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=4G",
+        "ulimit -s unlimited 2>/dev/null || true",
+        f"cp {geom} geom.xyz",
+        f'"$XTB4STDA" geom.xyz -chrg {int(charge)} > xtb4stda.out 2> stda.err',
+        f'"$STDA" {" ".join(flags)} > stda.out 2>> stda.err',
+        "test -s tda.dat && cp tda.dat stda_spectrum.dat",
+    ])
+
+
+# --------------------------------------------------------------------------- #
+# DFTB+
+# --------------------------------------------------------------------------- #
+
+def dftb_hsd(prm: dict, elements: list[str]) -> str:
+    missing = [e for e in elements if e not in MAX_ANGULAR]
+    if missing:
+        raise ValueError(f"DFTB+: momento angular máximo não tabelado para {missing}; ajuste o dftb_in.hsd à mão.")
+    ang = "\n".join(f'    {e} = "{MAX_ANGULAR[e]}"' for e in elements)
+    sk_path = (prm.get("sk_path") or "").rstrip("/") + "/"
+    lines = ['Geometry = GenFormat {', '  <<< "geom.gen"', "}", ""]
+    if prm["task"] == "opt":
+        lines += ["Driver = GeometryOptimization {", "  Optimizer = Rational {}",
+                  f"  LatticeOpt = {'Yes' if prm.get('periodic') and prm.get('lattice_opt') else 'No'}", "}", ""]
+    lines += [
+        "Hamiltonian = DFTB {",
+        "  Scc = Yes",
+        f"  SccTolerance = {prm['scc_tolerance']:g}",
+        "  MaxAngularMomentum {", ang, "  }",
+        "  SlaterKosterFiles = Type2FileNames {",
+        f'    Prefix = "{sk_path}"', '    Separator = "-"', '    Suffix = ".skf"', "  }",
+        "  Filling = Fermi {", f"    Temperature [Kelvin] = {prm['filling_temp']:g}", "  }",
+    ]
+    if prm["sk_set"] == "3ob-3-1":
+        missing_h = [e for e in elements if e not in HUBBARD_3OB]
+        if missing_h:
+            raise ValueError(f"3ob-3-1: derivadas de Hubbard não tabeladas para {missing_h}.")
+        lines += ["  ThirdOrderFull = Yes", "  HubbardDerivs {"]
+        lines += [f"    {e} = {HUBBARD_3OB[e]}" for e in elements]
+        lines += ["  }", "  HCorrection = Damping {", "    Exponent = 4.00", "  }"]
+    if prm.get("periodic"):
+        k = [int(x) for x in prm["kpoints"]]
+        shift = ["0.5" if n % 2 == 0 else "0.0" for n in k]
+        lines += ["  KPointsAndWeights = SupercellFolding {", f"    {k[0]} 0 0", f"    0 {k[1]} 0", f"    0 0 {k[2]}",
+                  f"    {' '.join(shift)}", "  }"]
+    disp = prm.get("dispersion")
+    if disp == "lj_uff":
+        lines += ["  Dispersion = LennardJones {", "    Parameters = UFFParameters {}", "  }"]
+    elif disp in ("d3bj", "d4"):
+        s6, s8, a1, a2 = prm["disp_params"]
+        if disp == "d3bj":
+            lines += ["  Dispersion = DftD3 {", "    Damping = BeckeJohnson {", f"      a1 = {a1}", f"      a2 = {a2}", "    }",
+                      f"    s6 = {s6}", f"    s8 = {s8}", "  }"]
+        else:
+            lines += ["  Dispersion = DftD4 {", f"    s6 = {s6}", f"    s8 = {s8}", f"    a1 = {a1}", f"    a2 = {a2}", "  }"]
+    lines += ["}", "", "Analysis {", "  MullikenAnalysis = Yes", "}", "", "Options {", "  WriteDetailedOut = Yes", "}", ""]
+    return "\n".join(lines)
+
+
+def dftb_stage_script(prm: dict) -> str:
+    geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
+    if prm.get("periodic"):
+        a, b, c = prm["lattice"]
+        al, be, ga = prm.get("angles") or [90, 90, 90]
+        conv = f"python3 ../../tools/xyz2gen.py {geom} --cell {a} {b} {c} {al} {be} {ga} > geom.gen"
+    else:
+        conv = f"python3 ../../tools/xyz2gen.py {geom} > geom.gen"
+    return "\n".join([conv, '"$DFTBPLUS" > dftb.out 2> dftb.err', "test -s detailed.out"])
+
+
+XYZ2GEN = '''#!/usr/bin/env python3
+"""XYZ -> GEN (DFTB+). Uso: xyz2gen.py geom.xyz [--cell a b c alpha beta gamma]"""
+import math, sys
+args = sys.argv[1:]
+path = args[0]
+cell = None
+if "--cell" in args:
+    i = args.index("--cell")
+    cell = [float(x) for x in args[i + 1:i + 7]]
+lines = open(path).read().splitlines()
+n = int(lines[0].split()[0])
+atoms = [l.split()[:4] for l in lines[2:2 + n]]
+species = []
+for a in atoms:
+    if a[0] not in species:
+        species.append(a[0])
+print(n, "S" if cell else "C")
+print(" ".join(species))
+for i, a in enumerate(atoms, 1):
+    print(i, species.index(a[0]) + 1, a[1], a[2], a[3])
+if cell:
+    a, b, c, al, be, ga = cell
+    al, be, ga = (math.radians(x) for x in (al, be, ga))
+    va = (a, 0.0, 0.0)
+    vb = (b * math.cos(ga), b * math.sin(ga), 0.0)
+    cx = c * math.cos(be)
+    cy = c * (math.cos(al) - math.cos(be) * math.cos(ga)) / math.sin(ga)
+    cz = math.sqrt(max(c * c - cx * cx - cy * cy, 0.0))
+    print(0.0, 0.0, 0.0)
+    for v in (va, vb, (cx, cy, cz)):
+        print("%.8f %.8f %.8f" % v)
+'''
+
+
+# --------------------------------------------------------------------------- #
+# ORCA (DFT e TD-DFT)
+# --------------------------------------------------------------------------- #
+
+def is_composite(functional: str) -> bool:
+    """Métodos "3c" (B97-3c, r2SCAN-3c, HF-3c…) já trazem base e dispersão."""
+    return str(functional).lower().endswith("-3c")
+
+
+def _orca_keywords(prm: dict, task: str | None) -> str:
+    composite = is_composite(prm["functional"])
+    words = [prm["functional"]] if composite else [prm["functional"], prm["basis"]]
+    if prm.get("ri") and prm["ri"] != "none":
+        words.append(prm["ri"])
+    words.append(prm["scf"])
+    if prm.get("grid"):
+        words.append(prm["grid"])
+    if not composite and prm.get("dispersion") and prm["dispersion"] != "none":
+        words.append(prm["dispersion"])
+    if task:
+        words.append(task)
+    if prm.get("solvation") in ("CPCM", "SMD"):
+        words.append(f"CPCM({prm.get('solvent')})")
+    if prm.get("extra_keywords"):
+        words.append(prm["extra_keywords"])
+    if prm.get("auto_keywords"):  # correção automática (E17): SlowConv etc.
+        words.append(prm["auto_keywords"])
+    return "! " + " ".join(words)
+
+
+def _orca_blocks(prm: dict) -> list[str]:
+    """Bloco do SMD (quando escolhido) e os blocos '%' livres do usuário, como escritos."""
+    lines: list[str] = []
+    if prm.get("solvation") == "SMD":
+        lines += ["%cpcm", "  smd true", f'  SMDsolvent "{prm.get("solvent")}"', "end", ""]
+    for extra in ((prm.get("extra_blocks") or "").strip(), (prm.get("auto_blocks") or "").strip()):
+        if extra:  # blocos do usuário e, depois, os da correção automática (E17)
+            lines += [extra, ""]
+    return lines
+
+
+def orca_dft_input(prm: dict) -> str:
+    task = None if prm["task"] == "SP" else prm["task"]
+    lines = [_orca_keywords(prm, task), "", f"%pal nprocs {int(prm['nprocs'])} end", f"%maxcore {int(prm['maxcore'])}", ""]
+    if prm.get("print_orbitals"):
+        lines += ["%output", "  Print[P_OrbEn] 1", "end", ""]
+    lines += _orca_blocks(prm)
+    lines.append(f"* xyzfile {int(prm['charge'])} {int(prm['multiplicity'])} geom.xyz")
+    return "\n".join(lines) + "\n"
+
+
+def orca_tddft_input(prm: dict) -> str:
+    lines = [_orca_keywords(prm, None), "", f"%pal nprocs {int(prm['nprocs'])} end", f"%maxcore {int(prm['maxcore'])}", "",
+             "%tddft", f"  nroots {int(prm['nroots'])}", f"  tda {'true' if prm.get('tda') else 'false'}"]
+    if prm.get("triplets"):
+        lines.append("  triplets true")
+    lines += ["end", "", *_orca_blocks(prm), f"* xyzfile {int(prm['charge'])} {int(prm['multiplicity'])} geom.xyz"]
+    return "\n".join(lines) + "\n"
+
+
+def orca_stage_script(stage: str, prm: dict) -> str:
+    geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
+    name = "dft" if stage == "dft" else "tddft"
+    check = "test -s dft.xyz || test -s dft.out" if stage == "dft" else "grep -q 'ABSORPTION SPECTRUM' tddft.out"
+    start = _start_geometry(prm, "dft.xyz", geom, "geom.xyz") if stage == "dft" else f"cp {geom} geom.xyz"
+    return "\n".join([start, f'"$ORCA" {name}.inp > {name}.out 2> {name}.err',
+                      f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out", check])
+
+
+# --------------------------------------------------------------------------- #
+# run.sh e submissão
+# --------------------------------------------------------------------------- #
+
+RUN_HEADER = '''#!/usr/bin/env bash
+# PolyCalc {version} — pacote {uid}
+# Gerado em {created}. Execute com:  bash run.sh
+# Programas (sobrescreva por variável de ambiente se necessário):
+XTB="${{XTB:-xtb}}"
+GXTB="${{GXTB:-gxtb}}"
+XTB4STDA="${{XTB4STDA:-xtb4stda}}"
+STDA="${{STDA:-stda}}"
+DFTBPLUS="${{DFTBPLUS:-dftb+}}"
+ORCA="${{ORCA:-orca}}"   # o ORCA paralelo exige o caminho absoluto do executável
+ROOT="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
+echo "running" > "$ROOT/.polycalc_status"
+
+run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requisitos, $4 = função
+  local mol="$1" dir="$2" deps="$3" fn="$4"
+  if [ "$(cat "$ROOT/$mol/$dir/.polycalc_status" 2>/dev/null)" = "completed" ]; then
+    echo "[$mol] $dir: já concluída (retomada)"; return
+  fi
+  for dep in $deps; do
+    if [ "$(cat "$ROOT/$mol/$dep/.polycalc_status" 2>/dev/null)" != "completed" ]; then
+      echo "skipped" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: pulada ($dep não concluída)"; return
+    fi
+  done
+  echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
+  echo "[$mol] $dir: iniciando $(date '+%F %T')"
+  if ( cd "$ROOT/$mol/$dir" && set -e && $fn ); then
+    echo "completed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: concluída"
+  else
+    echo "failed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: FALHOU"
+  fi
+}}
+'''
+
+
+def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs: list[str],
+               charges: dict[str, int]) -> str:
+    st = config["stages"]
+    enabled = [s for s in RUN_ORDER if st[s]["enabled"]]
+    out = [RUN_HEADER.format(uid=uid, version=version, created=created)]
+    deps = {
+        "xtb": "00_ff",
+        "stda": STAGE_DIRS[st["stda"]["params"]["geometry"]],
+        "dftb": STAGE_DIRS[st["dftb"]["params"]["geometry"]],
+        "dft": STAGE_DIRS[st["dft"]["params"]["geometry"]],
+        "tddft": STAGE_DIRS[st["tddft"]["params"]["geometry"]],
+        "md": STAGE_DIRS[st["md"]["params"]["geometry"]],
+    }
+    for stage in enabled:
+        prm = st[stage]["params"]
+        if stage == "xtb":
+            body = xtb_stage_script(prm)
+        elif stage == "stda":
+            body = stda_stage_script(prm, st["xtb"]["params"]["charge"] if st["xtb"]["enabled"] else 0)
+        elif stage == "dftb":
+            body = dftb_stage_script(prm)
+        elif stage == "md":
+            body = md_stage_script(prm)
+        else:
+            body = orca_stage_script(stage, prm)
+        out.append(f"stage_{stage}() {{\n" + "\n".join("  " + l for l in body.splitlines()) + "\n}\n")
+    out.append("for MOL in " + " ".join(shlex.quote(m) for m in molecule_dirs) + "; do")
+    for stage in enabled:
+        out.append(f'  run_stage "$MOL" {STAGE_DIRS[stage]} "{deps[stage]}" stage_{stage}')
+    out.append("done")
+    out.append('echo "completed" > "$ROOT/.polycalc_status"')
+    out.append('echo "PolyCalc: pacote concluído $(date \'+%F %T\')"')
+    return "\n".join(out) + "\n"
+
+
+SCHEDULER_VALUE = re.compile(r"^[A-Za-z0-9_.:@+/-]+$")
+
+
+def scheduler_value(label: str, value: str | None) -> str | None:
+    """Valor que vai numa diretiva ``#SBATCH``/``#PBS``: sem espaço nem quebra de linha."""
+    if value in (None, ""):
+        return None
+    value = str(value).strip()
+    if not SCHEDULER_VALUE.match(value):
+        raise ValueError(f"{label}: use só letras, números e . _ : @ + / - (sem espaços nem quebras de linha).")
+    return value
+
+
+_MEM = re.compile(r"^([1-9][0-9]{0,6})(b|kb|mb|gb|tb)$")
+
+
+def scheduler_mem(value: str | None) -> str | None:
+    """Memória do nó para ``#PBS -l mem=``: inteiro e unidade (b, kb, mb, gb, tb), por exemplo ``64gb``."""
+    if value in (None, ""):
+        return None
+    value = str(value).strip().lower()
+    if not _MEM.match(value):
+        raise ValueError("Memória: use um número inteiro e a unidade, por exemplo 64gb ou 32000mb.")
+    return value
+
+
+def _double_quoted(value: str) -> str:
+    """Entre aspas duplas, com $, `, \\ e " escapados (o valor é literal)."""
+    return '"' + re.sub(r'([\\"$`])', r"\\\1", value) + '"'
+
+
+_EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def valid_email(value: str | None) -> bool:
+    return bool(value) and bool(_EMAIL.fullmatch(cast(str, value)))
+
+
+def submit_script(scheduler: str, uid: str, profile: dict) -> str:
+    modules = "\n".join(f"module load {shlex.quote(m.strip())}"
+                         for m in (profile.get("modules") or "").split(",") if m.strip())
+    exports = "\n".join(f"export {k}={_double_quoted(str(v))}"
+                         for k, v in (profile.get("binaries") or {}).items() if v and k.isidentifier())
+    ntasks = int(profile.get("ntasks") or 1)
+    walltime = scheduler_value("Tempo máximo", profile.get("walltime")) or "24:00:00"
+    profile = {**profile, "partition": scheduler_value("Partição/fila", profile.get("partition")),
+               "account": scheduler_value("Conta", profile.get("account")), "mem": scheduler_mem(profile.get("mem"))}
+    if scheduler == "slurm":
+        head = ["#!/bin/bash", f"#SBATCH -J polycalc-{uid}", "#SBATCH -N 1", f"#SBATCH --ntasks={ntasks}",
+                f"#SBATCH -t {walltime}", "#SBATCH -o polycalc-%j.log"]
+        if profile.get("partition"):
+            head.append(f"#SBATCH -p {profile['partition']}")
+        if profile.get("account"):
+            head.append(f"#SBATCH -A {profile['account']}")
+        if valid_email(profile.get("notify_email")):  # o aviso do Slurm também aciona o vigia (E16-S03)
+            head += ["#SBATCH --mail-type=END,FAIL", f"#SBATCH --mail-user={profile['notify_email']}"]
+        cd = 'cd "$SLURM_SUBMIT_DIR"'
+    else:
+        head = ["#!/bin/bash", f"#PBS -N pc-{uid[-8:]}", f"#PBS -l nodes=1:ppn={ntasks}", f"#PBS -l walltime={walltime}",
+                "#PBS -j oe"]
+        if profile.get("mem"):  # sem isto o PBS dá a memória padrão da fila, pouca para DFT/TD-DFT
+            head.append(f"#PBS -l mem={profile['mem']}")
+        if profile.get("partition"):
+            head.append(f"#PBS -q {profile['partition']}")
+        if profile.get("account"):
+            head.append(f"#PBS -A {profile['account']}")
+        if valid_email(profile.get("notify_email")):  # a = abortado, e = terminou; o aviso também aciona o vigia
+            head += ["#PBS -m ae", f"#PBS -M {profile['notify_email']}"]
+        cd = 'cd "$PBS_O_WORKDIR"'
+        # ORCA com MPI no PBS: o Open MPI recusa mais processos que os slots que ele enxerga no nó
+        exports = "\n".join(filter(None, [exports, "export OMPI_MCA_rmaps_base_oversubscribe=1"]))
+    return "\n".join(head + ["", modules, exports, cd, "bash run.sh"]) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Lumerical FDTD
+# --------------------------------------------------------------------------- #
+
+def lumerical_script(device: dict, lum: dict, uid: str) -> str:
+    """Script .lsf: empilhamento plano, onda plana pelo substrato, absorção na camada ativa e Jsc máximo."""
+
+    layers = device["layers"]
+    stack = [l for l in layers if l.get("role") != "substrato"]
+    active_index = next(i for i, l in enumerate(stack) if l.get("role") == "ativa")
+    is3d = lum["dimension"] == "3D"
+    span = 0.1  # µm; empilhamento plano com contorno periódico: a largura lateral é irrelevante
+    total = sum(float(l["thickness_nm"]) for l in stack) / 1000.0
+    lines = [
+        f"# PolyCalc — script Lumerical FDTD ({uid})",
+        "# Empilhamento plano: luz entra pelo substrato (topo) e se propaga em -y (2D) / -z (3D).",
+        "# Absorção na camada ativa = fluxo no topo da camada − fluxo na base (monitores de potência).",
+        "# Jsc máx = q ∫ A(λ) · S(λ) · λ/(h c) dλ, com S(λ) em W·m⁻²·nm⁻¹ lido de arquivo.",
+        "# CONFIRA: nomes de materiais da base do Lumerical e arquivos n,k (colunas: λ[nm] n k).",
+        "",
+        "switchtolayout; deleteall; clear;",
+        f'axis = "{"z" if is3d else "y"}";',
+        f"wl_min = {float(lum['wl_min'])}e-9; wl_max = {float(lum['wl_max'])}e-9;",
+        "",
+        "function nkmaterial(name, path) {",
+        "  d = readdata(path);              # colunas: lambda[nm] n k",
+        "  f = c / (d(:,1) * 1e-9);",
+        "  eps = (d(:,2) + 1i * d(:,3))^2;",
+        "  m = addmaterial(\"Sampled 3D data\");",
+        "  setmaterial(m, \"name\", name);",
+        "  setmaterial(name, \"sampled 3d data\", [f, eps]);",
+        "  return name;",
+        "}",
+        "",
+    ]
+    y = total
+    names = []
+    for i, layer in enumerate(stack):
+        t = float(layer["thickness_nm"]) / 1000.0
+        name = f"L{i + 1}_{re.sub(r'[^A-Za-z0-9]+', '_', layer.get('role', 'camada'))}"
+        names.append(name)
+        if layer.get("nk") == "file":
+            mat = f'nkmaterial("{name}_nk", "{layer["nk_file"]}")'
+        else:
+            mat = f'"{layer["material"]}"'
+        center = y - t / 2
+        lines += [
+            f"# {layer.get('role')}: {layer.get('material')} — {layer['thickness_nm']} nm",
+            "addrect;", f'set("name", "{name}");', f"set(\"material\", {mat});",
+            f'set("x", 0); set("x span", {span * 3}e-6);',
+        ]
+        if is3d:
+            lines += [f'set("y", 0); set("y span", {span * 3}e-6);', f'set("z", {center}e-6); set("z span", {t}e-6);']
+        else:
+            lines += [f'set("y", {center}e-6); set("y span", {t}e-6);']
+        lines.append("")
+        y -= t
+    substrate = next((l for l in layers if l.get("role") == "substrato"), None)
+    sub_mat = f'"{substrate["material"]}"' if substrate and substrate.get("nk") != "file" else (
+        f'nkmaterial("substrato_nk", "{substrate["nk_file"]}")' if substrate else '"etch"')
+    lines += [
+        "# substrato semi-infinito acima do empilhamento (a luz entra por aqui)",
+        "addrect;", 'set("name", "substrato");', f"set(\"material\", {sub_mat});",
+        f'set("x", 0); set("x span", {span * 3}e-6);',
+        (f'set("y", 0); set("y span", {span * 3}e-6); set("z min", {total}e-6); set("z max", {total + 2}e-6);' if is3d
+         else f'set("y min", {total}e-6); set("y max", {total + 2}e-6);'),
+        "",
+        f"addfdtd; set(\"dimension\", \"{'3D' if is3d else '2D'}\");",
+        f'set("x", 0); set("x span", {span}e-6);',
+        'set("x min bc", "Periodic");',
+        (f'set("y", 0); set("y span", {span}e-6); set("y min bc", "Periodic"); '
+         f'set("z min", -0.3e-6); set("z max", {total + 0.6}e-6);' if is3d
+         else f'set("y min", -0.3e-6); set("y max", {total + 0.6}e-6);'),
+        f'set("mesh accuracy", {int(lum["mesh_accuracy"])});',
+        f'set("simulation time", {float(lum["sim_time_fs"])}e-15);',
+        "",
+        f"addplane; set(\"name\", \"fonte\"); set(\"injection axis\", \"{'z' if is3d else 'y'}\"); set(\"direction\", \"Backward\");",
+        f'set("x", 0); set("x span", {span * 2}e-6);',
+        (f'set("y", 0); set("y span", {span * 2}e-6); set("z", {total + 0.4}e-6);' if is3d
+         else f'set("y", {total + 0.4}e-6);'),
+        'set("wavelength start", wl_min); set("wavelength stop", wl_max);',
+        "",
+        f'setglobalmonitor("frequency points", {int(lum["n_freq"])});',
+    ]
+    # monitores no topo e na base da camada ativa
+    top = total - sum(float(l["thickness_nm"]) for l in stack[:active_index]) / 1000.0
+    bottom = top - float(stack[active_index]["thickness_nm"]) / 1000.0
+    for mon, pos in (("T_topo_ativa", top + 0.001), ("T_base_ativa", bottom - 0.001)):
+        lines += [f"addpower; set(\"name\", \"{mon}\"); set(\"monitor type\", \"{'2D Z-normal' if is3d else 'Linear Y'}\");",
+                  f'set("x", 0); set("x span", {span * 2}e-6);',
+                  (f'set("y", 0); set("y span", {span * 2}e-6); set("z", {pos}e-6);' if is3d else f'set("y", {pos}e-6);')]
+    lines += [
+        "",
+        f'save("polycalc_{uid}.fsp");',
+        "run;",
+        "",
+        "# ---------------- pós-processamento ----------------",
+        "f = getdata(\"T_topo_ativa\", \"f\");",
+        "lam = c / f;",
+        "A = abs(transmission(\"T_topo_ativa\")) - abs(transmission(\"T_base_ativa\"));",
+        "q = 1.602176634e-19; h = 6.62607015e-34;",
+        f'spectra = {{{", ".join(chr(34) + s + chr(34) for s in lum["sources"])}}};',
+        f'folder = "{(lum.get("spectrum_dir") or "").rstrip("/")}/";',
+    ]
+    pixel = device.get("pixel_area")
+    lines += [
+        f"pixel_area_m2 = {float(pixel) * 1e-6 if pixel else 0};",
+        "for (i = 1:length(spectra)) {",
+        "  s = readdata(folder + spectra{i} + \".csv\");   # λ[nm], W m^-2 nm^-1",
+        "  S = interp(s(:,2), s(:,1) * 1e-9, lam);",
+        "  integrando = A * S * (lam / (h * c)) * q;      # A m^-2 nm^-1",
+        "  Jsc = integrate(integrando, 1, lam * 1e9);       # A m^-2",
+        "  ?spectra{i} + \": Jsc_max = \" + num(Jsc * 0.1) + \" mA/cm2\";",
+        "  if (pixel_area_m2 > 0) { ?\"   corrente no pixel = \" + num(Jsc * pixel_area_m2 * 1e3) + \" mA\"; }",
+        "  write(\"jsc_\" + spectra{i} + \".txt\", num(Jsc * 0.1));",
+        "}",
+        "matlabsave(\"absorcao_ativa.mat\", lam, A);",
+        "write(\"polycalc_done.txt\", \"ok\");",
+    ]
+    return "\n".join(lines) + "\n"

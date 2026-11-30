@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from ... import platform
+from ...db import PipelineRun, Project
+from ...pipeline import environment as env
+from ...services import access
+from ...pipeline import service as P
+from ...pipeline.schema import default_config, schema
+from ...services.errors import NotFound, ServiceError
+
+router = APIRouter(tags=["pipeline"])
+
+
+class PipelineIn(BaseModel):
+    name: str = ""
+    variant: str = "full"
+    smiles: str = ""
+    tail_idx: int | None = None
+    head_idx: int | None = None
+    description: str | None = None
+    project_uid: str | None = None
+    mode: str = "package"
+    profile: str | None = None
+    config: dict = Field(default_factory=dict)
+
+
+class BatchIn(BaseModel):
+    project_uid: str
+    variant: str | None = None
+    names: list[str] | None = None
+    polymers: list[dict] | None = None
+    mode: str = "package"
+    profile: str | None = None
+    config: dict = Field(default_factory=dict)
+
+
+class ImportIn(BaseModel):
+    path: str | None = None
+
+
+@router.get("/pipeline/schema")
+def get_schema():
+    return {**schema(), "default_config": default_config()}
+
+
+@router.post("/pipeline/preflight")
+def preflight(body: PipelineIn, request: Request):
+    return P.preflight(request.app.state.settings, body.model_dump())
+
+
+@router.post("/pipeline", status_code=202)
+def start(body: PipelineIn, request: Request):
+    app = request.app
+    user = getattr(request.state, "user", None)
+    if body.project_uid:  # E11-S02: projeto no corpo também passa pela regra de acesso
+        with app.state.db.session() as s:
+            access.get_project_for(s, user.user_uid if user else None, body.project_uid)
+    return P.start_pipeline(app.state.db, app.state.settings, app.state.runner, body.model_dump())
+
+
+@router.post("/pipeline/batch", status_code=202)
+def start_batch(body: BatchIn, request: Request):
+    app = request.app
+    user = getattr(request.state, "user", None)
+    with app.state.db.session() as s:
+        access.get_project_for(s, user.user_uid if user else None, body.project_uid)
+    return P.start_batch(app.state.db, app.state.settings, app.state.runner, body.model_dump())
+
+
+@router.get("/pipeline")
+def list_pipelines(request: Request, limit: int = 30):
+    with request.app.state.db.session() as s:
+        user = getattr(request.state, "user", None)
+        visible = access.visible_projects(user.user_uid if user else None).with_only_columns(Project.id)
+        rows = s.scalars(select(PipelineRun).where(PipelineRun.project_id.in_(visible))
+                         .order_by(PipelineRun.created_at.desc()).limit(limit))
+        return [P.pipeline_dict(p) for p in rows]
+
+
+@router.get("/pipeline/{uid}")
+def get_pipeline(uid: str, request: Request):
+    with request.app.state.db.session() as s:
+        return P.pipeline_dict(P.get_pipeline(s, uid))
+
+
+@router.post("/pipeline/{uid}/refresh")
+def refresh(uid: str, request: Request):
+    try:
+        return P.refresh_remote(request.app.state.db, request.app.state.settings, uid)
+    except env.RemoteError as exc:
+        raise ServiceError(str(exc), code="REMOTE_ERROR") from exc
+
+
+@router.get("/pipeline/{uid}/diagnosis")
+def diagnosis(uid: str, request: Request):
+    """O que deu errado e o que a correção automática faria (E17)."""
+    return P.diagnosis(request.app.state.db, request.app.state.settings, uid)
+
+
+@router.post("/pipeline/{uid}/ask-ai")
+def ask_ai(uid: str, request: Request):
+    """Segunda opinião da IA sobre a falha, só quando pedida (E17-S02). Não altera nada."""
+    from ...pipeline import ai_help
+
+    db, settings = request.app.state.db, request.app.state.settings
+    with db.session() as s:
+        config = P.get_pipeline(s, uid).config
+    return ai_help.ask(P.diagnosis(db, settings, uid), config)
+
+
+@router.post("/pipeline/{uid}/retry", status_code=202)
+def retry(uid: str, request: Request):
+    """Aplica as correções automáticas e reenvia só as etapas que falharam (E17)."""
+    app = request.app
+    try:
+        return P.retry_pipeline(app.state.db, app.state.settings, uid, runner=app.state.runner)
+    except env.RemoteError as exc:
+        raise ServiceError(str(exc), code="REMOTE_ERROR") from exc
+
+
+@router.post("/pipeline/{uid}/import")
+def import_results(uid: str, body: ImportIn, request: Request):
+    path = Path(body.path).expanduser() if body.path else None
+    return P.import_results(request.app.state.db, request.app.state.settings, uid, path)
+
+
+@router.get("/pipeline/{uid}/download")
+def download(uid: str, request: Request):
+    import shutil
+
+    settings = request.app.state.settings
+    with request.app.state.db.session() as s:
+        pipe = P.get_pipeline(s, uid)
+        if not pipe.package_dir or not Path(pipe.package_dir).is_dir():
+            raise NotFound("O pacote ainda não foi gerado.")
+        zip_path = pipe.zip_path
+        if not zip_path or not Path(zip_path).is_file():
+            zip_path = shutil.make_archive(str(settings.home / "pipelines" / f"polycalc_{uid}"), "zip",
+                                           Path(pipe.package_dir).parent, Path(pipe.package_dir).name)
+            pipe.zip_path = zip_path
+    return FileResponse(zip_path, media_type="application/zip", filename=Path(zip_path).name)
+
+
+@router.get("/pipeline/{uid}/file", response_class=PlainTextResponse)
+def package_file(uid: str, path: str, request: Request):
+    with request.app.state.db.session() as s:
+        pipe = P.get_pipeline(s, uid)
+        if not pipe.package_dir:  # sem pacote ainda: Path("") seria a pasta onde o servidor rodou
+            raise NotFound("O pacote ainda não foi gerado.")
+        root = Path(pipe.package_dir).resolve()
+    target = (root / path).resolve()
+    if root not in target.parents or not target.is_file():
+        raise NotFound("Arquivo não encontrado no pacote.")
+    if target.stat().st_size > 2_000_000:
+        raise ServiceError("Arquivo grande demais para visualização; baixe o pacote.")
+    return target.read_text(errors="replace")
+
+
+@router.get("/pipeline/{uid}/tree")
+def package_tree(uid: str, request: Request):
+    with request.app.state.db.session() as s:
+        pipe = P.get_pipeline(s, uid)
+        root = Path(pipe.package_dir) if pipe.package_dir else None
+    if root is None or not root.is_dir():
+        return []
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*")
+                  if p.is_file() and not p.name.startswith(".") and p.stat().st_size < 2_000_000)
+
+
+# ------------------------------- ambiente ------------------------------- #
+
+@router.get("/environment/tools")
+def get_tools(request: Request):
+    return env.load_tools(request.app.state.settings)
+
+
+@router.get("/environment/install-guide")
+def get_install_guide(request: Request):
+    return env.install_guide(request.app.state.settings, platform.os_name())
+
+
+@router.put("/environment/tools")
+def put_tools(values: dict, request: Request):
+    return env.save_tools(request.app.state.settings, values)
+
+
+@router.get("/environment/profiles")
+def get_profiles(request: Request):
+    return {"profiles": env.list_profiles(request.app.state.settings), "paramiko": env.PARAMIKO}
+
+
+@router.post("/environment/profiles", status_code=201)
+def save_profile(values: dict, request: Request):
+    try:
+        return env.save_profile(request.app.state.settings, values)
+    except ValueError as exc:
+        raise ServiceError(str(exc)) from exc
+
+
+@router.post("/environment/profiles/{name}/unlock")
+def unlock_profile(name: str, values: dict, request: Request):
+    """Credencial da sessão: fica só na memória; a resposta nunca a devolve."""
+    try:
+        profile = env.get_profile(request.app.state.settings, name)
+        env.unlock(name, values.get("secret") or "")
+    except ValueError as exc:
+        raise ServiceError(str(exc)) from exc
+    return env.public_profile(profile)
+
+
+@router.delete("/environment/profiles/{name}/unlock", status_code=204)
+def lock_profile(name: str):
+    env.lock(name)
+
+
+@router.delete("/environment/profiles/{name}", status_code=204)
+def delete_profile(name: str, request: Request):
+    env.delete_profile(request.app.state.settings, name)
+
+
+@router.post("/environment/profiles/{name}/test")
+def test_profile(name: str, request: Request):
+    try:
+        profile = env.get_profile(request.app.state.settings, name)
+        code, out, err = env.connect(profile).run("echo polycalc-ok && hostname && (command -v sbatch || command -v qsub || true)", timeout=30)
+    except (ValueError, env.RemoteError, OSError) as exc:
+        return {"ok": False, "message": str(exc)}
+    except Exception as exc:  # timeouts, autenticação
+        return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+    return {"ok": code == 0 and "polycalc-ok" in out, "message": (out or err).strip()}

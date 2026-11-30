@@ -1,0 +1,913 @@
+"""Orquestração do pipeline: validação → estruturas → pacote → execução (pacote, local ou cluster) → importação."""
+
+from __future__ import annotations
+
+import json
+import shlex
+import shutil
+import subprocess
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, cast
+
+from sqlalchemy import select
+
+from .. import __version__, platform
+from ..files import atomic_write_text
+from ..chem import rdkit_version
+from ..config import Settings
+from ..db import Database, MonomerUnit, Oligomer, PipelineRun, Project
+from ..db.models import utcnow
+from ..parsers.common import ParseResult
+from ..parsers.geometry import compare_formula, elements_from_orca_echo, elements_from_xyz
+from ..runners import JobContext, Runner
+from ..services import access
+from ..services import structures as S
+from ..services.calculations import software_from_metadata, store_parse_result
+from ..services.errors import NotFound, ServiceError
+from . import environment as env
+from . import inputs, notify, powershell
+from .schema import parameter_sources, validate_config
+
+EXEC_STAGES = inputs.RUN_ORDER
+TOOLS_BY_STAGE = {"xtb": ["XTB"], "stda": ["XTB4STDA", "STDA"], "dftb": ["DFTBPLUS"], "dft": ["ORCA"], "tddft": ["ORCA"],
+                  "md": ["XTB"]}
+FINAL = ("completed", "completed_with_warnings", "failed")
+
+
+# --------------------------------------------------------------------------- #
+# Serialização
+# --------------------------------------------------------------------------- #
+
+def pipeline_dict(p: PipelineRun) -> dict:
+    return {
+        "uid": p.uid, "name": p.name, "mode": p.mode, "status": p.status, "config": p.config,
+        "warnings": p.warnings or [], "errors": p.errors or [], "oligomer_uids": p.oligomer_uids or [],
+        "molecule_dirs": p.molecule_dirs or {}, "stage_status": p.stage_status or {},
+        "has_zip": bool(p.zip_path and Path(p.zip_path).is_file()), "package_dir": p.package_dir,
+        "profile_name": p.profile_name, "remote_dir": p.remote_dir, "remote_job_id": p.remote_job_id,
+        "job_uid": p.job_uid, "run_uids": p.run_uids or [], "parameter_sources": p.parameter_sources or [],
+        "enabled_stages": [sid for sid, st in (p.config or {}).get("stages", {}).items() if st.get("enabled")],
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "finished_at": p.finished_at.isoformat() if p.finished_at else None,
+    }
+
+
+def get_pipeline(s, uid: str) -> PipelineRun:
+    p = s.scalar(select(PipelineRun).where(PipelineRun.uid == uid))
+    if p is None:
+        raise NotFound(f"Pipeline {uid} não encontrado.")
+    return p
+
+
+# --------------------------------------------------------------------------- #
+# Início
+# --------------------------------------------------------------------------- #
+
+def preflight(settings: Settings, payload: dict) -> dict:
+    """Valida tudo sem gravar: configuração, modo, programas e perfil."""
+
+    config, errors, warnings = validate_config(payload.get("config") or {})
+    mode = payload.get("mode") or "package"
+    enabled = [s for s in EXEC_STAGES if config["stages"][s]["enabled"]]
+    if mode not in ("package", "local", "remote"):
+        errors.append("Modo de execução inválido.")
+    if mode == "local":
+        tools = env.load_tools(settings)
+        missing = sorted({t for s in enabled for t in TOOLS_BY_STAGE[s] if not tools[t]["found"]})
+        if config["stages"]["xtb"]["enabled"] and config["stages"]["xtb"]["params"]["method"] == "gxtb" and not tools["GXTB"]["found"]:
+            missing.append("GXTB")
+        if missing:
+            errors.append("Programas não encontrados para execução local: " + ", ".join(
+                f"{tools[m]['label']}" for m in missing) + ". Configure em Ambiente → Programas.")
+        if config["stages"]["lumerical"]["enabled"]:
+            warnings.append("Lumerical: o script .lsf é gerado; rode-o no Lumerical FDTD (não é executado automaticamente).")
+    if mode == "remote":
+        try:
+            if not payload.get("profile"):
+                raise ValueError("Escolha um perfil de cluster (ou cadastre um).")
+            profile = env.get_profile(settings, payload["profile"])
+            if not profile.get("remote_dir"):
+                errors.append("O perfil de cluster precisa de uma pasta remota de trabalho.")
+        except ValueError as exc:
+            errors.append(str(exc))
+    # Correção automática das falhas (E17): ligada a menos que o pesquisador desligue.
+    config["auto_fix"] = bool((payload.get("config") or {}).get("auto_fix", True))
+    if not payload.get("name"):
+        errors.append("Dê um nome/código ao material.")
+    if not payload.get("smiles"):
+        errors.append("Informe o SMILES.")
+    if config["stages"]["ff"]["enabled"] is False and enabled:
+        errors.append("As etapas quânticas precisam da geometria 3D gerada na pré-otimização.")
+    return {"config": config, "errors": errors, "warnings": warnings, "parameter_sources": parameter_sources(config)}
+
+
+def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: dict, *, cap: bool = True) -> dict:
+    """``cap=False``: o SMILES já chega na variante pedida (o lote capeia ou recebe a capeada do pesquisador)."""
+    check = preflight(settings, payload)
+    if check["errors"]:
+        raise ServiceError("Corrija a configuração antes de executar.", code="INVALID_PIPELINE",
+                           detail=check["errors"])
+    config = check["config"]
+    with db.session() as s:
+        if payload.get("project_uid"):
+            project = S.get_project(s, payload["project_uid"])
+        else:
+            project = access.default_pipeline_project(s) or S.create_project(
+                s, {"name": "Pipeline", "purpose": "Estruturas criadas pela tela do pipeline"})
+        variant = payload.get("variant") or "full"
+        if variant in S.CAP_BY_VARIANT and cap:  # "remover cadeias laterais" corta de verdade (antes só mudava o rótulo)
+            payload = _capped_payload(payload, S.CAP_BY_VARIANT[variant])
+        monomer = s.scalar(select(MonomerUnit).where(MonomerUnit.project_id == project.id,
+                                                     MonomerUnit.name == payload["name"], MonomerUnit.variant == variant))
+        if monomer is not None:
+            t = monomer.templates[0]
+            same = monomer.input_smiles == payload["smiles"] and (
+                monomer.input_kind == "wildcard_smiles"
+                or (t.input_tail_atom_idx == payload.get("tail_idx") and t.input_head_atom_idx == payload.get("head_idx")))
+            if not same:
+                raise ServiceError(f"Já existe '{payload['name']}' ({variant}) com outra estrutura ou outros pontos de "
+                                   "conexão. Use outro nome ou variante.")
+        else:
+            monomer = S.create_monomer(s, project, name=payload["name"], smiles=payload["smiles"],
+                                       tail_idx=payload.get("tail_idx"), head_idx=payload.get("head_idx"),
+                                       variant=variant, description=payload.get("description"))
+        oligomers = S.generate_oligomers(s, monomer.templates[0], config["stages"]["oligomer"]["params"]["n_units"])
+        failed = [o for o in oligomers if not o.smiles]
+        if failed:
+            raise ServiceError("Falha ao gerar oligômeros: " + "; ".join(f"N={o.n_units}: {o.message}" for o in failed))
+        base = S.safe_name(f"{monomer.name}_{variant}" if variant != "full" else monomer.name)
+        pipe = PipelineRun(
+            project_id=project.id, monomer_id=monomer.id, name=monomer.name, mode=payload.get("mode") or "package",
+            config=config, parameter_sources=check["parameter_sources"], warnings=check["warnings"],
+            oligomer_uids=[o.uid for o in oligomers],
+            molecule_dirs={f"{base}_N{o.n_units}": o.uid for o in oligomers},
+            profile_name=payload.get("profile"), polycalc_version=__version__,
+        )
+        s.add(pipe)
+        s.flush()
+        uid = pipe.uid
+        project_id = project.id
+    job_uid = runner.submit("pipeline", task_pipeline(db, settings), {"pipeline_uid": uid}, project_id)
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.job_uid = job_uid
+        return pipeline_dict(pipe)
+
+
+def _capped_payload(payload: dict, cap: str = "CH3") -> dict:
+    """Pedido com as cadeias laterais trocadas por ``cap`` (CH3 ou H); seleção por átomos vira SMILES com ``[*:1]``/``[*:2]``."""
+    from ..chem.repeat_unit import repeat_unit_from_selection, repeat_unit_from_wildcard_smiles
+    from ..chem.structure import StructureError
+
+    smiles = (payload.get("smiles") or "").strip()
+    try:
+        if "[*" in smiles:
+            template = repeat_unit_from_wildcard_smiles(smiles).template_smiles
+        else:
+            template = repeat_unit_from_selection(smiles, payload["tail_idx"], payload["head_idx"]).template_smiles
+        capped = S.capped_template(template, cap)
+    except (StructureError, ValueError, KeyError, TypeError) as exc:
+        raise ServiceError(f"Não consegui remover as cadeias laterais: {exc}", code="CAPPING_FAILED") from exc
+    return {**payload, "smiles": capped, "tail_idx": None, "head_idx": None}
+
+
+def _prepare_polymer(s, project: Project, row: dict, variant: str) -> str:
+    """Cria (ou reaproveita) a unidade completa e a capeada de um item da lista; devolve o SMILES da variante pedida."""
+    from ..chem.capping import cap_side_chains
+    from ..chem.repeat_unit import identify_wildcards
+    from ..chem.structure import parse_smiles
+
+    name = (row.get("name") or "").strip()
+    smiles = (row.get("smiles") or "").strip()
+    if not name:
+        raise ServiceError("Dê um nome ao polímero.")
+    try:
+        identify_wildcards(parse_smiles(smiles))
+    except Exception as exc:  # noqa: BLE001 - StructureError e ValueError dão motivos já em pt-BR
+        raise ServiceError(f"SMILES recusado: {exc}") from exc
+    by_variant = {"full": smiles}
+    given = (row.get("capped_smiles") or "").strip()
+    if variant == "truncated" or given:  # a capeada só nasce quando vai ser calculada (ou foi dada)
+        by_variant["truncated"] = given or cap_side_chains(smiles, "CH3").smiles
+    if variant == "truncated_h":  # capeada com H (sem a metila da variante "truncated")
+        by_variant["truncated_h"] = cap_side_chains(smiles, "H").smiles
+    for var, smi in by_variant.items():
+        existing = s.scalar(select(MonomerUnit).where(MonomerUnit.project_id == project.id, MonomerUnit.name == name,
+                                                      MonomerUnit.variant == var))
+        if existing is None:
+            S.create_monomer(s, project, name=name, smiles=smi, variant=var)
+        elif existing.input_smiles != smi:
+            raise ServiceError(f"Já existe '{name}' ({var}) neste projeto com outra estrutura. Use outro nome.")
+    return by_variant[variant if variant in by_variant else "full"]
+
+
+def start_batch(db: Database, settings: Settings, runner: Runner, payload: dict) -> dict:
+    """Um pipeline por polímero na variante pedida, todos com a mesma configuração (E15-S03, E16-S01).
+
+    ``polymers`` (lista de ``{name, smiles, capped_smiles?}``) cria as estruturas antes; sem ele, usa os polímeros
+    que o projeto já tem, na variante pedida (todos, ou só os de ``names``)."""
+    polymers = payload.get("polymers")
+    variant = payload.get("variant") or ("truncated" if polymers is not None else "full")
+    if polymers is not None and not polymers:
+        raise ServiceError("A lista de polímeros está vazia.", code="NO_POLYMERS")
+    created, failed = [], []
+    with db.session() as s:
+        project = S.get_project(s, payload["project_uid"])
+        by_name: dict[str, tuple[str, str]] = {}
+        if polymers is None:
+            by_name = {m.name: (m.input_smiles, m.input_kind) for m in s.scalars(
+                select(MonomerUnit).where(MonomerUnit.project_id == project.id, MonomerUnit.variant == variant)
+                .order_by(MonomerUnit.name))}
+            wanted = payload.get("names")
+            wanted = list(by_name) if wanted is None else list(wanted)
+            if not wanted:
+                raise ServiceError(f"O projeto não tem polímeros na variante '{variant}'.", code="NO_POLYMERS")
+            rows = [{"name": n} for n in wanted]
+        else:
+            rows = list(polymers)
+        prepared: list[tuple[str, str]] = []
+        for row in rows:
+            name = (row.get("name") or "").strip()
+            try:
+                if polymers is None:
+                    if name not in by_name:
+                        raise ServiceError(f"Não há '{name}' na variante '{variant}' deste projeto.")
+                    smiles, kind = by_name[name]
+                    if kind != "wildcard_smiles":
+                        raise ServiceError("Entrada sem pontos de conexão [*:1]/[*:2]; use a tela do pipeline.")
+                else:
+                    smiles = _prepare_polymer(s, project, row, variant)
+                prepared.append((name, smiles))
+            except ServiceError as exc:
+                failed.append({"name": name, "reason": str(exc)})
+    for name, smiles in prepared:
+        try:
+            created.append(start_pipeline(db, settings, runner, cap=False, payload={
+                **{k: payload.get(k) for k in ("mode", "profile", "config", "project_uid")},
+                "name": name, "smiles": smiles, "variant": variant}))
+        except ServiceError as exc:
+            failed.append({"name": name, "reason": "; ".join(str(d) for d in cast(list, exc.detail)) if getattr(exc, "detail", None) else str(exc)})
+    return {"created": created, "failed": failed}
+
+
+# --------------------------------------------------------------------------- #
+# Conjuntos xtbopt / dftopt (E15-S03)
+# --------------------------------------------------------------------------- #
+
+def export_geometries(package: Path, dest: Path) -> dict:
+    """Copia as geometrias otimizadas do pacote para ``dest/xtbopt`` e ``dest/dftopt``."""
+    sets = {"xtbopt": "xtb", "dftopt": "dft"}
+    folders = sorted(d for d in package.iterdir() if d.is_dir() and any((d / f).is_dir() for f in inputs.STAGE_DIRS.values()))
+    report: dict[str, dict[str, list]] = {name: {"copied": [], "missing": []} for name in sets}
+    for name, stage in sets.items():
+        for d in folders:
+            src = d / inputs.STAGE_DIRS[stage] / inputs.GEOMETRY_OUTPUT[stage]
+            if src.is_file() and src.stat().st_size:
+                (dest / name).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dest / name / f"{d.name}.xyz")
+                report[name]["copied"].append(d.name)
+            else:
+                report[name]["missing"].append(d.name)
+    return report
+
+
+# --------------------------------------------------------------------------- #
+# Pacote
+# --------------------------------------------------------------------------- #
+
+def _ff_parse_result(report: dict, geom_path: Path) -> ParseResult:
+    result = ParseResult(module="ff")
+    result.add("ff_energy", report.get("energy"), report.get("energy_unit"), source_file=geom_path.name)
+    result.add("n_atoms", report.get("n_atoms"), None, source_file=geom_path.name)
+    result.metadata = {k: v for k, v in report.items() if k not in ("energy",)}
+    result.warnings = list(report.get("warnings") or [])
+    result.files.append(str(geom_path))
+    return result
+
+
+def _write_run_script(root: Path, uid: str, mode: str, created: str, config: dict, mols: list[str], charges: dict) -> None:
+    # Execução local usa o shell do sistema (PowerShell no Windows); pacote para download e cluster são sempre bash (D17).
+    if mode == "local" and platform.local_script_name() == "run.ps1":
+        atomic_write_text(root / "run.ps1", powershell.run_script_ps1(uid, __version__, created, config, mols, charges))
+    else:
+        atomic_write_text(root / "run.sh", inputs.run_script(uid, __version__, created, config, mols, charges))
+        (root / "run.sh").chmod(0o755)
+
+
+def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | None = None) -> Path:
+    from .geometry import FreeValenceError, GeometryError, build_3d
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        config, dirs, mode, profile_name = pipe.config, dict(pipe.molecule_dirs), pipe.mode, pipe.profile_name
+        olig = {d: (o.uid, o.smiles, o.formula, o.inchikey, o.n_units)
+                for d, ouid in dirs.items() for o in [S.get_oligomer(s, ouid)]}
+        monomer = s.get(MonomerUnit, pipe.monomer_id)
+        mon_info = {"name": monomer.name, "variant": monomer.variant, "input_smiles": monomer.input_smiles,
+                    "template_smiles": monomer.templates[0].template_smiles, "uid": monomer.uid}
+    # Geometrias antes de qualquer arquivo: se a guarda de valência recusar uma delas (FreeValenceError), a
+    # exceção sobe daqui e nenhum pacote chega a existir. Outras falhas de geometria só marcam a etapa.
+    geometries: dict = {}
+    if config["stages"]["ff"]["enabled"]:
+        prm = config["stages"]["ff"]["params"]
+        for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in olig.items():
+            if ctx:
+                ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, {prm['n_conformers']} conformeros)")
+            try:
+                geometries[mol_dir] = build_3d(
+                    cast(str, smiles), prm["method"], prm["n_conformers"], prm["max_iters"], prm["seed"],
+                    title=f"{mol_dir} PolyCalc {uid} {prm['method']}", template=mon_info["template_smiles"],
+                    n_units=n, builder=prm["builder"])
+            except FreeValenceError:
+                raise
+            except GeometryError as exc:
+                geometries[mol_dir] = exc
+    root = settings.home / "pipelines" / uid
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    st = config["stages"]
+    created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stage_status: dict = {}
+    run_uids: list[str] = []
+    warnings: list[str] = []
+    charges = {}
+
+    for mol_dir, (ouid, smiles, formula, inchikey, n) in olig.items():
+        base = root / mol_dir
+        stage_status[mol_dir] = {}
+        for sid, folder in inputs.STAGE_DIRS.items():
+            if sid == "ff" or st[sid]["enabled"]:
+                (base / folder).mkdir(parents=True, exist_ok=True)
+        # 00_ff — geometria gerada acima, já aprovada pela guarda de valência
+        if st["ff"]["enabled"]:
+            prm = st["ff"]["params"]
+            geo = geometries[mol_dir]
+            if isinstance(geo, GeometryError):
+                (base / "00_ff" / ".polycalc_status").write_text("failed\n")
+                stage_status[mol_dir]["ff"] = "failed"
+                warnings.append(f"{mol_dir}: pré-otimização falhou — {geo}")
+            else:
+                (base / "00_ff" / "geom.xyz").write_text(geo.xyz)
+                (base / "00_ff" / "ff_report.json").write_text(json.dumps(geo.report(), indent=2))
+                (base / "00_ff" / ".polycalc_status").write_text("completed\n")
+                stage_status[mol_dir]["ff"] = "completed"
+                with db.session() as s:
+                    o = S.get_oligomer(s, ouid)
+                    run = store_parse_result(
+                        s, settings, o, _ff_parse_result(geo.report(), base / "00_ff" / "geom.xyz"),
+                        file_roles={"geometry_xyz": base / "00_ff" / "geom.xyz"},
+                        parameters={"pipeline": uid, **prm}, software={"name": "RDKit" if prm["method"] != "GAFF" else "Open Babel",
+                                                                       "version": rdkit_version()},
+                        source_dir=str(base / "00_ff"), copy_files=False, job_uid=ctx.job_uid if ctx else None,
+                        structure_check=compare_formula(formula, elements_from_xyz(base / "00_ff" / "geom.xyz")),
+                        mode="computed",
+                    )
+                    run_uids.append(run.uid)
+        # Entradas das demais etapas
+        elements = inputs.elements_of(formula or "")
+        if st["dftb"]["enabled"]:
+            try:
+                atomic_write_text(base / "03_dftb" / "dftb_in.hsd", inputs.dftb_hsd(st["dftb"]["params"], elements))
+            except ValueError as exc:
+                warnings.append(f"{mol_dir}: {exc}")
+        if st["dft"]["enabled"]:
+            atomic_write_text(base / "04_dft" / "dft.inp", inputs.orca_dft_input(st["dft"]["params"]))
+        if st["tddft"]["enabled"]:
+            atomic_write_text(base / "05_tddft" / "tddft.inp", inputs.orca_tddft_input(st["tddft"]["params"]))
+        if st["md"]["enabled"]:
+            atomic_write_text(base / "06_md" / "md.inp", inputs.xtb_md_input(st["md"]["params"]))
+        for sid in EXEC_STAGES:
+            if st[sid]["enabled"]:
+                stage_status[mol_dir][sid] = "pending"
+        charges[mol_dir] = st["xtb"]["params"]["charge"]
+
+    (root / "tools").mkdir()
+    (root / "tools" / "xyz2gen.py").write_text(inputs.XYZ2GEN)
+    _write_run_script(root, uid, mode, created, config, list(olig), charges)
+    if st["lumerical"]["enabled"]:
+        (root / "lumerical").mkdir()
+        (root / "lumerical" / "device.lsf").write_text(
+            inputs.lumerical_script(st["device"]["params"], st["lumerical"]["params"], uid))
+    if mode == "remote" and profile_name:
+        profile = env.get_profile(settings, profile_name)
+        scheduler = profile.get("scheduler") or "slurm"
+        if scheduler in ("slurm", "pbs"):
+            atomic_write_text(root / f"submit_{scheduler}.sh", inputs.submit_script(scheduler, uid, profile))
+    manifest = {
+        "pipeline_uid": uid, "polycalc_version": __version__, "rdkit_version": rdkit_version(), "created": created,
+        "mode": mode, "monomer": mon_info,
+        "oligomers": [{"dir": d, "uid": v[0], "n_units": v[4], "smiles": v[1], "inchikey": v[3], "formula": v[2]}
+                      for d, v in olig.items()],
+        "config": config, "parameter_sources": parameter_sources(config),
+        "stage_dirs": inputs.STAGE_DIRS,
+    }
+    atomic_write_text(root / "manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+    (root / "LEIA-ME.txt").write_text(
+        f"Pacote PolyCalc {uid}\n\nExecute:  bash run.sh\n"
+        "Variáveis opcionais: XTB, GXTB, XTB4STDA, STDA, DFTBPLUS, ORCA (caminhos dos executáveis).\n"
+        "Depois, na tela do PolyCalc, use 'Importar resultados' apontando para esta pasta.\n"
+        "manifest.json registra a configuração e a origem de cada parâmetro.\n")
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.package_dir = str(root)
+        pipe.stage_status = stage_status
+        pipe.run_uids = run_uids
+        pipe.warnings = [*(pipe.warnings or []), *warnings]
+    return root
+
+
+# --------------------------------------------------------------------------- #
+# Leitura de status e importação
+# --------------------------------------------------------------------------- #
+
+def read_stage_status(root: Path, molecule_dirs: dict, config: dict) -> dict:
+    out: dict[str, dict] = {}
+    for mol_dir in molecule_dirs:
+        out[mol_dir] = {}
+        for sid, folder in inputs.STAGE_DIRS.items():
+            if sid != "ff" and not config["stages"][sid]["enabled"]:
+                continue
+            f = root / mol_dir / folder / ".polycalc_status"
+            out[mol_dir][sid] = f.read_text().strip() if f.is_file() else "pending"
+    return out
+
+
+def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | None]:
+    from ..parsers import dftb, orca, stda, xtb
+    from ..parsers.common import read_text
+
+    if sid == "xtb":
+        roles = {"main_out": folder / "xtb.out", "props_out": folder / "props.out", "opt_xyz": folder / "xtbopt.xyz"}
+        roles = {k: v for k, v in roles.items() if v.is_file()}
+        parsed = xtb.parse_xtb_run(roles.get("main_out"), roles.get("props_out"), roles.get("opt_xyz"))
+        return parsed, roles, elements_from_xyz(roles["opt_xyz"]) if "opt_xyz" in roles else None
+    if sid == "stda":
+        found = stda.find_stda_files(folder)
+        roles = {k: found[k] for k in ("spectrum_dat", "stda_out") if found.get(k)}
+        if not found.get("spectrum_dat"):
+            return ParseResult(module="stda", errors=["Nenhum espectro sTDA (tda.dat) encontrado."]), roles, None
+        parsed = stda.parse_stda_run(found["spectrum_dat"], found.get("stda_out"))
+        geom = folder / "geom.xyz"
+        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+    if sid == "dftb":
+        parsed = dftb.parse_dftb_run(folder)
+        roles = {k: folder / f for k, f in (("detailed_out", "detailed.out"), ("band_out", "band.out"), ("hsd", "dftb_in.hsd")) if (folder / f).is_file()}
+        geo = folder / "geo_end.xyz"
+        return parsed, roles, elements_from_xyz(geo) if geo.is_file() else None
+    if sid == "dft":
+        out = folder / "dft.out"
+        roles = {k: v for k, v in (("orca_out", out), ("orca_inp", folder / "dft.inp"), ("geometry_xyz", folder / "dft.xyz")) if v.is_file()}
+        if not out.is_file():
+            return ParseResult(module="dft", errors=["dft.out não encontrado."]), roles, None
+        parsed = orca.parse_orca_dft(out, orbital_table="last", geometry_xyz=roles.get("geometry_xyz"))
+        return parsed, roles, elements_from_orca_echo(orca.extract_input_echo(read_text(out))) or (
+            elements_from_xyz(folder / "geom.xyz") if (folder / "geom.xyz").is_file() else None)
+    if sid == "tddft":
+        out = folder / "tddft.out"
+        roles = {k: v for k, v in (("tddft_out", out), ("tddft_inp", folder / "tddft.inp")) if v.is_file()}
+        if not out.is_file():
+            return ParseResult(module="tddft", errors=["tddft.out não encontrado."]), roles, None
+        parsed = orca.parse_orca_tddft(out)
+        geom = folder / "geom.xyz"
+        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+    if sid == "md":
+        from ..parsers.md import parse_xtb_md
+
+        roles = {k: folder / f for k, f in (("trajectory", "xtb.trj"), ("md_out", "md.out"), ("md_inp", "md.inp"))
+                 if (folder / f).is_file()}
+        geom = folder / "geom.xyz"
+        return parse_xtb_md(folder), roles, elements_from_xyz(geom) if geom.is_file() else None
+    raise ValueError(sid)
+
+
+def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,
+                   ctx: JobContext | None = None, announce: bool = True) -> dict:
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        root = Path(cast("Path | str", root or pipe.package_dir))
+        config, dirs, mode = pipe.config, dict(pipe.molecule_dirs), pipe.mode
+        already = set(pipe.run_uids or [])
+    if not root.is_dir():
+        raise ServiceError(f"Pasta de resultados não encontrada: {root}")
+    status = read_stage_status(root, dirs, config)
+    # Depois de um reenvio (E17) só entram as etapas que rodaram de novo; as outras já foram importadas.
+    rerun = ((config.get("corrections") or [{}])[-1]).get("rerun")
+    new_runs, problems = [], 0
+    for mol_dir, ouid in dirs.items():
+        for sid in EXEC_STAGES:
+            if not config["stages"][sid]["enabled"]:
+                continue
+            if rerun is not None and f"{mol_dir}/{inputs.STAGE_DIRS[sid]}" not in rerun:
+                problems += status[mol_dir].get(sid) in ("failed", "skipped")
+                continue
+            folder = root / mol_dir / inputs.STAGE_DIRS[sid]
+            if status[mol_dir].get(sid) in ("pending", "running", "skipped") or not folder.is_dir():
+                if status[mol_dir].get(sid) == "skipped":
+                    problems += 1
+                continue
+            parsed, roles, elements = _parse_stage(sid, folder)
+            if status[mol_dir][sid] == "failed" and not parsed.errors:
+                parsed.warnings.append("O run.sh marcou esta etapa como falha; os valores lidos podem estar incompletos.")
+            with db.session() as s:
+                o = S.get_oligomer(s, ouid)
+                run = store_parse_result(
+                    s, settings, o, parsed, file_roles=roles,
+                    parameters={"pipeline": uid, **config["stages"][sid]["params"]},
+                    software=software_from_metadata(sid, parsed.metadata) if sid != "dftb" else
+                    {"name": "DFTB+", "version": parsed.metadata.get("dftbplus_version")},
+                    source_dir=str(folder), copy_files=True, job_uid=ctx.job_uid if ctx else None,
+                    structure_check=compare_formula(o.formula, elements),
+                    mode="computed" if mode in ("local", "remote") else "imported",
+                )
+                new_runs.append(run.uid)
+                if run.status != "completed":
+                    problems += 1
+            if ctx:
+                ctx.log(f"{mol_dir} · {sid}: {status[mol_dir][sid]} → importado ({run.uid})")
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.stage_status = {**(pipe.stage_status or {}), **{m: {**(pipe.stage_status or {}).get(m, {}), **v}
+                                                             for m, v in status.items()}}
+        pipe.run_uids = [*already, *new_runs]
+        pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
+        pipe.finished_at = utcnow()
+        result = {"imported": new_runs, "status": pipe.status}
+    if announce:
+        finalize(db, settings, uid)
+    return result
+
+
+def finalize(db: Database, settings: Settings, uid: str, failure: str | None = None) -> None:
+    """Fim do pipeline: tabela consolidada do polímero e aviso (E16-S02). Nunca derruba a importação."""
+    from ..modules.registry import MODULES
+    from ..services import datasets as D
+    from ..db import CalculationRun, RepeatUnitTemplate
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        project = s.get(Project, pipe.project_id)
+        name, project_uid, project_id = pipe.name, project.uid, project.id
+        monomer_uids = [m.uid for m in s.scalars(select(MonomerUnit).where(
+            MonomerUnit.project_id == project_id, MonomerUnit.name == pipe.name))]
+        modules = sorted({r.module for r in s.scalars(
+            select(CalculationRun).join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id).where(
+                MonomerUnit.uid.in_(monomer_uids), CalculationRun.superseded.is_(False)))
+            if r.module in MODULES and MODULES[r.module].mode != "planned"})
+        n_runs = len(pipe.run_uids or [])
+        where = (f" Os arquivos completos continuam no cluster, em {pipe.remote_dir}; só as saídas leves foram baixadas."
+                 if pipe.mode == "remote" and pipe.remote_dir else "")
+    table = ""
+    if modules:
+        try:
+            with db.session() as s:
+                D.export_dataset(s, settings, project_uid, f"{name} (automático {datetime.now().strftime('%d-%m %H:%M')})",
+                                 {"mode": "oligomer", "modules": [{"module": m} for m in modules],
+                                  "monomer_uids": monomer_uids})
+            table = " Tabela consolidada criada em Datasets."
+        except Exception as exc:  # noqa: BLE001 - a tabela é um extra; os resultados já estão importados
+            table = f" Não consegui montar a tabela automática ({exc})."
+    link = f"#/p/{project_uid}"
+    if failure:
+        notify.add(settings, "failed", f"{name}: o cálculo falhou", f"{failure} {n_runs} resultado(s) importado(s).{table}{where}",
+                   project_uid=project_uid, pipeline_uid=uid, link=link)
+    else:
+        notify.add(settings, "finished", f"{name}: cálculos terminaram", f"{n_runs} resultado(s) importado(s).{table}{where}",
+                   project_uid=project_uid, pipeline_uid=uid, link=link)
+
+
+# --------------------------------------------------------------------------- #
+# Tarefa principal
+# --------------------------------------------------------------------------- #
+
+def _set(db: Database, uid: str, **fields) -> None:
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        for k, v in fields.items():
+            setattr(pipe, k, v)
+
+
+def run_descriptors(db: Database, settings: Settings, uid: str, ctx: JobContext) -> None:
+    """Etapa "Descritores": RDKit/Mordred da cadeia completa, em N = os do pipeline (E16-S01)."""
+    from ..services.calculations import task_descriptors
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        stage = pipe.config["stages"].get("desc") or {}
+        modules = [m for m in (stage.get("params") or {}).get("modules", []) if m in ("rdkit", "mordred")]
+        if not stage.get("enabled") or not modules:
+            return
+        monomer = s.get(MonomerUnit, pipe.monomer_id)
+        full = monomer if monomer.variant == "full" else s.scalar(select(MonomerUnit).where(
+            MonomerUnit.project_id == monomer.project_id, MonomerUnit.name == monomer.name, MonomerUnit.variant == "full"))
+        if full is None:
+            pipe.warnings = [*(pipe.warnings or []), "Descritores não calculados: o projeto não tem a cadeia completa "
+                             f"de {monomer.name}. Os descritores usam sempre a cadeia completa."]
+            return
+        n_units = pipe.config["stages"]["oligomer"]["params"]["n_units"]
+        oligomers = S.generate_oligomers(s, full.templates[0], n_units)
+        uids = [o.uid for o in oligomers if o.smiles]
+    try:
+        task_descriptors(db, settings)(ctx, {"oligomer_uids": uids, "modules": modules})
+    except Exception as exc:  # noqa: BLE001 - descritores não derrubam o pipeline
+        with db.session() as s:
+            pipe = get_pipeline(s, uid)
+            pipe.warnings = [*(pipe.warnings or []), f"Descritores não calculados: {exc}"]
+
+
+def task_pipeline(db: Database, settings: Settings):
+    def run(ctx: JobContext, payload: dict) -> str:
+        uid = payload["pipeline_uid"]
+        try:
+            root = build_package(db, settings, uid, ctx)
+            run_descriptors(db, settings, uid, ctx)
+            with db.session() as s:
+                pipe = get_pipeline(s, uid)
+                mode, dirs, config, profile_name = pipe.mode, dict(pipe.molecule_dirs), pipe.config, pipe.profile_name
+            if mode == "package":
+                zip_base = settings.home / "pipelines" / f"polycalc_{uid}"
+                zip_path = shutil.make_archive(str(zip_base), "zip", root.parent, root.name)
+                _set(db, uid, zip_path=zip_path, status="ready")
+                ctx.log(f"Pacote pronto: {Path(zip_path).name}")
+                return "completed"
+            if mode == "local":
+                return _run_local(db, settings, uid, root, dirs, config, ctx)
+            if mode == "remote":
+                return _submit_remote(db, settings, uid, root, profile_name, ctx)
+            raise ServiceError(f"Modo desconhecido: {mode}")
+        except Exception as exc:
+            _set(db, uid, status="failed", errors=[f"{type(exc).__name__}: {exc}"], finished_at=utcnow())
+            raise
+
+    return run
+
+
+def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
+    _set(db, uid, status="running")
+    script = platform.local_script_name()
+    ctx.log(f"Executando {script} localmente…")
+    log = (root / "run.log").open("w")
+    proc = subprocess.Popen(platform.script_command(root / script), cwd=root, stdout=log, stderr=subprocess.STDOUT, env=env.tool_env(settings))
+    total = sum(1 for _ in dirs) * sum(1 for s in EXEC_STAGES if config["stages"][s]["enabled"])
+    ctx.set_total(total)
+    while proc.poll() is None:
+        time.sleep(2)
+        status = read_stage_status(root, dirs, config)
+        done = sum(1 for m in status.values() for sid, v in m.items() if sid != "ff" and v in ("completed", "failed", "skipped"))
+        _set(db, uid, stage_status=status)
+        ctx.progress(done)
+    log.close()
+    status = read_stage_status(root, dirs, config)
+    _set(db, uid, stage_status=status, status="collecting")
+    result = import_results(db, settings, uid, root, ctx, announce=False)
+    if result["status"] != "completed" and _has_failures(status) and _auto_retry(db, settings, uid, ctx=ctx):
+        with db.session() as s:  # o reenvio rodou aqui mesmo e já avisou o fim
+            return "completed" if get_pipeline(s, uid).status == "completed" else "completed_with_warnings"
+    finalize(db, settings, uid)
+    return "completed_with_warnings" if result["status"] != "completed" else "completed"
+
+
+def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str:
+    profile = env.get_profile(settings, profile_name)
+    log = ctx.log if ctx else (lambda _msg: None)
+    remote_parent = profile["remote_dir"].rstrip("/")
+    remote_dir = f"{remote_parent}/{root.name}"
+    log(f"Conectando a {profile['username']}@{profile['host']}…")
+    conn = conn or env.connect(profile)
+    conn.put_dir(root, remote_parent)
+    log(f"Pacote enviado para {remote_dir}")
+    scheduler = profile.get("scheduler") or "slurm"
+    q = shlex.quote(remote_dir)
+    if scheduler == "slurm":
+        code, out, err = conn.run(f"cd {q} && sbatch submit_slurm.sh")
+        job_id = out.strip().split()[-1] if code == 0 and out.strip() else None
+    elif scheduler == "pbs":
+        code, out, err = conn.run(f"cd {q} && qsub submit_pbs.sh")
+        job_id = out.strip() if code == 0 else None
+    else:
+        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items())
+        code, out, err = conn.run(f"cd {q} && {exports} nohup bash run.sh > run.log 2>&1 & echo $!")
+        job_id = out.strip() if code == 0 else None
+    if code != 0:
+        raise env.RemoteError(f"Falha na submissão: {err.strip() or out.strip()}")
+    _set(db, uid, status="submitted", remote_dir=remote_dir, remote_job_id=job_id)
+    log(f"Submetido ({scheduler}): {job_id}")
+    return "completed"
+
+
+def _remote_status(conn, remote_dir: str, dirs: dict, config: dict) -> tuple[str, dict]:
+    """Lê do cluster o status do pacote (``overall``) e o de cada etapa de cada oligômero."""
+    q = shlex.quote(remote_dir)
+    code, out, err = conn.run(
+        f"cd {q} && cat .polycalc_status 2>/dev/null; for f in */*/.polycalc_status; do echo \"$f $(cat $f)\"; done")
+    if code:
+        raise env.RemoteError(err.strip() or "Não foi possível ler o status remoto.")
+    lines = out.strip().splitlines()
+    overall = lines[0].strip() if lines and "/" not in lines[0] else "pending"
+    status = {m: dict(v) for m, v in read_stage_status(Path("/nonexistent"), dirs, config).items()}
+    folder_to_stage = {v: k for k, v in inputs.STAGE_DIRS.items()}
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 2 and parts[0].count("/") == 2:
+            mol, folder, _ = parts[0].split("/")
+            if mol in status and folder in folder_to_stage:
+                status[mol][folder_to_stage[folder]] = parts[1]
+    return overall, status
+
+
+def refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> dict:
+    """Consulta o cluster; quando o pacote termina, baixa e importa os resultados. ``conn``: conexão já aberta (vigia)."""
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        if pipe.mode != "remote" or not pipe.remote_dir:
+            raise ServiceError("Este pipeline não foi submetido a um cluster.")
+        profile = env.get_profile(settings, cast(str, pipe.profile_name))
+        remote_dir, dirs, config, root = pipe.remote_dir, dict(pipe.molecule_dirs), pipe.config, Path(cast(str, pipe.package_dir))
+    conn = conn or env.connect(profile)
+    overall, status = _remote_status(conn, remote_dir, dirs, config)
+    _set(db, uid, stage_status=status, status="running" if overall == "running" else "submitted")
+    if overall != "completed":
+        from . import watcher  # import tardio: o vigia usa este módulo
+
+        with db.session() as s:
+            job_id = get_pipeline(s, uid).remote_job_id
+        state = watcher.scheduler_state(conn, profile, job_id)
+        if watcher.is_failure(state):
+            # O job pode ter terminado bem entre as duas consultas: o status do pacote é quem decide.
+            overall, status = _remote_status(conn, remote_dir, dirs, config)
+            _set(db, uid, stage_status=status)
+        if overall != "completed" and watcher.is_failure(state):  # saiu da fila sem terminar: falha, com o que já existe
+            _set(db, uid, status="collecting")
+            scheduler_state = state
+            try:
+                conn.get_results(remote_dir, root.parent, config.get("fetch", "summary"))
+                _fetch_diagnosis(conn, remote_dir, root)
+                import_results(db, settings, uid, root, announce=False)
+            except Exception as exc:  # noqa: BLE001 - o motivo da falha é o que importa
+                state = f"{state} (e a coleta parcial falhou: {exc})"
+            what = ("não está mais na fila do cluster e o pacote não terminou" if cast(str, state).startswith("NOT_IN_QUEUE")
+                    else f"saiu do cluster sem concluir: {state}")
+            reason = f"O job {job_id} {what}."
+            with db.session() as s:
+                pipe = get_pipeline(s, uid)
+                pipe.status, pipe.errors, pipe.finished_at = "failed", [reason], utcnow()
+                pipe.config = {**pipe.config, "scheduler_state": scheduler_state}  # o diagnóstico usa (E17)
+            if _auto_retry(db, settings, uid, conn=conn):
+                return {"overall": "failed", "status": "submitted", "scheduler_state": state, "retried": True}
+            finalize(db, settings, uid, failure=reason)
+            return {"overall": "failed", "status": "failed", "scheduler_state": state}
+    if overall == "completed":
+        _set(db, uid, status="collecting")
+        conn.get_results(remote_dir, root.parent, config.get("fetch", "summary"))
+        if _has_failures(status):
+            _fetch_diagnosis(conn, remote_dir, root)
+        result = import_results(db, settings, uid, root, announce=False)
+        if result["status"] != "completed" and _has_failures(status) and _auto_retry(db, settings, uid, conn=conn):
+            return {"overall": overall, "imported": result["imported"], "status": "submitted", "retried": True}
+        finalize(db, settings, uid)
+        return {"overall": overall, "imported": result["imported"], "status": result["status"]}
+    return {"overall": overall, "status": "running" if overall == "running" else "submitted"}
+
+
+# --------------------------------------------------------------------------- #
+# Diagnóstico e reenvio com correção (E17)
+# --------------------------------------------------------------------------- #
+
+def _has_failures(status: dict) -> bool:
+    return any(v in ("failed", "running") for stages in status.values() for sid, v in stages.items() if sid != "ff")
+
+
+def _fetch_diagnosis(conn, remote_dir: str, root: Path) -> None:
+    """Logs de erro do cluster (pequenos). Falhar aqui não atrapalha a importação."""
+    try:
+        conn.get_results(remote_dir, root.parent, "diagnosis")
+    except Exception:  # noqa: BLE001 - sem os logs, o diagnóstico só fica menos preciso
+        pass
+
+
+def _profile(settings: Settings, name: str | None) -> dict:
+    try:
+        return env.get_profile(settings, name) if name else {}
+    except ValueError:
+        return {}
+
+
+def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
+    """O que deu errado em cada etapa e o que a correção automática faria (nada é alterado)."""
+    from . import diagnose as D
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        config, root, profile_name = pipe.config, Path(pipe.package_dir or "/nonexistent"), pipe.profile_name
+    found = D.diagnose(root, config, config.get("scheduler_state"))
+    plan = D.plan(config, found, _profile(settings, profile_name))
+    autos = sum(1 for c in config.get("corrections") or [] if c.get("auto"))
+    return {"diagnoses": [d.as_dict() for d in found], "plan": plan.as_dict(),
+            "corrections": config.get("corrections") or [], "auto_fix": config.get("auto_fix", True),
+            "auto_left": max(0, D.MAX_AUTO_RETRIES - autos)}
+
+
+def _clear_remote_status(conn, remote_dir: str, rerun: list[str], label: str) -> None:
+    """No cluster, guarda a tentativa que falhou e apaga o status do pacote e o das etapas que rodam de novo."""
+    from . import diagnose as D
+
+    targets = " ".join(shlex.quote(f"{p}/.polycalc_status") for p in ["."] + list(rerun))
+    code, _out, err = conn.run(f"cd {shlex.quote(remote_dir)} && {D.archive_command(rerun, label)} && rm -f {targets}")
+    if code:
+        raise env.RemoteError(f"Não consegui limpar o status remoto: {err.strip()}")
+
+
+def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = False, runner: Runner | None = None,
+                   conn=None, ctx: JobContext | None = None) -> dict:
+    """Aplica as correções automáticas, regrava as entradas das etapas que falharam e reenvia só essas etapas."""
+    import copy
+
+    from . import diagnose as D
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        if pipe.status not in ("failed", "completed_with_warnings"):
+            raise ServiceError("Só dá para corrigir um pipeline que terminou com falha.", code="NOT_FAILED")
+        config, dirs, mode = copy.deepcopy(pipe.config), dict(pipe.molecule_dirs), pipe.mode
+        root, profile_name, project_id = Path(pipe.package_dir or "/nonexistent"), pipe.profile_name, pipe.project_id
+    if not root.is_dir():
+        raise ServiceError("O pacote deste pipeline não está neste computador.")
+    profile = _profile(settings, profile_name)
+    plan = D.plan(config, D.diagnose(root, config, config.get("scheduler_state")), profile)
+    rerun = D.reset_failed_stages(root, dirs, plan.config, dry_run=True)
+    if auto and not (rerun and D.should_auto_retry(config, plan)):
+        return {"retried": False, "plan": plan.as_dict()}
+    if not plan.fixed or not rerun:
+        raise ServiceError("Nenhuma correção automática para estes erros; veja o diagnóstico.", code="NO_FIX",
+                           detail=[f"{d.title}: {d.fix}" for d in plan.manual])
+    new = plan.config
+    label = f"{datetime.now():%Y-%m-%d_%H%M}_t{len(config.get('corrections') or []) + 1}"
+    D.archive_attempt(root, rerun, label)  # antes de apagar o status e regravar as entradas
+    rerun = D.reset_failed_stages(root, dirs, new)
+    folder_stage = {v: k for k, v in inputs.STAGE_DIRS.items()}
+    writers = {"dft": ("dft.inp", inputs.orca_dft_input), "tddft": ("tddft.inp", inputs.orca_tddft_input),
+               "md": ("md.inp", inputs.xtb_md_input)}
+    for item in rerun:  # só as entradas das etapas que rodam de novo; as concluídas guardam o input que usaram
+        mol, folder = item.split("/")
+        sid = folder_stage[folder]
+        if sid in writers:
+            name, write = writers[sid]
+            atomic_write_text(root / mol / folder / name, write(new["stages"][sid]["params"]))
+    new.pop("scheduler_state", None)
+    record: dict[str, Any] = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "auto": auto,
+              "rules": sorted({d.rule for d in plan.fixed}), "manual": sorted({d.rule for d in plan.manual}),
+              "changes": plan.changes, "rerun": rerun, "attempt": label}
+    new["corrections"] = [*(new.get("corrections") or []), record]
+    charges = {m: new["stages"]["xtb"]["params"]["charge"] for m in dirs}
+    _write_run_script(root, uid, mode, record["at"], new, list(dirs), charges)
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.config, pipe.errors, pipe.finished_at, pipe.status = new, [], None, "preparing"
+        pipe.stage_status = read_stage_status(root, dirs, new)
+        name, project_uid = pipe.name, s.get(Project, pipe.project_id).uid
+    what = "; ".join(f"{c['stage'] or 'fila'}: {c['param']} {c['before']} → {c['after']}" for c in plan.changes) \
+        or "sem mudança de parâmetro (falha do nó)"
+    notify.add(settings, "retried", f"{name}: reenviado com correção{' automática' if auto else ''}",
+               f"{', '.join(record['rules'])}. {what}. Rodam de novo: {len(rerun)} etapa(s); a tentativa "
+               f"anterior fica em {D.ATTEMPTS_DIR}/{label}.",
+               project_uid=project_uid, pipeline_uid=uid, link=f"#/p/{project_uid}")
+    if mode == "package":
+        zip_path = shutil.make_archive(str(settings.home / "pipelines" / f"polycalc_{uid}"), "zip", root.parent, root.name)
+        _set(db, uid, zip_path=zip_path, status="ready")
+    elif mode == "local":
+        if ctx is not None:
+            _run_local(db, settings, uid, root, dirs, new, ctx)
+        elif runner is not None:
+            def task(job_ctx, _payload):
+                return _run_local(db, settings, uid, root, dirs, new, job_ctx)
+
+            _set(db, uid, job_uid=runner.submit("pipeline", task, {"pipeline_uid": uid}, project_id))
+        else:
+            raise ServiceError("Execução local sem executor de tarefas.")
+    else:
+        conn = conn or env.connect(profile)
+        with db.session() as s:
+            remote_dir = get_pipeline(s, uid).remote_dir or f"{profile['remote_dir'].rstrip('/')}/{root.name}"
+        _clear_remote_status(conn, remote_dir, rerun, label)
+        scheduler = profile.get("scheduler") or "slurm"
+        if scheduler in ("slurm", "pbs"):
+            atomic_write_text(root / f"submit_{scheduler}.sh",
+                              inputs.submit_script(scheduler, uid, {**profile, **(new.get("resubmit") or {})}))
+        _submit_remote(db, settings, uid, root, profile_name, ctx, conn=conn)
+    return {"retried": True, "record": record, "plan": plan.as_dict()}
+
+
+def _auto_retry(db: Database, settings: Settings, uid: str, conn=None, ctx: JobContext | None = None) -> bool:
+    """Reenvio automático quando todas as falhas têm correção segura; nunca derruba quem chamou."""
+    try:
+        return retry_pipeline(db, settings, uid, auto=True, conn=conn, ctx=ctx)["retried"]
+    except Exception as exc:  # noqa: BLE001 - sem reenvio, o pipeline fica como falha e o pesquisador decide
+        if ctx:
+            ctx.log(f"Correção automática não aplicada: {exc}")
+        return False

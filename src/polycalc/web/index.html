@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PolyCalc</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 22 L11 13 L17 19 L22 9 L27 15' fill='none' stroke='%23178FB9' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="shell" id="shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#/">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 22 L10 12 L16 19 L22 8 L28 15" /></svg>
+        <span><strong>PolyCalc</strong><small>Polímeros</small></span>
+      </a>
+      <nav class="sidenav" aria-label="Navegação principal">
+        <a href="#/" data-nav="home">Novo cálculo</a>
+        <a href="#/projects" data-nav="projects">Histórico</a>
+        <a href="#/benchmark" data-nav="bench">Benchmark</a>
+        <a href="#/env" data-nav="env">Ambiente</a>
+        <a href="#/install" data-nav="install">Instalação</a>
+      </nav>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="shell-main">
+      <header class="topbar">
+        <button id="menu-toggle" class="ghost" aria-controls="sidebar" aria-expanded="false">☰ Menu</button>
+        <nav id="crumbs" class="crumbs" aria-label="Você está em"></nav>
+        <div class="topbar-right">
+          <span id="env" class="env"></span>
+          <div id="session-menu"></div>
+          <button id="theme" class="theme-toggle" aria-pressed="false" title="Alternar entre tema claro e escuro"><span class="track" aria-hidden="true"><span></span></span>Tema escuro</button>
+        </div>
+      </header>
+      <div id="banner"></div>
+      <main id="app" class="container"></main>
+    </div>
+  </div>
+  <div id="modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="Janela" tabindex="-1">
+      <button class="ghost icon modal-close" aria-label="Fechar">✕</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>

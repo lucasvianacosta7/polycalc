@@ -1,0 +1,437 @@
+// Análises e gráficos de um projeto (E14) e benchmark de tempos (E09-S01).
+// Toda estatística vem do servidor (services/analysis.py); aqui só se desenha e se mostra a tabela equivalente.
+
+import { api } from "./api.js";
+import { TIME_TICKS, fmtDuration, fmtNumber, legend, levelDiagram, seriesClass, xyChart } from "./charts.js";
+import { h, helpTip, mount, table, toast } from "./ui.js";
+
+const SUBVIEWS = [
+  ["levels", "Níveis de energia"], ["spectra", "Espectros"], ["parity", "Método × método"],
+  ["experimental", "Cálculo × experimento"], ["convergence", "Convergência com N"], ["cost", "Custo × precisão"],
+  ["transitions", "Transições"],
+];
+// E23: categorias de par orbital nas barras de contribuição (o resto vai em "outros")
+const PAIRS = ["HOMO→LUMO", "HOMO−1→LUMO", "HOMO→LUMO+1", "HOMO−1→LUMO+1"];
+const EXP_DEFAULT = { homo: "HOMO_eV", lumo: "LUMO_eV", gap: "Eg_eV", e_opt: "Eg_eV" };
+const EXP_LABEL = { HOMO_eV: "HOMO experimental", LUMO_eV: "LUMO experimental", Eg_eV: "Eg experimental",
+  Eg_electro_eV: "Eg eletroquímico", lambda_max_nm: "λmax", lambda_onset_nm: "λonset", lambda_max2_nm: "λmax 2" };
+const query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== "")).toString();
+
+function picker(label, options, value, onChange) {
+  const id = `an-${label.replace(/\W+/g, "-").toLowerCase()}`;
+  return h("div", {}, h("label", { for: id }, label),
+    h("select", { id, onchange: (e) => onChange(e.target.value) },
+      options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(value) }, text))));
+}
+
+function statCards(stats, unit = "eV") {
+  if (!stats) return null;
+  const card = (k, v, u) => h("div", { class: "stat" }, h("div", { class: "k" }, k), h("span", { class: "v" }, v), u ? h("span", { class: "u" }, u) : null);
+  return h("div", { class: "stat-row" },
+    card("r de Pearson", stats.r === null ? "—" : fmtNumber(stats.r, 3)), card("MAE", fmtNumber(stats.mae, 3), unit),
+    card("Viés médio", fmtNumber(stats.bias, 3), unit), card("RMSE", fmtNumber(stats.rmse, 3), unit), card("Pontos", stats.n));
+}
+
+function dataTable(columns, rows, summary = "Tabela dos dados do gráfico") {
+  return h("details", { class: "data-table" }, h("summary", {}, `${summary} (${rows.length} linha${rows.length === 1 ? "" : "s"})`),
+    table(columns, rows, { empty: "Sem dados." }));
+}
+
+const eV = (v) => (v === null || v === undefined ? "—" : fmtNumber(v, 3));
+
+// ---------------------------------------------------------------------------
+// Aba "Análises" do projeto
+// ---------------------------------------------------------------------------
+
+export async function tabAnalysis(project, body) {
+  const base = `/api/projects/${project.uid}`;
+  const ov = await api.get(`${base}/analysis/overview`);
+  if (!ov.labels.length) {
+    mount(body, h("div", { class: "empty" },
+      h("p", {}, "Ainda não há resultados neste projeto para analisar."),
+      h("p", { class: "small" }, "Importe saídas de xTB, sTDA, DFT ou TD-DFT na aba Cálculos; os gráficos aparecem aqui.")));
+    return;
+  }
+  const st = {
+    sub: "levels", n: ov.n_units.includes(4) ? 4 : ov.n_units[ov.n_units.length - 1],
+    variant: ov.variants.length === 1 ? ov.variants[0] : (ov.variants.includes("truncated") ? "truncated" : ov.variants[0]),
+    quantity: "homo", fwhm: 25, normalize: true, xAxis: "inv", polymer: ov.polymers[0], showExp: true,
+    levelLabels: null, x: null, y: null, convLabel: null, convPolymer: "", expKey: null,
+    polymers: null,  // E22: polímeros nos gráficos (null = todos)
+  };
+  const polyParam = () => (st.polymers ? st.polymers.join(",") : null);
+  const host = h("div");
+  const nav = h("div", { class: "seg", role: "group", "aria-label": "Tipo de análise" });
+  const withQ = (q) => ov.labels.filter((l) => l.quantities.includes(q)).map((l) => l.label);
+  const nPicker = () => picker("Unidades (N)", ov.n_units.map((n) => [n, `N = ${n}`]), st.n, (v) => { st.n = Number(v); draw(); });
+  const variantPicker = () => (ov.variants.length > 1
+    ? picker("Variante", ov.variants.map((v) => [v, v === "truncated" ? "truncada (capeada)" : v === "full" ? "completa" : v]), st.variant, (v) => { st.variant = v; draw(); })
+    : null);
+  const quantityPicker = (allowed) => picker("Grandeza", allowed.map((q) => [q, ov.quantities[q].label]), st.quantity, (v) => { st.quantity = v; draw(); });
+
+  async function drawLevels() {
+    const data = await api.get(`${base}/analysis/levels?${query({ n_units: st.n, variant: st.variant , polymers: polyParam()})}`);
+    if (!st.levelTouched) st.levelLabels = data.labels.slice(0, 4);  // sem escolha explícita, mostra os protocolos deste N
+    const chosen = st.levelLabels.filter((l) => data.labels.includes(l));
+    const hasExp = data.polymers.some((p) => p.experimental.homo || p.experimental.lumo);
+    const checks = h("div", { class: "chips", role: "group", "aria-label": "Protocolos no diagrama" },
+      data.labels.map((label) => h("button", { type: "button", class: `chip ${chosen.includes(label) ? "on" : ""}`, "aria-pressed": String(chosen.includes(label)),
+        onclick: () => { st.levelTouched = true; st.levelLabels = chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label].slice(-6); draw(); } }, label)));
+    const rows = data.polymers.flatMap((p) => [
+      ...p.series.filter((sr) => chosen.includes(sr.label)).map((sr) => ({ polymer: p.polymer, source: sr.label, homo: sr.homo, lumo: sr.lumo, gap: sr.gap, note: Object.values(sr.origin)[0] || "" })),
+      ...(p.experimental.homo || p.experimental.lumo ? [{ polymer: p.polymer, source: "Experimental", homo: p.experimental.homo?.mean ?? null,
+        lumo: p.experimental.lumo?.mean ?? null, gap: p.experimental.gap?.mean ?? null, note: `${p.experimental.homo?.n || p.experimental.lumo?.n} medida(s)` }] : []),
+    ]);
+    return [
+      h("div", { class: "analysis-controls" }, nPicker(), variantPicker(),
+        hasExp ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExp, onchange: (e) => { st.showExp = e.target.checked; draw(); } }), "mostrar experimental") : null),
+      h("div", {}, h("label", {}, "Protocolos (até 6)"), checks),
+      legend([...chosen.map((label, i) => ({ label, cls: seriesClass(i) })), ...(hasExp && st.showExp ? [{ label: "Experimental", cls: "experimental", dashed: true }] : [])]),
+      h("div", { class: "chart-scroll" }, levelDiagram(data, chosen, { showExperimental: hasExp && st.showExp })),
+      h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais; no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
+      dataTable([{ label: "Polímero", key: "polymer" }, { label: "Origem", key: "source" }, { label: "HOMO (eV)", class: "num", render: (r) => eV(r.homo) },
+        { label: "LUMO (eV)", class: "num", render: (r) => eV(r.lumo) }, { label: "Gap (eV)", class: "num", render: (r) => eV(r.gap) }, { label: "Como foi obtido", key: "note" }], rows),
+    ];
+  }
+
+  async function drawSpectra() {
+    if (!ov.polymers.includes(st.polymer)) st.polymer = ov.polymers[0];
+    const overlay = st.polymers && st.polymers.length ? st.polymers.slice(0, 6) : [st.polymer];
+    const parts = await Promise.all(overlay.map((p) => api.get(`${base}/analysis/spectra?${query({ polymer: p, n_units: st.n, variant: st.variant, fwhm_nm: st.fwhm })}`)
+      .then((d) => ({ ...d, series: d.series.map((sr) => ({ ...sr, label: overlay.length > 1 ? `${p} · ${sr.label}` : sr.label })) }))));
+    const data = { ...parts[0], series: parts.flatMap((d) => d.series) };
+    const series = data.series.map((sr, i) => {
+      const top = Math.max(1e-12, ...sr.intensity);
+      return { label: sr.label, cls: seriesClass(i), line: true, markers: false,
+        points: sr.wavelength_nm.map((x, k) => ({ x, y: st.normalize ? sr.intensity[k] / top : sr.intensity[k] })) };
+    });
+    const rows = data.series.flatMap((sr) => sr.sticks.map((stick) => ({ label: sr.label, ...stick })));
+    const fwhm = h("input", { id: "an-fwhm", type: "number", min: 1, max: 200, step: 1, value: st.fwhm,
+      onchange: (e) => { st.fwhm = Math.min(200, Math.max(1, Number(e.target.value) || 25)); draw(); } });
+    return [
+      h("div", { class: "analysis-controls" },
+        st.polymers && st.polymers.length ? h("div", { class: "small muted" }, `Sobrepondo ${Math.min(6, st.polymers.length)} polímero(s) marcados acima.`)
+          : picker("Polímero", ov.polymers.map((p) => [p, p]), st.polymer, (v) => { st.polymer = v; draw(); }), nPicker(), variantPicker(),
+        h("div", {}, h("label", { for: "an-fwhm" }, "Largura FWHM (nm)"), fwhm),
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva")),
+      data.series.length ? legend(series) : null,
+      data.series.length
+        ? xyChart({ series, xLabel: "Comprimento de onda (nm)", yLabel: st.normalize ? "Intensidade normalizada" : "Intensidade (força de oscilador alargada)",
+          ariaLabel: `Espectros calculados de ${st.polymer}, N = ${st.n}: ${data.series.map((sr) => sr.label).join("; ")}`, xTickFormat: (v) => fmtNumber(v, 0) })
+        : h("div", { class: "empty" }, `Nenhum espectro (sTDA ou TD-DFT) para ${st.polymer} com N = ${st.n}.`),
+      h("p", { class: "origin-note" }, `${data.note} Gaussiana com FWHM de ${fmtNumber(data.fwhm_nm, 0)} nm sobre os estados excitados de cada execução.`),
+      dataTable([{ label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
+        { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados"),
+    ];
+  }
+
+  async function drawParity() {
+    const allowed = Object.keys(ov.quantities).filter((q) => withQ(q).length >= 2);
+    if (!allowed.length) return [h("div", { class: "empty" }, "São precisos dois protocolos com a mesma grandeza para comparar (ex.: xTB e TD-DFT).")];
+    if (!allowed.includes(st.quantity)) st.quantity = allowed[0];
+    const labels = withQ(st.quantity);
+    if (!labels.includes(st.x)) st.x = labels[0];
+    if (!labels.includes(st.y) || st.y === st.x) st.y = labels.find((l) => l !== st.x);
+    const data = await api.get(`${base}/analysis/parity?${query({ quantity: st.quantity, x: st.x, y: st.y, n_units: st.n, variant: st.variant , polymers: polyParam()})}`);
+    const q = ov.quantities[st.quantity];
+    return [
+      h("div", { class: "analysis-controls" }, quantityPicker(allowed),
+        picker("Eixo x", labels.map((l) => [l, l]), st.x, (v) => { st.x = v; draw(); }),
+        picker("Eixo y", labels.map((l) => [l, l]), st.y, (v) => { st.y = v; draw(); }), nPicker(), variantPicker()),
+      data.stats ? statCards(data.stats) : h("div", { class: "callout warn" }, data.reason),
+      xyChart({ diagonal: true, xLabel: `${q.label} — ${st.x} (eV)`, yLabel: `${q.label} — ${st.y} (eV)`,
+        ariaLabel: `Paridade de ${q.label}: ${st.y} contra ${st.x}, ${data.points.length} polímeros`,
+        series: [{ label: `${st.y} × ${st.x}`, cls: seriesClass(0), points: data.points.map((p) => ({ x: p.x, y: p.y, text: data.points.length <= 12 ? p.polymer : null, title: `${p.polymer}: ${fmtNumber(p.x, 3)} × ${fmtNumber(p.y, 3)} eV` })) }] }),
+      h("p", { class: "origin-note" }, "A reta tracejada é y = x. Só entram polímeros que têm o valor nos dois protocolos. Viés médio = média de (y − x)."),
+      dataTable([{ label: "Polímero", key: "polymer" }, { label: `${st.x} (eV)`, class: "num", render: (r) => eV(r.x) }, { label: `${st.y} (eV)`, class: "num", render: (r) => eV(r.y) },
+        { label: "y − x (eV)", class: "num", render: (r) => eV(r.y - r.x) }], data.points),
+    ];
+  }
+
+  function experimentalImport() {
+    const file = h("input", { type: "file", accept: ".csv,text/csv", id: "an-exp-file" });
+    const map = h("textarea", { id: "an-exp-map", rows: 3, placeholder: "nome na tabela = nome da unidade no projeto (um por linha)\nex.: D18-B = D18" });
+    const report = h("div");
+    const send = h("button", { type: "button", onclick: async () => {
+      if (!file.files[0]) { toast("Escolha o arquivo CSV com os dados experimentais.", "error"); return; }
+      const nameMap = Object.fromEntries(map.value.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1]));
+      send.disabled = true;
+      try {
+        const out = await api.post(`${base}/experimental/import-csv`, { content: await file.files[0].text(), filename: file.files[0].name, name_map: nameMap });
+        mount(report, h("div", { class: `callout ${out.unmatched.length ? "warn" : ""}` },
+          `${out.n_values} valores importados de ${out.n_polymers} polímeros (${out.keys.join(", ")}).`,
+          out.unmatched.length ? h("div", {}, "Nomes sem unidade correspondente no projeto: ", h("strong", {}, out.unmatched.join(", ")), ". Use o mapa de nomes e importe de novo.") : null));
+        Object.assign(ov, await api.get(`${base}/analysis/overview`));
+        if (!out.unmatched.length) draw();
+      } catch (err) { toast(err.message, "error"); } finally { send.disabled = false; }
+    } }, "Importar tabela");
+    return h("details", { class: "advanced", open: !ov.experimental_keys.length },
+      h("summary", {}, "Importar dados experimentais (CSV)"),
+      h("p", { class: "small muted" }, "Uma linha por medida, com uma coluna de polímero e colunas como E HOMO (eV), E LUMO (eV), Eg (eV), λmax (nm). Vírgula decimal é aceita; várias linhas do mesmo polímero são repetições (média e desvio)."),
+      h("div", { class: "field" }, h("label", { for: "an-exp-file" }, "Arquivo"), file),
+      h("div", { class: "field" }, h("label", { for: "an-exp-map" }, "Mapa de nomes ", h("span", { class: "hint" }, "(opcional)")), map),
+      send, report);
+  }
+
+  async function drawExperimental() {
+    if (!ov.experimental_keys.length) return [h("div", { class: "empty" }, "Este projeto ainda não tem dados experimentais."), experimentalImport()];
+    const allowed = Object.keys(ov.quantities).filter((q) => withQ(q).length);
+    if (!allowed.includes(st.quantity)) st.quantity = allowed[0];
+    if (!ov.experimental_keys.includes(st.expKey)) st.expKey = ov.experimental_keys.includes(EXP_DEFAULT[st.quantity]) ? EXP_DEFAULT[st.quantity] : ov.experimental_keys[0];
+    const data = await api.get(`${base}/analysis/experimental?${query({ quantity: st.quantity, exp_key: st.expKey, n_units: st.n, variant: st.variant , polymers: polyParam()})}`);
+    const q = ov.quantities[st.quantity];
+    const expName = EXP_LABEL[st.expKey] || st.expKey;
+    const series = data.series.map((sr, i) => ({ label: sr.label, cls: seriesClass(i),
+      points: sr.points.map((p) => ({ x: p.exp, y: p.calc, xErr: p.exp_std || 0, title: `${p.polymer} · ${sr.label}: experimental ${fmtNumber(p.exp, 3)}${p.exp_std ? ` ± ${fmtNumber(p.exp_std, 3)}` : ""} (${p.exp_n} medida${p.exp_n > 1 ? "s" : ""}) × calculado ${fmtNumber(p.calc, 3)}` })) }));
+    const rows = data.series.flatMap((sr) => sr.points.map((p) => ({ label: sr.label, ...p })));
+    return [
+      h("div", { class: "analysis-controls" },
+        picker("Grandeza calculada", allowed.map((v) => [v, ov.quantities[v].label]), st.quantity, (v) => { st.quantity = v; st.expKey = null; draw(); }),
+        picker("Medida experimental", ov.experimental_keys.map((k) => [k, EXP_LABEL[k] || k]), st.expKey, (v) => { st.expKey = v; draw(); }), nPicker(), variantPicker()),
+      legend(series),
+      xyChart({ diagonal: true, series, xLabel: `${expName} (medido)`, yLabel: `${q.label} (calculado, eV)`,
+        ariaLabel: `${q.label} calculado contra ${expName}, ${data.series.length} protocolos` }),
+      table([{ label: "Protocolo", key: "label" }, { label: "Pontos", class: "num", render: (r) => r.points.length },
+        { label: "r de Pearson", class: "num", render: (r) => (r.stats && r.stats.r !== null ? fmtNumber(r.stats.r, 3) : "—") },
+        { label: "MAE (eV)", class: "num", render: (r) => (r.stats ? fmtNumber(r.stats.mae, 3) : "—") },
+        { label: "Viés médio (eV)", class: "num", render: (r) => (r.stats ? fmtNumber(r.stats.bias, 3) : "—") },
+        { label: "Observação", render: (r) => r.reason || "" }], data.series, { empty: "Nenhum polímero tem as duas informações (calculada e experimental) com esta seleção." }),
+      h("p", { class: "origin-note" }, "Eixo x: média das medidas experimentais (barra = desvio-padrão das repetições). Eixo y: valor calculado. O experimental nunca entra na série calculada; viés = média de (calculado − experimental). Atenção ao comparar gap fundamental calculado com gap óptico medido: são grandezas diferentes."),
+      dataTable([{ label: "Polímero", key: "polymer" }, { label: "Protocolo", key: "label" }, { label: "Experimental", class: "num", render: (r) => eV(r.exp) },
+        { label: "± desvio", class: "num", render: (r) => eV(r.exp_std) }, { label: "Medidas", class: "num", key: "exp_n" }, { label: "Calculado", class: "num", render: (r) => eV(r.calc) }], rows),
+      experimentalImport(),
+    ];
+  }
+
+  async function drawConvergence() {
+    const allowed = Object.keys(ov.quantities).filter((q) => withQ(q).length);
+    if (!allowed.includes(st.quantity)) st.quantity = allowed[0];
+    const labels = withQ(st.quantity);
+    if (!labels.includes(st.convLabel)) st.convLabel = labels.slice().sort((a, b) => ov.labels.find((l) => l.label === b).n_units.length - ov.labels.find((l) => l.label === a).n_units.length)[0];
+    const data = await api.get(`${base}/analysis/convergence?${query({ quantity: st.quantity, label: st.convLabel, variant: st.variant , polymers: polyParam()})}`);
+    const shown = data.polymers.filter((p) => !st.convPolymer || p.polymer === st.convPolymer);
+    const inv = st.xAxis === "inv";
+    const series = shown.map((p, i) => ({ label: p.polymer, cls: seriesClass(i), line: !inv,
+      points: p.points.map((pt) => ({ x: inv ? 1 / pt.n : pt.n, y: pt.value, title: `${p.polymer}, N = ${pt.n}: ${fmtNumber(pt.value, 3)} eV` })) }));
+    const lines = inv ? shown.filter((p) => p.fit).map((p, i) => {
+      const xMax = Math.max(...p.points.map((pt) => 1 / pt.n));
+      return { cls: seriesClass(shown.indexOf(p)), dashed: true, x1: 0, y1: p.fit.intercept, x2: xMax, y2: p.fit.intercept + p.fit.slope * xMax,
+        title: `${p.polymer}: N → ∞ = ${fmtNumber(p.fit.intercept, 3)} eV (R² = ${fmtNumber(p.fit.r2, 3)}, ${p.fit.n} pontos)`, i };
+    }) : [];
+    const q = ov.quantities[st.quantity];
+    return [
+      h("div", { class: "analysis-controls" }, quantityPicker(allowed),
+        picker("Protocolo", labels.map((l) => [l, l]), st.convLabel, (v) => { st.convLabel = v; draw(); }),
+        picker("Eixo x", [["inv", "1/N (com reta ajustada)"], ["n", "N"]], st.xAxis, (v) => { st.xAxis = v; draw(); }),
+        picker("Polímero", [["", "todos"], ...data.polymers.map((p) => [p.polymer, p.polymer])], st.convPolymer, (v) => { st.convPolymer = v; draw(); }), variantPicker()),
+      shown.length <= 8 ? legend(series) : null,
+      xyChart({ series, lines, xLabel: inv ? "1/N" : "Número de unidades (N)", yLabel: `${q.label} (eV)`,
+        xDomain: inv ? [0, Math.max(1.02, ...series.flatMap((sr) => sr.points.map((p) => p.x)))] : undefined,
+        ariaLabel: `${q.label} em função de ${inv ? "1/N" : "N"} — ${st.convLabel}, ${shown.length} polímeros` }),
+      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais pontos; o intercepto é a extrapolação para a cadeia longa (N → ∞). Com menos pontos a reta não é calculada.`),
+      table([{ label: "Polímero", key: "polymer" }, { label: "Pontos", class: "num", render: (r) => r.points.length },
+        { label: "N", render: (r) => r.points.map((p) => p.n).join(", ") },
+        { label: "N → ∞ (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.intercept, 3) : "—") },
+        { label: "Inclinação (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.slope, 3) : "—") },
+        { label: "R²", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.r2, 4) : "—") },
+        { label: "Observação", render: (r) => r.reason || "" }], shown, { empty: "Sem pontos para este protocolo." }),
+    ];
+  }
+
+  async function drawCost() {
+    if (!ov.experimental_keys.length) return [h("div", { class: "empty" }, "Para o gráfico de custo × precisão, importe dados experimentais em “Cálculo × experimento”.")];
+    const allowed = Object.keys(ov.quantities).filter((q) => withQ(q).length);
+    if (!allowed.includes(st.quantity)) st.quantity = allowed[0];
+    if (!ov.experimental_keys.includes(st.expKey)) st.expKey = ov.experimental_keys.includes(EXP_DEFAULT[st.quantity]) ? EXP_DEFAULT[st.quantity] : ov.experimental_keys[0];
+    const data = await api.get(`${base}/analysis/cost?${query({ quantity: st.quantity, exp_key: st.expKey, n_units: st.n, variant: st.variant , polymers: polyParam()})}`);
+    const points = data.rows.filter((r) => r.mae !== null && r.median_walltime_s !== null);
+    return [
+      h("div", { class: "analysis-controls" },
+        picker("Grandeza calculada", allowed.map((v) => [v, ov.quantities[v].label]), st.quantity, (v) => { st.quantity = v; st.expKey = null; draw(); }),
+        picker("Medida experimental", ov.experimental_keys.map((k) => [k, EXP_LABEL[k] || k]), st.expKey, (v) => { st.expKey = v; draw(); }), nPicker(), variantPicker()),
+      xyChart({ logX: true, xLabel: "Tempo de parede mediano (escala log)", yLabel: "MAE contra o experimental (eV)", xTickFormat: (v) => fmtDuration(v), xTicks: TIME_TICKS,
+        ariaLabel: `Custo contra precisão de ${points.length} protocolos`,
+        series: points.map((r, i) => ({ label: r.label, cls: seriesClass(i), points: [{ x: r.median_walltime_s, y: r.mae, text: r.label, title: `${r.label}: ${fmtDuration(r.median_walltime_s)} · MAE ${fmtNumber(r.mae, 3)} eV` }] })) }),
+      h("p", { class: "origin-note" }, "Tempo mediano das execuções deste projeto que têm tempo de parede registrado (lido da saída na importação). MAE só com 3 ou mais polímeros com medida experimental."),
+      table([{ label: "Protocolo", key: "label" }, { label: "MAE (eV)", class: "num", render: (r) => (r.mae === null ? "—" : fmtNumber(r.mae, 3)) },
+        { label: "Polímeros comparados", class: "num", key: "n" }, { label: "Tempo mediano", class: "num", render: (r) => fmtDuration(r.median_walltime_s) },
+        { label: "Execuções com tempo", class: "num", key: "n_timed" }], data.rows, { empty: "Sem protocolos com dado experimental para comparar." }),
+    ];
+  }
+
+  // E22: quais polímeros entram nos gráficos (vale para todas as análises; a estatística usa os mesmos)
+  function polymerFilter() {
+    const chosen = new Set(st.polymers || ov.polymers);
+    const set = (list) => { st.polymers = list.length === ov.polymers.length ? null : list; draw(); };
+    return h("details", { class: "advanced poly-filter", open: !!st.polymers },
+      h("summary", {}, `Polímeros no gráfico: ${st.polymers ? `${st.polymers.length} de ${ov.polymers.length}` : `todos (${ov.polymers.length})`}`),
+      h("div", { class: "row small", style: { margin: "6px 0" } },
+        h("button", { type: "button", class: "ghost small", onclick: () => set([...ov.polymers]) }, "todos"),
+        h("button", { type: "button", class: "ghost small", onclick: () => set([]) }, "nenhum")),
+      h("div", { class: "col-grid" }, ov.polymers.map((p) => h("label", { class: "row small" },
+        h("input", { type: "checkbox", checked: chosen.has(p), onchange: (e) => {
+          const next = new Set(chosen); e.target.checked ? next.add(p) : next.delete(p);
+          set(ov.polymers.filter((x) => next.has(x)));
+        } }), p))));
+  }
+
+  async function drawTransitions() {
+    if (!ov.polymers.includes(st.polymer)) st.polymer = ov.polymers[0];
+    const sp = await api.get(`${base}/analysis/spectra?${query({ polymer: st.polymer, n_units: st.n, variant: st.variant, fwhm_nm: 25 })}`);
+    const runs = sp.series.filter((sr) => sr.run_uid);
+    const controls = h("div", { class: "analysis-controls" },
+      picker("Polímero", ov.polymers.map((p) => [p, p]), st.polymer, (v) => { st.polymer = v; st.trRun = null; draw(); }), nPicker(), variantPicker(),
+      runs.length ? picker("Cálculo", runs.map((sr) => [sr.run_uid, sr.label]), st.trRun, (v) => { st.trRun = v; draw(); }) : null,
+      picker("Mostrar estados com f ≥", [[0, "todos"], [0.01, "0,01"], [0.1, "0,1"]], st.trMinF ?? 0.01, (v) => { st.trMinF = Number(v); draw(); }));
+    if (!runs.length) return [controls, h("div", { class: "empty" }, `Nenhum sTDA ou TD-DFT para ${st.polymer} com N = ${st.n}.`)];
+    if (!runs.some((sr) => sr.run_uid === st.trRun)) st.trRun = runs[0].run_uid;
+    let data;
+    try { data = await api.get(`/api/runs/${st.trRun}/transitions`); }
+    catch (err) { return [controls, h("div", { class: "callout warn" }, err.message)]; }
+    const minF = st.trMinF ?? 0.01;
+    const states = data.states.filter((s) => (s.f ?? 0) >= minF).slice(0, 15);
+    const maxF = Math.max(1e-9, ...states.map((s) => s.f ?? 0));
+    const cat = (c) => { const k = PAIRS.indexOf(`${c.from}→${c.to}`); return k < 0 ? 4 : k; };
+    const row = (s) => {
+      const total = s.contributions.reduce((a, c) => a + c.weight, 0) || 1;
+      return h("div", { class: "tr-row" },
+        h("div", { class: "tr-name" }, h("strong", {}, `S${s.state}`), h("span", { class: "small muted" }, ` ${fmtNumber(s.energy_eV, 2)} eV · ${s.wavelength_nm ? fmtNumber(s.wavelength_nm, 0) : "—"} nm`)),
+        h("div", { class: "tr-f", title: `força do oscilador f = ${fmtNumber(s.f ?? 0, 4)}` },
+          h("span", { style: { width: `${(100 * (s.f ?? 0)) / maxF}%` } }), h("em", {}, fmtNumber(s.f ?? 0, 3))),
+        h("div", { class: "tr-stack", role: "img", "aria-label": s.contributions.slice(0, 4).map((c) => `${c.from} para ${c.to}: ${Math.round(100 * c.weight / total)}%`).join("; ") },
+          s.contributions.map((c) => h("span", { class: `pc-${cat(c)}`, style: { width: `${(100 * c.weight) / total}%` }, title: `${c.from} → ${c.to}: ${Math.round(100 * c.weight / total)}% (orbitais ${c.from_idx} → ${c.to_idx})` }))),
+        h("div", { class: "small" }, s.contributions.slice(0, 3).map((c) => `${c.from}→${c.to} ${Math.round(100 * c.weight / total)}%`).join(" · ")));
+    };
+    return [
+      controls,
+      h("div", { class: "row" }, h("div", { class: "legend" }, [...PAIRS, "outros"].map((label, i) => h("span", {}, h("i", { class: `pc-${i}` }), label))),
+        helpTip("Força do oscilador (f): o quanto o estado absorve luz; f perto de zero é um estado escuro, que quase não aparece no espectro. Cada barra colorida mostra de quais pares de orbitais a excitação vem: um estado 90% HOMO→LUMO é uma transição limpa; vários pares indicam um estado misto.", "força do oscilador e contribuições")),
+      h("div", { class: "tr-head small muted" }, h("span", {}, "Estado"), h("span", {}, "Força do oscilador"), h("span", {}, "De onde vem a excitação (peso de cada par de orbitais)"), h("span", {})),
+      states.length ? states.map(row) : h("div", { class: "empty" }, "Nenhum estado com essa força de oscilador."),
+      h("p", { class: "origin-note" }, `${data.note} HOMO = orbital ${data.homo_index}. A barra da força do oscilador é relativa ao estado mais forte mostrado.`),
+      dataTable([{ label: "Estado", render: (r) => `S${r.state}` }, { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) },
+        { label: "f", class: "num", render: (r) => fmtNumber(r.f ?? 0, 4) }, { label: "Par", render: (r) => `${r.from} → ${r.to}` },
+        { label: "Orbitais", render: (r) => `${r.from_idx} → ${r.to_idx}` }, { label: "Peso", class: "num", render: (r) => fmtNumber(r.weight, 3) }],
+      data.states.flatMap((s) => s.contributions.map((c) => ({ state: s.state, energy_eV: s.energy_eV, f: s.f, ...c }))), "Todas as contribuições"),
+    ];
+  }
+
+  const drawers = { levels: drawLevels, spectra: drawSpectra, parity: drawParity, experimental: drawExperimental, convergence: drawConvergence, cost: drawCost, transitions: drawTransitions };
+  async function draw() {
+    mount(nav, SUBVIEWS.map(([id, label]) => h("button", { type: "button", class: id === st.sub ? "on" : "", "aria-pressed": String(id === st.sub),
+      onclick: () => { st.sub = id; draw(); } }, label)));
+    try {
+      mount(host, h("div", { class: "card stack" }, polymerFilter(), await drawers[st.sub]()));
+    } catch (err) {
+      mount(host, h("div", { class: "callout fail" }, err.message));
+    }
+  }
+  const mismatch = ov.n_structure_mismatch
+    ? h("div", { class: "callout warn", role: "note" },
+      h("strong", {}, `${ov.n_structure_mismatch} de ${ov.n_runs} execuções deste projeto têm ressalva de estrutura: `),
+      "a geometria calculada não tem a mesma fórmula do oligômero cadastrado (por exemplo, faltam hidrogênios nas pontas da cadeia). ",
+      "Os gráficos mostram esses resultados como estão. Antes de tirar conclusões, veja as ressalvas na aba Cálculos.")
+    : null;
+  mount(body, h("div", { class: "stack" }, mismatch, nav, host));
+  await draw();
+}
+
+// ---------------------------------------------------------------------------
+// Benchmark de tempos (página própria)
+// ---------------------------------------------------------------------------
+
+const TASK = { sp: "ponto único", opt: "otimização", tddft: "TD-DFT" };
+const groupId = (g) => [g.program, g.method, g.basis || "", g.task, g.nprocs ?? ""].join("|");
+const groupName = (g) => `${g.program} · ${g.method}${g.basis ? `/${g.basis}` : ""} · ${TASK[g.task] || g.task}${g.nprocs ? ` · ${g.nprocs} núcleos` : ""}`;
+
+export async function viewBenchmark(app) {
+  const data = await api.get("/api/timing/summary");
+  const st = { selected: null, program: "", task: "" };
+  const host = h("div");
+
+  function scanForm() {
+    const path = h("input", { id: "bench-root", type: "text", placeholder: "/caminho/para/pasta/de/saídas" });
+    const go = h("button", { type: "button", onclick: async () => {
+      if (!path.value.trim()) { toast("Informe a pasta com as saídas (.out do ORCA ou do xtb).", "error"); return; }
+      go.disabled = true;
+      try {
+        const { job_uid: uid } = await api.post("/api/timing/scan", { root: path.value.trim() });
+        toast("Varredura iniciada. Isto pode levar alguns minutos.");
+        const poll = setInterval(async () => {
+          const job = await api.get(`/api/jobs/${uid}`);
+          if (["completed", "completed_with_warnings", "failed"].includes(job.status)) {
+            clearInterval(poll);
+            toast(job.status === "failed" ? `Varredura falhou: ${job.message}` : (job.log[job.log.length - 1] || "Varredura concluída."), job.status === "failed" ? "error" : "info");
+            go.disabled = false;
+            if (job.status !== "failed") viewBenchmark(app);
+          }
+        }, 2000);
+      } catch (err) { toast(err.message, "error"); go.disabled = false; }
+    } }, "Varrer pasta");
+    return h("details", { class: "advanced", open: !data.groups.length },
+      h("summary", {}, "Acrescentar tempos de uma pasta de saídas"),
+      h("p", { class: "small muted" }, "O PolyCalc lê as saídas do ORCA (*.out) e do xtb que terminaram normalmente e guarda programa, método, base, núcleos, número de átomos e tempo de parede. Nada é copiado nem alterado na pasta."),
+      h("div", { class: "row nowrap" }, path, go));
+  }
+
+  function draw() {
+    const groups = data.groups.filter((g) => (!st.program || g.program === st.program) && (!st.task || g.task === st.task));
+    if (!st.selected) st.selected = new Set(groups.filter((g) => g.fit && g.fit.usable).sort((a, b) => b.n_samples - a.n_samples).slice(0, 6).map(groupId));
+    const chosen = groups.filter((g) => st.selected.has(groupId(g))).slice(0, 6);
+    const series = chosen.map((g, i) => ({ label: groupName(g), cls: seriesClass(i),
+      points: g.points.map((p) => ({ x: p.n_atoms, y: p.walltime_s, title: `${groupName(g)}${p.label ? ` · ${p.label}` : ""}: ${p.n_atoms} átomos, ${fmtDuration(p.walltime_s)}` })) }));
+    const lines = chosen.filter((g) => g.fit && g.fit.usable).map((g) => {
+      const f = (n) => Math.exp(g.fit.log_prefactor) * n ** g.fit.exponent;
+      return { cls: seriesClass(chosen.indexOf(g)), dashed: true, x1: g.fit.n_atoms_min, y1: f(g.fit.n_atoms_min), x2: g.fit.n_atoms_max, y2: f(g.fit.n_atoms_max),
+        title: `${groupName(g)}: t ∝ n^${fmtNumber(g.fit.exponent, 2)} (R² = ${fmtNumber(g.fit.r2, 3)}, ${g.fit.n_samples} amostras)` };
+    });
+    const programs = [...new Set(data.groups.map((g) => g.program))], tasks = [...new Set(data.groups.map((g) => g.task))];
+
+    const estGroup = h("select", { id: "bench-est-group" }, data.groups.map((g) => h("option", { value: groupId(g) }, groupName(g))));
+    const estAtoms = h("input", { id: "bench-est-atoms", type: "number", min: 1, step: 1, value: 150 });
+    const estOut = h("div", { role: "status" });
+    const estimate = h("button", { type: "button", onclick: async () => {
+      const g = data.groups.find((item) => groupId(item) === estGroup.value);
+      const out = await api.get(`/api/timing/estimate?${query({ program: g.program, method: g.method, basis: g.basis, task: g.task, nprocs: g.nprocs, n_atoms: estAtoms.value })}`);
+      mount(estOut, out.seconds === null
+        ? h("div", { class: "callout warn" }, out.reason.charAt(0).toUpperCase() + out.reason.slice(1), ".")
+        : h("div", { class: "callout" }, h("strong", {}, `≈ ${fmtDuration(out.seconds)}`), ` (faixa ${fmtDuration(out.low)} – ${fmtDuration(out.high)}) · ${out.n_samples} execuções reais sustentam esta estimativa.`,
+          out.extrapolated ? h("div", {}, `Atenção: ${estAtoms.value} átomos está fora da faixa medida (${out.fit.n_atoms_min}–${out.fit.n_atoms_max}); é uma extrapolação.`) : null));
+    } }, "Estimar");
+
+    mount(host,
+      h("div", { class: "card stack" },
+        h("div", { class: "analysis-controls" },
+          picker("Programa", [["", "todos"], ...programs.map((p) => [p, p])], st.program, (v) => { st.program = v; st.selected = null; draw(); }),
+          picker("Tarefa", [["", "todas"], ...tasks.map((t) => [t, TASK[t] || t])], st.task, (v) => { st.task = v; st.selected = null; draw(); })),
+        legend(series),
+        xyChart({ series, lines, logX: true, logY: true, xLabel: "Número de átomos (escala log)", yLabel: "Tempo de parede (escala log)",
+          xTickFormat: (v) => fmtNumber(v, 0), yTickFormat: (v) => fmtDuration(v), yTicks: TIME_TICKS, padLeft: 78, height: 400,
+          ariaLabel: `Tempo de parede contra número de átomos para ${chosen.length} níveis de teoria` }),
+        h("p", { class: "origin-note" }, `Cada ponto é um cálculo real que terminou normalmente. A reta tracejada é o ajuste log t = a + b·log n, feito só com ${data.min_samples} ou mais amostras de ${data.min_sizes} tamanhos diferentes. Marque até 6 linhas da tabela para comparar.`)),
+      h("div", { class: "card stack" }, h("h2", {}, "Estimar o tempo de um cálculo"),
+        h("div", { class: "analysis-controls" },
+          h("div", { style: { flex: 2 } }, h("label", { for: "bench-est-group" }, "Nível de teoria e máquina"), estGroup),
+          h("div", {}, h("label", { for: "bench-est-atoms" }, "Número de átomos"), estAtoms), estimate),
+        estOut),
+      h("div", { class: "card stack" }, h("h2", {}, `Níveis de teoria medidos (${data.n_samples} execuções)`),
+        table([
+          { label: "No gráfico", render: (g) => h("input", { type: "checkbox", checked: st.selected.has(groupId(g)), "aria-label": `Mostrar ${groupName(g)} no gráfico`,
+            onchange: (e) => { if (e.target.checked) st.selected.add(groupId(g)); else st.selected.delete(groupId(g)); draw(); } }) },
+          { label: "Programa", key: "program" }, { label: "Método", key: "method" }, { label: "Base", render: (g) => g.basis || "—" },
+          { label: "Tarefa", render: (g) => TASK[g.task] || g.task }, { label: "Núcleos", class: "num", render: (g) => g.nprocs ?? "—" },
+          { label: "Execuções", class: "num", key: "n_samples" },
+          { label: "Expoente b", class: "num", render: (g) => (g.fit ? fmtNumber(g.fit.exponent, 2) : "—") },
+          { label: "R²", class: "num", render: (g) => (g.fit ? fmtNumber(g.fit.r2, 3) : "—") },
+          { label: "Átomos", class: "num", render: (g) => (g.fit ? `${g.fit.n_atoms_min}–${g.fit.n_atoms_max}` : "—") },
+          { label: "Tempo mediano", class: "num", render: (g) => fmtDuration(g.median_walltime_s) },
+          { label: "Estimativa", render: (g) => (!g.fit ? "sem dados suficientes" : g.fit.usable ? "disponível" : "sem tendência (R² baixo)") },
+        ], groups, { empty: "Nenhum tempo registrado ainda." })),
+      scanForm());
+  }
+
+  mount(app, h("div", { class: "page-head" }, h("div", {}, h("p", { class: "eyebrow" }, "Desempenho computacional"), h("h1", {}, "Benchmark de tempos"),
+    h("p", { class: "muted" }, "Tempo de parede real por nível de teoria e tamanho do sistema, e a estimativa que sai desses dados."))), host);
+  if (!data.groups.length) mount(host, h("div", { class: "empty" }, "Nenhum tempo registrado ainda. Importe resultados num projeto ou varra uma pasta de saídas."), scanForm());
+  else draw();
+}

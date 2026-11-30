@@ -1,0 +1,14 @@
+# Lint do PolyCalc (upgrade v1.1, lacuna 4). Fica aqui, e não no pyproject.toml, enquanto há ramos abertos que mexem
+# nele. Regras: o conjunto padrão do ruff (erros de sintaxe, nomes indefinidos, imports sem uso, redefinições).
+# Comprimento de linha e estilo ficam de fora de propósito: mudariam milhares de linhas, inclusive de código científico.
+target-version = "py310"
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+# `l` para "linha" nos parsers e geradores de entrada; renomear mexeria em código científico sem ganho.
+ignore = ["E741"]
+
+[lint.per-file-ignores]
+# Fixture do pytest importada de outro módulo e recebida como argumento: o F811 é falso positivo aqui.
+"tests/test_dataset_columns.py" = ["F811"]
+"tests/test_diagnose.py" = ["F811"]
