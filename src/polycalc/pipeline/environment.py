@@ -248,9 +248,11 @@ class RemoteError(RuntimeError):
 # padrão ("summary") traz só o que os parsers leem; "important" soma entradas, logs e geometrias; "full" traz tudo.
 # O PC da estação é pequeno, por isso o padrão é o menor. Teto por arquivo nos dois primeiros níveis.
 FETCH_PATTERNS = {
-    "summary": (".polycalc_status", "xtb.out", "props.out", "xtbopt.xyz", "dft.out", "dft.xyz", "tddft.out", "*stda.out",
-                "*spectrum.dat", "tda.dat", "detailed.out", "band.out", "dftb.out", "md.out", "md.inp", "xtb.trj"),
-    "important": (".polycalc_status", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat", "*.hsd", "*.trj", "*.json"),
+    "summary": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "xtb.out", "props.out", "props_alpb_*.out", "xtbopt.xyz",
+                "dft.out", "dft.xyz", "tddft.out", "*stda.out", "stda_*.out", "*spectrum.dat", "tda.dat", "tda_*.dat",
+                "detailed.out", "band.out", "dftb.out", "md.out", "md.inp", "xtb.trj", "xtbscan.log", "dihedral.json"),
+    "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
+                  "*.hsd", "*.trj", "*.json"),
     "full": None,
 }
 # Só depois de uma falha (E17), e não é escolha do usuário: logs de erro do programa e do escalonador.
