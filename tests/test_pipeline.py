@@ -239,3 +239,13 @@ def test_dft_single_point_has_no_default_functional(neutral_presets):
     chosen, errors, _ = validate_config({"stages": {"dft": {"enabled": True, "params": {"task": "SP", "functional": "wB97M-V"}}}})
     assert chosen["stages"]["dft"]["params"]["functional"] == "wB97M-V"
     assert not [e for e in errors if "ponto único" in e]
+
+
+def test_gxtb_tblite_uses_xtb_flag_without_vipea():
+    """g-xTB dentro do xtb (6.7.1+, tblite): --gxtb no lugar de --gfn N, sem driver e sem --vipea."""
+    prm = {**default_config()["stages"]["xtb"]["params"], "method": "gxtb_tblite", "vipea": True}
+    args = inputs.xtb_args(prm, opt=True)
+    assert args[0] == "--gxtb" and "--gfn" not in args and args[1:3] == ["--opt", prm["opt_level"]]
+    script = inputs.xtb_stage_script(prm)
+    assert '"$XTB" input.xyz --gxtb --opt' in script
+    assert "--driver" not in script and "$GXTB" not in script and "--vipea" not in script and "props.out" not in script

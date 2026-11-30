@@ -45,6 +45,10 @@ def elements_of(formula: str) -> list[str]:
 # xTB
 # --------------------------------------------------------------------------- #
 
+# Sem IP/EA verticais: GFN-FF não tem níveis eletrônicos; o --vipea do xtb não foi validado com o g-xTB (--gxtb).
+NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
+
+
 def xtb_args(prm: dict, *, opt: bool) -> list[str]:
     """Argumentos do xTB como tokens literais (cada shell cita do seu jeito)."""
     method = prm["method"]
@@ -53,6 +57,8 @@ def xtb_args(prm: dict, *, opt: bool) -> list[str]:
         parts.append("--gfnff")
     elif method in ("gfn0", "gfn1", "gfn2"):
         parts += ["--gfn", method[-1]]
+    elif method == "gxtb_tblite":  # g-xTB dentro do próprio xtb (6.7.1+ com tblite): mesmo fluxo do GFN2
+        parts.append("--gxtb")
     if opt:
         parts += ["--opt", prm["opt_level"]]
     parts += ["--chrg", str(int(prm["charge"])), "--uhf", str(int(prm["uhf"]))]
@@ -111,7 +117,7 @@ def xtb_stage_script(prm: dict) -> str:
         ]
     else:
         lines.append(f'"$XTB" input.xyz {xtb_flags(prm, opt=True)} > xtb.out 2> xtb.err')
-        if prm.get("vipea") and prm["method"] != "gfnff":
+        if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
             vipea = " ".join(shlex.quote(token) for token in xtb_vipea_args(prm))
             lines.append(f'"$XTB" xtbopt.xyz {vipea} > props.out 2>> xtb.err')
     lines.append("test -s xtbopt.xyz")

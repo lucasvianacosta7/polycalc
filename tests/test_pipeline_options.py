@@ -174,7 +174,7 @@ def test_xtb_solvents_and_options():
     solvent = next(p for p in STAGES_BY_ID["xtb"]["params"] if p["key"] == "solvent")
     assert {"chloroform", "toluene", "thf", "water", "ch2cl2"} <= set(solvent["suggestions"])
     assert options("xtb", "solvation") == {"none", "alpb", "gbsa", "cpcmx"}
-    assert options("xtb", "method") == {"gfn2", "gfn1", "gfn0", "gfnff", "gxtb"}
+    assert options("xtb", "method") == {"gfn2", "gfn1", "gfn0", "gfnff", "gxtb", "gxtb_tblite"}
     assert "--acc" in inputs.xtb_flags(cfg(xtb={"acc": 0.5})["stages"]["xtb"]["params"], opt=True)
 
 

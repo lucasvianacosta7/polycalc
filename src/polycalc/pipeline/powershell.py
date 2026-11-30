@@ -11,7 +11,7 @@ do PowerShell não é testado nesta versão (Windows fora do suporte).
 from __future__ import annotations
 
 from ..platform import ps_quote
-from .inputs import GEOMETRY_OUTPUT, RUN_ORDER, STAGE_DIRS, xtb_args, xtb_cycles, xtb_md_args, xtb_vipea_args
+from .inputs import GEOMETRY_OUTPUT, NO_VIPEA_METHODS, RUN_ORDER, STAGE_DIRS, xtb_args, xtb_cycles, xtb_md_args, xtb_vipea_args
 
 
 def _arr(tokens: list[str]) -> str:
@@ -94,7 +94,7 @@ def xtb_stage(prm: dict) -> list[str]:
         ]
     else:
         lines.append(f"Invoke-Tool $XTB {_arr(['input.xyz'] + xtb_args(prm, opt=True))} 'xtb.out' 'xtb.err'")
-        if prm.get("vipea") and prm["method"] != "gfnff":
+        if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
             lines.append(f"Invoke-Tool $XTB {_arr(['xtbopt.xyz'] + xtb_vipea_args(prm))} 'props.out' 'props.err'")
     lines.append("Assert-NonEmpty 'xtbopt.xyz'")
     return lines

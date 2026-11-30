@@ -158,6 +158,8 @@ STAGES: list[dict] = [
                 opt("gfn2", "GFN2-xTB"), opt("gfn1", "GFN1-xTB"), opt("gfn0", "GFN0-xTB", note="sem ciclo autoconsistente; rápido e menos preciso"),
                 opt("gfnff", "GFN-FF", note="campo de força; não dá níveis eletrônicos (sem IP/EA)"),
                 opt("gxtb", "g-xTB", note="precisa do programa gxtb, que só existe para Linux; gradiente numérico, bem mais lento"),
+                opt("gxtb_tblite", "g-xTB (xtb --gxtb)", note="xtb 6.7.1 ou mais novo, compilado com tblite e g-xTB; "
+                    "mesmo fluxo do GFN2, sem IP/EA verticais"),
               ],
               help="Método semiempírico da família xTB. GFN2-xTB é o padrão do próprio xtb."),
             p("opt_level", "Nível de otimização", "select", "normal", "padrão do xtb", options=[
@@ -546,6 +548,8 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
             errors.append(f"TD-DFT usa geometria '{values.get('geometry')}', mas essa etapa está desligada.")
         if sid == "dft" and values.get("geometry") == "xtb" and values.get("task") == "SP":
             pass
+        if sid == "xtb" and values.get("method") == "gxtb_tblite" and values.get("vipea"):
+            warnings.append("g-xTB (xtb --gxtb): sem IP/EA verticais; o --vipea do xtb não foi validado com o g-xTB.")
         if sid == "xtb" and values.get("method") == "gxtb":
             warnings.append("g-xTB: gradiente numérico (lento) e binário só para Linux; a otimização usa 'xtb --driver'.")
         if sid == "md" and values.get("step_fs", 0) > 2 and values.get("shake") != "2":
