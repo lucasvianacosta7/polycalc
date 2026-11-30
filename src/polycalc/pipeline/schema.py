@@ -451,6 +451,38 @@ STAGES: list[dict] = [
                   "(GROMACS, OpenMM, LAMMPS) não faz parte desta versão."],
     },
     {
+        "id": "scan",
+        "title": "Varredura torsional do dímero",
+        "summary": "Diedro entre as duas unidades do dímero (N = 2) de 0° a 180°, otimizando o resto: decide anti ou syn por tipo de ligação.",
+        "status": "available",
+        "default_enabled": False,
+        "program": "xtb",
+        "requires": [["ff"]],
+        "params": [
+            p("method", "Método", "select", "gfn2", "sugestão", options=[
+                opt("gfn2", "GFN2-xTB"), opt("gfnff", "GFN-FF", note="para comparar a curva do GFN-FF com a do GFN2 antes de usar dinâmica")],
+              help="Hamiltoniano da varredura. O mínimo da curva decide a partida anti ou syn da tabela de ligações."),
+            p("opt_level", "Nível de otimização em cada ponto", "select", "normal", "padrão do xtb", options=[
+                opt(x) for x in ("loose", "normal", "tight")],
+              help="Critério da otimização do resto da molécula em cada ponto da varredura."),
+            p("charge", "Carga", "number", 0, "sugestão", step=1, help=H_CHARGE),
+            p("uhf", "Elétrons desemparelhados", "number", 0, "sugestão", min=0, step=1, advanced=True,
+              help="Número de elétrons desemparelhados (--uhf). Camada fechada: 0."),
+            p("etemp", "Temperatura eletrônica (K)", "number", 300, "padrão do xtb", advanced=True, unit="K",
+              help="Temperatura eletrônica do xtb (--etemp)."),
+            p("iterations", "Máx. iterações SCC", "number", 250, "padrão do xtb", advanced=True,
+              help="Limite de iterações do ciclo autoconsistente (--iterations)."),
+            p("force_constant", "Constante de força da restrição", "number", 0.5, "sugestão", step=0.05, advanced=True,
+              help="Força da restrição harmônica no diedro (unidades do xtb)."),
+            p("start_deg", "Diedro inicial (°)", "number", 0.0, "sugestão", advanced=True, help="Início da varredura (syn plano = 0°)."),
+            p("end_deg", "Diedro final (°)", "number", 180.0, "sugestão", advanced=True, help="Fim da varredura (anti plano = 180°)."),
+            p("steps", "Pontos", "number", 19, "sugestão", min=3, step=1, advanced=True, help="19 pontos = passo de 10°."),
+            p("threads", "Núcleos", "number", 4, "sugestão", advanced=True, min=1, help=H_THREADS),
+        ],
+        "notes": ["Precisa da construção por unidades (o PolyCalc sabe quais átomos formam o diedro entre as unidades). "
+                  "A sintaxe dos blocos $constrain e $scan segue a documentação do xtb; confira o primeiro resultado."],
+    },
+    {
         "id": "device",
         "title": "Multiescala: dispositivo",
         "summary": "Arquitetura, aceitador, camadas e pixel (alimenta o Lumerical).",

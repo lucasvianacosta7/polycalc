@@ -177,3 +177,24 @@ def test_gate_dft_needs_converged_optimization(tmp_path):
     assert not gate["passed"] and gate["checks"]["imaginary_modes"] == 1
     assert any("OPTIMIZATION HAS CONVERGED" in f for f in gate["failures"])
     json.dumps(gate)  # vai para gate_D.json
+
+
+def test_scan_input_and_profile(tmp_path):
+    from polycalc.parsers.scan import parse_xtb_scan
+
+    assert inputs.scan_input([0, 1, 2, 3], {"steps": 19}) == (
+        "$constrain\n   force constant=0.5\n   dihedral: 1,2,3,4,0.0\n$scan\n   1: 0.0,180.0,19\n$end\n")
+    script = inputs.scan_stage_script({**default_config()["stages"]["scan"]["params"]})
+    assert "--input scan.inp" in script and ".not_applicable" in script
+    import math
+
+    frames = []
+    for k, ang in enumerate((0, 60, 120, 180)):  # mínimo em 180° (anti)
+        rad = math.radians(ang)
+        e = -10.0 - 0.001 * k
+        frames.append(f"4\n energy: {e:.6f} gnorm: 0.0001 xtb: 6.6.1\nC 0 1 0\nC 0 0 0\nC 1.5 0 0\nC 1.5 {math.cos(rad):.6f} {math.sin(rad):.6f}\n")
+    (tmp_path / "xtbscan.log").write_text("".join(frames))
+    (tmp_path / "dihedral.json").write_text(json.dumps({"atoms": [0, 1, 2, 3], "bond_type": "tiofeno|tiofeno"}))
+    r = parse_xtb_scan(tmp_path)
+    assert not r.errors and r.metadata["preferred"] == "anti" and r.get("scan_min_dihedral_deg") == 180.0
+    assert r.get("scan_syn_minus_anti_kcal_mol") > 0 and r.metadata["bond_type"] == "tiofeno|tiofeno"

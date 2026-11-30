@@ -150,7 +150,7 @@ def md_stage(prm: dict) -> list[str]:
 def run_script_ps1(uid: str, version: str, created: str, config: dict, molecule_dirs: list[str],
                    charges: dict[str, int]) -> str:
     st = config["stages"]
-    enabled = [s for s in RUN_ORDER if st[s]["enabled"]]
+    enabled = [s for s in RUN_ORDER if st[s]["enabled"] and s != "scan"]  # varredura torsional: só no run.sh (bash)
     deps = {s: STAGE_DIRS[st[s]["params"]["geometry"]] for s in ("stda", "dftb", "dft", "tddft", "md")}
     deps["xtb"] = "00_ff"
     out = [RUN_HEADER.format(uid=uid, version=version, created=created)]

@@ -225,6 +225,20 @@ MODULES: dict[str, ModuleSpec] = {
             reference="PolyCalc (protocolo novo, sem notebook de origem)",
         ),
         ModuleSpec(
+            id="scan",
+            name="Varredura torsional do dímero",
+            level="semiempírico",
+            mode="compute",
+            summary="Perfil de energia do diedro entre as unidades do dímero (xtb $constrain/$scan), executado pelo pipeline.",
+            explanation=(
+                "Decide, por tipo de ligação entre anéis, se a partida das cadeias é anti ou syn (tabela de ligações), "
+                "em vez de supor anti em toda ligação. Contatos S···O, S···F e S···N podem favorecer syn."
+            ),
+            requires=("ff",),
+            feature_prefix="scan",
+            reference="Diretrizes da rodada de 30/11/2026 (estágio 2b)",
+        ),
+        ModuleSpec(
             id="ml",
             name="Modelos de ML",
             level="futuro",

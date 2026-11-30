@@ -47,7 +47,7 @@ def test_only_multiscale_and_lumerical_are_hidden_and_nothing_is_in_development(
 
 def test_excited_states_come_after_dft():
     ids = [s["id"] for s in visible_stages()]
-    assert ids == ["oligomer", "desc", "ff", "xtb", "dftb", "dft", "stda", "tddft", "md"]
+    assert ids == ["oligomer", "desc", "ff", "xtb", "dftb", "dft", "stda", "tddft", "md", "scan"]
 
 
 def test_hidden_stages_cannot_be_enabled():

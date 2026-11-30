@@ -33,7 +33,7 @@ from .schema import parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
 TOOLS_BY_STAGE = {"xtb": ["XTB"], "stda": ["XTB4STDA", "STDA"], "dftb": ["DFTBPLUS"], "dft": ["ORCA"], "tddft": ["ORCA"],
-                  "md": ["XTB"]}
+                  "md": ["XTB"], "scan": ["XTB"]}
 FINAL = ("completed", "completed_with_warnings", "failed")
 
 
@@ -389,6 +389,13 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
             atomic_write_text(base / "05_tddft" / "tddft.inp", inputs.orca_tddft_input(st["tddft"]["params"], n_units=n))
         if st["md"]["enabled"]:
             atomic_write_text(base / "06_md" / "md.inp", inputs.xtb_md_input(st["md"]["params"]))
+        if st["scan"]["enabled"] and int(n or 0) == 2:
+            dihedrals = getattr(geometries.get(mol_dir), "dihedrals", None) or []
+            if dihedrals:
+                atomic_write_text(base / "07_scan" / "scan.inp", inputs.scan_input(dihedrals[0]["atoms"], st["scan"]["params"]))
+                (base / "07_scan" / "dihedral.json").write_text(json.dumps(dihedrals[0], ensure_ascii=False))
+            else:
+                warnings.append(f"{mol_dir}: varredura torsional precisa da construção por unidades; etapa sem entrada.")
         for sid in EXEC_STAGES:
             if st[sid]["enabled"]:
                 stage_status[mol_dir][sid] = "pending"
@@ -527,6 +534,13 @@ def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | N
         _apply_gate(parsed, folder, gates.gate_tddft(folder, parsed.states, *_charge_mult(folder / "tddft.inp")))
         geom = folder / "geom.xyz"
         return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+    if sid == "scan":
+        from ..parsers.scan import parse_xtb_scan
+
+        roles = {k: folder / f for k, f in (("scan_log", "xtbscan.log"), ("scan_out", "scan.out"), ("scan_inp", "scan.inp"))
+                 if (folder / f).is_file()}
+        geom = folder / "dimero.xyz"
+        return parse_xtb_scan(folder), roles, elements_from_xyz(geom) if geom.is_file() else None
     if sid == "md":
         from ..parsers.md import parse_xtb_md
 
@@ -558,6 +572,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 problems += status[mol_dir].get(sid) in ("failed", "skipped")
                 continue
             folder = root / mol_dir / inputs.STAGE_DIRS[sid]
+            if (folder / ".not_applicable").is_file():
+                continue
             if status[mol_dir].get(sid) in ("pending", "running", "skipped") or not folder.is_dir():
                 if status[mol_dir].get(sid) == "skipped":
                     problems += 1
@@ -916,7 +932,14 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
         sid = folder_stage[folder]
         if sid in writers:
             name, write = writers[sid]
-            atomic_write_text(root / mol / folder / name, write(new["stages"][sid]["params"]))
+            prm = new["stages"][sid]["params"]
+            if sid in ("dft", "tddft"):  # o input depende do N (Freq em N pequeno, base e raízes da cadeia maior)
+                n_file = root / mol / ".polycalc_n"
+                n_val = int(n_file.read_text().strip()) if n_file.is_file() and n_file.read_text().strip().isdigit() else None
+                orca_writer = inputs.orca_dft_input if sid == "dft" else inputs.orca_tddft_input
+                atomic_write_text(root / mol / folder / name, orca_writer(prm, n_units=n_val))
+            else:
+                atomic_write_text(root / mol / folder / name, write(prm))
     new.pop("scheduler_state", None)
     record: dict[str, Any] = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "auto": auto,
               "rules": sorted({d.rule for d in plan.fixed}), "manual": sorted({d.rule for d in plan.manual}),

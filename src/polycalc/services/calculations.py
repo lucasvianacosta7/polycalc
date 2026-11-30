@@ -273,7 +273,7 @@ def parse_folder(module: str, folder: Path, name_n: str, *, orbital_table: str =
 
 
 def software_from_metadata(module: str, metadata: dict) -> dict:
-    if module in ("xtb", "md"):
+    if module in ("xtb", "md", "scan"):
         return {"name": "xtb", "version": metadata.get("xtb_version")}
     if module == "stda":
         return {"name": "stda", "version": metadata.get("stda_version")}

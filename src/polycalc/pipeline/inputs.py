@@ -23,9 +23,9 @@ import shlex
 from typing import cast
 
 STAGE_DIRS = {"ff": "00_ff", "xtb": "01_xtb", "stda": "02_stda", "dftb": "03_dftb", "dft": "04_dft", "tddft": "05_tddft",
-              "md": "06_md"}
+              "md": "06_md", "scan": "07_scan"}
 # Ordem de execução: o sTDA vem depois do DFT para poder usar a geometria do DFT.
-RUN_ORDER = ("xtb", "dftb", "dft", "stda", "tddft", "md")
+RUN_ORDER = ("xtb", "dftb", "dft", "stda", "tddft", "md", "scan")
 
 # Arquivo de geometria produzido por cada etapa, relativo à pasta da etapa
 GEOMETRY_OUTPUT = {"ff": "geom.xyz", "xtb": "xtbopt.xyz", "dft": "dft.xyz"}
@@ -215,6 +215,40 @@ def md_stage_script(prm: dict) -> str:
         f"cp {geom} geom.xyz",
         f'"$XTB" {" ".join(shlex.quote(t) for t in xtb_md_args(prm))} > md.out 2> md.err',
         "test -s xtb.trj",
+    ])
+
+
+# --------------------------------------------------------------------------- #
+# Varredura torsional do dímero (estágio 2b)
+# --------------------------------------------------------------------------- #
+
+def scan_input(atoms_0based: list[int], prm: dict) -> str:
+    """Bloco $constrain/$scan do xtb para o diedro entre as duas unidades do dímero (índices do xtb começam em 1).
+
+    Sintaxe da documentação do xtb ("Detailed Input", restrições e varreduras): a varredura ``1:`` percorre a primeira
+    restrição de ``start`` a ``end`` em ``steps`` pontos, otimizando o resto da molécula em cada ponto.
+    """
+    a, b, c, d = (int(i) + 1 for i in atoms_0based)
+    start, end, steps = float(prm.get("start_deg", 0.0)), float(prm.get("end_deg", 180.0)), int(prm.get("steps", 19))
+    return ("$constrain\n"
+            f"   force constant={float(prm.get('force_constant', 0.5)):g}\n"
+            f"   dihedral: {a},{b},{c},{d},{start:.1f}\n"
+            "$scan\n"
+            f"   1: {start:.1f},{end:.1f},{steps}\n"
+            "$end\n")
+
+
+def scan_stage_script(prm: dict) -> str:
+    """Só o dímero (N = 2) tem varredura; nos outros N a etapa só registra que não se aplica."""
+    method = " ".join(shlex.quote(t) for t in xtb_args({**prm, "opt_level": prm.get("opt_level") or "normal",
+                                                        "solvation": "none", "extra_args": "", "cycles": 0}, opt=True))
+    return "\n".join([
+        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
+        "ulimit -s unlimited 2>/dev/null || true",
+        'if [ ! -s scan.inp ]; then echo "varredura só no dímero (N = 2)" > .not_applicable; exit 0; fi',
+        "cp ../00_ff/geom.xyz dimero.xyz",
+        f'"$XTB" dimero.xyz {method} --input scan.inp > scan.out 2> scan.err',
+        "test -s xtbscan.log",
     ])
 
 
@@ -500,6 +534,7 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
         "dft": STAGE_DIRS[st["dft"]["params"]["geometry"]],
         "tddft": STAGE_DIRS[st["tddft"]["params"]["geometry"]],
         "md": STAGE_DIRS[st["md"]["params"]["geometry"]],
+        "scan": "00_ff",
     }
     for stage in enabled:
         prm = st[stage]["params"]
@@ -511,6 +546,8 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
             body = dftb_stage_script(prm)
         elif stage == "md":
             body = md_stage_script(prm)
+        elif stage == "scan":
+            body = scan_stage_script(prm)
         else:
             body = orca_stage_script(stage, prm)
         out.append(f"stage_{stage}() {{\n" + "\n".join("  " + l for l in body.splitlines()) + "\n}\n")
