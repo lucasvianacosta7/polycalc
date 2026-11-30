@@ -217,3 +217,13 @@ def test_orca_runs_in_node_scratch_when_configured():
     script = inputs.orca_stage_script("dft", prm)
     assert 'if [ -n "${POLYCALC_SCRATCH:-}" ]' in script and 'cd "$w" && "$ORCA" dft.inp > dft.out' in script
     assert '"$w"/*.gbw' in script and 'rm -rf "$w"' in script and "grep -q 'ORCA TERMINATED NORMALLY' dft.out" in script
+
+
+def test_stda_and_rpa_have_distinct_protocols():
+    from polycalc.services.analysis import short_label
+    from polycalc.services.calculations import protocol_signature
+
+    meta = {"stda_version": "1.6.2", "spectral_range_eV": 7.0, "ax_DF": 0.5}
+    tda = protocol_signature("stda", {}, meta, {"geometry": "xtb", "method": "stda"})
+    rpa = protocol_signature("stda", {}, meta, {"geometry": "xtb", "method": "rpa"})
+    assert tda != rpa and short_label("stda", tda, "xtb") == "sTDA · xtb" and short_label("stda", rpa, "xtb") == "sTD-DFT-xTB · xtb"
