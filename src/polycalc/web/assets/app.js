@@ -206,7 +206,7 @@ function visibilityFieldset(current = "lab") {
 }
 
 async function viewProjects() {
-  crumbs({ label: "Histórico" }, { label: "Projetos" });
+  crumbs({ label: "Histórico" });
   const projects = await api.get("/api/projects");
   let filter = "all";
   const listHost = h("div");
@@ -247,7 +247,7 @@ async function viewProjects() {
 
   mount(app,
     h("div", { class: "page-head" },
-      h("div", {}, h("p", { class: "eyebrow" }, "Organização do estudo"), h("h1", {}, "Projetos"),
+      h("div", {}, h("p", { class: "eyebrow" }, "Projetos e resultados"), h("h1", {}, "Histórico"),
         h("p", { class: "muted" }, "Cada projeto reúne unidades monoméricas, oligômeros, cálculos e datasets com rastreabilidade completa."))),
     h("div", { class: "grid two" },
       h("div", { class: "stack" }, h("div", { class: "row" }, h("span", { class: "small muted" }, "Mostrar:"), seg), listHost),
@@ -273,7 +273,7 @@ function changeVisibility(project) {
 }
 
 function projectNotFound() {
-  crumbs({ label: "Projetos", href: "#/projects" }, { label: "Não encontrado" });
+  crumbs({ label: "Histórico", href: "#/projects" }, { label: "Não encontrado" });
   mount(app, h("div", { class: "empty", "data-testid": "e11-s02-not-found" },
     h("p", {}, "Projeto não encontrado. Ele pode ter sido removido ou ser privado de outro pesquisador."),
     h("a", { class: "button", href: "#/projects" }, "Ir para o Histórico")));
@@ -297,7 +297,7 @@ async function viewProject(uid, tab = "overview") {
     throw err;
   }
   const canChange = !project.owner || (session.user && project.owner.uid === session.user.uid);
-  crumbs({ label: "Projetos", href: "#/projects" }, { label: project.name });
+  crumbs({ label: "Histórico", href: "#/projects" }, { label: project.name });
   const counts = { units: project.n_monomers, oligomers: project.n_oligomers, datasets: project.n_datasets };
   const body = h("div");
   mount(app,
@@ -433,7 +433,7 @@ async function tabUnits(project, body) {
 
 async function viewNewUnit(uid) {
   const project = await api.get(`/api/projects/${uid}`);
-  crumbs({ label: "Projetos", href: "#/projects" }, { label: project.name, href: `#/p/${uid}` }, { label: "Nova unidade" });
+  crumbs({ label: "Histórico", href: "#/projects" }, { label: project.name, href: `#/p/${uid}` }, { label: "Nova unidade" });
   const sel = { tail: null, head: null };
   let preview = null;
 
@@ -556,7 +556,7 @@ async function viewNewUnit(uid) {
 async function viewMonomer(uid) {
   const m = await api.get(`/api/monomers/${uid}`);
   const projectUid = m.project_uid;
-  crumbs({ label: "Projetos", href: "#/projects" }, projectUid ? { label: "Projeto", href: `#/p/${projectUid}/units` } : { label: "Projeto" }, { label: m.name });
+  crumbs({ label: "Histórico", href: "#/projects" }, projectUid ? { label: "Projeto", href: `#/p/${projectUid}/units` } : { label: "Projeto" }, { label: m.name });
   const t = m.templates[0];
   const viewer = h("div", { class: "mol-scroll" });
   const nInput = h("input", { value: "", placeholder: "ex.: 5,6" });

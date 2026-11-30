@@ -505,15 +505,7 @@ export async function viewPipeline(app, ctx) {
   });
 
   // ---------- execuções recentes ----------
-  const runsHost = h("div", { class: "runs" });
-  async function drawRuns() {
-    const runs = await api.get("/api/pipeline?limit=12");
-    mount(runsHost, runs.length ? runs.map((r) => h("button", { class: "run-item", onclick: () => showPipeline(r.uid) },
-      h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
-      h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
-      stageDots(r))) : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda."));
-    if (runs.some((r) => ["preparing", "running", "collecting"].includes(r.status))) setTimeout(drawRuns, 2500);
-  }
+  const { host: runsHost, draw: drawRuns } = recentRuns(ctx);
 
   // ---------- lista de SMILES: vários polímeros de uma vez (E16-S01) ----------
   function parseList(text) {
@@ -614,6 +606,61 @@ function confirmReset() {
   try { return window.confirm("Restaurar a configuração padrão (descarta o rascunho atual)?"); } catch { return true; }
 }
 
+// Estados de pipeline em que a tela volta a ler a lista/janela sozinha (só GET; a consulta ao cluster é só por botão).
+const LIVE = ["preparing", "running", "collecting"];
+const resultsHref = (projectUid) => `#/p/${projectUid}/analysis`;
+// IRIS (lote 2): "Ver resultados" só quando há execução registrada (lista e janela), com o nome no aria-label (vários
+// links iguais na lista).
+const hasResults = (r) => Boolean(r.project_uid && r.run_uids && r.run_uids.length);
+const resultsLabel = (r) => `Ver resultados de ${r.name} nos gráficos`;
+
+// IRIS (lote 2): a leitura periódica redesenha só quando algo mudou e, quando redesenha, devolve o foco do teclado ao
+// elemento equivalente (mesmo data-focus). Antes, a cada 2,5–3 s o link ou o botão focado era recriado e o foco se perdia.
+function keepFocus(host, render) {
+  const active = document.activeElement;
+  const key = active && typeof host.contains === "function" && host.contains(active) && active.getAttribute
+    ? active.getAttribute("data-focus") : null;
+  render();
+  if (!key) return;
+  const again = host.querySelector(`[data-focus="${key}"]`);
+  if (again) again.focus();
+}
+
+// UX v2, lote 2: lista "Execuções" com um laço só de atualização. O temporizador vai para ctx.pollers, que a troca de
+// rota limpa (app.js: stopPollers); cada nova leitura cancela a anterior, e nada volta a ler com a lista fora da tela.
+// Antes, cada visita e cada envio somavam um laço setTimeout(drawRuns, 2500) que nunca era cancelado.
+export function recentRuns(ctx = {}) {
+  const host = h("div", { class: "runs" });
+  const pollers = ctx.pollers || new Set();
+  let timer = null;
+  let visits = 0;
+  let drawnSig = null;
+  const stop = () => { if (timer !== null) { clearTimeout(timer); pollers.delete(timer); timer = null; } };
+  async function draw() {
+    stop();
+    const mine = ++visits;
+    const runs = await api.get("/api/pipeline?limit=12");
+    if (mine !== visits) return;  // outra leitura começou depois desta
+    const sig = JSON.stringify(runs.map((r) => [r.uid, r.name, r.status, r.mode, r.created_at, r.project_uid, (r.run_uids || []).length, r.stage_status]));
+    if (sig !== drawnSig) {
+      drawnSig = sig;
+      keepFocus(host, () => mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
+        h("button", { class: "run-item", "data-focus": `run:${r.uid}`, onclick: () => showPipeline(r.uid) },
+          h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
+          h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
+          stageDots(r)),
+        hasResults(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+          "aria-label": resultsLabel(r) }, "Ver resultados") : null))
+        : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
+    }
+    if (runs.some((r) => LIVE.includes(r.status))) {
+      timer = setTimeout(() => { pollers.delete(timer); timer = null; if (host.isConnected !== false) draw(); }, 2500);
+      pollers.add(timer);
+    }
+  }
+  return { host, draw, stop };
+}
+
 function stageDots(r) {
   const mols = Object.entries(r.stage_status || {});
   if (!mols.length) return null;
@@ -626,21 +673,66 @@ function stageDots(r) {
 // Detalhe de uma execução
 // ---------------------------------------------------------------------------
 
+// Uma janela de pipeline aberta por vez: o laço de atualização da anterior é cancelado ao abrir outra.
+let pipelineTimer = null;
+// Etapas na ordem do pipeline (inputs.RUN_ORDER), com a geometria (ff) na frente. Antes a lista era fixa e sem md e scan.
+const STAGE_COLUMNS = ["ff", "xtb", "stda", "dftb", "dft", "tddft", "md", "scan"];
+
 export async function showPipeline(uid) {
-  const p = await api.get(`/api/pipeline/${uid}`);
-  const stages = ["ff", "xtb", "stda", "dftb", "dft", "tddft"].filter((s) => s === "ff" || p.enabled_stages.includes(s));
+  clearTimeout(pipelineTimer);
+  pipelineTimer = null;
+  let p = await api.get(`/api/pipeline/${uid}`);
   const viewerHost = h("div");
   const tree = await api.get(`/api/pipeline/${uid}/tree`).catch(() => []);
   const importPath = h("input", { placeholder: p.package_dir || "/caminho/do/pacote/executado" });
+  // UX v2, lote 2: só esta parte muda sozinha a cada 3 s. A janela não é reaberta: rolagem, arquivo aberto e o que foi
+  // digitado em "Importar" ficam como estão.
+  const statusHost = h("span");
+  const liveHost = h("div", { class: "pipeline-live" });
+  const diagHost = h("div");
+  const linksHost = h("span", { class: "row" });
+  let drawnStatus = null;
+  let drawnLinks = null;
+  function drawLive() {
+    const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
+    mount(statusHost, badge(p.status));
+    mount(liveHost,
+      [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+      h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
+        h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
+          stages.map((s) => h("td", {}, st[s] ? badge(st[s]) : "—"))))))));
+    if (drawnStatus !== p.status) {  // o diagnóstico tem campos próprios: só redesenha quando o estado muda
+      drawnStatus = p.status;
+      mount(diagHost, diagnosisSection(p, () => showPipeline(uid)));
+    }
+    const links = `${p.project_uid}|${p.run_uids.length}`;
+    if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
+      drawnLinks = links;
+      keepFocus(linksHost, () => mount(linksHost,
+        hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
+          "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
+        p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas no projeto`) : null));
+    }
+  }
+  const modal = document.getElementById("modal");
+  function schedule() {
+    if (!LIVE.includes(p.status)) return;
+    pipelineTimer = setTimeout(async () => {
+      pipelineTimer = null;
+      if (modal.hidden || !liveHost.isConnected) return;  // janela fechada ou trocada por outra
+      try { p = await api.get(`/api/pipeline/${uid}`); } catch { return; }
+      if (modal.hidden || !liveHost.isConnected) return;
+      drawLive();
+      schedule();
+    }, 3000);
+  }
+  drawLive();
   openModal(
-    h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${p.name} · ${uid}`), h("span", { class: "spacer" }), badge(p.status)),
+    h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${p.name} · ${uid}`), h("span", { class: "spacer" }), statusHost),
     h("p", { class: "small muted" }, `${MODES.find((m) => m[0] === p.mode)?.[1]}${p.remote_job_id ? ` · job ${p.remote_job_id}` : ""} · criado ${fmtDate(p.created_at)}`),
-    [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
-    h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
-      h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
-        stages.map((s) => h("td", {}, st[s] ? badge(st[s]) : "—"))))))),
-    diagnosisSection(p, () => showPipeline(uid)),
+    liveHost,
+    diagHost,
     h("div", { class: "row", style: { marginTop: "12px" } },
       p.package_dir ? h("a", { class: "button secondary", href: `/api/pipeline/${uid}/download` }, "⬇ baixar pacote (.zip)") : null,
       p.mode === "remote" ? h("button", { class: "secondary", onclick: async (e) => {
@@ -648,7 +740,7 @@ export async function showPipeline(uid) {
         try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
       } }, "↻ consultar cluster") : null,
-      p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas — veja em Histórico`) : null),
+      linksHost),
     p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar resultados de um pacote já executado"),
       h("div", { class: "row", style: { marginTop: "8px" } }, h("div", { style: { flex: 1 } }, importPath),
         h("button", { onclick: async (e) => {
@@ -666,9 +758,7 @@ export async function showPipeline(uid) {
         viewerHost)) : null);
   const first = tree.find((f) => f === "run.sh");
   if (first) mount(viewerHost, h("div", { class: "small muted mono" }, first), h("pre", { class: "code" }, await fetch(`/api/pipeline/${uid}/file?path=run.sh`).then((r) => r.text())));
-  if (["preparing", "running", "collecting"].includes(p.status)) {
-    setTimeout(() => { if (!document.getElementById("modal").hidden) showPipeline(uid); }, 3000);
-  }
+  schedule();
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,176 @@
+// UX v2, lote 2: lista "Execuções" e janela do pipeline num DOM mínimo, com API falsa de dados SINTÉTICOS.
+// Revisão IRIS do lote 2: "Ver resultados" só com execução registrada, nome no aria-label e foco do teclado mantido
+// quando a leitura periódica volta (sem redesenho se nada mudou; com redesenho, o foco volta ao elemento equivalente).
+// Uso: node ux2_pipeline.mjs <pasta web/assets>  → imprime um JSON com o que a tela fez (temporizadores, links, colunas).
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+
+class Node {
+  constructor() { this.childNodes = []; this.parentNode = null; }
+  append(...items) {
+    for (const item of items) {
+      if (item === null || item === undefined || item === false) continue;
+      const n = item instanceof Node ? item : new Text(String(item));
+      n.parentNode = this; this.childNodes.push(n);
+    }
+  }
+  replaceChildren(...items) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...items); }
+  get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.replaceChildren(String(v)); }
+  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n.root === true; }
+}
+class Text extends Node { constructor(t) { super(); this.data = t; } get textContent() { return this.data; } }
+class Element extends Node {
+  constructor(tag) { super(); this.tagName = tag; this.attributes = {}; this.listeners = {}; this.style = {}; this.hidden = false; }
+  setAttribute(k, v) { this.attributes[k] = String(v); }
+  getAttribute(k) { return this.attributes[k] ?? null; }
+  removeAttribute(k) { delete this.attributes[k]; }
+  get className() { return this.attributes.class || ""; }
+  set className(v) { this.attributes.class = v; }
+  get classList() {
+    const el = this, list = () => el.className.split(/\s+/).filter(Boolean);
+    return { contains: (c) => list().includes(c), add: (c) => { el.className = [...new Set([...list(), c])].join(" "); },
+      remove: (c) => { el.className = list().filter((x) => x !== c).join(" "); }, toggle() {} };
+  }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  contains(n) { while (n) { if (n === this) return true; n = n.parentNode; } return false; }
+  querySelector(sel) {
+    const m = /^\[data-focus="(.*)"\]$/.exec(sel);
+    return m ? walk(this).find((e) => e.getAttribute("data-focus") === m[1]) || null : null;
+  }
+  querySelectorAll() { return []; }
+  focus() { document.activeElement = this; }
+  remove() { if (this.parentNode) { this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this); this.parentNode = null; } }
+}
+globalThis.Node = Node;
+globalThis.HTMLElement = Element;
+const body = new Element("body"); body.root = true;
+const modal = new Element("div"); modal.root = true; modal.hidden = true;
+const modalBody = new Element("div"); modal.append(modalBody);
+const card = new Element("div");
+modal.querySelector = () => card;
+let modalMounts = 0;
+const realReplace = modalBody.replaceChildren.bind(modalBody);
+modalBody.replaceChildren = (...items) => { modalMounts++; realReplace(...items); };
+globalThis.document = {
+  body, createElement: (tag) => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), createTextNode: (t) => new Text(t),
+  addEventListener() {}, querySelector: () => null, activeElement: null, documentElement: new Element("html"),
+  getElementById: (id) => (id === "modal" ? modal : id === "modal-body" ? modalBody : new Element("div")),
+};
+globalThis.window = { dispatchEvent() {}, addEventListener() {} };
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+
+// ---- temporizadores controlados pelo teste ----
+const timers = new Map();
+let nextId = 1;
+globalThis.setTimeout = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+globalThis.clearTimeout = (id) => { timers.delete(id); };
+globalThis.clearInterval = (id) => { timers.delete(id); };
+const settle = () => new Promise((r) => setImmediate(r));
+async function fireAll() { const due = [...timers]; timers.clear(); for (const [, t] of due) await t.fn(); await settle(); await settle(); }
+
+// ---- API falsa ----
+const calls = [];
+let pipeStatus = "running";
+const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: "local", status: pipeStatus, project_uid: "PRJ-TESTE",
+  errors: [], warnings: [], run_uids: pipeStatus === "running" ? [] : ["RUN-1", "RUN-2"], package_dir: null, remote_job_id: null,
+  created_at: "2026-11-30T12:00:00Z", enabled_stages: ["xtb", "stda", "scan"],
+  stage_status: { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
+function route(url) {
+  calls.push(url);
+  if (url.startsWith("/api/pipeline?limit=")) return [PIPE(), { ...PIPE(), uid: "PIPE-VELHO", status: "completed", run_uids: ["RUN-0"] }];
+  if (url === "/api/pipeline/PIPE-TESTE") return PIPE();
+  if (url === "/api/pipeline/PIPE-TESTE/tree") return [];
+  if (url.startsWith("/api/pipeline/PIPE-TESTE/diagnosis")) return { diagnoses: [] };
+  throw new Error(`rota não prevista no teste: ${url}`);
+}
+globalThis.fetch = async (url) => { const b = JSON.stringify(route(url)); return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) }; };
+
+const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
+const find = (root, pred) => walk(root).filter(pred);
+
+const assets = path.resolve(process.argv[2]);
+const { recentRuns, showPipeline } = await import(pathToFileURL(path.join(assets, "pipeline.js")).href);
+const out = {};
+
+// 1) Lista: um laço só, registrado em ctx.pollers; a troca de rota (stopPollers) não deixa temporizador.
+const ctx = { pollers: new Set() };
+const runs = recentRuns(ctx);
+body.append(runs.host);
+await runs.draw();
+await runs.draw();                       // segunda leitura (ex.: depois de enviar) não soma outro laço
+out.list = {
+  timersAfterTwoDraws: timers.size, pollers: ctx.pollers.size,
+  links: find(runs.host, (e) => e.tagName === "a").map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("aria-label")]),
+};
+for (const id of ctx.pollers) clearInterval(id);   // o que app.js faz em route() → stopPollers()
+ctx.pollers.clear();
+out.list.timersAfterRoute = timers.size;
+// Lista fora da tela (sem troca de rota registrada): o temporizador que sobrar não volta a ler.
+await runs.draw();
+runs.host.remove();
+const before = calls.length;
+await fireAll();
+out.list.readsAfterDetach = calls.length - before;
+out.list.timersAfterDetach = timers.size;
+
+// 1b) Foco do teclado na lista: leitura igual não redesenha; leitura diferente redesenha e devolve o foco.
+const ctx2 = { pollers: new Set() };
+const runs2 = recentRuns(ctx2);
+body.append(runs2.host);
+await runs2.draw();
+let redraws = 0;
+const realList = runs2.host.replaceChildren.bind(runs2.host);
+runs2.host.replaceChildren = (...items) => { redraws++; realList(...items); };
+const oldLink = find(runs2.host, (e) => e.getAttribute("data-focus") === "results:PIPE-VELHO")[0];
+oldLink.focus();
+await fireAll();                                   // mesma resposta da API
+out.focus = { list: { sameRedraws: redraws, sameFocused: document.activeElement === oldLink } };
+pipeStatus = "collecting";                         // a resposta muda (estado do pipeline que roda)
+await fireAll();
+out.focus.list.changedRedraws = redraws;
+out.focus.list.changedFocusKey = document.activeElement && document.activeElement.getAttribute("data-focus");
+out.focus.list.changedFocusIsNew = document.activeElement !== oldLink && document.activeElement.isConnected;
+for (const id of ctx2.pollers) clearInterval(id);
+ctx2.pollers.clear();
+runs2.host.remove();
+pipeStatus = "running";
+document.activeElement = null;
+
+// 2) Janela do pipeline: link para os gráficos, coluna scan, e atualização sem reabrir.
+await showPipeline("PIPE-TESTE");
+await settle();
+const ths = () => find(modalBody, (e) => e.tagName === "th").map((e) => e.textContent);
+const liveRoot = find(modalBody, (e) => e.className === "pipeline-live")[0];
+out.modal = {
+  columns: ths(), mounts: modalMounts,
+  results: find(modalBody, (e) => e.tagName === "a" && e.textContent === "Ver resultados").map((a) => a.getAttribute("href")),
+  timers: timers.size,
+};
+pipeStatus = "completed";
+await fireAll();                         // a leitura de 3 s chega com o pipeline concluído
+out.modal.after = {
+  mounts: modalMounts, sameLiveRoot: find(modalBody, (e) => e.className === "pipeline-live")[0] === liveRoot,
+  badge: find(modalBody, (e) => e.tagName === "span" && e.className.startsWith("badge")).map((e) => e.textContent)[0],
+  runsText: find(modalBody, (e) => e.tagName === "span" && e.textContent.includes("execuções registradas")).map((e) => e.textContent),
+  timers: timers.size,               // concluído: o laço para sozinho
+  results: find(modalBody, (e) => e.tagName === "a" && e.textContent === "Ver resultados").map((a) => [a.getAttribute("href"), a.getAttribute("aria-label")]),
+};
+// Foco na janela: com execuções registradas e o pipeline ainda coletando, a leitura de 3 s não recria o link focado.
+pipeStatus = "collecting";
+await showPipeline("PIPE-TESTE");
+await settle();
+const modalLink = find(modalBody, (e) => e.getAttribute("data-focus") === "results")[0];
+modalLink.focus();
+await fireAll();
+out.focus.modal = { linkKept: modalLink.isConnected && document.activeElement === modalLink, timers: timers.size };
+timers.clear();
+document.activeElement = null;
+// Janela fechada com o pipeline rodando: o laço não lê de novo.
+pipeStatus = "running";
+await showPipeline("PIPE-TESTE");
+modal.hidden = true;
+const b2 = calls.length;
+await fireAll();
+out.modal.readsAfterClose = calls.length - b2;
+console.log(JSON.stringify(out));

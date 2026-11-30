@@ -387,3 +387,61 @@ def test_ux2_bright_state_off_the_axis_is_not_called_dark(ux2_screen):
 def test_ux2_second_series_is_dashed(ux2_screen):
     """IRIS: séries 1 e 2 são dois azuis; a 2ª tracejada (curva e legenda) não depende só da cor."""
     assert ux2_screen["spectra"]["dashed"] == [False, True] and ux2_screen["spectra"]["legendDashed"] == 1
+
+
+# ---------------------------------------------------------------- UX v2, lote 2: ligações e defeitos leves
+
+
+@pytest.fixture(scope="module")
+def ux2_pipeline() -> dict:
+    """Lista "Execuções" e janela do pipeline num DOM mínimo, com API falsa de dados sintéticos (tests/js/ux2_pipeline.mjs)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado: a lista e a janela do pipeline são verificadas onde houver node")
+    harness = Path(__file__).resolve().parent / "js" / "ux2_pipeline.mjs"
+    out = subprocess.run([node, str(harness), str(WEB / "assets")], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(out.stdout)
+
+
+def test_ux2_runs_list_leaves_no_timer_behind(ux2_pipeline):
+    """Antes, cada visita e cada envio somavam um setTimeout(drawRuns) que nunca era cancelado."""
+    lst = ux2_pipeline["list"]
+    assert lst["timersAfterTwoDraws"] == 1 and lst["pollers"] == 1          # um laço só, registrado na rota
+    assert lst["timersAfterRoute"] == 0                                    # trocar de rota limpa
+    assert lst["readsAfterDetach"] == 0 and lst["timersAfterDetach"] == 0  # fora da tela, não lê mais
+
+
+def test_ux2_pipeline_links_to_the_charts(ux2_pipeline):
+    # IRIS (lote 2): na janela, a mesma condição da lista: sem execução registrada (ainda rodando), sem link.
+    assert ux2_pipeline["modal"]["results"] == []
+    assert ux2_pipeline["modal"]["after"]["results"] == [["#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
+    # Na lista, só o pipeline que já tem execuções registradas ganha o link (o que roda ainda não tem resultado).
+    assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
+
+
+def test_ux2_periodic_reading_keeps_keyboard_focus(ux2_pipeline):
+    """IRIS (lote 2): a leitura de 2,5–3 s não recria o link focado; se a lista mudou, o foco volta ao link equivalente."""
+    lst = ux2_pipeline["focus"]["list"]
+    assert lst["sameRedraws"] == 0 and lst["sameFocused"] is True             # nada mudou: nada é redesenhado
+    assert lst["changedRedraws"] == 1 and lst["changedFocusKey"] == "results:PIPE-VELHO" and lst["changedFocusIsNew"] is True
+    assert ux2_pipeline["focus"]["modal"] == {"linkKept": True, "timers": 1}
+
+
+def test_ux2_pipeline_table_shows_scan(ux2_pipeline):
+    assert ux2_pipeline["modal"]["columns"] == ["Oligômero", "ff", "xtb", "stda", "scan"]
+
+
+def test_ux2_pipeline_window_updates_in_place(ux2_pipeline):
+    """A leitura de 3 s troca só o estado e a tabela; a janela não é reaberta e o laço para quando o pipeline termina."""
+    m = ux2_pipeline["modal"]
+    assert m["mounts"] == 1 and m["timers"] == 1
+    after = m["after"]
+    assert after["mounts"] == 1 and after["sameLiveRoot"] is True and after["badge"] == "Concluído"
+    assert after["timers"] == 0
+    assert m["readsAfterClose"] == 0                                       # janela fechada: não lê mais
+
+
+def test_ux2_breadcrumb_matches_the_menu():
+    app_js = (WEB / "assets" / "app.js").read_text(encoding="utf-8")
+    assert 'label: "Projetos", href: "#/projects"' not in app_js
+    assert app_js.count('{ label: "Histórico", href: "#/projects" }') == 4 and 'crumbs({ label: "Histórico" });' in app_js
