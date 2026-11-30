@@ -56,7 +56,7 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     attempts = _read(folder / ".polycalc_attempts").strip()
     checks["attempts"] = int(attempts) if attempts.isdigit() else None
     checks["final_gradient_Eh_bohr"] = xtb_final_gradient(main)
-    cyc = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+ITERATIONS", main)
+    cyc = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+(?:ITERATIONS|CYCLES)", main)
     checks["cycles"] = int(cyc.group(1)) if cyc else None
     wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))]
     checks["walltime_s"] = round(sum(w for w in wall if w), 3) if any(wall) else None
