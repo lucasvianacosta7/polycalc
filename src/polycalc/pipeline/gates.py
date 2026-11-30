@@ -1,0 +1,196 @@
+"""Portões de validação do pipeline de produção, lidos dos arquivos de cada etapa na importação.
+
+Cada portão devolve ``{"gate": letra, "passed": bool, "failures": [...], "checks": {...}}``. Uma falha vira erro do
+cálculo importado (status ``failed``): ele fica no histórico, mas fora dos datasets e das análises. Os critérios são
+os da diretriz de 30/11/2026 e ficam fixos aqui, antes de ver os dados.
+
+- C (xTB): mensagem de convergência na última tentativa e nenhum NOT_CONVERGED; gap HOMO–LUMO positivo; fórmula e
+  conectividade de ``xtbopt.xyz`` iguais às da geometria de entrada; sem frequência imaginária onde o --ohess rodou.
+- D (DFT): otimização convergida, terminação normal, conectividade preservada; sem frequência imaginária se houver Freq.
+- E (SCF): carga e multiplicidade lidas do output iguais às pedidas; SCF estável (quando a análise de estabilidade
+  rodou); gap de Kohn–Sham positivo e diferente de 0,1 Eh exato.
+- F (espectro): terminação normal; raiz mais alta acima de 3,4 eV (365 nm).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+HIGHEST_ROOT_MIN_EV = 3.4
+EH_TO_EV = 27.211386245988
+SUSPECT_GAP_EH = 0.1
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def xtb_walltime_s(text: str) -> float | None:
+    """Tempo de parede total de uma saída do xtb (bloco ``total:``)."""
+    m = re.search(r"total:\s*\n\s*\*\s*wall-time:\s+(\d+) d,\s+(\d+) h,\s+(\d+) min,\s+([\d.]+) sec", text)
+    if not m:
+        return None
+    d, h, mi, sec = (float(x) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + sec
+
+
+def xtb_final_gradient(text: str) -> float | None:
+    found = re.findall(r"GRADIENT NORM\s+([-\d.]+)\s+Eh", text)
+    return float(found[-1]) if found else None
+
+
+def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
+    from ..chem.connectivity import same_connectivity_xyz
+    from ..chem.valence import check_valence
+
+    failures: list[str] = []
+    checks: dict = {}
+    main = _read(folder / "xtb.out")
+    checks["converged"] = "GEOMETRY OPTIMIZATION CONVERGED" in main and not (folder / "NOT_CONVERGED").exists()
+    if not checks["converged"]:
+        failures.append("otimização xTB sem a mensagem de convergência (ou com NOT_CONVERGED)")
+    attempts = _read(folder / ".polycalc_attempts").strip()
+    checks["attempts"] = int(attempts) if attempts.isdigit() else None
+    checks["final_gradient_Eh_bohr"] = xtb_final_gradient(main)
+    cyc = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+ITERATIONS", main)
+    checks["cycles"] = int(cyc.group(1)) if cyc else None
+    wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))]
+    checks["walltime_s"] = round(sum(w for w in wall if w), 3) if any(wall) else None
+    gap = features.get("hl_gap_eV")
+    checks["hl_gap_eV"] = gap
+    if gap is not None and gap <= 0:
+        failures.append(f"gap HOMO–LUMO não positivo ({gap} eV)")
+    start, opt = folder / "input.xyz", folder / "xtbopt.xyz"
+    first = folder.parent / "00_ff" / "geom.xyz"
+    ref = first if first.is_file() else start
+    if opt.is_file() and ref.is_file():
+        same = same_connectivity_xyz(_read(ref), _read(opt))
+        checks["connectivity_preserved"] = same
+        if same is False:
+            failures.append("a conectividade de xtbopt.xyz difere da geometria de entrada (ligação formada ou rompida)")
+        f_ref, f_opt = check_valence(_read(ref)).formula, check_valence(_read(opt)).formula
+        checks["formula_preserved"] = f_ref == f_opt
+        if f_ref != f_opt:
+            failures.append(f"fórmula mudou na otimização ({f_ref} → {f_opt})")
+    hess = _read(folder / ".polycalc_hessian").strip()
+    checks["hessian"] = hess or None
+    if hess == "imaginary":
+        failures.append("frequência imaginária depois da reotimização a partir da geometria distorcida")
+    return {"gate": "C", "passed": not failures, "failures": failures, "checks": checks}
+
+
+def orca_walltime_s(text: str) -> float | None:
+    m = re.search(r"TOTAL RUN TIME:\s+(\d+) days\s+(\d+) hours\s+(\d+) minutes\s+(\d+) seconds\s+(\d+) msec", text)
+    if not m:
+        return None
+    d, h, mi, sec, ms = (float(x) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + sec + ms / 1000
+
+
+def _orca_charge_mult(text: str) -> tuple[int | None, int | None]:
+    charge = re.findall(r"Total Charge\s+Charge\s+\.+\s+(-?\d+)", text)
+    mult = re.findall(r"Multiplicity\s+Mult\s+\.+\s+(\d+)", text)
+    return (int(charge[-1]) if charge else None, int(mult[-1]) if mult else None)
+
+
+def _orca_imaginary(text: str) -> int | None:
+    if "VIBRATIONAL FREQUENCIES" not in text:
+        return None
+    return len(re.findall(r"\*+\s*imaginary mode\s*\*+", text))
+
+
+def _orca_ks_gap_eh(text: str) -> float | None:
+    """Gap da última tabela ORBITAL ENERGIES (primeiro orbital vazio − último ocupado), em Eh."""
+    blocks = text.split("ORBITAL ENERGIES")
+    if len(blocks) < 2:
+        return None
+    last = blocks[-1]
+    occ, virt = None, None
+    for line in last.splitlines()[3:]:
+        parts = line.split()
+        if len(parts) < 4 or not parts[0].isdigit():
+            if occ is not None and virt is not None:
+                break
+            continue
+        try:
+            n, e = float(parts[1]), float(parts[2])
+        except ValueError:
+            continue
+        if n > 0:
+            occ = e
+        elif virt is None and occ is not None:
+            virt = e
+    return None if occ is None or virt is None else virt - occ
+
+
+def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[str], dict]:
+    failures: list[str] = []
+    checks: dict = {}
+    charge, mult = _orca_charge_mult(text)
+    checks["charge"], checks["multiplicity"] = charge, mult
+    if charge is not None and charge != want_charge:
+        failures.append(f"carga {charge} no output (pedido: {want_charge})")
+    if mult is not None and mult != want_mult:
+        failures.append(f"multiplicidade {mult} no output (pedido: {want_mult})")
+    if re.search(r"(?i)stabperform|stability analysis", text):
+        if re.search(r"(?i)\bunstable\b|instability (?:was )?found", text):
+            checks["scf_stable"] = False
+            failures.append("análise de estabilidade do SCF indica solução instável")
+        elif re.search(r"(?i)\bstable\b", text):
+            checks["scf_stable"] = True
+        else:
+            checks["scf_stable"] = None  # pedida, mas sem conclusão legível no output
+    gap = _orca_ks_gap_eh(text)
+    checks["ks_gap_Eh"] = None if gap is None else round(gap, 6)
+    if gap is not None and gap <= 0:
+        failures.append(f"gap de Kohn–Sham não positivo ({gap:.4f} Eh)")
+    elif gap is not None and abs(gap - SUSPECT_GAP_EH) < 1e-6:
+        failures.append("gap de Kohn–Sham de exatamente 0,1 Eh: investigar o output antes de usar")
+    return failures, checks
+
+
+def gate_dft(folder: Path, want_charge: int = 0, want_mult: int = 1) -> dict:
+    from ..chem.connectivity import same_connectivity_xyz
+
+    text = _read(folder / "dft.out")
+    failures, checks = gate_scf(text, want_charge, want_mult)
+    checks["normal_termination"] = "ORCA TERMINATED NORMALLY" in text
+    if not checks["normal_termination"]:
+        failures.append("o ORCA não terminou normalmente")
+    is_opt = bool(re.search(r"(?im)^\|\s*\d+>\s*!.*\b(opt|tightopt|looseopt|verytightopt|copt|zopt)\b", text))
+    checks["optimization"] = is_opt
+    if is_opt:
+        checks["opt_converged"] = "THE OPTIMIZATION HAS CONVERGED" in text
+        if not checks["opt_converged"]:
+            failures.append("otimização DFT sem 'THE OPTIMIZATION HAS CONVERGED'")
+        ref, opt = folder / "geom.xyz", folder / "dft.xyz"
+        if ref.is_file() and opt.is_file():
+            same = same_connectivity_xyz(_read(ref), _read(opt))
+            checks["connectivity_preserved"] = same
+            if same is False:
+                failures.append("a conectividade da geometria DFT difere da de entrada")
+    imag = _orca_imaginary(text)
+    checks["imaginary_modes"] = imag
+    if imag:
+        failures.append(f"{imag} frequência(s) imaginária(s)")
+    checks["walltime_s"] = orca_walltime_s(text)
+    return {"gate": "D", "passed": not failures, "failures": failures, "checks": checks}
+
+
+def gate_tddft(folder: Path, states: list[dict], want_charge: int = 0, want_mult: int = 1) -> dict:
+    text = _read(folder / "tddft.out")
+    failures, checks = gate_scf(text, want_charge, want_mult)
+    checks["normal_termination"] = "ORCA TERMINATED NORMALLY" in text
+    if not checks["normal_termination"]:
+        failures.append("o ORCA não terminou normalmente")
+    top = max((s["energy_eV"] for s in states), default=None)
+    checks["n_roots"] = len(states)
+    checks["highest_root_eV"] = None if top is None else round(float(top), 4)
+    if top is not None and top < HIGHEST_ROOT_MIN_EV:
+        failures.append(f"raiz mais alta em {top:.2f} eV, abaixo de {HIGHEST_ROOT_MIN_EV} eV: repetir com mais raízes")
+    checks["walltime_s"] = orca_walltime_s(text)
+    return {"gate": "E/F", "passed": not failures, "failures": failures, "checks": checks}

@@ -65,7 +65,64 @@ def main(argv: list[str] | None = None) -> int:
     p_install = presets_sub.add_parser("install", help="valida e instala o pacote de padrões do laboratório")
     p_install.add_argument("file", help="presets.json levado ao PC (pen drive ou scp)")
 
+    val = sub.add_parser("validar-smiles", help="estágio 0: confere o CSV de SMILES antes de qualquer cálculo")
+    val.add_argument("csv", help="CSV com mol_name, smiles_F* e (opcional) smiles_T*")
+    val.add_argument("--saida", default=None, help="relatório CSV (padrão: <csv>_estagio0.csv ao lado do arquivo)")
+
+    e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
+    e7.add_argument("projeto", help="código PRJ-… do projeto")
+    e7.add_argument("--saida", required=True, help="pasta onde ficam as três tabelas CSV")
+    e7.add_argument("--fwhm", type=float, default=0.40, help="largura das gaussianas em eV (padrão 0,40)")
+    e7.add_argument("--fonte", action="append", default=[], metavar="NOME=arquivo.csv",
+                    help="espectro de uma fonte (λ em nm, irradiância espectral); repita para LED 2700 K, AM1.5G etc.")
+    e7.add_argument("--fluxo-fotons", action="store_true", help="os arquivos de fonte já estão em fluxo de fótons")
+    e7.add_argument("--n-min-linear", type=int, default=5, help="menor n da reta em 1/n (padrão 5)")
+    e7.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
+
     args = parser.parse_args(argv)
+
+    if args.command == "estagio7":
+        from pathlib import Path
+
+        from .config import load_settings
+        from .db import Database
+        from .services import estagio7, structures
+        from .services.errors import ServiceError
+
+        settings = load_settings(Path(args.home)) if args.home else load_settings()
+        db = Database(settings.db_url)
+        sources = dict(item.split("=", 1) for item in args.fonte if "=" in item)
+        try:
+            with db.session() as s:
+                project = structures.get_project(s, args.projeto)
+                res = estagio7.project_report(s, project, out_dir=args.saida, fwhm_eV=args.fwhm, sources=sources,
+                                              n_min_linear=args.n_min_linear,
+                                              source_kind="photon_flux" if args.fluxo_fotons else "irradiance")
+        except (ServiceError, ValueError, OSError) as exc:
+            print(f"Recusado: {exc}", file=sys.stderr)
+            return 1
+        print(f"{res['n_spectra']} espectros, {res['n_series']} séries extrapoladas, {res['n_calibrations']} calibrações.")
+        for name, path in res["files"].items():
+            print(f"  {name}: {path}")
+        return 0
+
+    if args.command == "validar-smiles":
+        from pathlib import Path
+
+        from .chem.validation import validate_csv, write_report
+
+        result = validate_csv(args.csv)
+        out = write_report(result, args.saida or Path(args.csv).with_name(Path(args.csv).stem + "_estagio0.csv"))
+        print(f"{result['file']}  sha256 {result['sha256']}")
+        print(f"{result['n']} polímeros: {result['n_ok']} passam, {result['n'] - result['n_ok']} com erro, "
+              f"{result['n_review']} para revisar à mão.")
+        for c in result["checks"]:
+            for msg in c.errors:
+                print(f"  ERRO    {c.name}: {msg}")
+            for msg in c.review:
+                print(f"  REVISAR {c.name}: {msg}")
+        print(f"Relatório: {out}")
+        return 0 if result["n_ok"] == result["n"] else 1
 
     if args.command == "check":
         import platform as py_platform

@@ -23,9 +23,9 @@ import shlex
 from typing import cast
 
 STAGE_DIRS = {"ff": "00_ff", "xtb": "01_xtb", "stda": "02_stda", "dftb": "03_dftb", "dft": "04_dft", "tddft": "05_tddft",
-              "md": "06_md"}
+              "md": "06_md", "scan": "07_scan"}
 # Ordem de execução: o sTDA vem depois do DFT para poder usar a geometria do DFT.
-RUN_ORDER = ("xtb", "dftb", "dft", "stda", "tddft", "md")
+RUN_ORDER = ("xtb", "dftb", "dft", "stda", "tddft", "md", "scan")
 
 # Arquivo de geometria produzido por cada etapa, relativo à pasta da etapa
 GEOMETRY_OUTPUT = {"ff": "geom.xyz", "xtb": "xtbopt.xyz", "dft": "dft.xyz"}
@@ -109,7 +109,16 @@ def _start_geometry(prm: dict, last: str, source: str, target: str) -> str:
     return f"cp {source} {target}"
 
 
+def _solvent_list(value) -> list[str]:
+    return [x.strip().lower() for x in str(value or "").split(",") if re.fullmatch(r"[A-Za-z0-9]+", x.strip() or "-")]
+
+
 def xtb_stage_script(prm: dict) -> str:
+    """Etapa xTB: (GFN-FF antes, para N grande) → otimização com reinício até convergir → --ohess (N pequeno) → IP/EA.
+
+    Portão C no próprio script: só sai "completed" com "GEOMETRY OPTIMIZATION CONVERGED" na última tentativa e sem o
+    arquivo NOT_CONVERGED. Cada tentativa fica em ``xtb_<i>.out``; ``xtb.out`` é a última (a que o PolyCalc lê).
+    """
     lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", "ulimit -s unlimited 2>/dev/null || true",
              _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")]
     if prm["method"] == "gxtb":
@@ -119,12 +128,59 @@ def xtb_stage_script(prm: dict) -> str:
             " ".join(['"$XTB" input.xyz --driver "$GXTB -grad -c xtbdriver.xyz" --opt', shlex.quote(prm["opt_level"]),
                       *xtb_cycles(prm), "> xtb.out 2> xtb.err"]),
             '"$GXTB" -c xtbopt.xyz > gxtb_final.out 2>> xtb.err || true',
+            "test -s xtbopt.xyz",
         ]
-    else:
-        lines.append(f'"$XTB" input.xyz {xtb_flags(prm, opt=True)} > xtb.out 2> xtb.err')
-        if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
-            vipea = " ".join(shlex.quote(token) for token in xtb_vipea_args(prm))
-            lines.append(f'"$XTB" xtbopt.xyz {vipea} > props.out 2>> xtb.err')
+        return "\n".join(lines)
+    chrg = int(prm["charge"])
+    lines.append('N="$(cat ../.polycalc_n 2>/dev/null || echo 0)"')
+    gfnff_min = int(prm.get("gfnff_preopt_min_n") or 0)
+    if gfnff_min > 0 and prm["method"] != "gfnff":
+        lines += [
+            f'if [ "$N" -ge {gfnff_min} ]; then',
+            "  mkdir -p gfnff && cp input.xyz gfnff/input.xyz",
+            f'  ( cd gfnff && "$XTB" input.xyz --gfnff --opt normal --chrg {chrg} > gfnff.out 2> gfnff.err ) || true',
+            '  if [ -s gfnff/xtbopt.xyz ]; then cp gfnff/xtbopt.xyz input.xyz; echo "GFN-FF antes: ok"; '
+            'else echo "GFN-FF antes: falhou; seguindo da geometria do campo de força"; fi',
+            "fi",
+        ]
+    attempts = max(1, int(prm.get("max_restarts") or 1))
+    lines += [
+        "inp=input.xyz; ok=0; : > xtb.err",
+        f"for i in $(seq 1 {attempts}); do",
+        "  rm -f NOT_CONVERGED xtbopt.xyz",
+        f'  "$XTB" "$inp" {xtb_flags(prm, opt=True)} > "xtb_$i.out" 2> "xtb_$i.err" || true',
+        '  cp "xtb_$i.out" xtb.out; cat "xtb_$i.err" >> xtb.err; echo "$i" > .polycalc_attempts',
+        '  if grep -q "GEOMETRY OPTIMIZATION CONVERGED" "xtb_$i.out" && [ ! -e NOT_CONVERGED ]; then ok=1; break; fi',
+        '  if [ -s xtbopt.xyz ]; then cp xtbopt.xyz "restart_$i.xyz"; elif [ -s xtblast.xyz ]; then cp xtblast.xyz "restart_$i.xyz"; '
+        "else break; fi",
+        '  inp="restart_$i.xyz"',
+        "done",
+        'if [ "$ok" != 1 ]; then echo "xTB: otimização sem convergir após $(cat .polycalc_attempts) tentativa(s)"; exit 1; fi',
+        "test -s xtbopt.xyz",
+    ]
+    hess_max = int(prm.get("hessian_max_n") or 0)
+    if hess_max > 0 and prm["method"] in ("gfn0", "gfn1", "gfn2", "gfnff", "gxtb_tblite"):
+        method_flags = " ".join(shlex.quote(t) for t in xtb_args({**prm, "solvation": "none", "extra_args": ""}, opt=False))
+        lines += [
+            f'if [ "$N" -le {hess_max} ]; then',
+            "  rm -rf hess hess2; mkdir -p hess && cp xtbopt.xyz hess/input.xyz",
+            f'  ( cd hess && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) || true',
+            "  if [ -s hess/xtbhess.xyz ]; then",  # o xtb grava a geometria distorcida só quando há frequência imaginária
+            "    mkdir -p hess2 && cp hess/xtbhess.xyz hess2/input.xyz",
+            f'    ( cd hess2 && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) || true',
+            "    if [ -s hess2/xtbhess.xyz ] || [ ! -s hess2/xtbopt.xyz ]; then echo imaginary > .polycalc_hessian; else",
+            f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err || true',
+            "      echo reoptimized > .polycalc_hessian",
+            "    fi",
+            "  else echo ok > .polycalc_hessian; fi",
+            "fi",
+        ]
+    if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
+        vipea = " ".join(shlex.quote(token) for token in xtb_vipea_args(prm))
+        lines.append(f'"$XTB" xtbopt.xyz {vipea} > props.out 2>> xtb.err')
+        for solvent in _solvent_list(prm.get("vipea_solvents")):
+            solv = " ".join(shlex.quote(t) for t in xtb_vipea_args({**prm, "solvation": "alpb", "solvent": solvent}))
+            lines.append(f'"$XTB" xtbopt.xyz {solv} > props_alpb_{solvent}.out 2>> xtb.err')
     lines.append("test -s xtbopt.xyz")
     return "\n".join(lines)
 
@@ -163,21 +219,65 @@ def md_stage_script(prm: dict) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Varredura torsional do dímero (estágio 2b)
+# --------------------------------------------------------------------------- #
+
+def scan_input(atoms_0based: list[int], prm: dict) -> str:
+    """Bloco $constrain/$scan do xtb para o diedro entre as duas unidades do dímero (índices do xtb começam em 1).
+
+    Sintaxe da documentação do xtb ("Detailed Input", restrições e varreduras): a varredura ``1:`` percorre a primeira
+    restrição de ``start`` a ``end`` em ``steps`` pontos, otimizando o resto da molécula em cada ponto.
+    """
+    a, b, c, d = (int(i) + 1 for i in atoms_0based)
+    start, end, steps = float(prm.get("start_deg", 0.0)), float(prm.get("end_deg", 180.0)), int(prm.get("steps", 19))
+    return ("$constrain\n"
+            f"   force constant={float(prm.get('force_constant', 0.5)):g}\n"
+            f"   dihedral: {a},{b},{c},{d},{start:.1f}\n"
+            "$scan\n"
+            f"   1: {start:.1f},{end:.1f},{steps}\n"
+            "$end\n")
+
+
+def scan_stage_script(prm: dict) -> str:
+    """Só o dímero (N = 2) tem varredura; nos outros N a etapa só registra que não se aplica."""
+    method = " ".join(shlex.quote(t) for t in xtb_args({**prm, "opt_level": prm.get("opt_level") or "normal",
+                                                        "solvation": "none", "extra_args": "", "cycles": 0}, opt=True))
+    return "\n".join([
+        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
+        "ulimit -s unlimited 2>/dev/null || true",
+        'if [ ! -s scan.inp ]; then echo "varredura só no dímero (N = 2)" > .not_applicable; exit 0; fi',
+        "cp ../00_ff/geom.xyz dimero.xyz",
+        f'"$XTB" dimero.xyz {method} --input scan.inp > scan.out 2> scan.err',
+        "test -s xtbscan.log",
+    ])
+
+
+# --------------------------------------------------------------------------- #
 # sTDA
 # --------------------------------------------------------------------------- #
 
 def stda_stage_script(prm: dict, charge: int) -> str:
     geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
     flags = ["-xtb", "-e", f"{prm['energy_window']:g}"]
-    if prm["method"] == "rpa":
-        flags.append("-rpa")
     if prm.get("triplets"):
         flags.append("-t")
-    return "\n".join([
+    head = [
         f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
         "ulimit -s unlimited 2>/dev/null || true",
         f"cp {geom} geom.xyz",
         f'"$XTB4STDA" geom.xyz -chrg {int(charge)} > xtb4stda.out 2> stda.err',
+    ]
+    if prm["method"] == "both":  # mesma função de onda (wfn.xtb): sTDA e sTD-DFT, cada um com o seu tda.dat
+        return "\n".join(head + [
+            f'"$STDA" {" ".join(flags)} > stda_tda.out 2>> stda.err',
+            "test -s tda.dat && mv tda.dat tda_stda.dat",
+            f'"$STDA" {" ".join(flags + ["-rpa"])} > stda_rpa.out 2>> stda.err',
+            "test -s tda.dat && mv tda.dat tda_rpa.dat",
+            "cp tda_stda.dat stda_spectrum.dat && cp stda_tda.out stda.out",
+        ])
+    if prm["method"] == "rpa":
+        flags.append("-rpa")
+    return "\n".join(head + [
         f'"$STDA" {" ".join(flags)} > stda.out 2>> stda.err',
         "test -s tda.dat && cp tda.dat stda_spectrum.dat",
     ])
@@ -289,6 +389,8 @@ def is_composite(functional: str) -> bool:
 def _orca_keywords(prm: dict, task: str | None) -> str:
     composite = is_composite(prm["functional"])
     words = [prm["functional"]] if composite else [prm["functional"], prm["basis"]]
+    if not composite and prm.get("aux_basis") and prm["aux_basis"] != "none":
+        words.append(prm["aux_basis"])
     if prm.get("ri") and prm["ri"] != "none":
         words.append(prm["ri"])
     words.append(prm["scf"])
@@ -318,21 +420,57 @@ def _orca_blocks(prm: dict) -> list[str]:
     return lines
 
 
-def orca_dft_input(prm: dict) -> str:
+def _stability_block(prm: dict) -> list[str]:
+    """Análise de estabilidade do SCF (STABPerform): SCF instável ou gap nulo em camada fechada bloqueia o cálculo."""
+    if not prm.get("stability"):
+        return []
+    return ["%scf", "  STABPerform true", "end", ""]
+
+
+def _by_n(prm: dict, n_units: int | None) -> dict:
+    """Valores que mudam com o tamanho da cadeia: a partir de ``large_from_n``, base e raízes da cadeia maior."""
+    large = int(prm.get("large_from_n") or 0)
+    if large and n_units is not None and int(n_units) >= large:
+        out = dict(prm)
+        if prm.get("basis_large") and not is_composite(prm["functional"]):
+            out["basis"] = prm["basis_large"]
+        if prm.get("nroots_large"):
+            out["nroots"] = prm["nroots_large"]
+        return out
+    return prm
+
+
+def orca_dft_input(prm: dict, n_units: int | None = None) -> str:
     task = None if prm["task"] == "SP" else prm["task"]
+    freq_max = int(prm.get("freq_max_n") or 0)
+    if task and "Opt" in task and "Freq" not in task and freq_max and n_units is not None and int(n_units) <= freq_max:
+        task = f"{task} Freq"  # N pequeno: frequências confirmam o mínimo (zero imaginárias)
     lines = [_orca_keywords(prm, task), "", f"%pal nprocs {int(prm['nprocs'])} end", f"%maxcore {int(prm['maxcore'])}", ""]
     if prm.get("print_orbitals"):
         lines += ["%output", "  Print[P_OrbEn] 1", "end", ""]
+    if task and int(prm.get("geom_maxiter") or 0) > 0:
+        lines += ["%geom", f"  MaxIter {int(prm['geom_maxiter'])}", "end", ""]
+    lines += _stability_block(prm)
     lines += _orca_blocks(prm)
     lines.append(f"* xyzfile {int(prm['charge'])} {int(prm['multiplicity'])} geom.xyz")
     return "\n".join(lines) + "\n"
 
 
-def orca_tddft_input(prm: dict) -> str:
-    lines = [_orca_keywords(prm, None), "", f"%pal nprocs {int(prm['nprocs'])} end", f"%maxcore {int(prm['maxcore'])}", "",
-             "%tddft", f"  nroots {int(prm['nroots'])}", f"  tda {'true' if prm.get('tda') else 'false'}"]
-    if prm.get("triplets"):
-        lines.append("  triplets true")
+def orca_tddft_input(prm: dict, n_units: int | None = None) -> str:
+    prm = _by_n(prm, n_units)
+    lines = [_orca_keywords(prm, None), "", f"%pal nprocs {int(prm['nprocs'])} end", f"%maxcore {int(prm['maxcore'])}", ""]
+    lines += _stability_block(prm)
+    mode = prm.get("orca_mode") or "tddft"
+    lines += ["%tddft"]
+    if mode in ("sTDA", "sTDDFT"):  # aproximação simplificada sobre o SCF do próprio ORCA
+        lines += [f"  Mode {mode}", f"  EThresh {float(prm.get('ethresh') or 7.0):g}"]
+    else:
+        lines += [f"  nroots {int(prm['nroots'])}", f"  tda {'true' if prm.get('tda') else 'false'}"]
+        if prm.get("triplets"):
+            lines.append("  triplets true")
+        if prm.get("nto"):
+            states = ",".join(x.strip() for x in str(prm.get("nto_states") or "1,2,3").split(",") if x.strip().isdigit())
+            lines += ["  DoNTO true", f"  NTOStates {states or '1'}", f"  NTOThresh {float(prm.get('nto_thresh') or 1e-4):g}"]
     lines += ["end", "", *_orca_blocks(prm), f"* xyzfile {int(prm['charge'])} {int(prm['multiplicity'])} geom.xyz"]
     return "\n".join(lines) + "\n"
 
@@ -375,9 +513,13 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   done
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
+  local t0; t0=$(date +%s)
+  hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true
   if ( cd "$ROOT/$mol/$dir" && set -e && $fn ); then
+    echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
     echo "completed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: concluída"
   else
+    echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
     echo "failed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: FALHOU"
   fi
 }}
@@ -396,6 +538,7 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
         "dft": STAGE_DIRS[st["dft"]["params"]["geometry"]],
         "tddft": STAGE_DIRS[st["tddft"]["params"]["geometry"]],
         "md": STAGE_DIRS[st["md"]["params"]["geometry"]],
+        "scan": "00_ff",
     }
     for stage in enabled:
         prm = st[stage]["params"]
@@ -407,6 +550,8 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
             body = dftb_stage_script(prm)
         elif stage == "md":
             body = md_stage_script(prm)
+        elif stage == "scan":
+            body = scan_stage_script(prm)
         else:
             body = orca_stage_script(stage, prm)
         out.append(f"stage_{stage}() {{\n" + "\n".join("  " + l for l in body.splitlines()) + "\n}\n")
