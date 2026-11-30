@@ -6,7 +6,7 @@ from polycalc.cli import main
 
 P3HT = "[*:1]c1sc([*:2])cc1CCCCCC"
 P3HT_T = "[*:1]c1sc([*:2])cc1C"
-# Fenila lateral ligada em orto (o defeito suspeito de PTBOQ/PTTBOQ), exemplo sintético
+# Fenila lateral ligada em orto, exemplo sintético
 ORTHO = "[*:1]c1ccc(s1)-c1ccccc1[*:2]"
 PARA = "[*:1]c1ccc(s1)-c1ccc([*:2])cc1"
 

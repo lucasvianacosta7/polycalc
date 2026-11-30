@@ -27,7 +27,7 @@ TRUNC_COLUMNS = ("smiles_T*", "smiles_T")
 NAME_COLUMNS = ("mol_name", "name", "nome")
 
 # Distância, dentro do anel, entre a ponta e o átomo do anel que liga ao resto da unidade: o que é usual num
-# esqueleto conjugado linear. Outros valores não são erro, mas pedem revisão (caso PTBOQ/PTTBOQ).
+# esqueleto conjugado linear. Outros valores não são erro, mas pedem revisão.
 USUAL_RING_DISTANCE = {5: (2,), 6: (3,)}
 
 

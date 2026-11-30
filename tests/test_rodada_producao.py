@@ -1,4 +1,4 @@
-"""Rodada de produção dos 22 polímeros (diretrizes de 30/11/2026): construtor, xTB, ORCA, sTDA e portões C–F."""
+"""Rodada de produção (protocolo de 30/11/2026): construtor, xTB, ORCA, sTDA e portões C–F."""
 import json
 
 import pytest

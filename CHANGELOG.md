@@ -7,6 +7,42 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 
 Nada ainda.
 
+## [1.1.0] — 2026-11-30
+
+Rodada de produção: validação antes de calcular, xTB que só termina convergido, portões de validação gravados por
+cálculo, manifesto e pós-processamento. Guia em [`docs/PRODUCAO.md`](docs/PRODUCAO.md).
+
+### Adicionado
+- `polycalc validar-smiles` (estágio 0): pontas, carga, radicais, tipo de anel e posição de cada ponta (orto/meta e
+  2,3 marcados para revisão), unidade truncada contra a regra e SHA-256 do CSV.
+- Construção por unidades com **diedro entre unidades explícito** (anti 165°, syn 15° ou tabela de ligações), mesmo
+  confôrmero da unidade em toda a série, UFF como reserva do MMFF94s e conferência de quadrante (portão B);
+  conectividade do XYZ contra o SMILES e paridade de elétrons (portão A).
+- Etapa **Varredura torsional do dímero** (`$constrain`/`$scan` do xtb) com perfil, mínimo e partida preferida.
+- xTB: **reinício até convergir** (tentativas configuráveis), GFN-FF antes para N grande, `--ohess tight` com
+  reotimização a partir de `xtbhess.xyz`, IP/EA também em ALPB; **portão C** com gradiente final, ciclos,
+  tentativas e tempo de parede.
+- ORCA: `Opt Freq` para N pequeno, `%geom MaxIter`, base auxiliar, `STABPerform`, NTO, base e raízes da cadeia maior
+  a partir de um N, modos sTDA/sTDDFT do ORCA; **portões D, E e F** (convergência, imaginárias, carga e
+  multiplicidade lidas, SCF estável, gap de Kohn–Sham positivo e diferente de 0,1 Eh, raiz mais alta acima de 3,4 eV).
+- sTDA: método `os dois` (sTDA e sTD-DFT sobre a mesma função de onda), importados como dois cálculos.
+- `manifesto_calculos.csv` por pacote (uma linha por cálculo) e `polycalc estagio7`: espectro alargado em energia,
+  descritores da banda, J por fonte de luz, extrapolação em 1/n e saturante, calibração com leave-one-out e
+  bootstrap.
+- Opção **g-xTB (xtb --gxtb)**: g-xTB do próprio xtb 6.7.1+ (tblite), sem driver.
+
+### Corrigido
+- Comandos do escalonador (`qsub`, `qstat`, `sbatch`, `squeue`) carregam o `/etc/profile`: em clusters que só põem o
+  Torque no PATH com login, o envio falhava com `qsub: command not found`.
+- `OMP_STACKSIZE` cabe na memória pedida ao PBS: 8 threads × 4 GB num job de 16 GB abortava o xtb (`OMP: Error #34`).
+- Tabela de orbitais por spin (g-xTB): alpha e beta iguais somam a ocupação; antes acusava birradical falso.
+- Horários do banco (UTC sem fuso) apareciam como hora local na tela.
+- Reenvio (correção automática) regrava os inputs do ORCA com o N de cada oligômero.
+
+### Limitações
+- A etapa de varredura e os laços novos do xTB só existem no `run.sh` (bash); o script do Windows não os tem.
+- Falha de portão exclui o cálculo das análises, mas não reenvia sozinha: o reenvio continua pela tela.
+
 ## [1.0.1] — 2026-11-30
 
 Primeira versão pública. O histórico de desenvolvimento anterior não faz parte deste repositório.

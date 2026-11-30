@@ -1,0 +1,113 @@
+# Rodada de produção: do CSV congelado aos espectros comparados com a fonte de luz
+
+Este guia junta, na ordem de execução, o que o PolyCalc faz em cada estágio de uma rodada de produção e onde fica
+cada critério de validação. Os valores padrão de um laboratório (métodos, níveis, raízes, núcleos) vêm do pacote de
+padrões, fora do git; aqui só aparecem os nomes dos campos.
+
+## Ordem de execução
+
+1. **Congelar o CSV de SMILES** e passar no estágio 0: `polycalc validar-smiles arquivo.csv`.
+2. **Tabela de ligações**: pacote só com N = 2 e a etapa *Varredura torsional do dímero* ligada.
+3. **Canários**: o menor e um dos maiores polímeros por todos os estágios em N = 1–2, para corrigir tempos e inputs.
+4. **xTB em N = 1–10** para todos; portão C.
+5. **IP/EA e sTDA-xTB**; em paralelo, DFT (geometria) em N = 1–4.
+6. **TD-DFT** em N = 1–2 nas duas geometrias, depois em N = 3–4 com a base da cadeia maior.
+7. **Estágio 7** com a análise já fixada: `polycalc estagio7`.
+
+Cada pacote aplica todas as etapas ligadas a todos os N escolhidos. Por isso a rodada é montada em pacotes separados
+(xTB em N = 1–10, DFT em N = 1–4, TD-DFT em N = 1–2 e 3–4), todos no mesmo projeto.
+
+## Estágio 0: CSV congelado
+
+`polycalc validar-smiles arquivo.csv [--saida relatorio.csv]` lê `mol_name`, `smiles_F*` e, se houver, `smiles_T*`, e
+confere:
+
+- exatamente um `[*:1]` e um `[*:2]`, carga total 0 e nenhum radical;
+- cada ponta num carbono aromático, com o tipo de anel e a posição da ponta em relação à cadeia principal. Uma ponta
+  em orto ou meta num benzeno, ou 2,3 num tiofeno, fica marcada para revisão contra o monômero da síntese;
+- a unidade truncada igual à regra (alquil → CH3, alcóxi → OCH3, éster → COOCH3, N-alquil → N-CH3,
+  alquiltio → SCH3).
+
+O relatório traz o SHA-256 do arquivo. O comando sai com código 1 se algum polímero tiver erro.
+
+## Estágios 1 e 2: construção e pré-otimização (*Pré-otimização por campo de força*)
+
+| Campo | O que faz |
+|---|---|
+| Construção do XYZ = por unidades | unidade com semente fixa, a conformação mais esticada, unidades empilhadas |
+| Diedro entre unidades | `anti` (165°), `syn` (15°) ou `tabela`, sempre fora do plano exato |
+| Tabela de ligações | JSON `{"anelA|anelB": "anti" ou "syn"}`; a chave aparece em `ff_report.json` |
+| Mesma unidade em toda a série | o confôrmero da unidade do maior N é reaproveitado nos outros N |
+| UFF quando faltar parâmetro | MMFF94s → UFF, com a troca registrada |
+
+O diedro é medido entre os heteroátomos de referência dos dois anéis (S antes de N, depois O). A pré-otimização é
+livre, sem restrição. **Portão B**: sem contato abaixo de 0,9 Å, cadeia sem encurtar mais de 10% e diedro final no
+quadrante pedido. Se falhar, o PolyCalc tenta o próximo confôrmero da unidade e registra o aviso.
+
+**Portão A**: o grafo do XYZ é comparado ao do SMILES do oligômero e o número de elétrons precisa ser par, além da
+guarda de valência que já existia.
+
+## Estágio 2b: *Varredura torsional do dímero*
+
+Só roda em N = 2 e precisa da construção por unidades, porque o PolyCalc sabe quais átomos formam o diedro.
+`scan.inp` usa `$constrain` (diedro) e `$scan` (0° a 180°, 19 pontos). O resultado traz o perfil, o diedro de menor
+energia, a diferença syn − anti e a partida preferida. Os outros N registram que a etapa não se aplica.
+
+## Estágio 3: *Otimização xTB*
+
+| Campo | Efeito |
+|---|---|
+| Nível de otimização | `tight` na produção |
+| Máx. ciclos de otimização | 0: sem `--cycles`, o xtb escolhe o número de ciclos |
+| Tentativas até convergir | recomeça da última geometria até a mensagem de convergência aparecer |
+| GFN-FF antes, a partir de N | otimização GFN-FF antes do método escolhido, em cadeias longas |
+| Frequências (--ohess) até N | `--ohess tight`; com frequência imaginária, reotimiza a partir de `xtbhess.xyz` |
+| IP/EA também em solvente (ALPB) | repete o `--vipea` com ALPB na mesma geometria, que continua em gás |
+
+**Portão C**: a mensagem `GEOMETRY OPTIMIZATION CONVERGED` precisa estar na última tentativa, sem o arquivo
+`NOT_CONVERGED`. Também exige gap positivo, fórmula e conectividade preservadas e nenhuma frequência imaginária
+restante. Ficam registrados o gradiente final, os ciclos, as tentativas e o tempo de parede.
+
+## Estágios 4 a 6: DFT, sTDA e TD-DFT
+
+- **DFT**: `Frequências até N` transforma `Opt` em `Opt Freq` para N pequeno. `Máx. ciclos da otimização` vira
+  `%geom MaxIter`. Também é possível ligar a base auxiliar e a análise de estabilidade.
+  **Portão D**: `THE OPTIMIZATION HAS CONVERGED`, terminação normal, conectividade preservada e zero imaginárias.
+- **sTDA**: o método `os dois` roda sTDA e sTD-DFT (`-rpa`) sobre a mesma função de onda e importa dois cálculos.
+- **TD-DFT**: base auxiliar (ex.: `def2/J`), estabilidade do SCF (`STABPerform`) e NTO (`DoNTO`, `NTOStates`).
+  `Cadeia maior a partir de N` troca a base e o número de raízes a partir daquele N. `Modo` também oferece sTDA e
+  sTD-DFT sobre o SCF do próprio ORCA.
+  **Portões E e F**: carga e multiplicidade lidas do output, SCF estável, gap de Kohn–Sham positivo e diferente de
+  0,1 Eh exato, e raiz mais alta acima de 3,4 eV.
+
+Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
+em `gate_*.json` na pasta da etapa.
+
+## Manifesto por cálculo
+
+A importação grava `manifesto_calculos.csv` no pacote, com uma linha por oligômero e etapa:
+
+- identidade: polímero, variante, N, InChIKey, SHA-256 do CSV (se informado em `config.provenance.csv_sha256`) e do
+  XYZ de entrada;
+- cálculo: comando ou input, carga e multiplicidade;
+- execução: máquina, núcleos, memória e tempo de parede;
+- resultado: portão, falhas, gradiente, ciclos, tentativas, raízes e raiz mais alta.
+
+O `run.sh` grava a máquina e o tempo de parede de cada etapa.
+
+## Estágio 7: `polycalc estagio7`
+
+```bash
+polycalc estagio7 PRJ-XXXX --saida resultados/ --fonte LED2700K=led_2700k.csv --fonte AM15G=am15g.csv
+```
+
+Gera três tabelas:
+
+- **`estagio7_espectros.csv`**: espectro alargado em energia (gaussianas, FWHM padrão de 0,40 eV, uma largura só
+  para tudo). Traz a banda de menor energia (máximo, início a 10% no lado vermelho, largura), a área entre 380 e
+  780 nm do espectro normalizado e o J de cada fonte: J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com Φ = E_λ·λ/hc. Use
+  `--fluxo-fotons` se o arquivo já estiver em fótons.
+- **`estagio7_extrapolacao.csv`**: reta em 1/n (n ≥ `--n-min-linear`) e uma forma que satura,
+  E∞ + A·exp(−(n − 1)/n₀), lado a lado. A diferença entre as duas é a incerteza.
+- **`estagio7_calibracao.csv`**: E_exp = a + b·E_calc contra o λmax medido (média dos lotes), com leave-one-out,
+  IC de 95% por bootstrap, Spearman e o erro sem calibração ao lado.
