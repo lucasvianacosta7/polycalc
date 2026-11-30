@@ -65,7 +65,29 @@ def main(argv: list[str] | None = None) -> int:
     p_install = presets_sub.add_parser("install", help="valida e instala o pacote de padrões do laboratório")
     p_install.add_argument("file", help="presets.json levado ao PC (pen drive ou scp)")
 
+    val = sub.add_parser("validar-smiles", help="estágio 0: confere o CSV de SMILES antes de qualquer cálculo")
+    val.add_argument("csv", help="CSV com mol_name, smiles_F* e (opcional) smiles_T*")
+    val.add_argument("--saida", default=None, help="relatório CSV (padrão: <csv>_estagio0.csv ao lado do arquivo)")
+
     args = parser.parse_args(argv)
+
+    if args.command == "validar-smiles":
+        from pathlib import Path
+
+        from .chem.validation import validate_csv, write_report
+
+        result = validate_csv(args.csv)
+        out = write_report(result, args.saida or Path(args.csv).with_name(Path(args.csv).stem + "_estagio0.csv"))
+        print(f"{result['file']}  sha256 {result['sha256']}")
+        print(f"{result['n']} polímeros: {result['n_ok']} passam, {result['n'] - result['n_ok']} com erro, "
+              f"{result['n_review']} para revisar à mão.")
+        for c in result["checks"]:
+            for msg in c.errors:
+                print(f"  ERRO    {c.name}: {msg}")
+            for msg in c.review:
+                print(f"  REVISAR {c.name}: {msg}")
+        print(f"Relatório: {out}")
+        return 0 if result["n_ok"] == result["n"] else 1
 
     if args.command == "check":
         import platform as py_platform
