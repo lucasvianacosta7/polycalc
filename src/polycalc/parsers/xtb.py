@@ -209,7 +209,7 @@ def extract_run_metadata(text: str) -> dict:
     call = re.search(r"program call\s*:\s*(.+)", text)
     if call:
         meta["program_call"] = call.group(1).strip()
-    cycles = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+ITERATIONS", text)
+    cycles = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+(?:ITERATIONS|CYCLES)", text)
     if cycles:
         meta["optimization_converged"] = True
         meta["optimization_iterations"] = int(cycles.group(1))

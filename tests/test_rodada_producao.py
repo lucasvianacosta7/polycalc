@@ -227,3 +227,11 @@ def test_stda_and_rpa_have_distinct_protocols():
     tda = protocol_signature("stda", {}, meta, {"geometry": "xtb", "method": "stda"})
     rpa = protocol_signature("stda", {}, meta, {"geometry": "xtb", "method": "rpa"})
     assert tda != rpa and short_label("stda", tda, "xtb") == "sTDA · xtb" and short_label("stda", rpa, "xtb") == "sTD-DFT-xTB · xtb"
+
+
+def test_xtb_convergence_message_in_cycles_or_iterations():
+    from polycalc.parsers.xtb import extract_run_metadata
+
+    for word in ("ITERATIONS", "CYCLES"):
+        meta = extract_run_metadata(f"   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 162 {word} ***\n finished run on x")
+        assert meta["optimization_converged"] is True and meta["optimization_iterations"] == 162
