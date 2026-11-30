@@ -45,6 +45,15 @@ def elements_of(formula: str) -> list[str]:
 # xTB
 # --------------------------------------------------------------------------- #
 
+# Comandos do escalonador (sbatch, qsub, squeue, qstat...) rodam por ssh sem shell de login; em clusters que só põem
+# o escalonador no PATH pelo /etc/profile.d (ex.: Torque em /opt/torque/bin), o comando não existiria.
+SCHEDULER_ENV = "[ -r /etc/profile ] && . /etc/profile >/dev/null 2>&1; "
+
+
+# Sem IP/EA verticais: GFN-FF não tem níveis eletrônicos; o --vipea do xtb não foi validado com o g-xTB (--gxtb).
+NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
+
+
 def xtb_args(prm: dict, *, opt: bool) -> list[str]:
     """Argumentos do xTB como tokens literais (cada shell cita do seu jeito)."""
     method = prm["method"]
@@ -53,6 +62,8 @@ def xtb_args(prm: dict, *, opt: bool) -> list[str]:
         parts.append("--gfnff")
     elif method in ("gfn0", "gfn1", "gfn2"):
         parts += ["--gfn", method[-1]]
+    elif method == "gxtb_tblite":  # g-xTB dentro do próprio xtb (6.7.1+ com tblite): mesmo fluxo do GFN2
+        parts.append("--gxtb")
     if opt:
         parts += ["--opt", prm["opt_level"]]
     parts += ["--chrg", str(int(prm["charge"])), "--uhf", str(int(prm["uhf"]))]
@@ -99,7 +110,7 @@ def _start_geometry(prm: dict, last: str, source: str, target: str) -> str:
 
 
 def xtb_stage_script(prm: dict) -> str:
-    lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=4G", "ulimit -s unlimited 2>/dev/null || true",
+    lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", "ulimit -s unlimited 2>/dev/null || true",
              _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")]
     if prm["method"] == "gxtb":
         lines += [
@@ -111,7 +122,7 @@ def xtb_stage_script(prm: dict) -> str:
         ]
     else:
         lines.append(f'"$XTB" input.xyz {xtb_flags(prm, opt=True)} > xtb.out 2> xtb.err')
-        if prm.get("vipea") and prm["method"] != "gfnff":
+        if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
             vipea = " ".join(shlex.quote(token) for token in xtb_vipea_args(prm))
             lines.append(f'"$XTB" xtbopt.xyz {vipea} > props.out 2>> xtb.err')
     lines.append("test -s xtbopt.xyz")
@@ -143,7 +154,7 @@ def xtb_md_args(prm: dict) -> list[str]:
 def md_stage_script(prm: dict) -> str:
     geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
     return "\n".join([
-        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=4G",
+        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
         "ulimit -s unlimited 2>/dev/null || true",
         f"cp {geom} geom.xyz",
         f'"$XTB" {" ".join(shlex.quote(t) for t in xtb_md_args(prm))} > md.out 2> md.err',
@@ -163,7 +174,7 @@ def stda_stage_script(prm: dict, charge: int) -> str:
     if prm.get("triplets"):
         flags.append("-t")
     return "\n".join([
-        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=4G",
+        f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
         "ulimit -s unlimited 2>/dev/null || true",
         f"cp {geom} geom.xyz",
         f'"$XTB4STDA" geom.xyz -chrg {int(charge)} > xtb4stda.out 2> stda.err',
@@ -446,6 +457,21 @@ def valid_email(value: str | None) -> bool:
     return bool(value) and bool(_EMAIL.fullmatch(cast(str, value)))
 
 
+_MB = {"b": 1 / 2**20, "kb": 1 / 1024, "mb": 1, "gb": 1024, "tb": 1024**2}
+
+
+def omp_stacksize(mem: str | None, ntasks: int) -> str | None:
+    """Pilha OpenMP por thread que cabe na memória do job: metade da memória dividida pelas threads, de 256 MB a 4 GB.
+
+    Desde o Linux 4.7 a pilha das threads conta no limite de dados (RLIMIT_DATA) que o PBS/Torque aplica com
+    ``-l mem``: 8 threads com 4 GB cada não cabem num job de 16 GB, e o xtb aborta ("OMP: Error #34")."""
+    m = _MEM.match(str(mem or "").strip().lower())
+    if not m:
+        return None
+    total_mb = int(m.group(1)) * _MB[m.group(2)]
+    return f"{int(max(256, min(4096, total_mb / (2 * max(1, ntasks)))))}M"
+
+
 def submit_script(scheduler: str, uid: str, profile: dict) -> str:
     modules = "\n".join(f"module load {shlex.quote(m.strip())}"
                          for m in (profile.get("modules") or "").split(",") if m.strip())
@@ -479,6 +505,9 @@ def submit_script(scheduler: str, uid: str, profile: dict) -> str:
         cd = 'cd "$PBS_O_WORKDIR"'
         # ORCA com MPI no PBS: o Open MPI recusa mais processos que os slots que ele enxerga no nó
         exports = "\n".join(filter(None, [exports, "export OMPI_MCA_rmaps_base_oversubscribe=1"]))
+    stack = omp_stacksize(profile.get("mem"), ntasks)
+    if stack:  # sem memória pedida, vale o padrão do run.sh (4G)
+        exports = "\n".join(filter(None, [exports, f"export POLYCALC_OMP_STACKSIZE={stack}"]))
     return "\n".join(head + ["", modules, exports, cd, "bash run.sh"]) + "\n"
 
 

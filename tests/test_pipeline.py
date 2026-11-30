@@ -239,3 +239,25 @@ def test_dft_single_point_has_no_default_functional(neutral_presets):
     chosen, errors, _ = validate_config({"stages": {"dft": {"enabled": True, "params": {"task": "SP", "functional": "wB97M-V"}}}})
     assert chosen["stages"]["dft"]["params"]["functional"] == "wB97M-V"
     assert not [e for e in errors if "ponto único" in e]
+
+
+def test_gxtb_tblite_uses_xtb_flag_without_vipea():
+    """g-xTB dentro do xtb (6.7.1+, tblite): --gxtb no lugar de --gfn N, sem driver e sem --vipea."""
+    prm = {**default_config()["stages"]["xtb"]["params"], "method": "gxtb_tblite", "vipea": True}
+    args = inputs.xtb_args(prm, opt=True)
+    assert args[0] == "--gxtb" and "--gfn" not in args and args[1:3] == ["--opt", prm["opt_level"]]
+    script = inputs.xtb_stage_script(prm)
+    assert '"$XTB" input.xyz --gxtb --opt' in script
+    assert "--driver" not in script and "$GXTB" not in script and "--vipea" not in script and "props.out" not in script
+
+
+def test_omp_stacksize_fits_job_memory():
+    """Pilha OpenMP por thread: 16 GB e 8 núcleos dão 1024M (8 x 4G estourava o limite do PBS); sem memória, 4G do run.sh."""
+    assert inputs.omp_stacksize("16gb", 8) == "1024M"
+    assert inputs.omp_stacksize("64gb", 4) == "4096M" and inputs.omp_stacksize("2gb", 8) == "256M"
+    assert inputs.omp_stacksize(None, 8) is None
+    pbs = inputs.submit_script("pbs", "PIPE-X", {"ntasks": 8, "mem": "16gb"})
+    assert "export POLYCALC_OMP_STACKSIZE=1024M" in pbs
+    assert "POLYCALC_OMP_STACKSIZE" not in inputs.submit_script("pbs", "PIPE-X", {"ntasks": 8})
+    prm = default_config()["stages"]["xtb"]["params"]
+    assert "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}" in inputs.xtb_stage_script(prm)
