@@ -247,7 +247,7 @@ def max_interatomic_distance(xyz_path: str | Path) -> float | None:
 # --------------------------------------------------------------------------- #
 
 def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = None,
-                  opt_xyz: str | Path | None = None) -> ParseResult:
+                  opt_xyz: str | Path | None = None, *, solvent_props: dict[str, Path] | None = None) -> ParseResult:
     """Lê um cálculo xTB (``<nome>.out`` + ``<nome>_props.out`` opcional + ``xtbopt.xyz`` opcional)."""
 
     result = ParseResult(module="xtb")
@@ -333,6 +333,16 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
     ip, ea = ip_ea.get("IP_eV"), ip_ea.get("EA_eV")
     result.add("IP_eV", ip, "eV", source_file=ip_source)
     result.add("EA_eV", ea, "eV", source_file=ip_source)
+    for solvent, path in (solvent_props or {}).items():  # mesmo --vipea, na mesma geometria, com ALPB
+        if not Path(path).is_file():
+            continue
+        values = extract_ip_ea(read_text(path))
+        tag = f"alpb_{solvent}"
+        result.add(f"IP_{tag}_eV", values.get("IP_eV"), "eV", source_file=Path(path).name)
+        result.add(f"EA_{tag}_eV", values.get("EA_eV"), "eV", source_file=Path(path).name)
+        if values.get("IP_eV") is not None and values.get("EA_eV") is not None:
+            result.add(f"fundamental_gap_{tag}_eV", values["IP_eV"] - values["EA_eV"], "eV", derived_from="IP - EA (ALPB)")
+        result.files.append(str(path))
     if ip is not None and ea is not None:
         chi, eta = (ip + ea) / 2, (ip - ea) / 2
         result.add("fundamental_gap_eV", ip - ea, "eV", derived_from="IP - EA")

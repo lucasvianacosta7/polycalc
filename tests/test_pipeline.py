@@ -247,7 +247,7 @@ def test_gxtb_tblite_uses_xtb_flag_without_vipea():
     args = inputs.xtb_args(prm, opt=True)
     assert args[0] == "--gxtb" and "--gfn" not in args and args[1:3] == ["--opt", prm["opt_level"]]
     script = inputs.xtb_stage_script(prm)
-    assert '"$XTB" input.xyz --gxtb --opt' in script
+    assert '"$XTB" "$inp" --gxtb --opt' in script
     assert "--driver" not in script and "$GXTB" not in script and "--vipea" not in script and "props.out" not in script
 
 

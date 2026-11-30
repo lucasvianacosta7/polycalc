@@ -86,6 +86,11 @@ H_NPROCS = "Núcleos usados pelo ORCA neste cálculo. Deve caber na máquina ou 
 H_MAXCORE = "Memória por núcleo, em MB. O total é núcleos × este valor; deixe folga em relação à memória da máquina."
 H_EXTRA_KW = "Palavras-chave adicionais da linha '!' do ORCA, separadas por espaço. Vão para o .inp exatamente como escritas."
 H_EXTRA_BLOCKS = "Blocos '%' completos do ORCA (ex.: %scf … end). Vão para o .inp exatamente como escritos."
+H_AUX = ("Base auxiliar do RI/RIJCOSX. def2/J é a indicada para as bases def2; 'automática' deixa o ORCA escolher. "
+         "Métodos 3c já trazem a sua.")
+H_STAB = ("Roda a análise de estabilidade do SCF (STABPerform). SCF instável ou gap de Kohn–Sham nulo em camada fechada "
+          "bloqueia o cálculo, que fica fora das análises.")
+ORCA_AUX = [opt("none", "automática (do ORCA)"), opt("def2/J"), opt("def2/JK"), opt("AutoAux")]
 H_THREADS = "Núcleos usados pelo programa (OMP_NUM_THREADS)."
 H_THRESHOLD = "Força de oscilador mínima para uma transição contar como 'permitida' nos resumos. Critério operacional, não universal."
 
@@ -137,6 +142,24 @@ STAGES: list[dict] = [
                   opt("GAFF", group="Open Babel", note="precisa do Open Babel instalado; usa o oligômero inteiro, sem a construção por unidades"),
               ],
               help="Modelo clássico que pré-otimiza a geometria montada, só como ponto de partida para o xTB."),
+            p("fallback_uff", "UFF quando faltar parâmetro", "toggle", False, "sugestão",
+              show_if={"method": ["MMFF94", "MMFF94s"]},
+              help="Se o MMFF não tiver parâmetro para algum átomo, usa UFF em vez de parar (a troca fica registrada no manifesto)."),
+            p("dihedral", "Diedro entre unidades", "select", "none", "sugestão", show_if={"builder": ["units"]}, options=[
+                opt("none", "o que o empilhamento der", note="comportamento das versões anteriores"),
+                opt("anti", "anti (165°)", note="todas as ligações entre unidades começam anti, fora do plano exato"),
+                opt("syn", "syn (15°)"),
+                opt("tabela", "pela tabela de ligações", note="anti ou syn por tipo de ligação (varredura no dímero); o que faltar vai anti")],
+              help="Diedro de partida em torno da ligação nova entre unidades, medido entre os heteroátomos de referência dos dois "
+                   "anéis (S antes de N, de O). 165° e 15° evitam a partida plana exata. A pré-otimização é livre; o PolyCalc confere "
+                   "se o diedro final ficou no mesmo quadrante."),
+            p("dihedral_table", "Tabela de ligações", "textarea", "", None, optional=True,
+              show_if={"builder": ["units"], "dihedral": ["tabela"]},
+              placeholder='{"tiofeno|tiofeno": "anti", "fundido:benzeno+tiofeno|tiofeno": "syn"}',
+              help="JSON: tipo de ligação → anti ou syn. O tipo é o par de anéis das duas pontas, em ordem alfabética, como aparece no "
+                   "relatório da pré-otimização (ff_report.json)."),
+            p("same_unit_conformer", "Mesma unidade em toda a série", "toggle", True, "sugestão", show_if={"builder": ["units"]},
+              help="O confôrmero da unidade escolhido para o maior N é reaproveitado nos outros N do mesmo pacote; o número fica no manifesto."),
             p("n_conformers", "Conformeros gerados", "number", 10, "sugestão", min=1, max=500, step=1,
               help="Quantas geometrias de partida são geradas (ETKDGv3). Por unidades: da unidade, e fica a mais esticada. Oligômero inteiro: do oligômero, e fica a de menor energia."),
             p("max_iters", "Máx. iterações de minimização", "number", 2000, "sugestão", min=100, max=100000, advanced=True,
@@ -190,6 +213,18 @@ STAGES: list[dict] = [
             p("cycles", "Máx. ciclos de otimização", "number", 0, "padrão do xtb (automático)", advanced=True, min=0, step=1,
               help="Limite de passos da otimização de geometria (--cycles). 0 deixa o xtb decidir (de 200 a 10000, conforme o tamanho da molécula). "
                    "Limites baixos podem deixar otimizações sem convergir."),
+            p("gfnff_preopt_min_n", "GFN-FF antes, a partir de N", "number", 0, "sugestão", min=0, step=1, advanced=True,
+              help="Para N maior ou igual a este valor, roda uma otimização GFN-FF antes do método escolhido (reduz os ciclos em cadeias "
+                   "longas). 0 desliga."),
+            p("max_restarts", "Tentativas até convergir", "number", 1, "sugestão", min=1, max=10, step=1,
+              help="Se a otimização terminar sem a mensagem de convergência, recomeça da última geometria, até este número de tentativas. "
+                   "O que não convergir na última falha a etapa e fica fora da análise."),
+            p("hessian_max_n", "Frequências (--ohess) até N", "number", 0, "sugestão", min=0, step=1,
+              help="Para N até este valor, confere a geometria final com --ohess tight. Com frequência imaginária relevante, reotimiza a "
+                   "partir da geometria distorcida que o xtb grava. 0 desliga."),
+            p("vipea_solvents", "IP/EA também em solvente (ALPB)", "text", "", None, optional=True, show_if={"vipea": [True]},
+              placeholder="ex.: chloroform", suggestions=XTB_SOLVENTS,
+              help="Solventes ALPB, separados por vírgula, para repetir o --vipea na mesma geometria (a otimização continua em gás)."),
             p("threads", "Núcleos", "number", 8, "sugestão", advanced=True, min=1, help=H_THREADS),
             p("extra_args", "Argumentos extras", "text", "", None, advanced=True, placeholder="ex.: --norestart",
               help="Opções adicionais da linha de comando do xtb. Passam como texto, sem interpretação do shell."),
@@ -263,7 +298,14 @@ STAGES: list[dict] = [
               hide_if={"functional": COMPOSITES},
               help="Correção de van der Waals somada ao funcional. Funcionais com -D3, -D4 ou -V no nome já a incluem: deixe 'nenhuma'."),
             p("ri", "Aproximação RI", "select", "RIJCOSX", "sugestão", options=ORCA_RI, help=H_RI),
+            p("aux_basis", "Base auxiliar", "select", "none", "padrão do ORCA", options=ORCA_AUX,
+              hide_if={"functional": COMPOSITES}, help=H_AUX),
             p("scf", "Convergência SCF", "select", "TightSCF", "sugestão", options=ORCA_SCF, help=H_SCF),
+            p("stability", "Análise de estabilidade do SCF", "toggle", False, "padrão do ORCA", help=H_STAB),
+            p("geom_maxiter", "Máx. ciclos da otimização", "number", 0, "padrão do ORCA", min=0, step=1, advanced=True,
+              help="MaxIter do bloco %geom. 0 deixa o padrão do ORCA."),
+            p("freq_max_n", "Frequências até N", "number", 0, "sugestão", min=0, step=1,
+              help="Para N até este valor, a otimização vira 'Opt Freq' e o PolyCalc exige zero frequências imaginárias. 0 desliga."),
             p("grid", "Grade de integração", "select", "DefGrid2", "padrão do ORCA", options=ORCA_GRID,
               help="Finura da grade numérica do DFT. DefGrid2 é o padrão do ORCA; DefGrid3 é mais fina e mais lenta."),
             p("solvation", "Solvatação", "select", "none", "sugestão (gás)", options=ORCA_SOLVATION, help=H_SOLVATION),
@@ -293,7 +335,8 @@ STAGES: list[dict] = [
             p("geometry", "Geometria de entrada", "select", "xtb", "sugestão", options=[
                 opt("xtb", "otimizada por xTB"), opt("dft", "otimizada por DFT")], help=H_GEOMETRY),
             p("method", "Método", "select", "stda", "sugestão", options=[
-                opt("stda", "sTDA-xTB"), opt("rpa", "sTD-DFT-xTB", note="resposta completa (-rpa); forças de oscilador melhores, um pouco mais lento")],
+                opt("stda", "sTDA-xTB"), opt("rpa", "sTD-DFT-xTB", note="resposta completa (-rpa); forças de oscilador melhores, um pouco mais lento"),
+                opt("both", "os dois (sTDA e sTD-DFT)", note="mesma função de onda do xtb4stda; gera dois cálculos")],
               help="Aproximação simplificada para estados excitados sobre a função de onda do xTB. sTDA é a mais rápida."),
             p("energy_window", "Janela de excitações (eV)", "number", 7, "sugestão", unit="eV",
               help="Energia máxima das excitações calculadas (-e). 7 eV cobre o UV-Vis com folga."),
@@ -324,7 +367,31 @@ STAGES: list[dict] = [
             p("basis", "Base", "select", DEFAULT_BASIS, DEFAULT_BASIS_SOURCE, options=BASIS_SETS,
               hide_if={"functional": COMPOSITES}, help=H_BASIS),
             p("ri", "Aproximação RI", "select", "RIJCOSX", "sugestão", options=ORCA_RI, help=H_RI),
+            p("aux_basis", "Base auxiliar", "select", "none", "padrão do ORCA", options=ORCA_AUX,
+              hide_if={"functional": COMPOSITES}, help=H_AUX),
             p("scf", "Convergência SCF", "select", "TightSCF", "sugestão", options=ORCA_SCF, help=H_SCF),
+            p("grid", "Grade de integração", "select", "DefGrid2", "padrão do ORCA", options=ORCA_GRID,
+              help="Finura da grade numérica do DFT. DefGrid2 é o padrão do ORCA; DefGrid3 é mais fina e mais lenta."),
+            p("stability", "Análise de estabilidade do SCF", "toggle", False, "padrão do ORCA", help=H_STAB),
+            p("orca_mode", "Modo", "select", "tddft", "padrão do ORCA", options=[
+                opt("tddft", "TD-DFT / TDA"),
+                opt("sTDA", "sTDA sobre o SCF do ORCA", note="aproximação simplificada; custo de sTDA, mesmo SCF do TD-DFT"),
+                opt("sTDDFT", "sTD-DFT sobre o SCF do ORCA")],
+              help="TD-DFT completo (ou TDA) ou as aproximações simplificadas do próprio ORCA sobre o mesmo SCF."),
+            p("ethresh", "Janela de energia (eV)", "number", 7.0, "sugestão", unit="eV", show_if={"orca_mode": ["sTDA", "sTDDFT"]},
+              help="EThresh do modo simplificado: energia máxima das configurações."),
+            p("nto", "Orbitais naturais de transição", "toggle", False, "padrão do ORCA", show_if={"orca_mode": ["tddft"]},
+              help="DoNTO: caráter das excitações (fração no doador e no aceitador; detecta estado de ponta de cadeia)."),
+            p("nto_states", "Estados com NTO", "text", "1,2,3", "sugestão", show_if={"orca_mode": ["tddft"], "nto": [True]},
+              help="Lista de estados (NTOStates), separados por vírgula."),
+            p("nto_thresh", "Limiar dos NTO", "number", 1e-4, "sugestão", advanced=True, show_if={"orca_mode": ["tddft"], "nto": [True]},
+              help="NTOThresh: peso mínimo de um par de NTO para ser impresso."),
+            p("large_from_n", "Cadeia maior a partir de N", "number", 0, "sugestão", min=0, step=1,
+              help="A partir deste N, usa a base e o número de estados da cadeia maior (abaixo). 0 desliga."),
+            p("basis_large", "Base da cadeia maior", "select", None, "sugestão", options=BASIS_SETS, optional=True,
+              hide_if={"large_from_n": [0, None]}, help="Base usada a partir do N acima (ex.: def2-SVP em N = 3–4, por custo)."),
+            p("nroots_large", "Estados da cadeia maior", "number", None, "sugestão", min=1, step=1, optional=True,
+              hide_if={"large_from_n": [0, None]}, help="Número de estados a partir do N acima (ex.: 40–60 em N = 3–4)."),
             p("solvation", "Solvatação", "select", "none", "sugestão (gás)", options=ORCA_SOLVATION, help=H_SOLVATION),
             p("solvent", "Solvente", "text", None, None, show_if={"solvation": ["CPCM", "SMD"]}, placeholder="ex.: chloroform",
               suggestions=ORCA_SOLVENTS, help=H_SOLVENT),
@@ -548,6 +615,17 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
             errors.append(f"TD-DFT usa geometria '{values.get('geometry')}', mas essa etapa está desligada.")
         if sid == "dft" and values.get("geometry") == "xtb" and values.get("task") == "SP":
             pass
+        if sid == "ff" and values.get("builder") == "units" and values.get("dihedral") == "tabela":
+            try:
+                table = json.loads(values.get("dihedral_table") or "{}")
+                if not isinstance(table, dict) or any(str(v).lower() not in ("anti", "syn") for v in table.values()):
+                    raise ValueError
+            except ValueError:
+                errors.append("Pré-otimização: a tabela de ligações precisa ser JSON {\"tipo\": \"anti\" ou \"syn\"}.")
+        if sid == "xtb" and values.get("vipea_solvents"):
+            bad = [x for x in str(values["vipea_solvents"]).split(",") if x.strip() and x.strip().lower() not in XTB_SOLVENTS]
+            if bad:
+                errors.append(f"xTB: solvente ALPB desconhecido para o IP/EA: {', '.join(b.strip() for b in bad)}.")
         if sid == "xtb" and values.get("method") == "gxtb_tblite" and values.get("vipea"):
             warnings.append("g-xTB (xtb --gxtb): sem IP/EA verticais; o --vipea do xtb não foi validado com o g-xTB.")
         if sid == "xtb" and values.get("method") == "gxtb":

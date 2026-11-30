@@ -28,7 +28,7 @@ from ..services import structures as S
 from ..services.calculations import software_from_metadata, store_parse_result
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
-from . import inputs, notify, powershell
+from . import gates, inputs, notify, powershell
 from .schema import parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
@@ -313,14 +313,22 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
     geometries: dict = {}
     if config["stages"]["ff"]["enabled"]:
         prm = config["stages"]["ff"]["params"]
-        for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in olig.items():
+        table = json.loads(prm.get("dihedral_table") or "{}") if prm.get("dihedral") == "tabela" else None
+        series_conformer: int | None = None
+        # Maior N primeiro: o confôrmero da unidade que serve para a cadeia mais longa é reaproveitado nas outras (Ajuste 2).
+        for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in sorted(olig.items(), key=lambda kv: -(kv[1][4] or 0)):
             if ctx:
                 ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, {prm['n_conformers']} conformeros)")
             try:
-                geometries[mol_dir] = build_3d(
+                geo = build_3d(
                     cast(str, smiles), prm["method"], prm["n_conformers"], prm["max_iters"], prm["seed"],
                     title=f"{mol_dir} PolyCalc {uid} {prm['method']}", template=mon_info["template_smiles"],
-                    n_units=n, builder=prm["builder"])
+                    n_units=n, builder=prm["builder"], dihedral=prm.get("dihedral") or "none", dihedral_table=table,
+                    unit_conformer=series_conformer if prm.get("same_unit_conformer", True) else None,
+                    fallback_uff=bool(prm.get("fallback_uff")))
+                geometries[mol_dir] = geo
+                if series_conformer is None and geo.unit_conformer_id is not None and prm.get("same_unit_conformer", True):
+                    series_conformer = geo.unit_conformer_id
             except FreeValenceError:
                 raise
             except GeometryError as exc:
@@ -342,6 +350,7 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         for sid, folder in inputs.STAGE_DIRS.items():
             if sid == "ff" or st[sid]["enabled"]:
                 (base / folder).mkdir(parents=True, exist_ok=True)
+        (base / ".polycalc_n").write_text(f"{int(n or 0)}\n")  # o run.sh decide por N (GFN-FF antes, --ohess, raízes)
         # 00_ff — geometria gerada acima, já aprovada pela guarda de valência
         if st["ff"]["enabled"]:
             prm = st["ff"]["params"]
@@ -375,9 +384,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
             except ValueError as exc:
                 warnings.append(f"{mol_dir}: {exc}")
         if st["dft"]["enabled"]:
-            atomic_write_text(base / "04_dft" / "dft.inp", inputs.orca_dft_input(st["dft"]["params"]))
+            atomic_write_text(base / "04_dft" / "dft.inp", inputs.orca_dft_input(st["dft"]["params"], n_units=n))
         if st["tddft"]["enabled"]:
-            atomic_write_text(base / "05_tddft" / "tddft.inp", inputs.orca_tddft_input(st["tddft"]["params"]))
+            atomic_write_text(base / "05_tddft" / "tddft.inp", inputs.orca_tddft_input(st["tddft"]["params"], n_units=n))
         if st["md"]["enabled"]:
             atomic_write_text(base / "06_md" / "md.inp", inputs.xtb_md_input(st["md"]["params"]))
         for sid in EXEC_STAGES:
@@ -436,6 +445,42 @@ def read_stage_status(root: Path, molecule_dirs: dict, config: dict) -> dict:
     return out
 
 
+def _charge_mult(inp: Path) -> tuple[int, int]:
+    """Carga e multiplicidade pedidas no .inp do ORCA (linha ``* xyzfile c m``)."""
+    import re
+
+    m = re.search(r"^\*\s*xyzfile\s+(-?\d+)\s+(\d+)", inp.read_text(errors="replace") if inp.is_file() else "", re.M)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 1)
+
+
+def _apply_gate(parsed: ParseResult, folder: Path, gate: dict) -> None:
+    """Grava o portão no cálculo (metadados e gate.json); falha de portão vira erro: o cálculo sai das análises."""
+    parsed.metadata.setdefault("gates", []).append(gate)
+    for failure in gate["failures"]:
+        parsed.errors.append(f"Portão {gate['gate']}: {failure}")
+    try:
+        (folder / f"gate_{gate['gate'].replace('/', '')}.json").write_text(json.dumps(gate, indent=2, ensure_ascii=False))
+    except OSError:
+        pass
+
+
+def _parse_stda_both(folder: Path) -> list:
+    """sTDA e sTD-DFT da mesma etapa: um cálculo para cada (o método fica nos parâmetros de cada um)."""
+    from ..parsers import stda
+
+    geom = folder / "geom.xyz"
+    elements = elements_from_xyz(geom) if geom.is_file() else None
+    out = []
+    for method, dat, log in (("stda", "tda_stda.dat", "stda_tda.out"), ("rpa", "tda_rpa.dat", "stda_rpa.out")):
+        roles = {k: folder / f for k, f in (("spectrum_dat", dat), ("stda_out", log)) if (folder / f).is_file()}
+        if "spectrum_dat" not in roles:
+            parsed = ParseResult(module="stda", errors=[f"Espectro {dat} não encontrado."])
+        else:
+            parsed = stda.parse_stda_run(roles["spectrum_dat"], roles.get("stda_out"))
+        out.append((method, (parsed, roles, elements)))
+    return out
+
+
 def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | None]:
     from ..parsers import dftb, orca, stda, xtb
     from ..parsers.common import read_text
@@ -443,7 +488,13 @@ def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | N
     if sid == "xtb":
         roles = {"main_out": folder / "xtb.out", "props_out": folder / "props.out", "opt_xyz": folder / "xtbopt.xyz"}
         roles = {k: v for k, v in roles.items() if v.is_file()}
-        parsed = xtb.parse_xtb_run(roles.get("main_out"), roles.get("props_out"), roles.get("opt_xyz"))
+        solvent_props = {p.stem.removeprefix("props_alpb_"): p for p in sorted(folder.glob("props_alpb_*.out"))}
+        parsed = xtb.parse_xtb_run(roles.get("main_out"), roles.get("props_out"), roles.get("opt_xyz"),
+                                   solvent_props=solvent_props)
+        for solvent, path in solvent_props.items():
+            roles[f"props_alpb_{solvent}"] = path
+        if (folder / ".polycalc_attempts").is_file():  # pacote da rodada de produção: portão C
+            _apply_gate(parsed, folder, gates.gate_xtb(folder, parsed.metadata, {p.key: p.value for p in parsed.properties}))
         return parsed, roles, elements_from_xyz(roles["opt_xyz"]) if "opt_xyz" in roles else None
     if sid == "stda":
         found = stda.find_stda_files(folder)
@@ -464,6 +515,7 @@ def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | N
         if not out.is_file():
             return ParseResult(module="dft", errors=["dft.out não encontrado."]), roles, None
         parsed = orca.parse_orca_dft(out, orbital_table="last", geometry_xyz=roles.get("geometry_xyz"))
+        _apply_gate(parsed, folder, gates.gate_dft(folder, *_charge_mult(folder / "dft.inp")))
         return parsed, roles, elements_from_orca_echo(orca.extract_input_echo(read_text(out))) or (
             elements_from_xyz(folder / "geom.xyz") if (folder / "geom.xyz").is_file() else None)
     if sid == "tddft":
@@ -472,6 +524,7 @@ def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | N
         if not out.is_file():
             return ParseResult(module="tddft", errors=["tddft.out não encontrado."]), roles, None
         parsed = orca.parse_orca_tddft(out)
+        _apply_gate(parsed, folder, gates.gate_tddft(folder, parsed.states, *_charge_mult(folder / "tddft.inp")))
         geom = folder / "geom.xyz"
         return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
     if sid == "md":
@@ -509,23 +562,28 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 if status[mol_dir].get(sid) == "skipped":
                     problems += 1
                 continue
-            parsed, roles, elements = _parse_stage(sid, folder)
-            if status[mol_dir][sid] == "failed" and not parsed.errors:
-                parsed.warnings.append("O run.sh marcou esta etapa como falha; os valores lidos podem estar incompletos.")
-            with db.session() as s:
-                o = S.get_oligomer(s, ouid)
-                run = store_parse_result(
-                    s, settings, o, parsed, file_roles=roles,
-                    parameters={"pipeline": uid, **config["stages"][sid]["params"]},
-                    software=software_from_metadata(sid, parsed.metadata) if sid != "dftb" else
-                    {"name": "DFTB+", "version": parsed.metadata.get("dftbplus_version")},
-                    source_dir=str(folder), copy_files=True, job_uid=ctx.job_uid if ctx else None,
-                    structure_check=compare_formula(o.formula, elements),
-                    mode="computed" if mode in ("local", "remote") else "imported",
-                )
-                new_runs.append(run.uid)
-                if run.status != "completed":
-                    problems += 1
+            variants = [(None, _parse_stage(sid, folder))]
+            if sid == "stda" and config["stages"]["stda"]["params"].get("method") == "both":
+                variants = _parse_stda_both(folder)
+            for method_override, (parsed, roles, elements) in variants:
+                if status[mol_dir][sid] == "failed" and not parsed.errors:
+                    parsed.warnings.append("O run.sh marcou esta etapa como falha; os valores lidos podem estar incompletos.")
+                params = {"pipeline": uid, **config["stages"][sid]["params"]}
+                if method_override:
+                    params["method"] = method_override
+                with db.session() as s:
+                    o = S.get_oligomer(s, ouid)
+                    run = store_parse_result(
+                        s, settings, o, parsed, file_roles=roles, parameters=params,
+                        software=software_from_metadata(sid, parsed.metadata) if sid != "dftb" else
+                        {"name": "DFTB+", "version": parsed.metadata.get("dftbplus_version")},
+                        source_dir=str(folder), copy_files=True, job_uid=ctx.job_uid if ctx else None,
+                        structure_check=compare_formula(o.formula, elements),
+                        mode="computed" if mode in ("local", "remote") else "imported",
+                    )
+                    new_runs.append(run.uid)
+                    if run.status != "completed":
+                        problems += 1
             if ctx:
                 ctx.log(f"{mol_dir} · {sid}: {status[mol_dir][sid]} → importado ({run.uid})")
     with db.session() as s:

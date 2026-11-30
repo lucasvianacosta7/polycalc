@@ -16,7 +16,7 @@ Devolve o conformero de menor energia e um relatório para o manifesto.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import cast
+from typing import Any, cast
 
 from ..chem._rdkit import Chem, require_rdkit
 from ..chem.valence import ValenceError, check_valence
@@ -53,6 +53,12 @@ class GeometryResult:
     end_to_end_before_A: float | None = None  # primeira a última ponta de ligação, antes da pré-otimização
     end_to_end_after_A: float | None = None
     valence: dict | None = None  # resultado da guarda de valência (chem/valence.py) sobre o XYZ final
+    method_used: str | None = None  # campo de força que de fato rodou (MMFF94s sem parâmetro → UFF)
+    unit_conformer_id: int | None = None  # confôrmero da unidade usado (o mesmo em toda a série)
+    dihedral_mode: str | None = None  # anti | syn | tabela | none
+    dihedrals: list = field(default_factory=list)  # um por ligação entre unidades: átomos, alvo, partida e final
+    connectivity_ok: bool | None = None  # grafo do XYZ igual ao do SMILES do oligômero (portão A)
+    electrons_even: bool | None = None
 
     def report(self) -> dict:
         data = asdict(self)
@@ -62,16 +68,36 @@ class GeometryResult:
 
 def build_3d(smiles: str, method: str = "MMFF94", n_conformers: int = 10, max_iters: int = 2000,
              seed: int = 42, title: str = "", *, template: str | None = None, n_units: int | None = None,
-             builder: str = "whole") -> GeometryResult:
+             builder: str = "whole", dihedral: str = "none", dihedral_table: dict | None = None,
+             unit_conformer: int | None = None, fallback_uff: bool = False) -> GeometryResult:
     if builder == "units" and template and n_units and method != "GAFF":
-        result = build_3d_units(template, int(n_units), method, int(n_conformers), int(max_iters), int(seed), title)
+        result = build_3d_units(template, int(n_units), method, int(n_conformers), int(max_iters), int(seed), title,
+                                dihedral=dihedral, dihedral_table=dihedral_table, unit_conformer=unit_conformer,
+                                fallback_uff=fallback_uff)
     else:
-        result = _build_3d_whole(smiles, method, n_conformers, max_iters, seed, title)
+        result = _build_3d_whole(smiles, method, n_conformers, max_iters, seed, title, fallback_uff=fallback_uff)
         result.xyz = center_xyz_block(result.xyz)
         if builder == "units":
             result.warnings.append("Construção por unidades não disponível para este caso (GAFF ou sem modelo da unidade); "
                                    "usado o oligômero inteiro.")
-    return _guard_valence(result, title, _expected_formula(smiles))
+    result = _guard_valence(result, title, _expected_formula(smiles))
+    return _check_identity(result, smiles)
+
+
+def _check_identity(result: GeometryResult, smiles: str | None) -> GeometryResult:
+    """Portão A: o grafo do XYZ é o do SMILES do oligômero e o número de elétrons é par (camada fechada, carga 0)."""
+    from ..chem.connectivity import electron_count, smiles_skeleton, xyz_skeleton
+
+    if smiles:
+        want, got = smiles_skeleton(smiles), xyz_skeleton(result.xyz)
+        result.connectivity_ok = None if want is None or got is None else want == got
+        if result.connectivity_ok is False:
+            result.warnings.append("A conectividade do XYZ difere da do SMILES do oligômero (ligação formada ou rompida).")
+    electrons = electron_count(result.xyz, 0)
+    result.electrons_even = None if electrons is None else electrons % 2 == 0
+    if result.electrons_even is False:
+        result.warnings.append(f"Número ímpar de elétrons ({electrons}) com carga 0: não é camada fechada.")
+    return result
 
 
 def _expected_formula(smiles: str | None) -> str | None:
@@ -108,7 +134,7 @@ def _guard_valence(result: GeometryResult, label: str = "", expected: str | None
 
 
 def _build_3d_whole(smiles: str, method: str, n_conformers: int, max_iters: int, seed: int,
-                    title: str) -> GeometryResult:
+                    title: str, *, fallback_uff: bool = False) -> GeometryResult:
     require_rdkit()
     from rdkit.Chem import AllChem, rdMolDescriptors
 
@@ -133,6 +159,10 @@ def _build_3d_whole(smiles: str, method: str, n_conformers: int, max_iters: int,
 
     energies: list[tuple[int, float, bool]] = []
     unit = "kcal/mol"
+    requested = method
+    if method in ("MMFF94", "MMFF94s") and fallback_uff and not AllChem.MMFFHasAllMoleculeParams(mol):
+        warnings.append(f"{method} sem parâmetros para todos os átomos; usado UFF (reserva).")
+        method = "UFF"
     if method == "UFF":
         if not AllChem.UFFHasAllMoleculeParams(mol):
             raise GeometryError("UFF não tem parâmetros para todos os átomos desta estrutura.")
@@ -158,9 +188,10 @@ def _build_3d_whole(smiles: str, method: str, n_conformers: int, max_iters: int,
         lines[1] = title
         xyz = "\n".join(lines) + "\n"
     return GeometryResult(
-        xyz=xyz, method=method, energy=float(best_energy), energy_unit=unit,
+        xyz=xyz, method=requested, energy=float(best_energy), energy_unit=unit,
         n_conformers_requested=int(n_conformers), n_conformers_embedded=len(conf_ids), converged=converged,
         formula=rdMolDescriptors.CalcMolFormula(mol), n_atoms=mol.GetNumAtoms(), seed=int(seed), warnings=warnings,
+        method_used=method,
     )
 
 
@@ -224,13 +255,59 @@ def center_xyz_block(xyz: str) -> str:
 # Construção por unidades (E15-S01)
 # --------------------------------------------------------------------------- #
 
+DIHEDRAL_TARGETS = {"anti": 165.0, "syn": 15.0}  # fora do plano exato: partida plana pode prender o otimizador numa sela
+
+
+def bond_type_key(ring_a: str, ring_b: str) -> str:
+    """Chave da tabela de ligações: os dois anéis em ordem alfabética (a ligação não tem sentido)."""
+    return "|".join(sorted((ring_a, ring_b)))
+
+
+def _ring_label(mol, idx: int) -> str:
+    from ..chem.validation import _ring_name
+
+    info = mol.GetRingInfo()
+    rings = [r for r in info.AtomRings() if idx in r]
+    if not rings:
+        return "fora de anel"
+    ring = min(rings, key=len)
+    if any(info.NumAtomRings(i) > 1 for i in ring):
+        return "fundido:" + "+".join(sorted({_ring_name(mol, r) for r in info.AtomRings() if set(ring).intersection(r)}))
+    return _ring_name(mol, ring)
+
+
+def _reference_neighbor(mol, atom_idx: int, partner: int) -> int | None:
+    """Vizinho de referência do diedro: no anel, o heteroátomo de maior Z (S antes de N, de O); empate, o menor índice."""
+    atom = mol.GetAtomWithIdx(atom_idx)
+    ring_nbs = [nb for nb in atom.GetNeighbors() if nb.GetIdx() != partner and nb.GetAtomicNum() > 1
+                and mol.GetRingInfo().NumAtomRings(nb.GetIdx()) and mol.GetRingInfo().AreAtomsInSameRing(nb.GetIdx(), atom_idx)]
+    if not ring_nbs:
+        ring_nbs = [nb for nb in atom.GetNeighbors() if nb.GetIdx() != partner and nb.GetAtomicNum() > 1]
+    if not ring_nbs:
+        return None
+    return min(ring_nbs, key=lambda nb: (-nb.GetAtomicNum(), nb.GetIdx())).GetIdx()
+
+
 def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformers: int = UNIT_CONFORMERS,
-                   max_iters: int = 2000, seed: int = 42, title: str = "") -> GeometryResult:
-    """Oligômero de ``n_units`` unidades a partir do SMILES com wildcards ``[*:1]``/``[*:2]`` da unidade."""
+                   max_iters: int = 2000, seed: int = 42, title: str = "", *, dihedral: str = "none",
+                   dihedral_table: dict | None = None, unit_conformer: int | None = None,
+                   fallback_uff: bool = False) -> GeometryResult:
+    """Oligômero de ``n_units`` unidades a partir do SMILES com wildcards ``[*:1]``/``[*:2]`` da unidade.
+
+    ``dihedral``: ``none`` mantém o diedro que o empilhamento der (comportamento antigo); ``anti``/``syn`` fixa todo
+    diedro entre unidades em 165°/15° antes da pré-otimização; ``tabela`` usa ``dihedral_table`` (tipo de ligação →
+    anti/syn, ver :func:`bond_type_key`) e ``anti`` para o que não estiver na tabela. O diedro é medido entre os
+    vizinhos de referência (heteroátomo de maior Z do anel de cada lado). A pré-otimização é livre, sem restrição;
+    o portão B confere se o diedro final ficou no mesmo quadrante (anti > 90°, syn < 90°).
+
+    ``unit_conformer``: confôrmero da unidade a tentar primeiro (o mesmo da série inteira, Ajuste 2).
+    """
     require_rdkit()
     import numpy as np
-    from rdkit.Chem import AllChem, rdMolDescriptors
+    from rdkit.Chem import AllChem, rdMolDescriptors, rdMolTransforms
 
+    if dihedral not in ("none", "anti", "syn", "tabela"):
+        raise GeometryError(f"Modo de diedro desconhecido: {dihedral}.")
     unit = Chem.MolFromSmiles(template.replace("[*:1]", "[Fr]").replace("[*:2]", "[Cs]"))
     if unit is None:
         raise GeometryError("SMILES inválido para a construção por unidades.")
@@ -241,8 +318,17 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         raise GeometryError("A unidade precisa dos dois pontos de conexão [*:1] e [*:2].")
     head, tail = fr.GetNeighbors()[0].GetIdx(), cs.GetNeighbors()[0].GetIdx()
     bond_type = unit.GetBondBetweenAtoms(fr.GetIdx(), head).GetBondType()
+    bond_key = bond_type_key(_ring_label(unit, tail), _ring_label(unit, head))
+    if dihedral == "tabela":
+        choice = str((dihedral_table or {}).get(bond_key) or "anti").lower()
+        if choice not in DIHEDRAL_TARGETS:
+            raise GeometryError(f"Tabela de ligações: '{choice}' para {bond_key}; use anti ou syn.")
+    else:
+        choice = dihedral
 
     warnings: list[str] = []
+    if dihedral == "tabela" and bond_key not in (dihedral_table or {}):
+        warnings.append(f"Ligação {bond_key} fora da tabela de ligações; usado anti.")
     params = AllChem.ETKDGv3()
     params.randomSeed = int(seed)
     conf_ids = list(AllChem.EmbedMultipleConfs(unit, numConfs=int(n_conformers), params=params))
@@ -258,6 +344,9 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         return float(np.linalg.norm(np.array(conf.GetAtomPosition(head)) - np.array(conf.GetAtomPosition(tail))))
 
     ranked = sorted(conf_ids, key=lambda c: -span(c))  # a mais esticada primeiro; empate: a de menor índice, como no notebook
+    if unit_conformer is not None and unit_conformer in ranked:
+        ranked.remove(unit_conformer)
+        ranked.insert(0, unit_conformer)
     n_atoms = unit.GetNumAtoms()
     bare = Chem.Mol(unit)
     bare.RemoveAllConformers()  # CombineMols carregaria os 50 conformeros da unidade
@@ -267,7 +356,8 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
     wildcards = sorted((i * n_atoms + w for i in range(n_units) for w in (fr.GetIdx(), cs.GetIdx())), reverse=True)
     removed_before = lambda idx: sum(1 for w in wildcards if w < idx)  # noqa: E731
     first_head, last_tail = head, tail + (n_units - 1) * n_atoms
-
+    links = [(tail + i * n_atoms - removed_before(tail + i * n_atoms),
+              head + (i + 1) * n_atoms - removed_before(head + (i + 1) * n_atoms)) for i in range(n_units - 1)]
     def attempt(cid: int) -> dict:
         conf = unit.GetConformer(cid)
         base = np.array([list(conf.GetAtomPosition(i)) for i in range(n_atoms)])
@@ -297,31 +387,54 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         except Exception as exc:  # RDKit lança tipos variados
             raise GeometryError(f"A unidade montada não é uma molécula válida: {exc}") from exc
         mol = Chem.AddHs(mol, addCoords=True)  # H das duas pontas da cadeia principal
+        dihedrals = []
+        for b, c in links:
+            a, d = _reference_neighbor(mol, b, c), _reference_neighbor(mol, c, b)
+            if a is None or d is None:
+                continue
+            row: dict[str, Any] = {"atoms": [a, b, c, d], "bond_type": bond_key,
+                                   "target": choice if choice in DIHEDRAL_TARGETS else None}
+            conf3d = mol.GetConformer()
+            if choice in DIHEDRAL_TARGETS:
+                rdMolTransforms.SetDihedralDeg(conf3d, a, b, c, d, DIHEDRAL_TARGETS[choice])
+            row["start_deg"] = round(float(rdMolTransforms.GetDihedralDeg(conf3d, a, b, c, d)), 1)
+            dihedrals.append(row)
         energy, converged = None, True
-        if method == "UFF":
+        use_ff = method
+        if method in ("MMFF94", "MMFF94s") and fallback_uff and not AllChem.MMFFHasAllMoleculeParams(mol):
+            use_ff = "UFF"  # MMFF94s sem parâmetro para algum átomo: UFF como reserva (registrado no manifesto)
+        if use_ff == "UFF":
             if not AllChem.UFFHasAllMoleculeParams(mol):
                 raise GeometryError("UFF não tem parâmetros para todos os átomos desta estrutura.")
             converged = AllChem.UFFOptimizeMolecule(mol, maxIters=int(max_iters)) == 0
             energy = AllChem.UFFGetMoleculeForceField(mol).CalcEnergy()
-        elif method in ("MMFF94", "MMFF94s"):
+        elif use_ff in ("MMFF94", "MMFF94s"):
             if not AllChem.MMFFHasAllMoleculeParams(mol):
-                raise GeometryError(f"{method} não tem parâmetros para todos os átomos desta estrutura; tente UFF.")
-            converged = AllChem.MMFFOptimizeMolecule(mol, maxIters=int(max_iters), mmffVariant=method) == 0
+                raise GeometryError(f"{use_ff} não tem parâmetros para todos os átomos desta estrutura; tente UFF.")
+            converged = AllChem.MMFFOptimizeMolecule(mol, maxIters=int(max_iters), mmffVariant=use_ff) == 0
             energy = AllChem.MMFFGetMoleculeForceField(
-                mol, AllChem.MMFFGetMoleculeProperties(mol, mmffVariant=method)).CalcEnergy()
-        elif method != "none":
-            raise GeometryError(f"Campo de força '{method}' ainda não disponível.")
-        final = np.array([list(mol.GetConformer().GetAtomPosition(i)) for i in range(mol.GetNumAtoms())])
-        a, b = first_head - removed_before(first_head), last_tail - removed_before(last_tail)
-        dist = np.linalg.norm(final[:, None] - final[None], axis=-1) + np.eye(len(final)) * 99
-        after = float(np.linalg.norm(final[a] - final[b]))
+                mol, AllChem.MMFFGetMoleculeProperties(mol, mmffVariant=use_ff)).CalcEnergy()
+        elif use_ff != "none":
+            raise GeometryError(f"Campo de força '{use_ff}' ainda não disponível.")
+        quadrant_ok = True
+        for row in dihedrals:
+            final = float(rdMolTransforms.GetDihedralDeg(mol.GetConformer(), *row["atoms"]))
+            row["final_deg"] = round(final, 1)
+            row["folded_deg"] = round(min(abs(final), 180 - abs(final)), 1)  # 0–90°: desvio do plano
+            if row["target"]:
+                row["quadrant_ok"] = (abs(final) > 90) == (row["target"] == "anti")
+                quadrant_ok = quadrant_ok and bool(row["quadrant_ok"])
+        final_pos = np.array([list(mol.GetConformer().GetAtomPosition(i)) for i in range(mol.GetNumAtoms())])
+        a_end, b_end = first_head - removed_before(first_head), last_tail - removed_before(last_tail)
+        dist = np.linalg.norm(final_pos[:, None] - final_pos[None], axis=-1) + np.eye(len(final_pos)) * 99
+        after = float(np.linalg.norm(final_pos[a_end] - final_pos[b_end]))
         intact = check_valence(Chem.MolToXYZBlock(mol)).ok  # nenhuma ligação rompida pela pré-otimização
-        return {"mol": mol, "energy": energy, "converged": converged, "before": before, "after": after,
-                "min_dist": float(dist.min()), "intact": intact,
-                "ok": intact and dist.min() >= MIN_ATOM_DISTANCE_A and after >= 0.9 * before}
+        return {"mol": mol, "energy": energy, "converged": converged, "before": before, "after": after, "ff": use_ff,
+                "min_dist": float(dist.min()), "intact": intact, "dihedrals": dihedrals, "quadrant_ok": quadrant_ok,
+                "ok": intact and dist.min() >= MIN_ATOM_DISTANCE_A and after >= 0.9 * before and quadrant_ok}
 
-    # A mais esticada que saia íntegra (sem ligação rompida), sem átomos sobrepostos e sem encurtar a cadeia em mais
-    # de 10% na pré-otimização.
+    # Portão B: a mais esticada que saia íntegra (sem ligação rompida), sem átomos sobrepostos, sem encurtar a cadeia em
+    # mais de 10% e com os diedros no quadrante pedido.
     chosen = None
     for rank, cid in enumerate(ranked):
         tried = attempt(cid)
@@ -329,19 +442,23 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         if tried["ok"]:
             chosen = tried
             break
-        if chosen is None or (tried["intact"], tried["min_dist"], tried["after"]) > (
-                chosen["intact"], chosen["min_dist"], chosen["after"]):
+        if chosen is None or (tried["intact"], tried["quadrant_ok"], tried["min_dist"], tried["after"]) > (
+                chosen["intact"], chosen["quadrant_ok"], chosen["min_dist"], chosen["after"]):
             chosen = tried  # nenhuma serviu até agora: guarda a menos ruim (íntegra antes de tudo)
     chosen = cast(dict, chosen)  # ranked nunca é vazia (sem conformação, GeometryError acima)
     if not chosen["ok"]:
-        warnings.append("Nenhuma das conformações da unidade deu uma cadeia íntegra, sem átomos sobrepostos e sem encurtar mais de "
-                        f"10% na pré-otimização; usada a menos ruim (distância mínima {chosen['min_dist']:.2f} Å). "
+        warnings.append("Nenhuma das conformações da unidade deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de "
+                        f"10% e com os diedros no quadrante pedido; usada a menos ruim (distância mínima {chosen['min_dist']:.2f} Å). "
                         "Confira a geometria antes de calcular.")
+    elif chosen["rank"] and unit_conformer is not None:
+        warnings.append(f"O confôrmero {unit_conformer} da unidade (o da série) não serviu neste N; usado o {chosen['cid']}.")
     elif chosen["rank"]:
         warnings.append(f"A conformação mais esticada da unidade dava átomos sobrepostos ou encurtava a cadeia; usada a "
                         f"nº {chosen['rank'] + 1} em esticamento.")
     mol, energy, converged = chosen["mol"], chosen["energy"], chosen["converged"]
     ends_before, ends_after, best = chosen["before"], chosen["after"], chosen["cid"]
+    if chosen["ff"] != method:
+        warnings.append(f"{method} sem parâmetros para todos os átomos; usado UFF (reserva).")
     unit_label = "kcal/mol"
     if not converged:
         warnings.append("A minimização atingiu o limite de iterações.")
@@ -355,4 +472,5 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         n_conformers_requested=int(n_conformers), n_conformers_embedded=len(conf_ids), converged=converged,
         formula=rdMolDescriptors.CalcMolFormula(mol), n_atoms=mol.GetNumAtoms(), seed=int(seed), warnings=warnings,
         builder="units", unit_head_tail_A=span(best), end_to_end_before_A=ends_before, end_to_end_after_A=ends_after,
+        method_used=chosen["ff"], unit_conformer_id=int(best), dihedral_mode=dihedral, dihedrals=chosen["dihedrals"],
     )
