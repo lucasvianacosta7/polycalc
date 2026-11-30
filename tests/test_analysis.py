@@ -318,3 +318,49 @@ def test_ux2_spectra_endpoint_uses_the_display_window(client, lab_1b):
     run = sr["run_uid"]
     one = client.get(f"/api/runs/{run}/spectrum").json()
     assert one["window_nm"] == [150.0, 250.0] and "note" in one
+
+
+# ---------------------------------------------------------------- UX v2, lote 1B: correções das revisões (THEMIS, IRIS, AEGIS)
+
+
+@pytest.mark.parametrize(("wl", "window"), [(2300.0, (1900.0, 2000.0)), (30.0, (50.0, 150.0)), (1990.0, (1900.0, 2000.0)),
+                                             (60.0, (50.0, 150.0)), (207.0, (150.0, 260.0))])
+def test_ux2_display_window_never_inverts_nor_shrinks(wl, window):
+    """THEMIS 1: o recorte em 50–2000 nm desloca a janela (lo < hi, vão ≥ 100 nm); antes, 2300 nm dava (2250, 2000)."""
+    states = [{"state": 1, "energy_eV": 1239.84 / wl, "wavelength_nm": wl, "oscillator_strength": 0.5}]
+    lo, hi = analysis.display_window(states, 25)
+    assert (lo, hi) == window and lo < hi and hi - lo >= analysis.DISPLAY_MIN_SPAN_NM
+    assert analysis.DISPLAY_LIMITS_NM[0] <= lo and hi <= analysis.DISPLAY_LIMITS_NM[1]
+    cur = analysis.display_spectrum(states, 25)
+    assert len(cur["wavelength_nm"]) == hi - lo + 1 and cur["n_bright"] == 1
+    if not lo <= wl <= hi:                                        # estado claro existe, só está fora do eixo possível
+        assert cur["sticks"] == [] and cur["n_bright_outside"] == 1
+
+
+def test_ux2_package_ready_is_its_own_state(client, lab_1b):
+    """IRIS (1B): pipeline em ``ready`` (pacote pronto para baixar) não é "rodando" nem entra em ``pending``."""
+    from polycalc.db import MonomerUnit, PipelineRun, Project
+
+    db = client.app.state.db
+    with db.session() as s:
+        project = s.query(Project).filter_by(uid=lab_1b).one()
+        ptq = s.query(MonomerUnit).filter_by(project_id=project.id, name="PTQ10").one()
+        s.add(PipelineRun(project_id=project.id, monomer_id=ptq.id, name="PTQ10", mode="package", status="ready",
+                          stage_status={"PTQ10_truncated_N2": {"xtb": "pending"}}))
+    ov = client.get(f"/api/projects/{lab_1b}/analysis/overview").json()
+    assert ov["pending"] == ["D18"]                                     # PTQ10 não "roda"
+    assert next(x for x in ov["status"] if x["polymer"] == "PTQ10")["state"] == "ready"
+    lv = client.get(f"/api/projects/{lab_1b}/analysis/levels?n_units=2").json()
+    assert {"polymer": "PTQ10", "reason": "ready"} in lv["missing"]
+    assert ov["coverage"]["1"]["names"] == ["P3HT", "PTQ10"]           # quem tem algum resultado em N = 1
+
+
+@pytest.mark.parametrize("fwhm", ["0", "-5", "201", "1e9", "nan", "inf"])
+def test_ux2_run_spectrum_rejects_bad_fwhm(client, lab_1b, fwhm):
+    """AEGIS (1B): /runs/{uid}/spectrum com FWHM fora de 1–200 nm responde 400, como a rota spectra (antes, 0 dava 500)."""
+    run = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1").json()["series"][0]["run_uid"]
+    r = client.get(f"/api/runs/{run}/spectrum?fwhm_nm={fwhm}")
+    assert r.status_code == 400 and "FWHM" in r.json()["error"]["message"]
+    bad = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1&fwhm_nm={fwhm}")
+    assert bad.status_code == 400
+    assert client.get(f"/api/runs/{run}/spectrum?fwhm_nm=200").status_code == 200

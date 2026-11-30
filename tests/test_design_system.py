@@ -289,12 +289,13 @@ def test_ux2_spectra_open_with_every_polymer_that_has_one(ux2_screen):
     spec = ux2_screen["spectra"]
     assert spec["curves"] == ["P3HT", "PTQ10"]
     # 1B: quem não tem espectro e ainda roda é dito; o eixo é a janela de exibição do servidor (não 250–1200).
-    assert spec["notes"] == ["Sem espectro com N = 1: D18 (rodando), PM6 (rodando).",
+    assert spec["notes"] == ["Sem espectro com N = 1: D18 e PM6 (rodando).",
                              "Fora do eixo (só a cauda aparece): P3HT, 1 de 2 estados (todos com f < 0,01); "
                              "PTQ10, 1 de 2 estados (todos com f < 0,01)."]
     assert spec["xMax"] < 1200                                            # eixo segue a curva, não a grade inteira
     assert spec["table"] == {"head": ["Polímero", "Protocolo", "Estado", "λ (nm)", "E (eV)", "f"], "first": ["P3HT", "TD-DFT teste/base"]}
-    assert spec["origin"] == ["Gaussiana, FWHM 25 nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental."]
+    assert spec["origin"] == ["Gaussiana, FWHM 25 nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão "
+                              "experimental. Descritores e CSV usam a janela de 250–1200 nm."]          # THEMIS: nota de origem
     assert ux2_screen["spectraOne"]["aria"].startswith("Espectros calculados de P3HT, N = 1")
 
 
@@ -313,7 +314,7 @@ def test_ux2_no_fake_curve_without_a_bright_state(ux2_screen):
 def test_ux2_spectra_reading_stops_at_six_polymers(ux2_screen):
     """10 polímeros com espectro: lê até achar 6 desenháveis (A01…A07), não os 10; e avisa que há mais."""
     assert ux2_screen["big"]["calls"] == 7
-    assert ux2_screen["big"]["commonAxisCalls"] <= 7                       # 1B: 2ª leitura só para o eixo comum
+    assert ux2_screen["big"]["commonAxisCalls"] == 7                       # 1B: eixo comum pedido para os 7 lidos (THEMIS 4)
     assert ux2_screen["big"]["muted"] == ["Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”."]
 
 
@@ -351,6 +352,36 @@ def test_ux2_spectra_read_only_polymers_with_spectrum_and_share_one_axis(ux2_scr
     common = [c for c in ux2_screen["calls"] if "&w=" in c]
     assert len(first) == 2 and common == ["spectra?n=1&w=250-390"] * 2
     assert ux2_screen["calls"].count("levels?n=1") == 1 and ux2_screen["calls"][:2] == ["overview", "levels?n=1"]
+
+
+def test_ux2_package_ready_is_not_running(ux2_screen):
+    """IRIS (1B): pacote pronto para baixar não é "rodando"; falha e polímero sem cálculo também aparecem na faixa."""
+    strip = ux2_screen["pacote"]["strip"]
+    assert strip["text"] == ("3 de 7 polímeros concluídos · D18 rodando (DFT, N = 2) · PM6: pacote pronto; execute e importe os "
+                             "resultados · PTQ10: o último pipeline falhou · X9 sem cálculo · resultados novos entram quando o "
+                             "pipeline do polímero termina")
+    assert "partial" in strip["cls"]
+    assert ux2_screen["pacote"]["levelNotes"] == ["Sem HOMO/LUMO com N = 1: PM6 (pacote pronto; execute e importe os resultados)."]
+
+
+def test_ux2_strip_names_polymers_without_any_calculation(ux2_screen):
+    """IRIS (1B): polímero sem pipeline e sem resultado não some da conta nem deixa a faixa verde."""
+    text = ux2_screen["pacote"]["strip"]["text"]
+    assert "X9 sem cálculo" in text and text.startswith("3 de 7 ")
+
+
+def test_ux2_spectra_say_why_each_polymer_is_missing(ux2_screen):
+    """IRIS (1B): nos Espectros, o mesmo motivo dos Níveis (rodando, falhou, sem sTDA/TD-DFT, sem cálculo neste N)."""
+    assert ux2_screen["pacote"]["spectra"]["curves"] == ["TD-DFT teste/base"]    # só P3HT tem espectro: a curva leva o protocolo
+    assert ux2_screen["pacote"]["spectra"]["notes"][0] == ("Sem espectro com N = 1: D18 (rodando); PTQ10 (o pipeline falhou); "
+                                                           "Q1 (sem sTDA nem TD-DFT); Q2 (sem cálculo neste N).")
+
+
+def test_ux2_bright_state_off_the_axis_is_not_called_dark(ux2_screen):
+    """THEMIS (1B): estado claro fora de 50–2000 nm não é "nenhum estado com f ≥ 0,01"; decide n_bright, não o eixo."""
+    off = ux2_screen["fora"]
+    assert off["curves"] == []
+    assert off["empty"] == ["B01: estado com f ≥ 0,01 fora do eixo possível (50–2000 nm); curva não mostrada."]
 
 
 def test_ux2_second_series_is_dashed(ux2_screen):

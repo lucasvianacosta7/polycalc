@@ -17,7 +17,17 @@ const EXP_LABEL = { HOMO_eV: "HOMO experimental", LUMO_eV: "LUMO experimental", 
   Eg_electro_eV: "Eg eletroquímico", lambda_max_nm: "λmax", lambda_onset_nm: "λonset", lambda_max2_nm: "λmax 2" };
 // UX v2 (1B): nome curto de cada etapa do pipeline, para a faixa de cobertura.
 const STAGE_NAME = { ff: "geometria", xtb: "xTB", stda: "sTDA", dftb: "DFTB", dft: "DFT", tddft: "TD-DFT", md: "MD", scan: "varredura" };
-const MISSING_WHY = { running: "rodando", failed: "o pipeline falhou", no_n: "sem cálculo neste N", no_levels: "sem HOMO/LUMO" };
+// IRIS (1B): "ready" é pacote pronto para baixar (modo pacote): ninguém executa, não é "rodando".
+const READY_TEXT = "pacote pronto; execute e importe os resultados";
+const MISSING_WHY = { running: "rodando", ready: READY_TEXT, failed: "o pipeline falhou", no_n: "sem cálculo neste N",
+  no_levels: "sem HOMO/LUMO", no_spectrum: "sem sTDA nem TD-DFT" };
+const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
+// "D18 e PM6 (rodando); PTQ10 (sem cálculo neste N)": agrupa por motivo, na ordem em que os motivos aparecem.
+const whyText = (missing) => {
+  const groups = new Map();
+  for (const m of missing) groups.set(m.reason, [...(groups.get(m.reason) || []), m.polymer]);
+  return [...groups].map(([why, names]) => (why ? `${andList(names)} (${MISSING_WHY[why] || why})` : andList(names))).join("; ");
+};
 const F_MIN = 0.01;  // mesmo limiar de SpectrumSettings.oscillator_threshold: curva só com algum estado de f ≥ 0,01 no eixo
 const query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== "")).toString();
 
@@ -87,14 +97,16 @@ export async function tabAnalysis(project, body) {
   const missingNote = (names, what) => (names.length
     ? h("div", { class: "callout warn small", role: "note" }, `${what} com N = ${st.n}: ${names.join(", ")}.`) : null);
   // UX v2 (1B): "Sem HOMO/LUMO com N = 2: D18 e PM6 (rodando); PTQ10 (sem cálculo neste N)."
-  const whyNote = (missing, what) => {
-    if (!missing.length) return null;
-    const groups = new Map();
-    for (const m of missing) groups.set(m.reason, [...(groups.get(m.reason) || []), m.polymer]);
-    return h("div", { class: "callout warn small", role: "note" },
-      `${what} com N = ${st.n}: ${[...groups].map(([why, names]) => `${andList(names)} (${MISSING_WHY[why] || why})`).join("; ")}.`);
+  const whyNote = (missing, what) => (missing.length
+    ? h("div", { class: "callout warn small", role: "note" }, `${what} com N = ${st.n}: ${whyText(missing)}.`) : null);
+  // IRIS (1B): nos Espectros, o mesmo motivo dos Níveis (rodando, pacote pronto, falhou, sem cálculo neste N).
+  const stateOf = new Map((ov.status || []).map((x) => [x.polymer, x.state]));
+  const spectrumWhy = (p) => {
+    const state = stateOf.get(p);
+    if (["running", "ready", "failed"].includes(state)) return state;
+    const names = ov.coverage && ov.coverage[String(st.n)] && ov.coverage[String(st.n)].names;
+    return names ? (names.includes(p) ? "no_spectrum" : "no_n") : null;   // servidor antigo: sem motivo
   };
-  const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs[xs.length - 1]}`);
 
   // N padrão = o N com mais polímeros com resultado (empate: o maior N). Antes era 4 ou o maior N, que num teste em
   // andamento é o menos completo. Se o servidor já disser qual é (default_n), vale o do servidor.
@@ -173,6 +185,9 @@ export async function tabAnalysis(project, body) {
     // 1B: a janela do eixo vem do servidor, ajustada aos estados (só exibição). Só conta como vaga quem tem algum estado
     // com f ≥ 0,01 no eixo (sugestão da THEMIS): quem não tem vira aviso, não curva.
     const bright = (sr) => sr.sticks.some((x) => (x.oscillator_strength ?? 0) >= F_MIN);
+    // THEMIS (1B): "sem estado claro" vem de n_bright === 0 (todos os estados), não dos estados do eixo. Com estado claro
+    // fora de 50–2000 nm, o aviso diz isso. Servidor antigo (sem n_bright): decide pelos estados do eixo.
+    const dark = (sr) => (Number.isInteger(sr.n_bright) ? sr.n_bright === 0 : !bright(sr));
     const drawable = (d) => d.series.some(bright);
     const candidates = withSpectrum(pool);
     const { parts: fetched, complete } = await spectraOf(candidates, 6, st.fwhm, drawable);
@@ -216,11 +231,15 @@ export async function tabAnalysis(project, body) {
       onchange: (e) => { st.fwhm = Math.min(200, Math.max(1, Number(e.target.value) || 25)); draw(); } });
     const where = pool.length === 1 ? ` para ${pool[0]}` : "";
     const blindName = (sr) => (multi ? who(sr) : labels.length > 1 && !label ? `${sr.polymer} · ${sr.label}` : sr.polymer);
-    const blindText = blind.length ? `${andList(blind.map(blindName))}: nenhum estado com f ≥ 0,01; ${blind.length > 1 ? "curvas não mostradas" : "curva não mostrada"}.` : "";
+    const notShown = (n) => (n > 1 ? "curvas não mostradas" : "curva não mostrada");
+    const darkOnes = blind.filter(dark), offAxis = blind.filter((sr) => !dark(sr));
+    const blindText = [
+      darkOnes.length ? `${andList(darkOnes.map(blindName))}: nenhum estado com f ≥ 0,01; ${notShown(darkOnes.length)}.` : "",
+      offAxis.length ? `${andList(offAxis.map(blindName))}: estado com f ≥ 0,01 fora do eixo possível (50–2000 nm); ${notShown(offAxis.length)}.` : "",
+    ].filter(Boolean).join(" ");
     // IRIS: os avisos de cima viram um só (quem não tem espectro, quem não tem o protocolo, quem não tem estado claro).
-    const pending = new Set(ov.pending || []);
     const noSpecText = pool.length > 1 && noSpectrum.length
-      ? `Sem espectro com N = ${st.n}: ${noSpectrum.map((p) => (pending.has(p) ? `${p} (rodando)` : p)).join(", ")}.` : "";
+      ? `Sem espectro com N = ${st.n}: ${whyText(noSpectrum.map((p) => ({ polymer: p, reason: spectrumWhy(p) })))}.` : "";
     const lacking = label ? parts.filter((d) => !d.series.some((sr) => sr.label === label)).map((d) => d.polymer) : [];
     const lackText = lacking.length ? `Sem ${label} com N = ${st.n}: ${lacking.join(", ")}.` : "";
     const top = [noSpecText, lackText, drawn.length ? blindText : ""].filter(Boolean).join(" ");
@@ -243,7 +262,7 @@ export async function tabAnalysis(project, body) {
         : h("div", { class: "empty" }, blind.length ? blindText : `Nenhum espectro (sTDA ou TD-DFT)${where} com N = ${st.n}.`),
       out.length || cut.length ? h("div", { class: "callout warn small", role: "note" },
         [out.length ? `Fora do eixo (só a cauda aparece): ${out.join("; ")}.` : "", cut.length ? `Curva cortada na borda: ${andList(cut)}.` : ""].filter(Boolean).join(" ")) : null,
-      h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental.`),
+      h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental. Descritores e CSV usam a janela de 250–1200 nm.`),
       rows.length ? dataTable([{ label: "Polímero", key: "polymer" }, { label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
         { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados") : null,
     ];
@@ -466,20 +485,32 @@ export async function tabAnalysis(project, body) {
 
 // UX v2 (1B): faixa de cobertura no topo: quantos polímeros do projeto terminaram e quem ainda roda (e em quê).
 // Um polímero rodando não tem resultado novo no banco até o pacote inteiro terminar; a faixa diz isso.
+// Revisão IRIS: pacote pronto (modo pacote) não é "rodando"; polímero sem pipeline e sem resultado é citado (faixa de aviso);
+// cada polímero rodando leva as próprias etapas (polímeros com as mesmas etapas ficam juntos).
 export function coverageStrip(ov) {
   const status = ov.status || [];
   if (!status.length) return null;
-  const done = status.filter((x) => x.state === "done" || (x.state === "none" && ov.polymers.includes(x.polymer)));
+  const has = (x) => ov.polymers.includes(x.polymer);
+  const done = status.filter((x) => x.state === "done" || (x.state === "none" && has(x)));
   const running = status.filter((x) => x.state === "running");
+  const ready = status.filter((x) => x.state === "ready");
   const failed = status.filter((x) => x.state === "failed");
-  const stages = [...new Set(running.flatMap((x) => x.running.map((r) => `${STAGE_NAME[r.stage] || r.stage}${r.n_units ? `, N = ${r.n_units}` : ""}`)))];
-  const names = (xs) => { const n = xs.map((x) => x.polymer); return n.length < 2 ? n.join("") : `${n.slice(0, -1).join(", ")} e ${n[n.length - 1]}`; };
+  const noCalc = status.filter((x) => x.state === "none" && !has(x));
+  const names = (xs) => andList(xs.map((x) => x.polymer));
+  const byStages = new Map();
+  for (const x of running) {
+    const stages = x.running.map((r) => `${STAGE_NAME[r.stage] || r.stage}${r.n_units ? `, N = ${r.n_units}` : ""}`).join("; ");
+    byStages.set(stages, [...(byStages.get(stages) || []), x]);
+  }
   const parts = [`${done.length} de ${status.length} polímeros concluídos`];
-  if (running.length) parts.push(`${names(running)} rodando${stages.length ? ` (${stages.join("; ")})` : ""}`);
+  for (const [stages, xs] of byStages) parts.push(`${names(xs)} rodando${stages ? ` (${stages})` : ""}`);
+  if (ready.length) parts.push(`${names(ready)}: ${READY_TEXT}`);
   if (failed.length) parts.push(`${names(failed)}: o último pipeline falhou`);
-  return h("div", { class: `coverage-strip${running.length || failed.length ? " partial" : ""}`, role: "status" },
+  if (noCalc.length) parts.push(`${names(noCalc)} sem cálculo`);
+  const warn = running.length || ready.length || failed.length || noCalc.length;
+  return h("div", { class: `coverage-strip${warn ? " partial" : ""}`, role: "status" },
     h("strong", {}, parts[0]), parts.slice(1).map((x) => h("span", {}, ` · ${x}`)),
-    running.length ? h("span", { class: "small muted" }, " · os resultados entram quando o pipeline do polímero termina") : null);
+    running.length ? h("span", { class: "small muted" }, " · resultados novos entram quando o pipeline do polímero termina") : null);
 }
 
 // ---------------------------------------------------------------------------

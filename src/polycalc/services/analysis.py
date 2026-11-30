@@ -23,14 +23,20 @@ from sqlalchemy.orm import Session, selectinload
 from ..db import CalculationRun, MonomerUnit, Oligomer, PipelineRun, Project, RepeatUnitTemplate, TimingSample
 from ..parsers.spectra import DEFAULT_SETTINGS, gaussian_broaden
 from ..parsers.timing import classify_keywords
+from .errors import ServiceError
 
 VALID = ("completed", "completed_with_warnings")
 # UX v2 (1B): só estes módulos têm grandeza ou espectro para os gráficos. ff, rdkit, mordred, scan, md e dftb ficam de
 # fora da coleta (antes entravam como "protocolos" sem nenhum gráfico e custavam tempo a cada troca de seletor).
 CHART_MODULES = ("xtb", "dft", "tddft", "stda")
 # Estado de pipeline ainda sem resultado final no banco (o resultado só entra quando o pacote inteiro termina).
-PIPELINE_ACTIVE = ("preparing", "ready", "submitted", "running", "collecting")
+PIPELINE_ACTIVE = ("preparing", "submitted", "running", "collecting")
+# Modo pacote: o zip está pronto para baixar e ninguém está executando (revisão IRIS do 1B). Não é "rodando": quem
+# usa o pacote precisa executá-lo e importar os resultados.
+PIPELINE_PACKAGE_READY = "ready"
 PIPELINE_DONE = ("completed", "completed_with_warnings")
+# Largura FWHM aceita nos espectros (nm), nas duas rotas: fora disso a gaussiana degenera (0 divide; inf/NaN).
+FWHM_LIMITS_NM = (1.0, 200.0)
 MIN_POINTS = 3
 QUANTITIES = {
     "homo": {"label": "HOMO", "unit": "eV"},
@@ -159,8 +165,9 @@ def coverage(records: list[dict]) -> dict:
         rows = [r for r in records if r["n_units"] == n]
         with_levels = sorted({r["polymer"] for r in rows if _has_levels(r)})
         with_spectrum = sorted({r["polymer"] for r in rows if r.get("n_states", 0) > 0})
-        out[str(n)] = {"polymers": len({r["polymer"] for r in rows}), "levels": len(with_levels), "spectra": len(with_spectrum),
-                       "levels_polymers": with_levels, "spectra_polymers": with_spectrum}
+        names = sorted({r["polymer"] for r in rows})
+        out[str(n)] = {"polymers": len(names), "levels": len(with_levels), "spectra": len(with_spectrum),
+                       "names": names, "levels_polymers": with_levels, "spectra_polymers": with_spectrum}
     return out
 
 
@@ -172,7 +179,9 @@ def default_n(cov: dict) -> int | None:
 
 
 def project_status(s: Session, project: Project) -> dict[str, dict]:
-    """Situação de cada polímero do projeto pelo pipeline mais recente: ``running``, ``failed``, ``done`` ou ``none``.
+    """Situação de cada polímero pelo pipeline mais recente: ``running``, ``ready``, ``failed``, ``done`` ou ``none``.
+
+    ``ready`` = pacote pronto para download (modo pacote): ninguém executa; falta rodar o pacote e importar.
 
     Só leitura. Um pipeline remoto só grava resultados quando o pacote inteiro termina: enquanto roda, o polímero não
     tem resultado novo e a tela precisa dizer isso em vez de deixá-lo sumir.
@@ -187,8 +196,8 @@ def project_status(s: Session, project: Project) -> dict[str, dict]:
         name = by_id.get(pipe.monomer_id) if pipe.monomer_id is not None else None
         if name is None:
             continue
-        state = ("running" if pipe.status in PIPELINE_ACTIVE else "done" if pipe.status in PIPELINE_DONE
-                 else "failed" if pipe.status == "failed" else "none")
+        state = ("running" if pipe.status in PIPELINE_ACTIVE else "ready" if pipe.status == PIPELINE_PACKAGE_READY
+                 else "done" if pipe.status in PIPELINE_DONE else "failed" if pipe.status == "failed" else "none")
         running = sorted({(sid, _n_of(mol)) for mol, stages in (pipe.stage_status or {}).items()
                           for sid, st in (stages or {}).items() if st == "running"}, key=lambda x: (x[1] or 0, x[0]))
         out[name] = {"polymer": name, "state": state, "pipeline_uid": pipe.uid,
@@ -241,7 +250,7 @@ def _missing(records: list[dict], present: set[str], expected: list[str] | None,
     out = []
     for polymer in sorted(set(expected or []) - present):
         state = status.get(polymer, {}).get("state")
-        reason = ("running" if state == "running" else "failed" if state == "failed"
+        reason = (state if state in ("running", "ready", "failed")
                   else "no_levels" if polymer in here else "no_n")
         out.append({"polymer": polymer, "reason": reason})
     return out
@@ -343,7 +352,6 @@ def display_window(states: list[dict], fwhm_nm: float, threshold: float = DEFAUL
     valid = [st for st in states if _finite(st.get("wavelength_nm")) and st["wavelength_nm"] > 0
              and _finite(st.get("oscillator_strength"))]
     basis = [st for st in valid if st["oscillator_strength"] >= threshold] or valid
-    lo_limit, hi_limit = DISPLAY_LIMITS_NM
     if not basis:
         return DEFAULT_SETTINGS.wavelength_min_nm, DEFAULT_SETTINGS.wavelength_max_nm
     wls = [st["wavelength_nm"] for st in basis]
@@ -352,7 +360,28 @@ def display_window(states: list[dict], fwhm_nm: float, threshold: float = DEFAUL
     if hi - lo < DISPLAY_MIN_SPAN_NM:
         mid = (lo + hi) / 2
         lo, hi = math.floor((mid - DISPLAY_MIN_SPAN_NM / 2) / 10) * 10, math.ceil((mid + DISPLAY_MIN_SPAN_NM / 2) / 10) * 10
-    return float(max(lo_limit, lo)), float(min(hi_limit, hi))
+    return _clamp_window(lo, hi)
+
+
+def _clamp_window(lo: float, hi: float) -> tuple[float, float]:
+    """Põe a janela dentro de 50–2000 nm **deslocando-a**, sem invertê-la e sem ficar menor que 100 nm (THEMIS, 1B).
+
+    Ex.: estado claro a 2300 nm → (1900, 2000), com o estado fora do eixo e contado; a 30 nm → (50, 150).
+    """
+    lo_limit, hi_limit = DISPLAY_LIMITS_NM
+    if lo < lo_limit:
+        lo, hi = lo_limit, max(hi, lo_limit + DISPLAY_MIN_SPAN_NM)
+    if hi > hi_limit:
+        lo, hi = min(lo, hi_limit - DISPLAY_MIN_SPAN_NM), hi_limit
+    return float(max(lo, lo_limit)), float(hi)
+
+
+def check_fwhm(fwhm_nm: float) -> float:
+    """FWHM aceita pelas rotas de espectro (1–200 nm); fora disso, erro de pedido (400), nunca 500 (AEGIS, 1B)."""
+    lo, hi = FWHM_LIMITS_NM
+    if not (isinstance(fwhm_nm, (int, float)) and lo <= fwhm_nm <= hi):
+        raise ServiceError(f"A largura (FWHM) deve ficar entre {lo:.0f} e {hi:.0f} nm.")
+    return float(fwhm_nm)
 
 
 def _finite(v) -> bool:

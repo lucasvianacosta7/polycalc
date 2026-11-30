@@ -167,8 +167,9 @@ def run_transitions(uid: str, s: Session = Depends(get_session)):
 
 @router.get("/runs/{uid}/spectrum")
 def run_spectrum(uid: str, fwhm_nm: float = 25.0, s: Session = Depends(get_session)):
-    from ...services.analysis import display_spectrum
+    from ...services.analysis import check_fwhm, display_spectrum
 
+    fwhm_nm = check_fwhm(fwhm_nm)  # AEGIS (1B): a mesma checagem 1–200 nm da rota spectra (antes, 0 dava 500)
     run = s.scalar(select(CalculationRun).where(CalculationRun.uid == uid))
     if run is None:
         raise NotFound(f"Execução {uid} não encontrada.")

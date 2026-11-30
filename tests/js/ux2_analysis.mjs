@@ -2,6 +2,8 @@
 // Projeto de teste: 4 polímeros; em N = 1 todos têm HOMO/LUMO, em N = 2 só P3HT; espectro só em P3HT e PTQ10 (N = 1);
 // D18 e PM6 com pipeline rodando (TD-DFT, N = 1). A API falsa imita a do 1B: coverage, default_n, status, missing e
 // espectro na janela de exibição (window_nm), com eixo comum quando a tela pede window_min_nm/window_max_nm.
+// Revisões do 1B: cenário "pacote" (pacote pronto, falha, sem cálculo e os motivos nos Espectros) e cenário "fora"
+// (estado claro fora de 50–2000 nm: n_bright = 1, nenhum estado claro no eixo).
 // Uso: node ux2_analysis.mjs <pasta web/assets>  → imprime um JSON com o que a tela mostrou.
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -55,7 +57,7 @@ const spectrum = (p, center, bright = true, win = null) => {
   const [lo, hi] = win || [center - 50, center + 50];
   const grid = span(lo, hi);
   return { label: TD, module: "tddft", variant: "truncated", run_uid: `RUN-${p}`, wavelength_nm: grid, intensity: band(grid, center),
-    window_nm: [lo, hi], n_states: 2, n_below: 1, n_above: 0, n_bright_outside: 0, cut: false,
+    window_nm: [lo, hi], n_states: 2, n_below: 1, n_above: 0, n_bright_outside: 0, cut: false, n_bright: bright ? 1 : 0,
     sticks: [{ state: 1, energy_eV: 1239.84 / center, wavelength_nm: center, oscillator_strength: bright ? 0.5 : 0.005 }] };
 };
 const STATUS = [{ polymer: "D18", state: "running", running: [{ stage: "tddft", n_units: 1 }] }, { polymer: "P3HT", state: "done", running: [] },
@@ -66,7 +68,7 @@ const SCENARIOS = {
     levels: (n) => (n === 1 ? ["D18", "P3HT", "PM6", "PTQ10"] : ["P3HT"]).map((p, i) => ({ polymer: p, variant: "truncated", experimental: {},
       series: [level(-5 - i * 0.1, -2 - i * 0.1), ...(n === 1 && ["P3HT", "PTQ10"].includes(p) ? [level(-5.5, -1.5, TD)] : [])] })),
     spectra: (p, n, win) => (n === 1 && ["P3HT", "PTQ10"].includes(p) ? [spectrum(p, p === "P3HT" ? 300 : 340, true, win)] : []),
-    coverage: { 1: ["P3HT", "PTQ10"], 2: [] }, default_n: 1, status: STATUS,
+    coverage: { 1: ["P3HT", "PTQ10"], 2: [] }, names: { 1: ["D18", "P3HT", "PM6", "PTQ10"], 2: ["P3HT"] }, default_n: 1, status: STATUS,
     missing: (n) => (n === 2 ? [{ polymer: "D18", reason: "running" }, { polymer: "PM6", reason: "running" }, { polymer: "PTQ10", reason: "no_n" }] : []),
   },
   grande: {
@@ -77,6 +79,25 @@ const SCENARIOS = {
     coverage: { 1: Array.from({ length: 10 }, (_, i) => `A${String(i + 1).padStart(2, "0")}`) }, default_n: 1, status: [],
     missing: () => [],
   },
+  // D18 rodando (DFT, N = 2); PM6 com pacote pronto (modo pacote, ninguém executa); PTQ10 com o último pipeline falho;
+  // Q1 só com xTB em N = 1; Q2 só em N = 2; X9 sem pipeline e sem resultado. Espectro só em P3HT (N = 1).
+  pacote: {
+    polymers: ["D18", "P3HT", "PTQ10", "Q1", "Q2"], n_units: [1, 2],
+    levels: (n) => (n === 1 ? ["D18", "P3HT", "PTQ10", "Q1"] : ["Q2"]).map((p, i) => ({ polymer: p, variant: "truncated", experimental: {}, series: [level(-5 - i * 0.1, -2)] })),
+    spectra: (p, n, win) => (n === 1 && p === "P3HT" ? [spectrum(p, 300, true, win)] : []),
+    coverage: { 1: ["P3HT"], 2: [] }, names: { 1: ["D18", "P3HT", "PTQ10", "Q1"], 2: ["Q2"] }, default_n: 1,
+    status: [{ polymer: "D18", state: "running", running: [{ stage: "dft", n_units: 2 }] }, { polymer: "P3HT", state: "done", running: [] },
+      { polymer: "PM6", state: "ready", running: [] }, { polymer: "PTQ10", state: "failed", running: [] }, { polymer: "Q1", state: "done", running: [] },
+      { polymer: "Q2", state: "done", running: [] }, { polymer: "X9", state: "none", running: [] }],
+    missing: (n) => (n === 1 ? [{ polymer: "PM6", reason: "ready" }] : []),
+  },
+  // B01: o único estado claro está a 2300 nm; o servidor desloca a janela para 1900–2000 e o eixo só tem um estado escuro.
+  fora: {
+    polymers: ["B01"], n_units: [1],
+    levels: () => [{ polymer: "B01", variant: "truncated", experimental: {}, series: [level(-5, -2)] }],
+    spectra: (p, _n, win) => [{ ...spectrum(p, 1950, false, win || [1900, 2000]), n_bright: 1, n_bright_outside: 1, n_below: 0, n_above: 1 }],
+    coverage: { 1: ["B01"] }, names: { 1: ["B01"] }, default_n: 1, status: [], missing: () => [],
+  },
 };
 let SC = SCENARIOS.base;
 const calls = [];
@@ -84,7 +105,8 @@ function route(url) {
   const u = new URL(url, "http://x"); const q = Object.fromEntries(u.searchParams);
   calls.push(u.pathname.split("/").pop() + (q.n_units ? `?n=${q.n_units}` : "") + (q.window_min_nm ? `&w=${q.window_min_nm}-${q.window_max_nm}` : ""));
   if (u.pathname.endsWith("/overview")) {
-    const coverage = Object.fromEntries(Object.entries(SC.coverage).map(([n, list]) => [n, { spectra_polymers: list, spectra: list.length }]));
+    const coverage = Object.fromEntries(Object.entries(SC.coverage).map(([n, list]) => [n, { spectra_polymers: list, spectra: list.length,
+      ...(SC.names ? { names: SC.names[n] } : {}) }]));
     return { coverage, default_n: SC.default_n, status: SC.status, pending: SC.status.filter((x) => x.state === "running").map((x) => x.polymer),
       n_units: SC.n_units, variants: ["truncated"], polymers: SC.polymers, experimental_keys: [], min_points: 3, n_runs: 7,
       n_structure_mismatch: 0, quantities: { homo: { label: "HOMO" }, lumo: { label: "LUMO" }, gap: { label: "Gap" } },
@@ -178,4 +200,23 @@ out.single = { viewBox: svg1.getAttribute("viewBox"), style: svg1.getAttribute("
 const many = { n_units: 1, polymers: Array.from({ length: 20 }, (_, i) => ({ polymer: `Polimero-longo-${i}`, experimental: {}, series: ["p1", "p2", "p3"].map((l) => level(-5, -2, l)) })) };
 const svg20 = levelDiagram(many, ["p1", "p2", "p3"], { showExperimental: false });
 out.many = { viewBox: svg20.getAttribute("viewBox"), rotated: find(svg20, (e) => has(e, "category") && e.getAttribute("transform")).length };
+// Revisões do 1B: pacote pronto, falha e sem cálculo na faixa; motivos nos Níveis e nos Espectros.
+SC = SCENARIOS.pacote;
+const pkg = new Element("div");
+await tabAnalysis({ uid: "PRJ-TESTE-3" }, pkg);
+await settle();
+const pkgStrip = find(pkg, (e) => has(e, "coverage-strip"))[0];
+out.pacote = { strip: { text: pkgStrip.textContent, cls: pkgStrip.className }, levelNotes: notes(pkg) };
+await tab(pkg, "Espectros");
+out.pacote.spectra = readSpectra(pkg);
+calls.splice(0);
+
+// Estado claro fora de 50–2000 nm: não é "nenhum estado com f ≥ 0,01".
+SC = SCENARIOS.fora;
+const off = new Element("div");
+await tabAnalysis({ uid: "PRJ-TESTE-4" }, off);
+await settle();
+await tab(off, "Espectros");
+out.fora = readSpectra(off);
+calls.splice(0);
 console.log(JSON.stringify(out));

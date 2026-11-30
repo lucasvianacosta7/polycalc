@@ -96,8 +96,7 @@ def cost(uid: str, quantity: str, exp_key: str, n_units: int, variant: str | Non
 def spectra(uid: str, polymer: str, n_units: int, variant: str | None = None, fwhm_nm: float = 25.0,
             window_min_nm: float | None = None, window_max_nm: float | None = None, s: Session = Depends(get_session)):
     """``window_min_nm``/``window_max_nm``: eixo comum ao sobrepor polímeros (só exibição; sem eles, ajustado aos estados)."""
-    if not 1 <= fwhm_nm <= 200:
-        raise ServiceError("A largura (FWHM) deve ficar entre 1 e 200 nm.")
+    fwhm_nm = analysis.check_fwhm(fwhm_nm)
     window = None
     if window_min_nm is not None or window_max_nm is not None:
         lo, hi = analysis.DISPLAY_LIMITS_NM
