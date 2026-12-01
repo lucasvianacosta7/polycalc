@@ -281,6 +281,24 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
             if key not in found and value is not None:
                 found[key] = (value, path.name)
 
+    # Opção quad_centered: dipolo e quadrupolo do ponto único na cópia centrada (quad.out) substituem os da otimização.
+    quad_out = Path(main_out).parent / "quad.out" if main_out else None
+    quad_xyz = quad_out.parent / "quad" / "input.xyz" if quad_out else None
+    if quad_out and quad_out.is_file():
+        qtext = read_text(quad_out)
+        qvals = {**extract_dipole_feature(qtext), **extract_quadrupole_features(qtext)}
+        if any(k.endswith("_raw") and k.startswith("Q") for k in qvals):
+            texts[quad_out] = qtext
+            result.files.append(str(quad_out))
+            for key, value in qvals.items():
+                if not key.startswith("_") and value is not None:
+                    found[key] = (value, quad_out.name)
+            result.metadata["quadrupole_reference"] = "centro de massa e eixos principais de inércia (quad.out)"
+            if quad_xyz and quad_xyz.is_file():
+                opt_xyz = quad_xyz
+        else:
+            result.warnings.append("quad.out existe, mas sem quadrupolo: ficou o da otimização.")
+
     for key in FEATURE_UNITS:
         if key in found:
             value, source = found[key]
@@ -296,7 +314,7 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
             symbols, coords = read_xyz_block(Path(opt_xyz).read_text(errors="replace"))
             offset = math.dist(center_of_mass(symbols, coords), (0.0, 0.0, 0.0))
             result.add("quad_origin_offset_A", offset, "Å", source_file=Path(opt_xyz).name,
-                       derived_from="distância do centro de massa de xtbopt.xyz à origem")
+                       derived_from=f"distância do centro de massa de {Path(opt_xyz).name} à origem")
             if offset > ORIGIN_TOLERANCE_A:
                 result.warnings.append(
                     f"O centro de massa de xtbopt.xyz está a {offset:.2f} Å da origem: o quadrupolo não está referido "

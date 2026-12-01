@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- xTB: opção **Quadrupolo na geometria centrada** (`xtb.quad_centered`, desligada por padrão; GFN2-xTB e g-xTB via
+  xtb). Depois da otimização, copia a geometria final com o centro de massa na origem e os eixos principais de inércia
+  nos eixos (sinal fixo pelo terceiro momento de massa) e calcula dipolo e quadrupolo num ponto único em `quad/`
+  (`quad.out`). O parser passa a usar esses valores e mede a origem na cópia centrada. Motivo: o xtb refere o
+  quadrupolo à origem das coordenadas e a otimização desloca a molécula (até 0,67 Å no teste do P3HT), então as
+  componentes não eram comparáveis entre moléculas. Desligada, o script da etapa não muda.
 - **Biblioteca de manuais** dos programas do pipeline (ORCA 6.1, xtb e CREST/CENSO, g-xTB, std2/stda, xtb4stda,
   DFTB+, RDKit, Open Babel, Torque, OpenPBS, Slurm e Open MPI): `polycalc manuais baixar|importar|indexar|buscar|status`
   e cartão em **Ambiente**. Os manuais são baixados da fonte oficial para a pasta de dados (nunca vão no repositório) e
