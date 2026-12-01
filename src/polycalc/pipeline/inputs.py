@@ -81,6 +81,49 @@ def xtb_args(prm: dict, *, opt: bool) -> list[str]:
     return parts
 
 
+QUAD_METHODS = ("gfn2", "gxtb_tblite")  # os que imprimem "molecular quadrupole" no xtb
+
+# Centra no centro de massa e alinha os eixos principais de inércia (menor momento em x, como center_xyz_block), com
+# sinal fixo: x e y apontam para onde o terceiro momento de massa é positivo; z = x × y. Python puro (sem numpy), porque
+# roda no nó do cluster.
+CENTER_XYZ_PY = r'''import math, sys
+M = {"H": 1.008, "B": 10.81, "C": 12.011, "N": 14.007, "O": 15.999, "F": 18.998, "Si": 28.085, "P": 30.974,
+     "S": 32.06, "Cl": 35.45, "Se": 78.971, "Br": 79.904, "I": 126.904}
+L = open(sys.argv[1]).read().splitlines(); n = int(L[0].split()[0])
+el = [l.split()[0] for l in L[2:2 + n]]; X = [[float(v) for v in l.split()[1:4]] for l in L[2:2 + n]]
+m = [M[e.capitalize()] for e in el]; tm = sum(m)
+c = [sum(mi * x[k] for mi, x in zip(m, X)) / tm for k in range(3)]
+Y = [[x[k] - c[k] for k in range(3)] for x in X]
+I = [[sum(mi * ((sum(y[t] ** 2 for t in range(3)) if a == b else 0.0) - y[a] * y[b]) for mi, y in zip(m, Y)) for b in range(3)] for a in range(3)]
+V = [[1.0 if a == b else 0.0 for b in range(3)] for a in range(3)]
+A = [row[:] for row in I]
+for _ in range(100):  # Jacobi
+    p, q = max(((0, 1), (0, 2), (1, 2)), key=lambda t: abs(A[t[0]][t[1]]))
+    if abs(A[p][q]) < 1e-12:
+        break
+    th = 0.5 * math.atan2(2 * A[p][q], A[q][q] - A[p][p]); cs, sn = math.cos(th), math.sin(th)
+    for k in range(3):
+        akp, akq = A[k][p], A[k][q]; A[k][p], A[k][q] = cs * akp - sn * akq, sn * akp + cs * akq
+    for k in range(3):
+        apk, aqk = A[p][k], A[q][k]; A[p][k], A[q][k] = cs * apk - sn * aqk, sn * apk + cs * aqk
+    for k in range(3):
+        vkp, vkq = V[k][p], V[k][q]; V[k][p], V[k][q] = cs * vkp - sn * vkq, sn * vkp + cs * vkq
+order = sorted(range(3), key=lambda i: A[i][i]); ax = [[V[k][i] for k in range(3)] for i in order]
+for i in (0, 1):
+    pr = [sum(y[k] * ax[i][k] for k in range(3)) for y in Y]
+    s3 = sum(mi * v ** 3 for mi, v in zip(m, pr))
+    if abs(s3) < 1e-6:
+        s3 = next((v for v in pr if abs(v) > 1e-3), 1.0)
+    if s3 < 0:
+        ax[i] = [-v for v in ax[i]]
+a, b = ax[0], ax[1]; ax[2] = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+print(n); print("centrado: centro de massa na origem, eixos principais de inercia (PolyCalc)")
+for e, y in zip(el, Y):
+    r = [sum(y[k] * ax[i][k] for k in range(3)) for i in range(3)]
+    print("%-2s %15.8f %15.8f %15.8f" % (e, *[0.0 if abs(v) < 5e-9 else v for v in r]))
+'''
+
+
 def xtb_cycles(prm: dict) -> list[str]:
     """``--cycles N`` só quando o usuário fixa um limite; 0 deixa o xtb decidir (200 a 10000, pelos graus de liberdade)."""
     cycles = int(prm.get("cycles") or 0)
@@ -181,6 +224,19 @@ def xtb_stage_script(prm: dict) -> str:
         for solvent in _solvent_list(prm.get("vipea_solvents")):
             solv = " ".join(shlex.quote(t) for t in xtb_vipea_args({**prm, "solvation": "alpb", "solvent": solvent}))
             lines.append(f'"$XTB" xtbopt.xyz {solv} > props_alpb_{solvent}.out 2>> xtb.err')
+    if prm.get("quad_centered") and prm["method"] in QUAD_METHODS:
+        sp = " ".join(shlex.quote(t) for t in [*xtb_args(prm, opt=False), "--iterations", str(int(prm["iterations"]))])
+        lines += [
+            "# Quadrupolo referido ao centro de massa: cópia centrada e alinhada, ponto único numa subpasta (opção quad_centered)",
+            "rm -rf quad quad.out; mkdir -p quad",
+            "if python3 - xtbopt.xyz > quad/input.xyz <<'POLYCALC_CENTER'",
+            CENTER_XYZ_PY.rstrip("\n"),
+            "POLYCALC_CENTER",
+            "then",
+            f'  ( cd quad && "$XTB" input.xyz {sp} > ../quad.out 2> xtb.err ) || true',
+            '  grep -q "molecular quadrupole" quad.out 2>/dev/null || echo "quadrupolo centrado: o xtb não imprimiu o quadrupolo" >> xtb.err',
+            'else echo "quadrupolo centrado: python3 indisponível ou XYZ ilegível; quadrupolo fica o da otimização" >> xtb.err; fi',
+        ]
     lines.append("test -s xtbopt.xyz")
     return "\n".join(lines)
 
