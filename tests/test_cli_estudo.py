@@ -123,8 +123,11 @@ def test_fluxo_completo_criar_importar_pacote_saidas_exportar(home, tmp_path, ca
     assert homo and {float(r[homo[0]]) for r in th_rows} == {-9.5}
 
     # exportar de novo sem --sobrescrever é recusado; com ele, funciona
+    exports = Path(home) / "exports"
+    before = sorted(exports.iterdir())
     code, _, err = cli(capsys, "estudo", "--home", home, "exportar", study, "--saida", str(dest), "--formato", "csv")
     assert code == 1 and "sobrescrever" in err
+    assert sorted(exports.iterdir()) == before  # a recusa vem antes de gravar um dataset novo
     code, _, _ = cli(capsys, "estudo", "--home", home, "exportar", study, "--saida", str(dest), "--formato", "csv",
                      "--sobrescrever")
     assert code == 0
@@ -197,8 +200,45 @@ def test_sem_configuracao_os_padroes_neutros_exigem_escolha_do_dft(home, tmp_pat
     polymers = tmp_path / "p.csv"
     polymers.write_text(CSV, encoding="utf-8")
     cli(capsys, "estudo", "--home", home, "importar-polimeros", "C", str(polymers))
-    code, out, _ = cli(capsys, "estudo", "--home", home, "pacote", "C", "--n", "1", "--json")
-    assert code == 1 and out["pacotes"] == [] and len(out["falhas"]) == 2
+    code, out, err = cli(capsys, "estudo", "--home", home, "pacote", "C", "--n", "1", "--json")
+    assert code == 1 and out == ""  # recusa: nada no stdout, o resumo inteiro no stderr
+    doc = json.loads(err)
+    assert doc["ok"] is False and doc["erro"] and doc["pacotes"] == [] and len(doc["falhas"]) == 2
+    assert "funcional" in json.dumps(doc["falhas"], ensure_ascii=False)
+
+    code, out, err = cli(capsys, "estudo", "--home", home, "pacote", "C", "--n", "1")
+    assert code == 1 and out == "" and "FALHOU" in err
+
+
+def test_codigo_3_quando_parte_do_csv_e_recusada(home, tmp_path, capsys, neutral_presets):
+    cli(capsys, "estudo", "--home", home, "criar", "D")
+    polymers = tmp_path / "misto.csv"
+    polymers.write_text("mol_name,smiles_F*\nTH,[*:1]c1ccc([*:2])s1\nRUIM,nao-e-smiles\n", encoding="utf-8")
+    code, out, err = cli(capsys, "estudo", "--home", home, "importar-polimeros", "D", str(polymers), "--json")
+    assert code == 3 and out["ok"] is True and out["importados"] == 1 and out["erros"] == 1
+    assert out["recusados"][0]["name"] == "RUIM"
+
+
+def test_csv_sem_nada_valido_e_codigo_1_no_stderr(home, tmp_path, capsys, neutral_presets):
+    cli(capsys, "estudo", "--home", home, "criar", "E")
+    polymers = tmp_path / "ruim.csv"
+    polymers.write_text("mol_name,smiles_F*\nRUIM,nao-e-smiles\n", encoding="utf-8")
+    code, out, err = cli(capsys, "estudo", "--home", home, "importar-polimeros", "E", str(polymers), "--json")
+    assert code == 1 and out == "" and json.loads(err)["erros"] == 1
+
+
+def test_codigo_2_no_uso_incorreto(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["estudo", "pacote"])  # falta o estudo
+    assert exc.value.code == 2
+
+
+def test_criar_com_codigo_diferente_do_estudo_de_mesmo_nome_e_recusado(home, capsys, neutral_presets):
+    cli(capsys, "estudo", "--home", home, "criar", "Alpha", "--codigo", "AA")
+    code, _, err = cli(capsys, "estudo", "--home", home, "criar", "Alpha", "--codigo", "BB")
+    assert code == 1 and "AA" in err
+    code, out, _ = cli(capsys, "estudo", "--home", home, "listar", "--json")
+    assert len(out["estudos"]) == 1
 
 
 def test_help_documenta_os_comandos(capsys):

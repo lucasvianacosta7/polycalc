@@ -41,8 +41,9 @@ Exemplo só com a pré-otimização e o xTB:
 
 ## Automação
 
-- `--json` em qualquer subcomando imprime um único objeto JSON no stdout. Em caso de erro, o stdout fica vazio e o
-  stderr recebe `{"ok": false, "erro": "...", "detalhes": [...]}`.
+- `--json` em qualquer subcomando imprime um único objeto JSON. Com código 0 ou 3, ele vai para o stdout. Com
+  código 1, o stdout fica vazio e o stderr recebe `{"ok": false, "erro": "...", ...}`, com os detalhes do que foi
+  recusado. Sem `--json`, vale a mesma regra para o texto.
 - Nenhum comando pede nada pelo teclado.
 - Códigos de saída:
 

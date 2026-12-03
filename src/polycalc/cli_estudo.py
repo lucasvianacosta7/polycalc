@@ -102,11 +102,16 @@ def add_parser(sub: Any) -> None:
 # --------------------------------------------------------------------------- #
 
 def _emit(args: argparse.Namespace, data: dict, lines: list[str], code: int = EXIT_OK) -> int:
+    """Sucesso (0) e pendências (3) vão para o stdout; recusa (1) vai inteira para o stderr, com o mesmo resumo."""
+    stream = sys.stderr if code == EXIT_ERRO else sys.stdout
     if getattr(args, "json", False):
-        print(json.dumps({"ok": code != EXIT_ERRO, **data}, ensure_ascii=False, indent=2, default=str))
+        doc = {"ok": code != EXIT_ERRO, **data}
+        if code == EXIT_ERRO:
+            doc = {"ok": False, "erro": lines[0] if lines else "recusado", **data}
+        print(json.dumps(doc, ensure_ascii=False, indent=2, default=str), file=stream)
     else:
         for line in lines:
-            print(line)
+            print(line, file=stream)
     return code
 
 
@@ -222,7 +227,12 @@ def _criar(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .services import structures as S
 
     with db.session() as s:
-        existing = (_find_study(s, args.codigo) if args.codigo else None) or _find_study(s, args.nome)
+        existing = (_find_study(s, args.codigo) if args.codigo else None)
+        if existing is None:
+            existing = _find_study(s, args.nome)
+            if existing is not None and args.codigo and existing.code and existing.code != args.codigo:
+                raise Recusado(f"Já existe o estudo '{args.nome}' ({existing.uid}) com o código {existing.code}, "
+                               f"não {args.codigo}. Use outro nome ou o código certo.")
         created = existing is None
         project = existing or S.create_project(s, {"name": args.nome, "code": args.codigo, "description": args.descricao})
         row = _study_row(project)
@@ -353,6 +363,7 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
 def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .modules.registry import MODULES
     from .services import datasets as D
+    from .services import structures as S
 
     out = _output_dir(args.saida)
     with db.session() as s:
@@ -361,18 +372,23 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
                                         if m in MODULES and MODULES[m].mode != "planned")
         if not modules:
             raise Recusado(f"O estudo {project.uid} ainda não tem resultados importados para exportar.")
+        name = args.nome or "cli"
+        # Mesmo nome que export_dataset dá aos arquivos: a saída é conferida antes de o dataset existir.
+        stem = S.safe_name(f"{project.name}_{name}")
+        targets = {fmt: out / f"{stem}.{fmt}" for fmt in FORMATOS[args.formato]}
+        links = [str(t) for t in targets.values() if t.is_symlink()]
+        if links:
+            raise Recusado("Na pasta de saída há um link com o nome do arquivo; apague-o antes: " + ", ".join(links))
+        clash = [str(t) for t in targets.values() if t.exists()]
+        if clash and not args.sobrescrever:
+            raise Recusado("Já existe na pasta de saída (use --sobrescrever): " + ", ".join(clash))
         config: dict = {"mode": args.linha, "modules": [{"module": m} for m in modules]}
-        dataset = D.export_dataset(s, settings, project.uid, args.nome or "cli", config)
+        dataset = D.export_dataset(s, settings, project.uid, name, config)
         files = {k: Path(v) for k, v in (dataset.files or {}).items()}
         info = {"dataset": dataset.uid, "linhas": dataset.n_rows, "colunas": dataset.n_columns, "estudo": project.uid}
-    wanted = {fmt: files[fmt] for fmt in FORMATOS[args.formato]}
-    targets = {fmt: out / src.name for fmt, src in wanted.items()}
-    clash = [str(t) for t in targets.values() if t.exists()]
-    if clash and not args.sobrescrever:
-        raise Recusado("Já existe na pasta de saída (use --sobrescrever): " + ", ".join(clash))
     out.mkdir(parents=True, exist_ok=True)
-    for fmt, src in wanted.items():
-        shutil.copyfile(src, targets[fmt])
+    for fmt, target in targets.items():
+        shutil.copyfile(files[fmt], target)
     data = {**info, "modulos": modules, "arquivos": {fmt: str(t) for fmt, t in targets.items()}}
     lines = [f"{info['estudo']}: {info['linhas']} linha(s) × {info['colunas']} coluna(s) ({', '.join(modules)})"]
     lines += [f"  {fmt}: {t}" for fmt, t in targets.items()]
