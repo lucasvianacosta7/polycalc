@@ -953,9 +953,11 @@ export async function manualsCard(app, { onReload, pollers } = {}) {
   };
   q.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
   if (busy) {
+    // Só recarrega se o usuário continua na mesma tela (evita desenhar Ambiente dentro de Manuais).
+    const origin = location.hash;
     const id = setTimeout(() => {
       pollers?.delete(id);
-      if (location.hash.startsWith("#/env") || location.hash.startsWith("#/manuals")) reload();
+      if (location.hash === origin) reload();
     }, 5000);
     pollers?.add(id);
   }

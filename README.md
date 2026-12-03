@@ -22,7 +22,7 @@ Detalhes e parâmetros estão em [`docs/PIPELINE.md`](docs/PIPELINE.md).
 O código traz só padrões neutros. DFT e TD-DFT não têm funcional nem base padrão: a escolha é de quem calcula.
 Um grupo pode instalar os próprios padrões num arquivo fora do repositório (`polycalc presets install`).
 
-O histórico (projetos, oligômeros, execuções e datasets) fica no menu **Histórico**.
+O histórico (projetos, oligômeros, execuções e datasets) fica no menu **Estudos**; as telas técnicas ficam no grupo **Avançado** do menu (recolhido por padrão).
 
 ## Recursos
 
