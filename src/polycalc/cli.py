@@ -5,6 +5,7 @@
     polycalc db upgrade       # atualiza o banco (com backup, no SQLite)
     polycalc timing scan PASTA   # lê os tempos de parede das saídas de uma pasta (base da estimativa)
     polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
+    polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
 
 from __future__ import annotations
@@ -97,7 +98,14 @@ def main(argv: list[str] | None = None) -> int:
     m_bus.add_argument("--etapa", default=None, help="xtb, stda, dft, tddft, dftb, ff, scan, cluster")
     m_bus.add_argument("-n", type=int, default=5)
 
+    from . import cli_estudo
+
+    cli_estudo.add_parser(sub)
+
     args = parser.parse_args(argv)
+
+    if args.command == "estudo":
+        return cli_estudo.run(args)
 
     if args.command == "manuais":
         from pathlib import Path

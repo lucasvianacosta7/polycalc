@@ -1,0 +1,74 @@
+# Linha de comando: um estudo inteiro sem abrir a interface
+
+`polycalc estudo` faz pela linha de comando o mesmo fluxo da tela, usando os mesmos serviços: criar o estudo,
+importar os polímeros, gerar o pacote de entradas, importar as saídas e exportar a tabela. Serve para scripts e
+agentes. Nada aqui pede senha, conecta a um cluster ou roda cálculo: o pacote é gerado para rodar fora
+(`bash run.sh` ou a fila do cluster) e a pasta com as saídas volta pelo `importar-saidas`.
+
+Todos os comandos aceitam `--home PASTA` (antes do subcomando: `polycalc estudo --home PASTA criar …`) para
+escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_data`.
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `polycalc estudo criar NOME [--codigo C] [--descricao D]` | Cria o estudo. Se já existe um com o mesmo código ou nome, só o localiza (não duplica). |
+| `polycalc estudo listar` | Lista os estudos, com código e número de polímeros. |
+| `polycalc estudo importar-polimeros ESTUDO arquivo.csv [--n 1 2 3]` | Importa polímeros de um CSV no formato do estágio 0 (`mol_name`, `smiles_F*`, `smiles_T*`). Com `--n`, já gera os oligômeros. |
+| `polycalc estudo pacote ESTUDO [--config config.json] [--n 1 2 3] [--variante full] [--nome A]` | Gera uma pasta de entradas por polímero (modo pacote), com `run.sh`, `manifest.json` e as entradas de cada etapa. |
+| `polycalc estudo importar-saidas ESTUDO PASTA` | Lê as saídas de um pacote já executado com os parsers do PolyCalc e grava no estudo. |
+| `polycalc estudo exportar ESTUDO --saida PASTA [--formato csv\|xlsx\|ambos] [--modulo xtb]` | Exporta a tabela do estudo (dataset) para a pasta indicada. |
+
+`ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
+nome, o comando recusa e pede o `PRJ-…`.
+
+### Configuração do pacote
+
+`--config` recebe um JSON com a mesma forma da configuração da tela (`{"stages": {…}}`). O que não estiver no arquivo
+vem dos padrões ativos. Sem `--config`, valem só os padrões ativos: os neutros do repositório ou o pacote do
+laboratório instalado com `polycalc presets install` (fora do git). Nos padrões neutros, DFT e TD-DFT não têm
+funcional nem base. Então, se essas etapas estiverem ligadas, a escolha tem de vir no `--config` ou no pacote de
+padrões; sem ela, o comando recusa e diz o que falta.
+
+Exemplo só com a pré-otimização e o xTB:
+
+```json
+{"stages": {"xtb": {"enabled": true}, "stda": {"enabled": false}, "dft": {"enabled": false},
+            "tddft": {"enabled": false}, "desc": {"enabled": false}}}
+```
+
+`--n` substitui os tamanhos N da configuração.
+
+## Automação
+
+- `--json` em qualquer subcomando imprime um único objeto JSON no stdout. Em caso de erro, o stdout fica vazio e o
+  stderr recebe `{"ok": false, "erro": "...", "detalhes": [...]}`.
+- Nenhum comando pede nada pelo teclado.
+- Códigos de saída:
+
+| Código | Significado |
+|---|---|
+| 0 | sucesso |
+| 1 | recusado ou erro (estudo inexistente, caminho inválido, configuração incompleta, nada importado do CSV) |
+| 2 | uso incorreto (opção desconhecida, argumento faltando) |
+| 3 | concluído com pendências (linhas do CSV recusadas, pacotes que falharam, etapas importadas com falha ou nenhuma etapa concluída) |
+
+## Caminhos aceitos
+
+- **CSV e configuração:** precisam ser arquivos comuns em UTF-8. O limite é de 5 MB para o CSV e de 1 MB para a configuração.
+- **Pasta do `importar-saidas`:** precisa ser um pacote do PolyCalc, com `manifest.json`, e o pacote tem de ser do
+  estudo informado. Um link simbólico dentro da pasta que aponte para fora dela faz o comando recusar a importação
+  inteira, porque os arquivos importados são copiados para a pasta de dados.
+- **`--saida` do `exportar`:** precisa ser uma pasta, e é criada se não existir. Arquivos de mesmo nome só são
+  substituídos com `--sobrescrever`.
+
+## Exemplo de ponta a ponta
+
+```bash
+polycalc estudo criar "Meu estudo" --codigo ME1 --json
+polycalc estudo importar-polimeros ME1 polimeros.csv
+polycalc estudo pacote ME1 --config config.json --n 1 2 3 --json   # pastas em <home>/pipelines/PIPE-…
+# … rodar "bash run.sh" em cada pasta (ou no cluster) e trazer a pasta de volta …
+polycalc estudo importar-saidas ME1 caminho/do/pacote/PIPE-xxxx
+polycalc estudo exportar ME1 --saida tabelas --formato ambos
+```

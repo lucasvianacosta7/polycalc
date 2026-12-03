@@ -85,6 +85,7 @@ nos datasets.
 - **Origem padronizada:** todo `00_ff/geom.xyz` sai com o centro de massa na origem e o eixo de menor momento de inércia (a cadeia) em x. O quadrupolo do xTB depende da origem e da orientação.
 - **Quadrupolo:** o parser do xTB acrescenta `quad_q1 ≤ quad_q2 ≤ quad_q3`, `quad_trace`, `quad_anisotropy` = √(((q1−q2)²+(q2−q3)²+(q3−q1)²)/2) e `quad_origin_offset_A` (distância do centro de massa de `xtbopt.xyz` à origem; acima de 0,05 Å avisa). Use os invariantes, não `Qxx..Qzz`.
 - **Lote:** `POST /api/pipeline/batch` (ou "todos os polímeros do projeto" na tela) cria um pipeline por polímero do projeto na variante escolhida. A variante `truncated` é a capeada com CH3 (coluna `smiles_T*`).
+- **Pela linha de comando:** `polycalc estudo` cria o estudo, importa o CSV, gera os pacotes, importa as saídas e exporta a tabela sem abrir a tela (veja [`CLI.md`](CLI.md)).
 - **Conjuntos de geometrias:** `polycalc export-geometries PASTA_DO_PACOTE DESTINO` junta `xtbopt/<nome>_N<n>.xyz` e `dftopt/<nome>_N<n>.xyz` e lista o que falta.
 
 ## Do SMILES à tabela, sem ficar esperando
