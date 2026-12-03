@@ -271,7 +271,10 @@ def test_install_guide_covers_every_program_with_linux_first(tmp_path):
 
 def test_ui_has_an_installation_entry_point():
     web = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web"
-    assert 'href="#/install"' in (web / "index.html").read_text(encoding="utf-8")
+    html = (web / "index.html").read_text(encoding="utf-8")
+    assert 'href="#/install"' in html
+    adv = re.search(r'<details[^>]*id="nav-advanced"[^>]*>(.*?)</details>', html, re.S)
+    assert adv and 'href="#/install"' in adv.group(1)
     assert "#\\/install" in (web / "assets" / "app.js").read_text(encoding="utf-8")
     js = (web / "assets" / "pipeline.js").read_text(encoding="utf-8")
     assert "export async function viewInstall" in js and "/api/environment/install-guide" in js

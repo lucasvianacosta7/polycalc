@@ -2,9 +2,10 @@
 import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
 import { tabAnalysis, viewBenchmark } from "./analysis.js";
+import { diagnosisSection } from "./diagnosis.js";
 import { progressBar, tabTracking } from "./tracking.js";
 import { updatesCard } from "./updates.js";
-import { viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
+import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
   logViewer,
   badge, closeModal, debounce, fmt, fmtDate, h, helpTip, legend, moleculeViewer, mount, openModal, parseNList,
@@ -69,27 +70,46 @@ function stopPollers() {
   state.pollers.clear();
 }
 
+const ADVANCED_SECTIONS = new Set(["bench", "env", "install", "manuals", "diagnosis", "ai", "updates"]);
+const DIAG_STATUSES = ["failed", "completed_with_warnings"];
+
+export function navSectionFor(hash) {
+  if (hash.startsWith("#/benchmark")) return "bench";
+  if (hash.startsWith("#/env")) return "env";
+  if (hash.startsWith("#/install")) return "install";
+  if (hash.startsWith("#/manuals")) return "manuals";
+  if (hash.startsWith("#/diagnosis")) return "diagnosis";
+  if (hash.startsWith("#/ai")) return "ai";
+  if (hash.startsWith("#/updates")) return "updates";
+  return "studies";
+}
+
 const routes = [
-  [/^#?\/?$/, () => { crumbs(); return viewPipeline(app, state); }],
-  [/^#\/projects$/, viewProjects],
-  [/^#\/env$/, async () => { crumbs(); await viewEnvironment(app); app.append(updatesCard()); }],
-  [/^#\/install$/, () => { crumbs({ label: "Instalação" }); return viewInstall(app); }],
-  [/^#\/benchmark$/, () => { crumbs({ label: "Benchmark de tempos" }); return viewBenchmark(app); }],
+  [/^#?\/?$/, () => { crumbs({ label: "Estudos", href: "#/projects" }, { label: "Novo cálculo" }); return viewPipeline(app, state); }],
+  [/^#\/(?:projects|studies)$/, viewProjects],
+  [/^#\/env$/, async () => { crumbs({ label: "Avançado" }, { label: "Ambiente" }); await viewEnvironment(app); app.append(updatesCard()); }],
+  [/^#\/install$/, () => { crumbs({ label: "Avançado" }, { label: "Instalação" }); return viewInstall(app); }],
+  [/^#\/benchmark$/, () => { crumbs({ label: "Avançado" }, { label: "Benchmark" }); return viewBenchmark(app); }],
+  [/^#\/manuals$/, viewManuals],
+  [/^#\/diagnosis$/, viewDiagnosis],
+  [/^#\/ai$/, viewAiConsult],
+  [/^#\/updates$/, viewUpdates],
   [/^#\/p\/([^/]+)\/new-unit$/, viewNewUnit],
   [/^#\/p\/([^/]+)(?:\/(\w+))?$/, viewProject],
   [/^#\/m\/([^/]+)$/, viewMonomer],
 ];
 
-async function route() {
+export async function route() {
   stopPollers();
   closeModal();
   const hash = location.hash || "#/";
-  const section = hash.startsWith("#/env") ? "env" : hash.startsWith("#/install") ? "install" : hash.startsWith("#/benchmark") ? "bench"
-    : (hash === "#/" || hash === "#" ? "home" : "projects");
+  const section = navSectionFor(hash);
   document.querySelectorAll(".sidenav a").forEach((a) => {
     if (a.dataset.nav === section) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
+  const adv = document.getElementById("nav-advanced");
+  if (adv) adv.open = ADVANCED_SECTIONS.has(section);
   setNavOpen(false);
   for (const [re, view] of routes) {
     const m = hash.match(re);
@@ -103,7 +123,7 @@ async function route() {
       return;
     }
   }
-  mount(app, h("div", { class: "empty" }, "Página não encontrada. ", h("a", { href: "#/" }, "Voltar ao início")));
+  mount(app, h("div", { class: "empty" }, "Página não encontrada. ", h("a", { href: "#/projects" }, "Voltar para Estudos")));
 }
 window.addEventListener("hashchange", () => { if (session.user) route(); });
 
@@ -183,7 +203,108 @@ async function guard(fn, button) {
 }
 
 // ---------------------------------------------------------------------------
-// Projetos
+// Avançado (Manuais, Diagnóstico, Consulta à IA e Atualizações)
+// ---------------------------------------------------------------------------
+
+async function viewManuals() {
+  crumbs({ label: "Avançado" }, { label: "Manuais" });
+  const card = await manualsCard(app, { onReload: viewManuals, pollers: state.pollers });
+  mount(app,
+    h("div", { class: "page-head" },
+      h("div", {}, h("p", { class: "eyebrow" }, "Avançado"), h("h1", {}, "Manuais"),
+        h("p", { class: "muted" }, "Biblioteca local dos manuais dos programas de cálculo e busca por trecho."))),
+    card);
+}
+
+async function viewUpdates() {
+  crumbs({ label: "Avançado" }, { label: "Atualizações" });
+  mount(app,
+    h("div", { class: "page-head" },
+      h("div", {}, h("p", { class: "eyebrow" }, "Avançado"), h("h1", {}, "Atualizações"),
+        h("p", { class: "muted" }, "Versão do PolyCalc e situação dos pacotes instalados neste computador."))),
+    updatesCard());
+}
+
+async function viewDiagnosis() {
+  crumbs({ label: "Avançado" }, { label: "Diagnóstico" });
+  const runs = await api.get("/api/pipeline?limit=50");
+  const failing = runs.filter((p) => DIAG_STATUSES.includes(p.status));
+  const head = h("div", { class: "page-head" },
+    h("div", {}, h("p", { class: "eyebrow" }, "Avançado"), h("h1", {}, "Diagnóstico"),
+      h("p", { class: "muted" }, "Análise automática de execuções com falha ou aviso e sugestões de correção.")));
+  if (!failing.length) {
+    mount(app, head, h("div", { class: "empty" },
+      h("p", {}, "Nenhuma execução recente com falha ou aviso."),
+      h("p", { class: "small muted" }, "Quando um cálculo falhar, o diagnóstico automático aparece aqui e na janela da execução."),
+      h("a", { class: "button secondary", href: "#/projects" }, "Ir para Estudos")));
+    return;
+  }
+  const detailHost = h("div");
+  const select = h("select", { "aria-label": "Execução com falha ou aviso" }, failing.map((p) =>
+    h("option", { value: p.uid }, `${p.name} · ${p.uid} (${fmtDate(p.created_at)})`)));
+  function drawSelected() {
+    const p = failing.find((x) => x.uid === select.value) || failing[0];
+    mount(detailHost, h("section", { class: "card" },
+      h("div", { class: "row" },
+        h("strong", {}, p.name), badge(p.status), h("span", { class: "small muted mono" }, p.uid),
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "secondary small", onclick: () => showPipeline(p.uid) }, "Abrir execução")),
+      diagnosisSection(p, viewDiagnosis)));
+  }
+  select.addEventListener("change", drawSelected);
+  mount(app, head,
+    h("div", { class: "card" },
+      h("label", {}, `Execuções com falha ou aviso (${failing.length})`),
+      select),
+    detailHost);
+  drawSelected();
+}
+
+async function viewAiConsult() {
+  crumbs({ label: "Avançado" }, { label: "Consulta à IA" });
+  const runs = await api.get("/api/pipeline?limit=50");
+  const failing = runs.filter((p) => DIAG_STATUSES.includes(p.status));
+  const head = h("div", { class: "page-head" },
+    h("div", {}, h("p", { class: "eyebrow" }, "Avançado"), h("h1", {}, "Consulta à IA"),
+      h("p", { class: "muted" }, "Segunda opinião sob demanda para execuções com falha ou aviso.")));
+  const privacy = h("p", { class: "small muted" },
+    "A IA só é consultada quando você clica no botão. Ela recebe apenas as últimas linhas das saídas e os parâmetros das etapas com falha — nunca o perfil do cluster. A credencial vem do ambiente (ANTHROPIC_API_KEY) e não é gravada.");
+  if (!failing.length) {
+    mount(app, head, h("div", { class: "card stack" },
+      privacy,
+      h("div", { class: "empty" },
+        h("p", {}, "Nenhuma execução recente com falha ou aviso para consultar."),
+        h("a", { class: "button secondary", href: "#/projects" }, "Ir para Estudos"))));
+    return;
+  }
+  const select = h("select", { "aria-label": "Execução para consultar" }, failing.map((p) =>
+    h("option", { value: p.uid }, `${p.name} · ${p.uid} (${fmtDate(p.created_at)})`)));
+  const outHost = h("div");
+  const askBtn = h("button", { type: "button", onclick: async () => {
+    const uid = select.value;
+    askBtn.disabled = true;
+    mount(outHost, h("p", { class: "small muted" }, "Consultando a IA…"));
+    try {
+      const r = await api.post(`/api/pipeline/${uid}/ask-ai`);
+      mount(outHost, h("div", { class: "callout" },
+        h("div", { class: "small muted" }, `Sugestão da IA (${r.model}) — nada foi aplicado`),
+        h("p", { style: { whiteSpace: "pre-wrap" } }, r.text)));
+    } catch (err) {
+      mount(outHost, h("div", { class: "callout fail" }, err.message));
+    }
+    askBtn.disabled = false;
+  } }, "Pedir uma segunda opinião à IA");
+  const openBtn = h("button", { type: "button", class: "secondary", onclick: () => showPipeline(select.value) }, "Abrir execução");
+  mount(app, head,
+    h("div", { class: "card stack" },
+      h("div", {}, h("label", {}, `Execução com falha ou aviso (${failing.length})`), select),
+      h("div", { class: "row" }, askBtn, openBtn),
+      privacy,
+      outHost));
+}
+
+// ---------------------------------------------------------------------------
+// Estudos (API: /api/projects)
 // ---------------------------------------------------------------------------
 
 // E11-S02 (spec project-visibility): quem vê o projeto e quem criou.
@@ -206,7 +327,7 @@ function visibilityFieldset(current = "lab") {
 }
 
 async function viewProjects() {
-  crumbs({ label: "Histórico" });
+  crumbs({ label: "Estudos" });
   const projects = await api.get("/api/projects");
   let filter = "all";
   const listHost = h("div");
@@ -224,20 +345,20 @@ async function viewProjects() {
         p.purpose ? h("p", { class: "muted small", style: { margin: "4px 0 0" } }, p.purpose) : null,
         h("div", { class: "row small muted", style: { marginTop: "6px" } },
           `${p.n_monomers} unidades · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets · criado por ${ownerLabel(p)} · ${fmtDate(p.created_at)}`))))
-      : h("div", { class: "empty" }, filter === "mine" ? "Você não tem projetos privados."
-        : filter === "lab" ? "Nenhum projeto do laboratório." : "Nenhum projeto ainda. Crie o primeiro ao lado."));
+      : h("div", { class: "empty" }, filter === "mine" ? "Você não tem estudos privados."
+        : filter === "lab" ? "Nenhum estudo do laboratório." : "Nenhum estudo ainda. Crie o primeiro ao lado."));
   }
   const form = h("form", { class: "card stack" },
-    h("h2", {}, "Novo projeto"),
+    h("h2", {}, "Novo estudo"),
     h("div", { class: "field-row" },
-      h("div", {}, h("label", {}, "Nome do projeto"), h("input", { name: "name", required: true, placeholder: "ex.: Doadores — série A" })),
+      h("div", {}, h("label", {}, "Nome do estudo"), h("input", { name: "name", required: true, placeholder: "ex.: Doadores — série A" })),
       h("div", {}, h("label", {}, "Código ", h("span", { class: "hint" }, "(opcional)")), h("input", { name: "code", placeholder: "ex.: PC-001" }))),
     h("div", {}, h("label", {}, "Finalidade do estudo ", h("span", { class: "hint" }, "(opcional)")),
       h("input", { name: "purpose", placeholder: "ex.: triagem de propriedades optoeletrônicas para OPV" })),
     h("div", {}, h("label", {}, "Descrição / referência ", h("span", { class: "hint" }, "(opcional)")),
       h("textarea", { name: "description", rows: 2, style: { fontFamily: "inherit" } })),
     visibilityFieldset("lab"),
-    h("div", { class: "row end" }, h("button", { type: "submit" }, "Criar projeto")));
+    h("div", { class: "row end" }, h("button", { type: "submit" }, "Criar estudo")));
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(form));
@@ -247,8 +368,9 @@ async function viewProjects() {
 
   mount(app,
     h("div", { class: "page-head" },
-      h("div", {}, h("p", { class: "eyebrow" }, "Projetos e resultados"), h("h1", {}, "Histórico"),
-        h("p", { class: "muted" }, "Cada projeto reúne unidades monoméricas, oligômeros, cálculos e datasets com rastreabilidade completa."))),
+      h("div", {}, h("p", { class: "eyebrow" }, "Estudos e resultados"), h("h1", {}, "Estudos"),
+        h("p", { class: "muted" }, "Cada estudo reúne unidades monoméricas, oligômeros, cálculos e datasets com rastreabilidade completa.")),
+      h("a", { class: "button secondary", href: "#/" }, "Novo cálculo")),
     h("div", { class: "grid two" },
       h("div", { class: "stack" }, h("div", { class: "row" }, h("span", { class: "small muted" }, "Mostrar:"), seg), listHost),
       form));
@@ -273,10 +395,10 @@ function changeVisibility(project) {
 }
 
 function projectNotFound() {
-  crumbs({ label: "Histórico", href: "#/projects" }, { label: "Não encontrado" });
+  crumbs({ label: "Estudos", href: "#/projects" }, { label: "Não encontrado" });
   mount(app, h("div", { class: "empty", "data-testid": "e11-s02-not-found" },
-    h("p", {}, "Projeto não encontrado. Ele pode ter sido removido ou ser privado de outro pesquisador."),
-    h("a", { class: "button", href: "#/projects" }, "Ir para o Histórico")));
+    h("p", {}, "Estudo não encontrado. Ele pode ter sido removido ou ser privado de outro pesquisador."),
+    h("a", { class: "button", href: "#/projects" }, "Ir para Estudos")));
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +419,7 @@ async function viewProject(uid, tab = "overview") {
     throw err;
   }
   const canChange = !project.owner || (session.user && project.owner.uid === session.user.uid);
-  crumbs({ label: "Histórico", href: "#/projects" }, { label: project.name });
+  crumbs({ label: "Estudos", href: "#/projects" }, { label: project.name });
   const counts = { units: project.n_monomers, oligomers: project.n_oligomers, datasets: project.n_datasets };
   const body = h("div");
   mount(app,
@@ -433,7 +555,7 @@ async function tabUnits(project, body) {
 
 async function viewNewUnit(uid) {
   const project = await api.get(`/api/projects/${uid}`);
-  crumbs({ label: "Histórico", href: "#/projects" }, { label: project.name, href: `#/p/${uid}` }, { label: "Nova unidade" });
+  crumbs({ label: "Estudos", href: "#/projects" }, { label: project.name, href: `#/p/${uid}` }, { label: "Nova unidade" });
   const sel = { tail: null, head: null };
   let preview = null;
 
@@ -556,7 +678,7 @@ async function viewNewUnit(uid) {
 async function viewMonomer(uid) {
   const m = await api.get(`/api/monomers/${uid}`);
   const projectUid = m.project_uid;
-  crumbs({ label: "Histórico", href: "#/projects" }, projectUid ? { label: "Projeto", href: `#/p/${projectUid}/units` } : { label: "Projeto" }, { label: m.name });
+  crumbs({ label: "Estudos", href: "#/projects" }, projectUid ? { label: "Estudo", href: `#/p/${projectUid}/units` } : { label: "Estudo" }, { label: m.name });
   const t = m.templates[0];
   const viewer = h("div", { class: "mol-scroll" });
   const nInput = h("input", { value: "", placeholder: "ex.: 5,6" });

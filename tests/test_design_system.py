@@ -101,7 +101,16 @@ def test_u4_cyan_is_never_text_color():
 def test_u5_shell_structure():
     assert re.search(r'<aside[^>]*id="sidebar"', HTML)
     nav = re.search(r'<nav[^>]*aria-label="Navegação principal"[^>]*>(.*?)</nav>', HTML, re.S)
-    assert nav and {"home", "projects", "env"} <= set(re.findall(r'data-nav="(\w+)"', nav.group(1)))
+    assert nav
+    body = nav.group(1)
+    # Lote 3: 1 item principal (Estudos) + grupo recolhido por padrão (Avançado, sem atributo open).
+    adv = re.search(r'<details([^>]*)id="nav-advanced"([^>]*)>(.*?)</details>', body, re.S)
+    assert adv and not re.search(r'\bopen\b', f"{adv.group(1)} {adv.group(2)}")
+    assert re.search(r"<summary>\s*Avançado\s*</summary>", adv.group(3))
+    top_links = re.findall(r'data-nav="(\w+)"', body[:adv.start()])
+    assert top_links == ["studies"]
+    adv_links = re.findall(r'data-nav="(\w+)"', adv.group(3))
+    assert adv_links == ["bench", "env", "install", "manuals", "diagnosis", "ai", "updates"]
     toggle = re.search(r'<button[^>]*id="menu-toggle"[^>]*>', HTML)
     assert toggle and 'aria-controls="sidebar"' in toggle.group(0) and "aria-expanded" in toggle.group(0)
     assert 'id="crumbs"' in HTML
@@ -444,4 +453,58 @@ def test_ux2_pipeline_window_updates_in_place(ux2_pipeline):
 def test_ux2_breadcrumb_matches_the_menu():
     app_js = (WEB / "assets" / "app.js").read_text(encoding="utf-8")
     assert 'label: "Projetos", href: "#/projects"' not in app_js
-    assert app_js.count('{ label: "Histórico", href: "#/projects" }') == 4 and 'crumbs({ label: "Histórico" });' in app_js
+    assert 'label: "Histórico", href: "#/projects"' not in app_js
+    assert 'crumbs({ label: "Histórico" })' not in app_js
+    assert app_js.count('{ label: "Estudos", href: "#/projects" }') == 5 and 'crumbs({ label: "Estudos" });' in app_js
+
+
+# ---------------------------------------------------------------- UX v2, lote 3: menu mínimo e "Avançado" recolhido
+
+
+@pytest.fixture(scope="module")
+def ux2_nav() -> dict:
+    """Roteador real de app.js num DOM mínimo com o menu de index.html e dados sintéticos (tests/js/ux2_nav.mjs)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado: a navegação do shell é verificada onde houver node")
+    harness = Path(__file__).resolve().parent / "js" / "ux2_nav.mjs"
+    out = subprocess.run([node, str(harness), str(WEB)], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(out.stdout)
+
+
+def test_ux2_lote3_advanced_group_starts_collapsed_and_follows_active_route(ux2_nav):
+    """Grupo Avançado começa recolhido, permanece fechado em Estudos e abre quando uma rota avançada está ativa."""
+    assert ux2_nav["initialAdvancedOpen"] is False
+    res = ux2_nav["results"]
+    for main_route in ("#/projects", "#/studies", "#/", "#/p/PRJ-SINT1", "#/p/PRJ-SINT1/units", "#/p/PRJ-SINT1/analysis", "#/m/MON-SINT1"):
+        assert res[main_route]["active"] == ["studies"], main_route
+        assert res[main_route]["advancedOpen"] is False, main_route
+        assert res[main_route]["hasErrorCallout"] is False, main_route
+    expected_adv = {
+        "#/benchmark": ("bench", "Benchmark de tempos"),
+        "#/env": ("env", "Ambiente"),
+        "#/install": ("install", "Instalação"),
+        "#/manuals": ("manuals", "Manuais"),
+        "#/diagnosis": ("diagnosis", "Diagnóstico"),
+        "#/ai": ("ai", "Consulta à IA"),
+        "#/updates": ("updates", "Atualizações"),
+    }
+    for h_route, (nav_id, title) in expected_adv.items():
+        assert res[h_route]["active"] == [nav_id], h_route
+        assert res[h_route]["advancedOpen"] is True, h_route
+        assert res[h_route]["h1"] == [title], h_route
+        assert res[h_route]["hasErrorCallout"] is False, h_route
+
+
+def test_ux2_lote3_legacy_routes_keep_opening_their_screens(ux2_nav):
+    """Rotas antigas (#/, #/projects, #/env, #/install, #/benchmark, #/p/..., #/m/...) seguem abrindo as mesmas telas."""
+    res = ux2_nav["results"]
+    assert res["#/"]["h1"] == ["Novo cálculo"] and "Estrutura" in res["#/"]["h2"]
+    assert res["#/projects"]["h1"] == ["Estudos"] and res["#/projects"]["h2"] == ["Novo estudo"]
+    assert res["#/env"]["h1"] == ["Ambiente"] and "Perfis de cluster" in res["#/env"]["h2"]
+    assert res["#/install"]["h1"] == ["Instalação"] and "1. PolyCalc" in res["#/install"]["h2"]
+    assert res["#/benchmark"]["h1"] == ["Benchmark de tempos"]
+    assert res["#/p/PRJ-SINT1"]["h1"] == ["Estudo Sintético"]
+    assert res["#/p/PRJ-SINT1/units"]["h2"] == ["Importar unidades de CSV"]
+    assert res["#/m/MON-SINT1"]["h2"] == ["Oligômeros"]
+    assert ux2_nav["aiAutoCalled"] is False  # abrir Consulta à IA não dispara chamada externa sozinho
