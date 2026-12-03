@@ -41,7 +41,7 @@ function packagesTable(rows) {
         r.note ? h("div", { class: "muted" }, r.note) : null))))));
 }
 
-export function updatesCard() {
+export function updatesCard({ showTitle = true } = {}) {
   const progHost = h("div", {}, h("p", { class: "muted small" }, "Consultando o GitHub…"));
   const pkgHost = h("div", {}, h("button", { class: "secondary", onclick: async (e) => {
     e.target.disabled = true;
@@ -56,6 +56,7 @@ export function updatesCard() {
     catch (err) { mount(progHost, h("div", { class: "callout fail" }, err.message)); }
   }
   load();
-  return h("section", { class: "card", style: { marginTop: "18px" } }, h("h2", {}, "Atualizações"),
+  return h("section", { class: "card", style: showTitle ? { marginTop: "18px" } : undefined },
+    showTitle ? h("h2", {}, "Atualizações") : null,
     h("h3", {}, "Programa"), progHost, h("h3", {}, "Pacotes"), pkgHost);
 }

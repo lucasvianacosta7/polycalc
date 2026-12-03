@@ -939,12 +939,17 @@ export async function manualsCard(app, { onReload, pollers } = {}) {
     h("td", {}, m.id.startsWith("local-") ? null : h("button", { class: "ghost small", disabled: busy, onclick: async () => {
       await api.post("/api/manuals/download", { ids: [m.id] }); toast(`Baixando ${m.name}…`); reload(); } }, m.downloaded ? "atualizar" : "baixar"))));
   const results = h("div", { class: "stack" });
-  const q = h("input", { type: "search", placeholder: "ex.: SCF not converged, nroots, OMP stack size, qsub mem" });
+  const q = h("input", { type: "search", "aria-label": "Buscar trecho nos manuais",
+    placeholder: "ex.: SCF not converged, nroots, OMP stack size, qsub mem" });
   const run = async () => {
     if (!q.value.trim()) return;
-    const r = await api.get(`/api/manuals/search?q=${encodeURIComponent(q.value)}&limit=10`);
-    mount(results, r.results.length ? manualRefs(r.results) : h("p", { class: "small muted" }, "Nada encontrado nos manuais baixados."));
-    results.querySelector("details")?.setAttribute("open", "");
+    try {
+      const r = await api.get(`/api/manuals/search?q=${encodeURIComponent(q.value)}&limit=10`);
+      mount(results, r.results.length ? manualRefs(r.results) : h("p", { class: "small muted" }, "Nada encontrado nos manuais baixados."));
+      results.querySelector("details")?.setAttribute("open", "");
+    } catch (err) {
+      mount(results, h("div", { class: "callout fail" }, err.message));
+    }
   };
   q.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
   if (busy) {

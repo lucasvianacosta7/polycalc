@@ -222,7 +222,7 @@ async function viewUpdates() {
     h("div", { class: "page-head" },
       h("div", {}, h("p", { class: "eyebrow" }, "Avançado"), h("h1", {}, "Atualizações"),
         h("p", { class: "muted" }, "Versão do PolyCalc e situação dos pacotes instalados neste computador."))),
-    updatesCard());
+    updatesCard({ showTitle: false }));
 }
 
 async function viewDiagnosis() {
@@ -240,21 +240,26 @@ async function viewDiagnosis() {
     return;
   }
   const detailHost = h("div");
-  const select = h("select", { "aria-label": "Execução com falha ou aviso" }, failing.map((p) =>
+  const select = h("select", { id: "diag-run-select" }, failing.map((p) =>
     h("option", { value: p.uid }, `${p.name} · ${p.uid} (${fmtDate(p.created_at)})`)));
   function drawSelected() {
     const p = failing.find((x) => x.uid === select.value) || failing[0];
+    const emptyDiag = h("div", { class: "empty" },
+      p.errors?.length ? h("p", { class: "small" }, p.errors.join(" · ")) : null,
+      h("p", {}, "Nenhuma assinatura conhecida identificada automaticamente nas saídas."),
+      h("p", { class: "small muted" }, "Abra a execução para ver os registros completos ou peça uma segunda opinião em Consulta à IA."),
+      h("a", { class: "button secondary", href: "#/ai" }, "Ir para Consulta à IA"));
     mount(detailHost, h("section", { class: "card" },
       h("div", { class: "row" },
         h("strong", {}, p.name), badge(p.status), h("span", { class: "small muted mono" }, p.uid),
         h("span", { class: "spacer" }),
         h("button", { type: "button", class: "secondary small", onclick: () => showPipeline(p.uid) }, "Abrir execução")),
-      diagnosisSection(p, viewDiagnosis)));
+      diagnosisSection(p, viewDiagnosis, { empty: emptyDiag })));
   }
   select.addEventListener("change", drawSelected);
   mount(app, head,
     h("div", { class: "card" },
-      h("label", {}, `Execuções com falha ou aviso (${failing.length})`),
+      h("label", { for: "diag-run-select" }, `Execuções com falha ou aviso (${failing.length})`),
       select),
     detailHost);
   drawSelected();
@@ -277,27 +282,28 @@ async function viewAiConsult() {
         h("a", { class: "button secondary", href: "#/projects" }, "Ir para Estudos"))));
     return;
   }
-  const select = h("select", { "aria-label": "Execução para consultar" }, failing.map((p) =>
+  const select = h("select", { id: "ai-run-select" }, failing.map((p) =>
     h("option", { value: p.uid }, `${p.name} · ${p.uid} (${fmtDate(p.created_at)})`)));
-  const outHost = h("div");
+  const outHost = h("div", { "aria-live": "polite" });
+  select.addEventListener("change", () => mount(outHost));
   const askBtn = h("button", { type: "button", onclick: async () => {
     const uid = select.value;
     askBtn.disabled = true;
-    mount(outHost, h("p", { class: "small muted" }, "Consultando a IA…"));
+    mount(outHost, h("p", { class: "small muted", role: "status" }, "Consultando a IA…"));
     try {
       const r = await api.post(`/api/pipeline/${uid}/ask-ai`);
       mount(outHost, h("div", { class: "callout" },
         h("div", { class: "small muted" }, `Sugestão da IA (${r.model}) — nada foi aplicado`),
         h("p", { style: { whiteSpace: "pre-wrap" } }, r.text)));
     } catch (err) {
-      mount(outHost, h("div", { class: "callout fail" }, err.message));
+      mount(outHost, h("div", { class: "callout fail", role: "alert" }, err.message));
     }
     askBtn.disabled = false;
   } }, "Pedir uma segunda opinião à IA");
   const openBtn = h("button", { type: "button", class: "secondary", onclick: () => showPipeline(select.value) }, "Abrir execução");
   mount(app, head,
     h("div", { class: "card stack" },
-      h("div", {}, h("label", {}, `Execução com falha ou aviso (${failing.length})`), select),
+      h("div", {}, h("label", { for: "ai-run-select" }, `Execução com falha ou aviso (${failing.length})`), select),
       h("div", { class: "row" }, askBtn, openBtn),
       privacy,
       outHost));
@@ -321,7 +327,7 @@ function visibilityFieldset(current = "lab") {
   const me = session.user ? session.user.name : "você";
   return h("fieldset", { class: "visibility" }, h("legend", {}, "Quem vê"),
     h("label", { class: "check" }, h("input", { type: "radio", name: "visibility", value: "lab", checked: current === "lab" }),
-      h("span", {}, h("strong", {}, "Laboratório"), " — todos os pesquisadores deste computador veem e podem trabalhar neste projeto.")),
+      h("span", {}, h("strong", {}, "Laboratório"), " — todos os pesquisadores deste computador veem e podem trabalhar neste estudo.")),
     h("label", { class: "check" }, h("input", { type: "radio", name: "visibility", value: "private", checked: current === "private" }),
       h("span", {}, h("strong", {}, "Privado"), ` — só você (${me}) vê. Outros pesquisadores não sabem que ele existe.`)));
 }
@@ -384,11 +390,11 @@ function changeVisibility(project) {
     const value = fs.querySelector("input:checked").value;
     if (value === project.visibility) { closeModal(); return; }
     const question = value === "private"
-      ? `Tornar '${project.name}' privado? Os outros pesquisadores deixam de ver o projeto, inclusive os cálculos e datasets que eles fizeram nele.`
+      ? `Tornar '${project.name}' privado? Os outros pesquisadores deixam de ver o estudo, inclusive os cálculos e datasets que eles fizeram nele.`
       : `Tornar '${project.name}' visível para todo o laboratório?`;
-    if (!confirm(legacy ? `${question}\n\nEste projeto é de antes do login e não tem dono: você passa a ser o dono.` : question)) return;
+    if (!confirm(legacy ? `${question}\n\nEste estudo é de antes do login e não tem dono: você passa a ser o dono.` : question)) return;
     const updated = await guard(() => api.post(`/api/projects/${project.uid}/visibility`, { visibility: value }), save);
-    if (updated) { closeModal(); toast(value === "private" ? "Projeto agora é privado." : "Projeto agora é do laboratório."); route(); }
+    if (updated) { closeModal(); toast(value === "private" ? "Estudo agora é privado." : "Estudo agora é do laboratório."); route(); }
   } }, "Salvar");
   openModal(h("h2", {}, "Alterar visibilidade"), fs, h("div", { class: "row end" },
     h("button", { type: "button", class: "tertiary", onclick: closeModal }, "Cancelar"), save));

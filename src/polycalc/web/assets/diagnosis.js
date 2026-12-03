@@ -41,11 +41,11 @@ function highlight(snippet) {
     part.startsWith("[[") ? h("mark", {}, part.slice(2, -2)) : part);
 }
 
-export function diagnosisSection(p, reopen) {
+export function diagnosisSection(p, reopen, { empty = null } = {}) {
   if (!FAILED.includes(p.status)) return null;
   const host = h("div", { class: "stack", style: { marginTop: "12px" } }, h("p", { class: "small muted" }, "Lendo as saídas…"));
   api.get(`/api/pipeline/${p.uid}/diagnosis`).then((d) => {
-    if (!d.diagnoses.length) { mount(host); return; }
+    if (!d.diagnoses.length) { mount(host, empty); return; }
     const plan = d.plan;
     const aiHost = h("div");
     const retry = plan.fixed.length ? h("button", { onclick: async (e) => {
