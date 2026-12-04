@@ -96,6 +96,17 @@ def _map_smiles_to_xyz(smiles: str, xyz_mol: "Chem.Mol") -> tuple["Chem.Mol | No
     return ref, list(match)
 
 
+def _validate_coords(coords: np.ndarray, expected_n: int | None = None) -> np.ndarray:
+    pos = np.asarray(coords, dtype=float)
+    if pos.ndim != 2 or pos.shape[1] != 3 or pos.shape[0] == 0:
+        raise ValueError(f"Coordenadas 3D inválidas ou vazias: formato {pos.shape}.")
+    if expected_n is not None and pos.shape[0] != expected_n:
+        raise ValueError(f"Coordenadas com formato incompatível: esperado ({expected_n}, 3), obtido {pos.shape}.")
+    if not np.all(np.isfinite(pos)):
+        raise ValueError("Coordenadas 3D contêm valores não finitos (NaN/Inf).")
+    return pos
+
+
 def min_nonbonded_distance(
     mol: "Chem.Mol",
     coords: np.ndarray | None = None,
@@ -113,11 +124,10 @@ def min_nonbonded_distance(
         return None
     if coords is None:
         conf = mol.GetConformer()
-        pos = np.array([list(conf.GetAtomPosition(i)) for i in range(n)], dtype=float)
+        raw_pos = np.array([list(conf.GetAtomPosition(i)) for i in range(n)], dtype=float)
     else:
-        pos = np.asarray(coords, dtype=float)
-    if pos.shape != (n, 3):
-        raise ValueError(f"Coordenadas com formato incompatível: esperado ({n}, 3), obtido {pos.shape}.")
+        raw_pos = np.asarray(coords, dtype=float)
+    pos = _validate_coords(raw_pos, expected_n=n)
     topo = Chem.GetDistanceMatrix(mol)
     mask = topo >= float(min_topo)
     np.fill_diagonal(mask, False)
@@ -350,20 +360,30 @@ def check_dihedral_quadrants(
 ) -> dict[str, Any]:
     """Confere na geometria otimizada se algum diedro inter-unidades migrou para o quadrante oposto."""
     symbols, raw_coords = read_xyz_block(xyz)
-    coords = np.asarray(raw_coords, dtype=float)
+    coords = _validate_coords(np.asarray(raw_coords, dtype=float), expected_n=len(symbols))
     warnings: list[str] = []
     if reference_xyz is not None:
-        ref_symbols, _ = read_xyz_block(reference_xyz)
+        ref_symbols, ref_raw_coords = read_xyz_block(reference_xyz)
+        _validate_coords(np.asarray(ref_raw_coords, dtype=float), expected_n=len(ref_symbols))
         if ref_symbols != symbols:
             warnings.append(
                 "A ordem ou composição de átomos do XYZ otimizado difere da geometria de partida; "
                 "checagem de quadrante de diedro inter-unidades não pôde ser aplicada."
             )
-            return {"checked": False, "switched": [], "dihedrals": [], "warnings": warnings}
+            return {
+                "checked": False,
+                "n_checked": 0,
+                "n_switched": 0,
+                "switched": [],
+                "dihedrals": [],
+                "warnings": warnings,
+            }
     measured: list[dict[str, Any]] = []
     switched: list[dict[str, Any]] = []
     n_atoms = len(symbols)
     for row in reference_dihedrals or []:
+        if not isinstance(row, dict):
+            continue
         atoms = row.get("atoms")
         if not isinstance(atoms, (list, tuple)) or len(atoms) != 4:
             continue
@@ -425,7 +445,7 @@ def check_optimized_geometry(
     require_rdkit()
     plan_thr = _check_positive_float(planarity_max_A, "planarity_max_A")
     symbols, raw_coords = read_xyz_block(xyz)
-    coords = np.asarray(raw_coords, dtype=float)
+    coords = _validate_coords(np.asarray(raw_coords, dtype=float), expected_n=len(symbols))
     warnings: list[str] = []
 
     graph_preserved: bool | None = None

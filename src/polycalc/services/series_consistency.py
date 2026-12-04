@@ -264,9 +264,12 @@ def check_dataframe_series(
         for grp_key, sub in df.groupby(group_cols, dropna=False, sort=True):
             keys_tuple = grp_key if isinstance(grp_key, tuple) else (grp_key,)
             gdict = dict(zip(group_cols, keys_tuple))
-            polymer = str(gdict.get("polymer") or "")
-            variant = str(gdict.get("variant") or "")
-            protocol = gdict.get(proto_col) if proto_col else None
+            raw_poly = gdict.get("polymer")
+            raw_var = gdict.get("variant")
+            raw_proto = gdict.get(proto_col) if proto_col else None
+            polymer = "" if raw_poly is None or pd.isna(raw_poly) else str(raw_poly)
+            variant = "" if raw_var is None or pd.isna(raw_var) else str(raw_var)
+            protocol = None if raw_proto is None or pd.isna(raw_proto) else str(raw_proto)
             points = [
                 {"n": int(row["n_units"]), "value": float(row[col])}
                 for _, row in sub.iterrows()

@@ -540,3 +540,69 @@ def test_preflight_validates_geometry_check_config(tmp_path: Path):
     assert any("ring_bond_delta_A" in e for e in res["errors"])
     assert any("planarity_max_A" in e for e in res["errors"])
     assert any("desconhecida" in e for e in res["errors"])
+
+
+def test_check_dataframe_series_sanitizes_nan_protocol_for_strict_json():
+    import pandas as pd
+
+    df = pd.DataFrame([
+        {"polymer": "Tiofeno", "variant": "full", "n_units": 1, "xtb_protocol": None, "xtb_total_energy_Eh": -10.000, "xtb_hl_gap_eV": 5.00},
+        {"polymer": "Tiofeno", "variant": "full", "n_units": 2, "xtb_protocol": float("nan"), "xtb_total_energy_Eh": -19.500, "xtb_hl_gap_eV": 3.50},
+        {"polymer": "Tiofeno", "variant": "full", "n_units": 3, "xtb_protocol": None, "xtb_total_energy_Eh": -28.980, "xtb_hl_gap_eV": 3.35},
+        {"polymer": "Tiofeno", "variant": "full", "n_units": 4, "xtb_protocol": float("nan"), "xtb_total_energy_Eh": -38.500, "xtb_hl_gap_eV": 2.75},
+    ])
+    cols = [
+        {"column": "xtb_total_energy_Eh", "kind": "feature", "module": "xtb", "key": "total_energy_Eh", "unit": "Eh"},
+        {"column": "xtb_hl_gap_eV", "kind": "feature", "module": "xtb", "key": "hl_gap_eV", "unit": "eV"},
+    ]
+    res = SC.check_dataframe_series(df, cols)
+    assert len(res["energy"]) == 1 and res["energy"][0]["protocol"] is None
+    assert len(res["trend"]) == 1 and res["trend"][0]["protocol"] is None
+    # Serialização JSON estrita (como FastAPI) não pode falhar por NaN.
+    dumped = json.dumps(res, allow_nan=False)
+    assert '"protocol": null' in dumped
+
+
+def test_nonfinite_xyz_coordinates_raise_and_do_not_return_ok():
+    nan_xyz = "2\nbad\nC  0.0  0.0  nan\nH  1.0  0.0  0.0\n"
+    inf_xyz = "2\nbad\nC  0.0  0.0  inf\nH  1.0  0.0  0.0\n"
+    for bad in (nan_xyz, inf_xyz):
+        with pytest.raises(ValueError, match="não finitos"):
+            GC.check_optimized_geometry(bad, "C")
+        with pytest.raises(ValueError, match="não finitos"):
+            GC.check_dihedral_quadrants(bad, [])
+
+    mol, _ = _embed_opt("c1ccsc1")
+    coords_nan = np.zeros((mol.GetNumAtoms(), 3), dtype=float)
+    coords_nan[0, 0] = float("nan")
+    with pytest.raises(ValueError, match="não finitos"):
+        GC.min_nonbonded_distance(mol, coords_nan)
+
+
+def test_check_dihedral_quadrants_reference_mismatch_contract_and_non_dict_entries():
+    res = geometry.build_3d_units(THIOPHENE, 2, method="UFF", dihedral="syn", seed=42)
+    other_xyz = "2\nother\nH 0.0 0.0 0.0\nH 0.0 0.0 0.74\n"
+
+    mismatch = GC.check_dihedral_quadrants(res.xyz, res.dihedrals, reference_xyz=other_xyz)
+    assert mismatch["checked"] is False
+    assert mismatch["n_checked"] == 0
+    assert mismatch["n_switched"] == 0
+    assert mismatch["switched"] == []
+    assert mismatch["dihedrals"] == []
+    assert mismatch["warnings"]
+
+    # Itens não-dict em reference_dihedrals são ignorados sem AttributeError.
+    mixed = GC.check_dihedral_quadrants(res.xyz, [None, 123, "invalido", res.dihedrals[0]], reference_xyz=res.xyz)  # type: ignore[list-item]
+    assert mixed["checked"] is True
+    assert mixed["n_checked"] == 1
+    assert mixed["n_switched"] == 0
+
+
+def test_safe_read_within_rejects_symlinks(tmp_path: Path):
+    real = tmp_path / "real.xyz"
+    real.write_text("1\nt\nH 0 0 0\n", encoding="utf-8")
+    link = tmp_path / "link.xyz"
+    link.symlink_to(real)
+    assert P._safe_read_within(tmp_path, real, 1024) is not None
+    assert P._safe_read_within(tmp_path, link, 1024) is None
+

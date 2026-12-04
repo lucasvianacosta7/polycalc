@@ -366,7 +366,10 @@ def _alerts_order_and_columns(config: dict, df: pd.DataFrame, audit: pd.DataFram
             if key not in ("energy_jump_kcal_mol", "trend_residual_eV"):
                 raise ServiceError(f"Parâmetro desconhecido em series_consistency: '{key}'.")
             if sc_raw[key] is not None:
-                sc_kwargs[key] = sc_raw[key]
+                val = sc_raw[key]
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not np.isfinite(float(val)) or float(val) <= 0:
+                    raise ServiceError(f"{key} precisa ser um número positivo.")
+                sc_kwargs[key] = float(val)
     if config.get("mode", "oligomer") == "oligomer":
         try:
             series_check = check_dataframe_series(df, columns, **sc_kwargs)

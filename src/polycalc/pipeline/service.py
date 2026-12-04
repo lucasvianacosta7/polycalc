@@ -859,7 +859,7 @@ _MAX_FF_REPORT_BYTES = 5 * 1024 * 1024
 
 
 def _safe_read_within(root: Path, path: Path, max_bytes: int) -> str | None:
-    if not path.is_file() or not is_within(root, path):
+    if path.is_symlink() or not is_within(root, path) or not path.is_file():
         return None
     try:
         if path.stat().st_size > max_bytes:
@@ -995,7 +995,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
 
     raw_gc = config.get("geometry_check")
     gc_cfg: dict[str, Any] = raw_gc if isinstance(raw_gc, dict) else {}
-    bond_delta_thr = gc_cfg.get("ring_bond_delta_A", GC.DEFAULT_RING_BOND_DELTA_A)
+    raw_delta = gc_cfg.get("ring_bond_delta_A")
+    bond_delta_thr = GC.DEFAULT_RING_BOND_DELTA_A if raw_delta is None else raw_delta
     series_bond_alerts: list[dict[str, Any]] = []
     for sid, items in series_ring_bonds.items():
         if len(items) < 2:
