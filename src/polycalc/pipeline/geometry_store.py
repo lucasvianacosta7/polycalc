@@ -112,13 +112,17 @@ def provenance(
     env: dict | None = None,
     unit_sha256: str | None = None,
     origin: dict | None = None,
+    parent_sha256: str | None = None,
+    parent_n_units: int | None = None,
+    derived_meta: dict[str, Any] | None = None,
 ) -> dict:
     """Registro de uma geometria de partida (vai para ``00_ff/geom_provenance.json`` e para o arquivo do estudo)."""
     unit = getattr(geo, "unit", None)
     resolved_unit_sha = coords_sha256(unit["symbols"], unit["coords"]) if unit else unit_sha256
+    src = source or getattr(geo, "source", "gerada")
     doc: dict[str, Any] = {
         "format": FORMAT, "version": VERSION, "key": recipe_key(rec), "n_units": int(n_units),
-        "source": source or getattr(geo, "source", "gerada"),
+        "source": src, "origem": src,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "environment": env or environment(),
         "builder": getattr(geo, "builder", None), "method": rec.get("method"), "method_used": getattr(geo, "method_used", None),
@@ -126,7 +130,7 @@ def provenance(
         "unit_conformer_id": getattr(geo, "unit_conformer_id", None),
         "unit_conformer_requested": getattr(geo, "unit_conformer_requested", None),
         "unit_conformer_switched": bool(getattr(geo, "unit_conformer_switched", False)),
-        "dihedral_mode": rec.get("dihedral"),
+        "dihedral_mode": getattr(geo, "dihedral_mode", None) or rec.get("dihedral"),
         "coords_sha256": xyz_sha256(geo.xyz),
         "unit_sha256": resolved_unit_sha,
         "hash_rule": f"sha256 de '<símbolo> x y z' por átomo, coordenadas em Å com {ROUND_DECIMALS} casas",
@@ -134,6 +138,16 @@ def provenance(
     if origin:
         doc["origin_created"] = origin.get("origin_created") or origin.get("created")
         doc["origin_environment"] = origin.get("origin_environment") or origin.get("environment")
+    p_sha = parent_sha256 or (derived_meta.get("parent_sha256") if derived_meta else None)
+    p_n = parent_n_units if parent_n_units is not None else (derived_meta.get("parent_n_units") if derived_meta else None)
+    if p_sha is not None:
+        doc["parent_sha256"] = p_sha
+    if p_n is not None:
+        doc["parent_n_units"] = int(p_n)
+    if derived_meta:
+        for extra in ("end", "cap", "dihedral_target"):
+            if derived_meta.get(extra) is not None:
+                doc[extra] = derived_meta[extra]
     return doc
 
 
@@ -246,6 +260,21 @@ def validate_entry(doc: Any) -> dict:
             raise GeometryStoreError(f"N={n}: o hash não confere com as coordenadas.")
         if not isinstance(item.get("provenance"), dict) or not isinstance(item.get("report", {}), dict):
             raise GeometryStoreError(f"N={n}: registro de proveniência ausente.")
+    prev = doc.get("previous_oligomers")
+    if prev is not None:
+        if not isinstance(prev, dict):
+            raise GeometryStoreError("Histórico de geometrias anteriores inválido.")
+        for n, history in prev.items():
+            if not isinstance(n, str) or not n.isdigit() or not 1 <= int(n) <= 50 or not isinstance(history, list):
+                raise GeometryStoreError(f"Histórico inválido para N={str(n)[:6]!r}.")
+            for idx, item in enumerate(history):
+                if not isinstance(item, dict):
+                    raise GeometryStoreError(f"Versão anterior inválida em N={n}[{idx}].")
+                _check_xyz(item.get("xyz"), f"N={n} anterior[{idx}]")
+                if item.get("sha256") != xyz_sha256(item["xyz"]):
+                    raise GeometryStoreError(f"N={n} anterior[{idx}]: o hash não confere com as coordenadas.")
+                if not isinstance(item.get("provenance"), dict) or not isinstance(item.get("report", {}), dict):
+                    raise GeometryStoreError(f"N={n} anterior[{idx}]: registro de proveniência ausente.")
     return doc
 
 
@@ -293,6 +322,54 @@ def set_unit(entry: dict, unit: dict) -> None:
 def set_oligomer(entry: dict, n_units: int, geo: Any, prov: dict) -> None:
     entry["oligomers"][str(int(n_units))] = {"xyz": geo.xyz, "sha256": prov["coords_sha256"], "provenance": prov,
                                              "report": geo.report()}
+
+
+def set_oligomer_preserve(entry: dict, n_units: int, geo: Any, prov: dict) -> dict | None:
+    """Atualiza o oligômero preservando explicitamente a geometria anterior em ``previous_oligomers`` (nunca sobrescreve)."""
+    key = str(int(n_units))
+    previous = entry["oligomers"].get(key)
+    new_prov = dict(prov)
+    if previous is not None:
+        entry.setdefault("previous_oligomers", {}).setdefault(key, []).append(previous)
+        new_prov["previous_sha256"] = previous["sha256"]
+    entry["oligomers"][key] = {
+        "xyz": geo.xyz,
+        "sha256": new_prov["coords_sha256"],
+        "provenance": new_prov,
+        "report": geo.report(),
+    }
+    return previous
+
+
+def write_derived_output(out_dir: Path, stem: str, geo: Any, prov: dict) -> dict[str, Any]:
+    """Grava ``geom.xyz`` e ``geom_provenance.json`` em um subdiretório versionado ``<stem>_v<k>``, sem sobrescrever."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", stem or ""):
+        raise GeometryStoreError(f"Nome de saída inválido: {stem!r}.")
+    base = Path(out_dir).expanduser()
+    if base.is_symlink() or (base.exists() and not base.is_dir()):
+        raise GeometryStoreError(f"A pasta de saída precisa ser um diretório comum: {base}")
+    base.mkdir(parents=True, exist_ok=True)
+    base = base.resolve()
+
+    version = 1
+    while True:
+        target = base / f"{stem}_v{version}"
+        if not target.exists() and not target.is_symlink():
+            break
+        version += 1
+        if version > 9999:
+            raise GeometryStoreError(f"Limite de versões atingido em {base} para '{stem}'.")
+    target.mkdir(parents=False, exist_ok=False)
+    xyz_path = target / "geom.xyz"
+    prov_path = target / "geom_provenance.json"
+    atomic_write_text(xyz_path, geo.xyz)
+    atomic_write_text(prov_path, json.dumps(prov, ensure_ascii=False, indent=2))
+    return {
+        "dir": str(target),
+        "xyz": str(xyz_path),
+        "provenance": str(prov_path),
+        "version": version,
+    }
 
 
 def list_entries(home: Path, project_uid: str) -> list[dict]:

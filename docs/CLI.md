@@ -18,7 +18,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo pacote ESTUDO [--config config.json] [--n 1 2 3] [--variante full] [--nome A]` | Gera uma pasta de entradas por polímero (modo pacote), com `run.sh`, `manifest.json` e as entradas de cada etapa. |
 | `polycalc estudo importar-saidas ESTUDO PASTA` | Lê as saídas de um pacote já executado com os parsers do PolyCalc e grava no estudo. |
 | `polycalc estudo exportar ESTUDO --saida PASTA [--formato csv\|xlsx\|ambos] [--modulo xtb]` | Exporta a tabela do estudo (dataset) para a pasta indicada. |
-| `polycalc estudo geometrias exportar\|importar\|conferir …` | Leva as geometrias de partida do estudo para outra máquina e confere se um pacote partiu delas (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
+| `polycalc estudo geometrias exportar\|importar\|conferir\|cortar\|estender …` | Leva as geometrias de partida do estudo para outra máquina, confere pacotes e deriva `n` por corte de `n+1` ou extensão rígida de `n−1` preservando diedros sem sobrescrever (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
