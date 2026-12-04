@@ -364,3 +364,119 @@ def test_comando_de_estado_dos_nos_cita_a_particao():
     assert sizing.node_state_command("slurm", "fila-a") == "sinfo -N -h -p fila-a -o '%N %c %m %T'"
     assert sizing.node_state_command("slurm", "a b;c") == "sinfo -N -h -p 'a b;c' -o '%N %c %m %T'"
     assert sizing.node_state_command("direct") == "free -k"
+
+
+# --------------------------------------------------------------------------- #
+# Casos de borda da revisão (rodada 2)
+# --------------------------------------------------------------------------- #
+
+
+def test_no_com_ram_zero_ou_invalida_e_recusado():
+    job = sizing.parse_orca_resources(orca(4, 1000))
+    assert job is not None
+    # sinfo, pbsnodes, scontrol e NodeInfo direto com RAM <= 0 ou não finita
+    nodes_sinfo = sizing.parse_node_states("no01 16 0 idle\n", "sinfo")
+    nodes_pbs = sizing.parse_node_states(pbsnodes(("no02", "free", 16, 0)), "pbsnodes")
+    nodes_sc = sizing.parse_node_states("NodeName=no03 CPUTot=16 RealMemory=0 State=IDLE\n", "scontrol")
+    direct = [NodeInfo("no04", "idle", "livre", 16, -10.0), NodeInfo("no05", "idle", "livre", 16, float("nan"))]
+    rep = sizing.evaluate([job], nodes=nodes_sinfo + nodes_pbs + nodes_sc + direct)
+    assert not rep.ok and not rep.apt_nodes
+    assert len(rep.refused_nodes) == 5
+    assert all("RAM desconhecida ou inválida" in r["motivo"] for r in rep.refused_nodes)
+
+    with pytest.raises(ServiceError):
+        sizing.parse_node_states("Mem: 0 0 0 0 0 0\n", "free")
+
+
+def test_pacote_sem_orca_ainda_recusa_nos_fora_excluidos_ou_pequenos(tmp_path: Path):
+    root = tmp_path / "pc_xtb"
+    (root / "FUR" / "01_xtb").mkdir(parents=True)
+    (root / "FUR" / "01_xtb" / "detalhes.inp").write_text("$md\n  time=5\n$end\n", encoding="utf-8")
+    (root / "submit_pbs.sh").write_text(pbs_script(8, mem="16gb"), encoding="utf-8")
+
+    # Todos os nós fora do ar -> bloqueado
+    down = pbsnodes(("no01", "down", 16, 16 * 1024 * 1024), ("no02", "offline", 16, 16 * 1024 * 1024))
+    rep = sizing.check_package(root, "pbs", node_text=down, config=sizing.LocalConfig())
+    assert not rep.ok and not rep.apt_nodes
+    assert any("checagem de memória não se aplica" in w for w in rep.warnings)
+
+    # Único nó livre na lista de exclusão -> bloqueado
+    one_free = pbsnodes(("no01", "free", 16, 16 * 1024 * 1024))
+    rep = sizing.check_package(root, "pbs", node_text=one_free, config=sizing.LocalConfig(excluded=("no01",)))
+    assert not rep.ok and not rep.apt_nodes
+
+    # Único nó livre com menos núcleos que ppn=8 -> bloqueado
+    small = pbsnodes(("no01", "free", 4, 16 * 1024 * 1024))
+    rep = sizing.check_package(root, "pbs", node_text=small, config=sizing.LocalConfig())
+    assert not rep.ok and not rep.apt_nodes
+
+    # Nó livre apto -> liberado com aviso e resumo legível (sem "0 %")
+    rep = sizing.check_package(root, "pbs", node_text=one_free, config=sizing.LocalConfig())
+    assert rep.ok and [n["no"] for n in rep.apt_nodes] == ["no01"]
+    assert any("checagem de memória não se aplica" in w for w in rep.warnings)
+    text = "\n".join(rep.lines())
+    assert "nós aptos: no01" in text and "0 %" not in text
+
+
+def test_slurm_mem_zero_multiplas_opcoes_e_multiplos_blocos_pal():
+    script = "#!/bin/bash\n#SBATCH -N 1 -n 8\n#SBATCH --exclusive --mem=0\n"
+    q = sizing.parse_queue_script(script, "job.slurm")
+    assert q is not None and q.slots == 8 and q.mem_mb is None and q.mem_all_node is True
+
+    # Múltiplos blocos %pal: vale o último (8 processos, não 2)
+    text = "! B3LYP def2-SVP\n%pal nprocs 2 end\n%maxcore 2000\n%pal\n  nprocs 8\nend\n* xyzfile 0 1 g.xyz\n"
+    job = sizing.parse_orca_resources(text, "multi.inp")
+    assert job is not None and job.nprocs == 8 and job.total_mb() == 16_000
+
+    # 16_000 MB em nó de 32 GB (~49 %) com --mem=0 -> apto e sem aviso de memória ausente
+    ok_rep = sizing.evaluate([job], queue=q, nodes=[NodeInfo("no01", "idle", "livre", 16, 32 * 1024)], target="no01")
+    assert ok_rep.ok and not ok_rep.warnings
+    assert "toda a RAM do nó" in "\n".join(ok_rep.lines())
+
+    # O mesmo job em nó de 16 GB (~98 %) continua bloqueado pela RAM do nó
+    bad_rep = sizing.evaluate([job], queue=q, nodes=[NodeInfo("no01", "idle", "livre", 16, 16 * 1024)], target="no01")
+    assert not bad_rep.ok
+
+
+def test_free_pt_br_unidades_invalidas_config_bool_symlink_e_teto_script(tmp_path: Path):
+    # free em pt_BR.UTF-8 (Mem.:) com detecção automática
+    free_pt = "               total        usada       livre\nMem.:       16777216     1048576    15728640\n"
+    (local,) = sizing.parse_node_states(free_pt, "auto", local_name="no01")
+    assert local.ram_mb == pytest.approx(RAM_MB)
+
+    # mem_to_mb rejeita sufixos malformados e aceita default_unit maiúscula
+    for bad in ("16ib", "16bb", "16bi", "16i"):
+        assert sizing.mem_to_mb(bad) is None
+    assert sizing.mem_to_mb(16, "G") == pytest.approx(16 * 1024)
+
+    # validate_limit / validate_overhead rejeitam bool; load_local_config rejeita link quebrado e bool
+    with pytest.raises(ServiceError):
+        sizing.validate_limit(True)
+    with pytest.raises(ServiceError):
+        sizing.validate_overhead(False)
+
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg_path = home / sizing.CONFIG_NAME
+    for bad_json in ('{"limite_ram": true}', '{"folga_mb_por_processo": false}'):
+        cfg_path.write_text(bad_json, encoding="utf-8")
+        with pytest.raises(ServiceError):
+            sizing.load_local_config(home)
+    cfg_path.unlink()
+
+    make_symlink(cfg_path, tmp_path / "inexistente.json")
+    with pytest.raises(ServiceError, match="arquivo comum"):
+        sizing.load_local_config(home)
+
+    # check_package recusa submit_pbs.sh symlink ou acima de INPUT_MAX_BYTES
+    root = tmp_path / "pc_link"
+    root.mkdir()
+    make_symlink(root / "submit_pbs.sh", tmp_path / "nao_existe.sh")
+    with pytest.raises(ServiceError, match="link simbólico"):
+        sizing.check_package(root, "pbs", node_text=None, config=sizing.LocalConfig())
+
+    root_big = tmp_path / "pc_big"
+    root_big.mkdir()
+    (root_big / "submit_pbs.sh").write_bytes(b"#" * (sizing.INPUT_MAX_BYTES + 1))
+    with pytest.raises(ServiceError, match="grande demais"):
+        sizing.check_package(root_big, "pbs", node_text=None, config=sizing.LocalConfig())

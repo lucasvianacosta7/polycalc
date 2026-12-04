@@ -54,7 +54,7 @@ class PreflightError(ServiceError):
 # Unidades
 # --------------------------------------------------------------------------- #
 
-_MEM_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kmgtb]?)(i?b?)\s*$", re.IGNORECASE)
+_MEM_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:([kmgt])(?:i?b|i)?|(b))?\s*$", re.IGNORECASE)
 
 
 def mem_to_mb(value: str | float | int | None, default_unit: str = "m") -> float | None:
@@ -63,12 +63,12 @@ def mem_to_mb(value: str | float | int | None, default_unit: str = "m") -> float
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        number, unit = float(value), default_unit
+        number, unit = float(value), default_unit.lower()
     else:
         m = _MEM_RE.match(str(value))
         if not m:
             return None
-        number, unit = float(m.group(1)), (m.group(2) or default_unit).lower()
+        number, unit = float(m.group(1)), (m.group(2) or m.group(3) or default_unit).lower()
     if not math.isfinite(number) or number < 0 or unit not in _MB_PER:
         return None
     return number * _MB_PER[unit]
@@ -116,7 +116,8 @@ def parse_orca_resources(text: str, source: str = "") -> JobRequest | None:
     inputs de detalhes do xtb. ``nprocs`` sem ``%pal`` nem ``PALn`` é 1 (ORCA serial)."""
     clean = _strip_orca_comments(text)
     has_bang = any(line.lstrip().startswith("!") for line in clean.splitlines())
-    pal_block = _PAL_INLINE.search(clean)
+    pal_blocks = list(_PAL_INLINE.finditer(clean))
+    pal_block = pal_blocks[-1] if pal_blocks else None
     maxcores = _MAXCORE.findall(clean)
     bang_lines = " ".join(line for line in clean.splitlines() if line.lstrip().startswith("!"))
     pal_keywords = _PAL_KEYWORD.findall(bang_lines)
@@ -124,10 +125,10 @@ def parse_orca_resources(text: str, source: str = "") -> JobRequest | None:
         return None
     nprocs = 1
     if pal_block:
-        found = _NPROCS.search(pal_block.group(1))
+        found = _NPROCS.findall(pal_block.group(1))
         if not found:
             raise ServiceError(f"{source or 'input'}: bloco %pal sem 'nprocs N'.")
-        nprocs = int(found.group(1))
+        nprocs = int(found[-1])
     elif pal_keywords:
         nprocs = int(pal_keywords[-1])
     if nprocs < 1:
@@ -151,6 +152,7 @@ class QueueRequest:
     mem_mb: float | None = None
     mem_per_proc_mb: float | None = None
     source: str = ""
+    mem_all_node: bool = False
 
 
 def _pbs_resources(lines: list[str]) -> dict[str, str]:
@@ -208,26 +210,41 @@ def parse_queue_script(text: str, source: str = "") -> QueueRequest | None:
         pmem = _strict_mem(res.get("pmem") or res.get("pvmem"), "b", "pmem=", source)
         return QueueRequest("pbs", slots, mem, pmem, source)
     if slurm:
+        short_map = {"-n": "--ntasks", "-N": "--nodes", "-c": "--cpus-per-task"}
         opts: dict[str, str] = {}
         for line in slurm:
             body = line.lstrip()[len("#SBATCH"):].strip()
             body = body.split(" #", 1)[0].strip()
-            m = re.match(r"^(--[a-z-]+)(?:[= ]\s*(\S+))?$|^(-[a-zA-Z])\s*(\S+)$", body)
-            if not m:
-                continue
-            key, value = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
-            opts[{"-n": "--ntasks", "-N": "--nodes", "-c": "--cpus-per-task"}.get(key, key)] = value or ""
+            tokens = body.split()
+            i = 0
+            while i < len(tokens):
+                tok = tokens[i]
+                if tok.startswith("--"):
+                    key, sep, val = tok.partition("=")
+                    if sep:
+                        opts[key] = val
+                    elif i + 1 < len(tokens) and not tokens[i + 1].startswith("-"):
+                        opts[key] = tokens[i + 1]
+                        i += 1
+                    else:
+                        opts[key] = ""
+                elif re.fullmatch(r"-[a-zA-Z]", tok) and i + 1 < len(tokens):
+                    opts[short_map.get(tok, tok)] = tokens[i + 1]
+                    i += 1
+                elif re.fullmatch(r"-[nNc][0-9]+", tok):
+                    opts[short_map[tok[:2]]] = tok[2:]
+                i += 1
         nodes = _int_or_none((opts.get("--nodes") or "").split("-")[0]) or 1
         ntasks = _int_or_none(opts.get("--ntasks"))
         per_node = _int_or_none(opts.get("--ntasks-per-node"))
         slots = ntasks if ntasks is not None else (per_node * nodes if per_node is not None else None)
         if slots is None:
             slots = _int_or_none(opts.get("--cpus-per-task"))
-        mem = _strict_mem(opts.get("--mem"), "m", "--mem", source)  # Slurm sem unidade = MB
-        if mem is not None:
-            mem *= nodes  # --mem é por nó
+        mem_raw = _strict_mem(opts.get("--mem"), "m", "--mem", source)  # Slurm sem unidade = MB
+        mem_all_node = mem_raw == 0.0  # no Slurm, --mem=0 pede toda a RAM do nó
+        mem = None if mem_all_node else (mem_raw * nodes if mem_raw is not None else None)
         per_cpu = _strict_mem(opts.get("--mem-per-cpu"), "m", "--mem-per-cpu", source)
-        return QueueRequest("slurm", slots, mem, per_cpu, source)
+        return QueueRequest("slurm", slots, mem, per_cpu, source, mem_all_node=mem_all_node)
     return None
 
 
@@ -324,11 +341,11 @@ def _parse_scontrol(text: str) -> list[NodeInfo]:
 def _parse_free(text: str, unit: str, name: str, cores: int | None) -> list[NodeInfo]:
     for line in text.splitlines():
         cols = line.split()
-        if cols and cols[0].lower() in ("mem:", "mem"):
+        if cols and cols[0].lower() in ("mem:", "mem.:", "mem"):
             if len(cols) < 2:
                 break
             ram = mem_to_mb(cols[1].replace(",", "."), unit)
-            if ram is None:
+            if ram is None or not math.isfinite(ram) or ram <= 0:
                 raise ServiceError(f"Total de memória ilegível na saída do free: {cols[1]!r}.")
             return [NodeInfo(name, "free", "livre", cores, ram)]
     raise ServiceError("Saída do free sem a linha 'Mem:'.")
@@ -340,7 +357,7 @@ NODE_FORMATS = ("auto", "pbsnodes", "sinfo", "scontrol", "free")
 def detect_format(text: str) -> str:
     if "NodeName=" in text:
         return "scontrol"
-    if re.search(r"^\s*Mem:", text, re.MULTILINE):
+    if re.search(r"^\s*Mem\.?:", text, re.MULTILINE):
         return "free"
     if re.search(r"^\s+state\s*=", text, re.MULTILINE):
         return "pbsnodes"
@@ -380,6 +397,8 @@ class LocalConfig:
 
 
 def validate_limit(value: Any) -> float:
+    if isinstance(value, bool):
+        raise ServiceError(f"Limite de RAM inválido: {value!r}. Use uma fração entre 0 e 1 (ex.: 0.75).")
     try:
         limit = float(value)
     except (TypeError, ValueError):
@@ -390,6 +409,8 @@ def validate_limit(value: Any) -> float:
 
 
 def validate_overhead(value: Any) -> float:
+    if isinstance(value, bool):
+        raise ServiceError(f"Folga por processo inválida: {value!r} (MB, número ≥ 0).")
     try:
         overhead = float(value)
     except (TypeError, ValueError):
@@ -418,9 +439,11 @@ def _reject_constant(value: str) -> Any:
 def load_local_config(home: Path) -> LocalConfig:
     """Lê ``checagem_envio.json`` da pasta de dados (fora do git). Ausente → padrões; malformado → erro (não envia)."""
     path = Path(home) / CONFIG_NAME
+    if path.is_symlink():
+        raise ServiceError(f"{CONFIG_NAME} precisa ser um arquivo comum (não link nem pasta).")
     if not path.exists():
         return LocalConfig()
-    if path.is_symlink() or not path.is_file():
+    if not path.is_file():
         raise ServiceError(f"{CONFIG_NAME} precisa ser um arquivo comum (não link nem pasta).")
     if path.stat().st_size > CONFIG_MAX_BYTES:
         raise ServiceError(f"{CONFIG_NAME} maior que {CONFIG_MAX_BYTES // 1024} KB.")
@@ -489,8 +512,9 @@ class SizingReport:
                        + (f" + folga {_fmt_mb(self.overhead_mb_per_proc)}" if self.overhead_mb_per_proc else ""))
             out.append(f"  total pedido: {_fmt_mb(self.total_mb)}")
         if self.queue:
+            qmem = "toda a RAM do nó" if self.queue.get("memoria_toda_ram") else _fmt_mb(self.queue["memoria_mb"])
             out.append(f"  fila ({self.queue['escalonador']}): {self.queue['processos'] or '?'} processos, "
-                       f"memória {_fmt_mb(self.queue['memoria_mb'])}")
+                       f"memória {qmem}")
         if self.target:
             pct = f"{100 * self.node_fraction:.0f} %" if self.node_fraction is not None else "?"
             out.append(f"  nó alvo {self.target}: RAM {_fmt_mb(self.node_ram_mb)}, uso {pct} "
@@ -499,7 +523,10 @@ class SizingReport:
             pct = f"{100 * self.node_fraction:.0f} %" if self.node_fraction is not None else "?"
             out.append(f"  RAM do nó: {_fmt_mb(self.node_ram_mb)}, uso {pct} (limite {100 * self.limit:.0f} %)")
         if self.apt_nodes or self.refused_nodes:
-            aptos = ", ".join(f"{n['no']} ({100 * n['fracao_ram']:.0f} %)" for n in self.apt_nodes) or "nenhum"
+            aptos = ", ".join(
+                f"{n['no']} ({100 * n['fracao_ram']:.0f} %)" if n["fracao_ram"] is not None else str(n["no"])
+                for n in self.apt_nodes
+            ) or "nenhum"
             out.append(f"  nós aptos: {aptos}")
             for n in self.refused_nodes:
                 out.append(f"  recusado {n['no']}: {n['motivo']}")
@@ -527,9 +554,16 @@ def _aggregate(jobs: list[JobRequest], overhead: float, report: SizingReport) ->
         report.total_mb = max(j.total_mb(overhead) or 0.0 for j in known)
 
 
+def _queue_dict(queue: QueueRequest) -> dict:
+    doc: dict[str, Any] = {"escalonador": queue.scheduler, "processos": queue.slots, "memoria_mb": queue.mem_mb,
+                           "memoria_por_processo_mb": queue.mem_per_proc_mb, "arquivo": queue.source}
+    if queue.mem_all_node:
+        doc["memoria_toda_ram"] = True
+    return doc
+
+
 def _check_queue(queue: QueueRequest, report: SizingReport, jobs: list[JobRequest], overhead: float) -> None:
-    report.queue = {"escalonador": queue.scheduler, "processos": queue.slots, "memoria_mb": queue.mem_mb,
-                    "memoria_por_processo_mb": queue.mem_per_proc_mb, "arquivo": queue.source}
+    report.queue = _queue_dict(queue)
     label = "ppn/ncpus" if queue.scheduler == "pbs" else "--ntasks"
     mem_label = "mem=" if queue.scheduler == "pbs" else "--mem"
     if queue.slots is None:
@@ -552,15 +586,53 @@ def _check_queue(queue: QueueRequest, report: SizingReport, jobs: list[JobReques
             per_label = "pmem=" if queue.scheduler == "pbs" else "--mem-per-cpu"
             report.errors.append(f"{name}: %maxcore {_fmt_mb(per_proc)} por processo passa do {per_label} "
                                  f"({_fmt_mb(queue.mem_per_proc_mb)}).")
-    if queue.mem_mb is None and queue.mem_per_proc_mb is None:
+    if queue.mem_mb is None and queue.mem_per_proc_mb is None and not queue.mem_all_node:
         report.warnings.append(f"Script de fila sem memória declarada ({mem_label}); vale o padrão da fila, "
                                "que costuma ser pequeno.")
 
 
 def _node_fraction(total: float | None, ram: float | None) -> float | None:
-    if total is None or not ram:
+    if total is None or ram is None or not math.isfinite(ram) or ram <= 0:
         return None
     return total / ram
+
+
+def _evaluate_nodes(report: SizingReport, nodes: list[NodeInfo], *, total: float | None, need_cores: int | None,
+                    excluded: tuple[str, ...] | list[str], limit: float, target: str | None = None,
+                    check_ram: bool = True) -> None:
+    if not nodes:
+        report.errors.append("Nenhum nó lido na saída do estado dos nós.")
+    for node in nodes:
+        reason = None
+        frac = _node_fraction(total, node.ram_mb) if check_ram else None
+        if node.status == "fora":
+            reason = f"estado '{node.state or '?'}' (fora do ar, drenado ou desconhecido)"
+        elif is_excluded(node.name, excluded):
+            reason = "na lista de exclusão local"
+        elif check_ram and (node.ram_mb is None or not math.isfinite(node.ram_mb) or node.ram_mb <= 0):
+            reason = "RAM desconhecida ou inválida"
+        elif need_cores is not None and node.cores is not None and node.cores < need_cores:
+            reason = f"{node.cores} núcleos, menos que os {need_cores} pedidos"
+        elif check_ram and frac is not None and frac > limit:
+            reason = (f"pedido {_fmt_mb(total)} = {100 * frac:.0f} % da RAM ({_fmt_mb(node.ram_mb)}), "
+                      f"acima do limite de {100 * limit:.0f} %")
+        if check_ram and (node.name == target or (target is None and len(nodes) == 1)):
+            report.node_ram_mb, report.node_fraction = node.ram_mb, frac
+        if reason:
+            report.refused_nodes.append({"no": node.name, "estado": node.state, "motivo": reason})
+        else:
+            report.apt_nodes.append({"no": node.name, "estado": node.status, "nucleos": node.cores,
+                                     "ram_mb": node.ram_mb, "fracao_ram": frac})
+    if target is not None:
+        match = [n for n in nodes if n.name == target]
+        if not match:
+            report.errors.append(f"Nó alvo {target} não aparece na saída do estado dos nós.")
+        else:
+            refused = [r for r in report.refused_nodes if r["no"] == target]
+            if refused:
+                report.errors.append(f"Nó alvo {target} recusado: {refused[0]['motivo']}.")
+    elif nodes and not report.apt_nodes:
+        report.errors.append("Nenhum nó apto: todos estão fora do ar, excluídos ou pequenos demais para o pedido.")
 
 
 def evaluate(jobs: list[JobRequest], *, queue: QueueRequest | None = None, nodes: list[NodeInfo] | None = None,
@@ -580,39 +652,8 @@ def evaluate(jobs: list[JobRequest], *, queue: QueueRequest | None = None, nodes
     total = report.total_mb
     need_cores = report.nprocs or 1
     if nodes is not None:
-        if not nodes:
-            report.errors.append("Nenhum nó lido na saída do estado dos nós.")
-        for node in nodes:
-            reason = None
-            frac = _node_fraction(total, node.ram_mb)
-            if node.status == "fora":
-                reason = f"estado '{node.state or '?'}' (fora do ar, drenado ou desconhecido)"
-            elif is_excluded(node.name, excluded):
-                reason = "na lista de exclusão local"
-            elif node.ram_mb is None:
-                reason = "RAM desconhecida"
-            elif node.cores is not None and node.cores < need_cores:
-                reason = f"{node.cores} núcleos, menos que os {need_cores} pedidos"
-            elif frac is not None and frac > limit:
-                reason = (f"pedido {_fmt_mb(total)} = {100 * frac:.0f} % da RAM ({_fmt_mb(node.ram_mb)}), "
-                          f"acima do limite de {100 * limit:.0f} %")
-            if node.name == target or (target is None and len(nodes) == 1):
-                report.node_ram_mb, report.node_fraction = node.ram_mb, frac
-            if reason:
-                report.refused_nodes.append({"no": node.name, "estado": node.state, "motivo": reason})
-            else:
-                report.apt_nodes.append({"no": node.name, "estado": node.status, "nucleos": node.cores,
-                                         "ram_mb": node.ram_mb, "fracao_ram": frac or 0.0})
-        if target is not None:
-            match = [n for n in nodes if n.name == target]
-            if not match:
-                report.errors.append(f"Nó alvo {target} não aparece na saída do estado dos nós.")
-            else:
-                refused = [r for r in report.refused_nodes if r["no"] == target]
-                if refused:
-                    report.errors.append(f"Nó alvo {target} recusado: {refused[0]['motivo']}.")
-        elif nodes and not report.apt_nodes:
-            report.errors.append("Nenhum nó apto: todos estão fora do ar, excluídos ou pequenos demais para o pedido.")
+        _evaluate_nodes(report, nodes, total=total, need_cores=need_cores, excluded=excluded, limit=limit,
+                        target=target, check_ram=True)
     elif node_ram_mb is not None:
         if not math.isfinite(node_ram_mb) or node_ram_mb <= 0:
             report.errors.append("RAM do nó inválida.")
@@ -673,7 +714,11 @@ def check_package(root: Path, scheduler: str, *, node_text: str | None, config: 
     queue = None
     if scheduler in ("pbs", "slurm"):
         script = Path(root) / f"submit_{scheduler}.sh"
-        if script.is_file() and not script.is_symlink():
+        if script.is_symlink():
+            raise ServiceError(f"{script.name} não pode ser um link simbólico.")
+        if script.is_file():
+            if script.stat().st_size > INPUT_MAX_BYTES:
+                raise ServiceError(f"{script.name} grande demais (máx. {INPUT_MAX_BYTES // (1024 * 1024)} MB).")
             queue = parse_queue_script(script.read_text(encoding="utf-8", errors="replace"), script.name)
     nodes = None
     if node_text and node_text.strip():
@@ -682,9 +727,17 @@ def check_package(root: Path, scheduler: str, *, node_text: str | None, config: 
             nodes = parse_node_states(node_text, fmt)
         except ServiceError:
             nodes = None
-    if not jobs:  # só xtb/sTDA: não há %pal/%maxcore para comparar
-        report = SizingReport(limit=config.limit, overhead_mb_per_proc=config.overhead_mb_per_proc)
+    if not jobs:  # só xtb/sTDA: não há %pal/%maxcore, mas estado dos nós e lista de exclusão continuam valendo
+        report = SizingReport(limit=validate_limit(config.limit),
+                              overhead_mb_per_proc=validate_overhead(config.overhead_mb_per_proc))
+        if queue is not None:
+            report.queue = _queue_dict(queue)
         report.warnings.append("Pacote sem input do ORCA: checagem de memória não se aplica.")
+        if nodes:
+            _evaluate_nodes(report, nodes, total=None, need_cores=queue.slots if queue else None,
+                            excluded=config.excluded, limit=report.limit, check_ram=False)
+        elif node_text and node_text.strip():
+            report.warnings.append("Saída do estado dos nós ilegível: estado dos nós não conferido.")
         return report
     report = evaluate(jobs, queue=queue, nodes=nodes or None, excluded=config.excluded, limit=config.limit,
                       overhead_mb_per_proc=config.overhead_mb_per_proc, require_node_info=False)
