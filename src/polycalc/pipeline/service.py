@@ -32,7 +32,7 @@ from ..services.calculations import software_from_metadata, store_parse_result
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
 from . import gates, inputs, notify, powershell
-from .schema import parameter_sources, validate_config
+from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
 CHARGE_STAGES: dict[str, tuple[str, str]] = {
@@ -157,12 +157,13 @@ def _check_charge_and_electrons(payload: dict, config: dict, raw_config: dict) -
     if info["has_formal_charges"]:
         warnings.extend(formal_charge_warnings(mol))
         if not declared:
-            where = (f"em {', '.join(active_q)}" if active_q else "na configuração")
+            titles = {st["id"]: st["title"] for st in STAGES}
+            where = (f"em {', '.join(titles.get(sid, sid) for sid in active_q)}" if active_q else "na configuração")
             total = (f"carga formal total {info['formal_charge']:+d}" if info["formal_charge"] != 0
                      else "átomos com carga formal (soma 0)")
             errors.append(
-                f"O SMILES tem {total}: declare explicitamente carga e multiplicidade {where} e confirme "
-                "(charge_declared: true; na CLI, --carga-declarada) para gerar o pacote."
+                f"O SMILES tem {total}: confira a carga e a multiplicidade {where} e marque a confirmação "
+                "para gerar o pacote."
             )
 
     raw_n = config["stages"]["oligomer"]["params"].get("n_units") or []

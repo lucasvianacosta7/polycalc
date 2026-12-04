@@ -196,14 +196,14 @@ def test_item2_preflight_exige_carga_declarada_e_recusa_eletrons_impares_com_mul
     # Nitro-areno (soma 0) sem carga/uhf declarados: aviso + erro.
     res = PS.preflight(settings, {"name": "NIT", "smiles": NITRO_ARENE, "config": _only_xtb_cfg()})
     assert any("carga formal" in w for w in res["warnings"])
-    assert any("declare explicitamente" in e for e in res["errors"])
+    assert any("marque a confirmação" in e for e in res["errors"])
 
     # Nitro-areno (soma 0) com carga e uhf preenchidos mas sem confirmação: as chaves sozinhas não declaram.
     res_keys = PS.preflight(settings, {
         "name": "NIT", "smiles": NITRO_ARENE,
         "config": _only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0}),
     })
-    assert any("declare explicitamente" in e for e in res_keys["errors"])
+    assert any("marque a confirmação" in e for e in res_keys["errors"])
     assert res_keys["formal_charge"] is True
 
     # Nitro-areno (soma 0) com carga e uhf declarados e confirmados: passa com aviso.
@@ -216,7 +216,7 @@ def test_item2_preflight_exige_carga_declarada_e_recusa_eletrons_impares_com_mul
 
     # Cátion (soma +1) sem carga declarada: erro exigindo carga + erro de elétrons ímpares com mult 1.
     res_cat = PS.preflight(settings, {"name": "CAT", "smiles": CATION_ARENE, "config": _only_xtb_cfg()})
-    assert any("declare explicitamente" in e for e in res_cat["errors"])
+    assert any("marque a confirmação" in e for e in res_cat["errors"])
     assert any("número ímpar de elétrons" in e for e in res_cat["errors"])
 
     # Cátion (soma +1) declarando charge=0 e uhf=0 (mult 1) → elétrons ímpares com multiplicidade 1 = ERRO.
@@ -248,13 +248,14 @@ def test_item2_cli_pacote_recusa_nitro_sem_carga_e_gera_quando_declarada(home, t
     code, err, _ = _cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(cfg_missing), "--n", "1",
                         "--json")
     assert code == 1 and err["pacotes"] == []
-    assert "declare explicitamente" in json.dumps(err, ensure_ascii=False)
+    assert "marque a confirmação" in json.dumps(err, ensure_ascii=False)
+    assert "--carga-declarada" in err["dica"]
 
     cfg_ok = tmp_path / "com_carga.json"
     cfg_ok.write_text(json.dumps(_only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0})), encoding="utf-8")
     code, err, _ = _cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(cfg_ok), "--n", "1",
                         "--json")
-    assert code == 1 and "declare explicitamente" in json.dumps(err, ensure_ascii=False)  # sem confirmar
+    assert code == 1 and "marque a confirmação" in json.dumps(err, ensure_ascii=False)  # sem confirmar
     code, out, _ = _cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(cfg_ok), "--n", "1",
                         "--carga-declarada", "--json")
     assert code == 0, out
@@ -271,15 +272,15 @@ def test_item2_config_completa_da_tela_exige_confirmacao(settings, neutral_prese
     cfg["stages"]["xtb"]["enabled"] = True
     res = PS.preflight(settings, {"name": "NIT", "smiles": NITRO_ARENE, "config": cfg})
     assert res["formal_charge"] is True
-    assert any("declare explicitamente" in e for e in res["errors"])
+    assert any("marque a confirmação" in e for e in res["errors"])
 
     res_ok = PS.preflight(settings, {"name": "NIT", "smiles": NITRO_ARENE, "config": {**cfg, "charge_declared": True}})
-    assert not any("declare explicitamente" in e for e in res_ok["errors"])
+    assert not any("marque a confirmação" in e for e in res_ok["errors"])
     assert not any("ímpar" in e or "paridade" in e for e in res_ok["errors"])
 
     res_clean = PS.preflight(settings, {"name": "TH", "smiles": THIOPHENE, "config": cfg})
     assert res_clean["formal_charge"] is False
-    assert not any("declare explicitamente" in e for e in res_clean["errors"])
+    assert not any("marque a confirmação" in e for e in res_clean["errors"])
 
 
 @pytest.mark.parametrize("bad", [

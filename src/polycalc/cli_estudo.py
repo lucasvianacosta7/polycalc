@@ -362,6 +362,11 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     lines = [f"{project_uid}: {len(pacotes)} pacote(s) pronto(s), {len(falhas)} com falha."]
     lines += [f"  {p['nome']}: {p['pasta']}" for p in pacotes]
     lines += [f"  FALHOU {f['name']}: {f['reason']}" for f in falhas]
+    if not args.carga_declarada and any("marque a confirmação" in str(f["reason"]) for f in falhas):
+        dica = ("Na CLI, a confirmação de carga é --carga-declarada (ou charge_declared: true no --config), "
+                "depois de declarar carga e multiplicidade das etapas quânticas no --config.")
+        data["dica"] = dica
+        lines.append(f"Dica: {dica}")
     divergent = [f"{p['nome']}/{d}" for p in pacotes for d, g in p["geometrias"].items() if g.get("divergent")]
     data["divergencias"] = divergent
     lines += [f"  DIVERGE {d}: geometria de partida diferente da salva (veja os avisos do pacote)" for d in divergent]
