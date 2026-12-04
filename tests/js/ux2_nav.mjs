@@ -1,0 +1,271 @@
+// UX v2, lote 3: menu mínimo ("Estudos" + grupo "Avançado" recolhido) e compatibilidade de rotas antigas e novas.
+// Usa apenas dados SINTÉTICOS num DOM mínimo, executando o roteador real de app.js.
+// Uso: node ux2_nav.mjs <pasta web>  → imprime JSON com estado do menu, trilhas e telas renderizadas.
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+class Node {
+  constructor() { this.childNodes = []; this.parentNode = null; }
+  append(...items) {
+    for (const item of items) {
+      if (item === null || item === undefined || item === false) continue;
+      if (Array.isArray(item)) { this.append(...item); continue; }
+      const n = item instanceof Node ? item : new Text(String(item));
+      n.parentNode = this; this.childNodes.push(n);
+    }
+  }
+  replaceChildren(...items) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...items); }
+  get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.replaceChildren(String(v)); }
+  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n.root === true; }
+}
+class Text extends Node { constructor(t) { super(); this.data = t; } get textContent() { return this.data; } }
+class Element extends Node {
+  constructor(tag) {
+    super();
+    this.tagName = tag.toLowerCase();
+    this.attributes = {};
+    this.dataset = {};
+    this.listeners = {};
+    this.style = {};
+    this.hidden = false;
+    this.open = false;
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+  }
+  setAttribute(k, v) {
+    this.attributes[k] = String(v);
+    if (k.startsWith("data-")) this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v);
+    if (k === "open") this.open = true;
+  }
+  getAttribute(k) { return this.attributes[k] ?? null; }
+  removeAttribute(k) {
+    delete this.attributes[k];
+    if (k === "open") this.open = false;
+  }
+  get className() { return this.attributes.class || ""; }
+  set className(v) { this.attributes.class = v; }
+  get classList() {
+    const el = this, list = () => el.className.split(/\s+/).filter(Boolean);
+    return {
+      contains: (c) => list().includes(c),
+      add: (c) => { el.className = [...new Set([...list(), c])].join(" "); },
+      remove: (c) => { el.className = list().filter((x) => x !== c).join(" "); },
+      toggle: (c, force) => {
+        const has = list().includes(c);
+        const next = force === undefined ? !has : Boolean(force);
+        if (next) el.classList.add(c); else el.classList.remove(c);
+      },
+    };
+  }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  dispatchEvent(ev) { (this.listeners[ev.type] || []).forEach((fn) => fn(ev)); }
+  closest() { return new Element("div"); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    if (sel === ".sidenav a") return walk(this).filter((e) => e.tagName === "a" && e.dataset.nav);
+    if (sel === "a") return walk(this).filter((e) => e.tagName === "a");
+    if (sel === "button") return walk(this).filter((e) => e.tagName === "button");
+    if (sel === "input:checked") return walk(this).filter((e) => e.tagName === "input" && e.checked);
+    return [];
+  }
+  focus() { document.activeElement = this; }
+  remove() { if (this.parentNode) { this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this); this.parentNode = null; } }
+}
+
+const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
+const find = (root, pred) => walk(root).filter(pred);
+
+// Monta a casca a partir do index.html real para garantir que o teste acompanha o HTML servido.
+const webDir = path.resolve(process.argv[2]);
+const htmlText = fs.readFileSync(path.join(webDir, "index.html"), "utf-8");
+const navMatch = htmlText.match(/<nav[^>]*aria-label="Navegação principal"[^>]*>([\s\S]*?)<\/nav>/);
+if (!navMatch) throw new Error("nav principal não encontrado em index.html");
+
+const body = new Element("body"); body.root = true;
+const shell = new Element("div"); shell.setAttribute("id", "shell");
+const navEl = new Element("nav"); navEl.className = "sidenav";
+const advMatch = navMatch[1].match(/<details([^>]*)id="nav-advanced"([^>]*)>([\s\S]*?)<\/details>/);
+const navAdv = new Element("details");
+navAdv.setAttribute("id", "nav-advanced");
+navAdv.open = Boolean(advMatch && /\bopen\b/.test(`${advMatch[1]} ${advMatch[2]}`));
+
+const navBeforeAdv = advMatch ? navMatch[1].slice(0, navMatch[1].indexOf("<details")) : navMatch[1];
+for (const m of navBeforeAdv.matchAll(/<a\s+href="([^"]+)"\s+data-nav="([^"]+)"[^>]*>([^<]+)<\/a>/g)) {
+  const a = new Element("a");
+  a.setAttribute("href", m[1]);
+  a.setAttribute("data-nav", m[2]);
+  a.textContent = m[3].trim();
+  navEl.append(a);
+}
+if (advMatch) {
+  for (const m of advMatch[3].matchAll(/<a\s+href="([^"]+)"\s+data-nav="([^"]+)"[^>]*>([^<]+)<\/a>/g)) {
+    const a = new Element("a");
+    a.setAttribute("href", m[1]);
+    a.setAttribute("data-nav", m[2]);
+    a.textContent = m[3].trim();
+    navAdv.append(a);
+  }
+  navEl.append(navAdv);
+}
+shell.append(navEl);
+body.append(shell);
+
+const appEl = new Element("main"); appEl.setAttribute("id", "app"); body.append(appEl);
+const crumbsEl = new Element("nav"); crumbsEl.setAttribute("id", "crumbs"); body.append(crumbsEl);
+const bannerEl = new Element("div"); bannerEl.setAttribute("id", "banner"); body.append(bannerEl);
+const envEl = new Element("span"); envEl.setAttribute("id", "env"); body.append(envEl);
+const sessionMenuEl = new Element("div"); sessionMenuEl.setAttribute("id", "session-menu"); body.append(sessionMenuEl);
+const themeBtn = new Element("button"); themeBtn.setAttribute("id", "theme"); body.append(themeBtn);
+const menuToggle = new Element("button"); menuToggle.setAttribute("id", "menu-toggle"); body.append(menuToggle);
+const backdrop = new Element("div"); backdrop.setAttribute("id", "sidebar-backdrop"); body.append(backdrop);
+const modalEl = new Element("div"); modalEl.setAttribute("id", "modal"); modalEl.hidden = true;
+const modalBody = new Element("div"); modalBody.setAttribute("id", "modal-body"); modalEl.append(modalBody);
+modalEl.querySelector = () => new Element("div");
+body.append(modalEl);
+const toastEl = new Element("div"); toastEl.setAttribute("id", "toast"); toastEl.hidden = true; body.append(toastEl);
+
+const byId = {
+  shell, app: appEl, crumbs: crumbsEl, banner: bannerEl, env: envEl,
+  "session-menu": sessionMenuEl, theme: themeBtn, "menu-toggle": menuToggle,
+  "sidebar-backdrop": backdrop, modal: modalEl, "modal-body": modalBody,
+  toast: toastEl, "nav-advanced": navAdv,
+};
+
+globalThis.Node = Node;
+globalThis.HTMLElement = Element;
+globalThis.document = {
+  body,
+  documentElement: new Element("html"),
+  activeElement: null,
+  createElement: (tag) => new Element(tag),
+  createElementNS: (_ns, tag) => new Element(tag),
+  createTextNode: (t) => new Text(t),
+  getElementById: (id) => byId[id] || null,
+  querySelector: (sel) => body.querySelector(sel),
+  querySelectorAll: (sel) => body.querySelectorAll(sel),
+  addEventListener() {},
+};
+const winListeners = {};
+globalThis.location = { hash: "#/projects" };
+globalThis.window = {
+  addEventListener: (t, fn) => { (winListeners[t] ||= []).push(fn); },
+  dispatchEvent: (ev) => { (winListeners[ev.type] || []).forEach((fn) => fn(ev)); },
+  scrollTo() {},
+  matchMedia: () => ({ matches: false }),
+};
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.setInterval = () => 1;
+globalThis.clearInterval = () => {};
+globalThis.setTimeout = () => 1;
+globalThis.clearTimeout = () => {};
+
+// ---- API sintética ----
+const apiCalls = [];
+const PROJECT = {
+  uid: "PRJ-SINT1", name: "Estudo Sintético", code: "S-01", purpose: "Validação de navegação",
+  description: "", visibility: "lab", owner: { uid: "USR-1", name: "Pesquisador" },
+  n_monomers: 1, n_oligomers: 1, n_datasets: 0, created_at: "2026-12-01T10:00:00Z",
+};
+const MONOMER = {
+  uid: "MON-SINT1", project_uid: "PRJ-SINT1", name: "POL-A", variant: "full",
+  input_smiles: "c1ccsc1", canonical_smiles: "c1ccsc1", formula: "C4H4S", input_kind: "wildcard_smiles",
+  templates: [{ uid: "TPL-1", template_smiles: "[*:1]c1cc([*:2])cs1", source: "wildcard_smiles", tail_atom_idx: 0, head_atom_idx: 3, bond_type: "SINGLE", wildcard_convention: "1-2", propagation_rule: "head-tail", identity_status: "ok", identity_details: "ok", warnings: [] }],
+  oligomers: [{ uid: "OLG-1", n_units: 1, status: "ok", formula: "C4H4S", molecular_weight: 84.14, inchikey: "YTPLFDKKNLWPBV-UHFFFAOYSA-N", smiles: "c1ccsc1", runs: [] }],
+};
+const PIPE_FAIL = {
+  uid: "PIPE-SINT1", name: "POL-A", mode: "local", status: "failed", project_uid: "PRJ-SINT1",
+  errors: ["Erro sintético"], warnings: [], run_uids: [], created_at: "2026-12-01T11:00:00Z",
+  enabled_stages: ["xtb"], stage_status: { POL_A_N1: { xtb: "failed" } },
+};
+const SCHEMA = {
+  stages: [{ id: "oligomer", title: "Oligômeros", always_on: true, program: "RDKit", summary: "Gera", params: [] }],
+  default_config: { stages: { oligomer: { enabled: true, params: {} } }, execution: { mode: "package" } },
+};
+
+function respond(url, method = "GET") {
+  apiCalls.push(`${method} ${url}`);
+  if (url === "/api/health") return { version: "1.2.0", os: "linux", local_script: "bash", rdkit: { available: true, version: "2024" }, mordred: { available: true, version: "1.2" } };
+  if (url === "/api/auth/me") return { uid: "USR-1", name: "Pesquisador", email: "pesq@exemplo.edu" };
+  if (url === "/api/modules") return [{ id: "xtb", name: "xTB", mode: "import", summary: "xTB", explanation: "xTB" }];
+  if (url === "/api/notifications") return [];
+  if (url === "/api/projects") return [PROJECT];
+  if (url === "/api/projects/PRJ-SINT1") return PROJECT;
+  if (url === "/api/projects/PRJ-SINT1/runs") return [];
+  if (url === "/api/projects/PRJ-SINT1/jobs") return [];
+  if (url === "/api/projects/PRJ-SINT1/plans") return [];
+  if (url === "/api/projects/PRJ-SINT1/monomers") return [MONOMER];
+  if (url === "/api/projects/PRJ-SINT1/analysis/overview") return { labels: [], polymers: [], n_values: [], variants: [], coverage: {}, default_n: 1, pending: [] };
+  if (url === "/api/monomers/MON-SINT1") return MONOMER;
+  if (url === "/api/structures/preview") return { valid: false, error: { message: "preview sintético" } };
+  if (url === "/api/pipeline/schema") return SCHEMA;
+  if (url.startsWith("/api/pipeline/preflight")) return { ok: true, errors: [], warnings: [], stage_tools: {} };
+  if (url.startsWith("/api/pipeline?limit=")) return [PIPE_FAIL];
+  if (url === "/api/pipeline/PIPE-SINT1/diagnosis") return { diagnoses: [], plan: { fixed: [], manual: [], changes: [] }, auto_fix: false, auto_left: 0, corrections: [] };
+  if (url === "/api/environment/tools") return { XTB: { label: "xTB", configured: "", default_binary: "xtb", found: false, resolved: "" } };
+  if (url === "/api/environment/profiles") return { paramiko: true, profiles: [] };
+  if (url === "/api/watch/schedule") return { enabled: false, first_fraction: 0.5, min_hours: 1, max_hours: 6 };
+  if (url === "/api/watch/mail") return { configured: false, port: 993 };
+  if (url === "/api/manuals") return { manuals: [] };
+  if (url === "/api/updates/program") return { current: "1.2.0", kind: "git", branch: "main", commit: "0000000", behind: 0, can_update: false, maintainer: true, message: "Em dia", settings: { auto: false } };
+  if (url === "/api/environment/install-guide") return { os: "linux", systems: ["linux"], base: { linux: [] }, programs: [], cluster: "SSH" };
+  if (url === "/api/timing/summary") return { groups: [], n_samples: 0, min_samples: 5, min_sizes: 3 };
+  throw new Error(`rota de API não prevista no teste: ${method} ${url}`);
+}
+
+globalThis.fetch = async (url, opts = {}) => {
+  const bodyObj = respond(url, opts.method || "GET");
+  const text = JSON.stringify(bodyObj);
+  return { status: 200, ok: true, text: async () => text, json: async () => JSON.parse(text) };
+};
+
+const settle = () => new Promise((r) => setImmediate(r));
+const initialAdvancedOpen = navAdv.open;
+
+const { route } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+await settle(); await settle(); await settle();
+
+const testHashes = [
+  "#/projects",
+  "#/studies",
+  "#/",
+  "#/p/PRJ-SINT1",
+  "#/p/PRJ-SINT1/units",
+  "#/p/PRJ-SINT1/analysis",
+  "#/m/MON-SINT1",
+  "#/env",
+  "#/install",
+  "#/benchmark",
+  "#/manuals",
+  "#/diagnosis",
+  "#/ai",
+  "#/updates",
+];
+
+const results = {};
+for (const hash of testHashes) {
+  globalThis.location.hash = hash;
+  await route();
+  await settle(); await settle();
+  const active = body.querySelectorAll(".sidenav a")
+    .filter((a) => a.getAttribute("aria-current") === "page")
+    .map((a) => a.dataset.nav);
+  const h1 = find(appEl, (e) => e.tagName === "h1").map((e) => e.textContent);
+  const h2 = find(appEl, (e) => e.tagName === "h2").map((e) => e.textContent);
+  results[hash] = {
+    active,
+    advancedOpen: navAdv.open,
+    crumbs: crumbsEl.textContent,
+    h1,
+    h2: h2.slice(0, 4),
+    hasErrorCallout: find(appEl, (e) => e.className.includes("callout fail")).length > 0,
+  };
+}
+
+console.log(JSON.stringify({
+  initialAdvancedOpen,
+  results,
+  aiAutoCalled: apiCalls.some((c) => c.includes("/ask-ai")),
+}));

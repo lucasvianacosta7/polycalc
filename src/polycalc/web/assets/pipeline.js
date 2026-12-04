@@ -592,7 +592,7 @@ export async function viewPipeline(app, ctx) {
             " Aplicar a todos os polímeros do projeto escolhido (na variante escolhida)"),
           modeHost, checkHost, submitErrHost, h("div", { class: "row end" }, runBtn))),
       h("aside", { class: "pipeline-side" }, h("h3", {}, "Avisos"), alertsHost, h("h3", {}, "Execuções"), runsHost,
-        h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Histórico e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")))));
+        h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")))));
 
   drawStages();
   drawRuns();
@@ -926,7 +926,8 @@ export async function viewEnvironment(app) {
 }
 
 // Biblioteca de manuais: baixados da fonte oficial para a pasta de dados (nunca vão no git) e indexados para busca.
-async function manualsCard(app) {
+export async function manualsCard(app, { onReload, pollers } = {}) {
+  const reload = onReload || (() => viewEnvironment(app));
   const data = await api.get("/api/manuals");
   const busy = data.manuals.some((m) => m.progress?.state === "baixando");
   const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
@@ -936,20 +937,33 @@ async function manualsCard(app) {
     h("td", { class: "small" }, m.progress?.state === "baixando" ? "baixando…" : m.progress?.state === "falhou" ? `falhou: ${m.progress.error}`
       : m.downloaded ? `${m.files} arquivo(s) · ${mb(m.bytes)} · ${m.chunks} trechos` : "não baixado"),
     h("td", {}, m.id.startsWith("local-") ? null : h("button", { class: "ghost small", disabled: busy, onclick: async () => {
-      await api.post("/api/manuals/download", { ids: [m.id] }); toast(`Baixando ${m.name}…`); viewEnvironment(app); } }, m.downloaded ? "atualizar" : "baixar"))));
+      await api.post("/api/manuals/download", { ids: [m.id] }); toast(`Baixando ${m.name}…`); reload(); } }, m.downloaded ? "atualizar" : "baixar"))));
   const results = h("div", { class: "stack" });
-  const q = h("input", { type: "search", placeholder: "ex.: SCF not converged, nroots, OMP stack size, qsub mem" });
+  const q = h("input", { type: "search", "aria-label": "Buscar trecho nos manuais",
+    placeholder: "ex.: SCF not converged, nroots, OMP stack size, qsub mem" });
   const run = async () => {
     if (!q.value.trim()) return;
-    const r = await api.get(`/api/manuals/search?q=${encodeURIComponent(q.value)}&limit=10`);
-    mount(results, r.results.length ? manualRefs(r.results) : h("p", { class: "small muted" }, "Nada encontrado nos manuais baixados."));
-    results.querySelector("details")?.setAttribute("open", "");
+    try {
+      const r = await api.get(`/api/manuals/search?q=${encodeURIComponent(q.value)}&limit=10`);
+      mount(results, r.results.length ? manualRefs(r.results) : h("p", { class: "small muted" }, "Nada encontrado nos manuais baixados."));
+      results.querySelector("details")?.setAttribute("open", "");
+    } catch (err) {
+      mount(results, h("div", { class: "callout fail" }, err.message));
+    }
   };
   q.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
-  if (busy) setTimeout(() => { if (location.hash.startsWith("#/env")) viewEnvironment(app); }, 5000);
+  if (busy) {
+    // Só recarrega se o usuário continua na mesma tela (evita desenhar Ambiente dentro de Manuais).
+    const origin = location.hash;
+    const id = setTimeout(() => {
+      pollers?.delete(id);
+      if (location.hash === origin) reload();
+    }, 5000);
+    pollers?.add(id);
+  }
   return h("div", { class: "card" },
     h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Manuais dos programas"), h("span", { class: "spacer" }),
-      h("button", { disabled: busy, onclick: async () => { await api.post("/api/manuals/download", {}); toast("Baixando todos os manuais…"); viewEnvironment(app); } }, "baixar todos")),
+      h("button", { disabled: busy, onclick: async () => { await api.post("/api/manuals/download", {}); toast("Baixando todos os manuais…"); reload(); } }, "baixar todos")),
     h("p", { class: "small muted" }, "Baixados da fonte oficial para a pasta de dados deste computador (não vão no repositório). " +
       "O diagnóstico de falhas e a consulta à IA usam estes trechos. Manual que você já tem: polycalc manuais importar arquivo --programa nome."),
     h("div", { class: "row" }, q, h("button", { class: "secondary", onclick: run }, "buscar")), results,

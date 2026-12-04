@@ -139,6 +139,17 @@ p { margin: 0 0 10px; }
 .sidenav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .sidenav a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px;
   width: 3px; border-radius: 0 3px 3px 0; background: var(--brand-cyan); }
+.sidenav-sep { border: 0; border-top: 1px solid var(--border); margin: var(--space-2) var(--space-2); }
+.sidenav-group summary { list-style: none; display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius); color: var(--muted); font-weight: 500;
+  cursor: pointer; user-select: none; }
+.sidenav-group summary::-webkit-details-marker { display: none; }
+.sidenav-group summary::before { content: ""; width: 0; height: 0; flex: none;
+  border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform var(--motion-fast) var(--ease); }
+.sidenav-group[open] summary::before { transform: rotate(90deg); }
+.sidenav-group summary:hover { background: var(--surface); color: var(--text); }
+.sidenav-items { display: flex; flex-direction: column; gap: 2px; padding-left: var(--space-3); margin-top: 2px; }
 .shell-main { min-width: 0; display: flex; flex-direction: column; }
 .topbar { position: sticky; top: 0; z-index: 25; display: flex; align-items: center; gap: var(--space-4); min-height: var(--topbar-h);
   padding: 0 var(--space-5); background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -202,9 +213,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 /* ---------- forms ---------- */
 label { display: block; font-weight: 500; margin-bottom: 4px; font-size: 13px; }
 label .hint { font-weight: 400; color: var(--muted); }
-input[type="text"], input[type="number"], input[type="password"], input[type="email"], input:not([type]), textarea, select {
+input[type="text"], input[type="number"], input[type="password"], input[type="email"], input[type="search"], input:not([type]), textarea, select {
   width: 100%; padding: 8px 10px; border: 1px solid var(--border-control); border-radius: var(--radius); background: var(--surface);
   color: var(--text); font: inherit; }
+.row > input[type="search"] { flex: 1; width: auto; min-width: 200px; }
 textarea { font-family: var(--sans); font-variant-numeric: tabular-nums; font-size: 12.5px; min-height: 76px; resize: vertical; }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--brand-cyan); outline-offset: 1px; border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--brand-cyan); outline-offset: 2px; }
@@ -789,7 +801,7 @@ button.side-pane, button.plan-card { color: var(--text); }
 @keyframes modalIn { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
 #app > *, .signin-card { animation: panelIn var(--motion-base) var(--ease); }
 .modal-card { animation: modalIn 180ms var(--ease); }
-.sidenav a, .mode-card, .stage, .flow-steps a, .side-pane {
+.sidenav a, .sidenav-group summary, .mode-card, .stage, .flow-steps a, .side-pane {
   transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
 }
 .sidenav a::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0;
