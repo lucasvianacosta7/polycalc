@@ -156,6 +156,47 @@ def add_parser(sub: Any) -> None:
                        help="registra também no arquivo de geometrias do estudo preservando versões anteriores")
     json_flag(g_ext)
 
+    tab = est_sub.add_parser("tabelas", help="tabelas versionadas de estruturas e junção validada por InChIKey",
+                             description="Junta tabelas exclusivamente por InChIKey (falhando alto em qualquer perda ou "
+                                         "sobra) e versiona tabelas de estruturas com regressão automática.")
+    tab_sub = tab.add_subparsers(dest="tabelas_command", required=True)
+    t_join = tab_sub.add_parser("juntar", help="junta estruturas e alvos por InChIKey falhando alto se faltar/sobrar")
+    t_join.add_argument("--estruturas", required=True, help="CSV com estruturas e coluna de InChIKey")
+    t_join.add_argument("--alvos", required=True, help="CSV com alvos e coluna de InChIKey")
+    t_join.add_argument("--saida", required=True, help="arquivo CSV unido a gravar")
+    t_join.add_argument("--chave", default="inchikey", help="nome da coluna InChIKey em estruturas (padrão: inchikey)")
+    t_join.add_argument("--chave-alvos", default=None, dest="chave_alvos", help="coluna InChIKey em alvos (padrão: igual --chave)")
+    t_join.add_argument("--coluna-nome", default="polymer", dest="coluna_nome", help="coluna de nome para diagnóstico")
+    t_join.add_argument("--esperado-sistemas", type=int, default=None, dest="esperado_sistemas",
+                        help="número esperado de sistemas (InChIKeys únicos) após a junção")
+    t_join.add_argument("--esperado-linhas", type=int, default=None, dest="esperado_linhas",
+                        help="número esperado de linhas após a junção")
+    t_join.add_argument("--obrigatorio", action="append", default=None,
+                        help="sistema obrigatório (InChIKey ou nome); repita a opção")
+    t_join.add_argument("--permitir-extras-estruturas", action="store_true", dest="permitir_extras_estruturas")
+    t_join.add_argument("--permitir-extras-alvos", action="store_true", dest="permitir_extras_alvos")
+    t_join.add_argument("--permitir-multiplos-alvos", action="store_true", dest="permitir_multiplos_alvos")
+    t_join.add_argument("--sobrescrever", action="store_true")
+    json_flag(t_join)
+
+    t_ver = tab_sub.add_parser("versionar", help="valida e grava nova versão (v1, v2, …) da tabela de estruturas")
+    t_ver.add_argument("--csv", required=True, help="CSV com nomes e SMILES")
+    t_ver.add_argument("--saida", required=True, help="pasta raiz onde as versões serão gravadas")
+    t_ver.add_argument("--nome", required=True, help="nome da tabela versionada")
+    t_ver.add_argument("--deve-ser-identico", action="append", default=None, dest="deve_ser_identico",
+                       help="sistema (nome ou InChIKey) que não pode ter mudado em relação à versão anterior")
+    t_ver.add_argument("--permitir-regressao", action="store_true", dest="permitir_regressao",
+                       help="grava a nova versão mesmo se houver violação em --deve-ser-identico (ainda registra no manifesto)")
+    t_ver.add_argument("--permitir-radicais", action="store_true", dest="permitir_radicais")
+    json_flag(t_ver)
+
+    t_cmp = tab_sub.add_parser("comparar", help="regressão entre duas versões de tabela de estruturas")
+    t_cmp.add_argument("--anterior", required=True, help="CSV da versão anterior")
+    t_cmp.add_argument("--atual", required=True, help="CSV da versão atual")
+    t_cmp.add_argument("--deve-ser-identico", action="append", default=None, dest="deve_ser_identico")
+    t_cmp.add_argument("--falhar-regressao", action="store_true", dest="falhar_regressao")
+    json_flag(t_cmp)
+
 
 # --------------------------------------------------------------------------- #
 # Saída
@@ -273,7 +314,7 @@ def run(args: argparse.Namespace) -> int:
         ensure_schema(settings, db.engine)
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
-                   "geometrias": _geometrias}[args.estudo_command]
+                   "geometrias": _geometrias, "tabelas": _tabelas}[args.estudo_command]
         return handler(args, settings, db)
     except Recusado as exc:
         return _fail(args, str(exc))
@@ -536,6 +577,88 @@ def _geometrias_vizinho(args: argparse.Namespace, settings: Any, db: Any, study:
     ]
     lines += [f"  AVISO: {w}" for w in geo.warnings]
     return _emit(args, data, lines)
+
+
+def _read_csv_safe(path_str: str, what: str) -> Any:
+    import pandas as pd
+
+    raw = Path(path_str).expanduser()
+    if raw.is_symlink():
+        raise Recusado(f"{what} não pode ser um link simbólico: {raw}")
+    p = _input_file(str(raw), CSV_MAX_BYTES, what)
+    try:
+        return pd.read_csv(p, encoding="utf-8-sig")
+    except (UnicodeDecodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError) as exc:
+        raise Recusado(f"{what} ilegível ({p.name}): {exc}") from exc
+
+
+def _tabelas(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .files import atomic_write_text
+    from .services import tables as T
+
+    cmd = args.tabelas_command
+    if cmd == "juntar":
+        df_s = _read_csv_safe(args.estruturas, "CSV de estruturas")
+        df_t = _read_csv_safe(args.alvos, "CSV de alvos")
+        target = Path(args.saida).expanduser()
+        if target.is_symlink() or target.is_dir():
+            raise Recusado(f"A saída precisa ser um arquivo comum (não pasta nem link): {target}")
+        if target.exists() and not args.sobrescrever:
+            raise Recusado(f"Já existe (use --sobrescrever): {target}")
+        res = T.join_by_inchikey(
+            df_s,
+            df_t,
+            key_col=args.chave,
+            targets_key_col=args.chave_alvos,
+            name_col=args.coluna_nome,
+            expected_systems=args.esperado_sistemas,
+            expected_rows=args.esperado_linhas,
+            required_systems=args.obrigatorio,
+            allow_extra_structures=args.permitir_extras_estruturas,
+            allow_extra_targets=args.permitir_extras_alvos,
+            allow_many_targets=args.permitir_multiplos_alvos,
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(target, res["data"].to_csv(index=False, lineterminator="\n"))
+        rep = res["report"]
+        data = {"arquivo": str(target.resolve()), **rep}
+        lines = [f"Junção concluída ({rep['n_systems']} sistema(s), {rep['n_rows']} linha(s)) → {target}"]
+        lines += [f"  AVISO: {w}" for w in rep["warnings"]]
+        return _emit(args, data, lines)
+
+    if cmd == "versionar":
+        raw_df = _read_csv_safe(args.csv, "CSV de estruturas")
+        res = T.save_structure_table_version(
+            Path(args.saida),
+            args.nome,
+            raw_df,
+            strict_radicals=not args.permitir_radicais,
+            must_be_identical=args.deve_ser_identico,
+            fail_on_regression=not args.permitir_regressao,
+        )
+        lines = [
+            f"{args.nome} v{res['version']} gravada ({res['report']['n_rows']} linha(s), sha256 {res['sha256'][:12]}) → {res['csv']}"
+        ]
+        if res["regression"]:
+            reg = res["regression"]
+            lines.append(
+                f"  regressão contra v{res['previous_version']}: {reg['n_unchanged']} igual(is), "
+                f"{len(reg['changed'])} alterado(s), {len(reg['added'])} novo(s), "
+                f"{len(reg['removed'])} removido(s), {len(reg['renamed'])} renomeado(s)"
+            )
+        lines += [f"  AVISO: {w}" for w in res["report"]["warnings"]]
+        return _emit(args, res, lines)
+
+    prev_df = _read_csv_safe(args.anterior, "CSV anterior")
+    curr_df = _read_csv_safe(args.atual, "CSV atual")
+    reg = T.compare_structure_versions(prev_df, curr_df, must_be_identical=args.deve_ser_identico)
+    lines = [
+        f"Comparação: {reg['n_unchanged']} igual(is), {len(reg['changed'])} alterado(s), "
+        f"{len(reg['added'])} novo(s), {len(reg['removed'])} removido(s), {len(reg['renamed'])} renomeado(s)."
+    ]
+    lines += [f"  VIOLAÇÃO: {v['item']} ({v['reason']})" for v in reg["regression_violations"]]
+    code = EXIT_ERRO if (args.falhar_regressao and not reg["regression_ok"]) else EXIT_OK
+    return _emit(args, reg, lines, code)
 
 
 def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
