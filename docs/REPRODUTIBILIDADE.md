@@ -14,11 +14,11 @@ a diferença aparece depois nos descritores.
 
 1. **Registro por geometria.** Cada `00_ff/geom.xyz` do pacote ganha um `00_ff/geom_provenance.json` com:
    - as versões de PolyCalc, RDKit, numpy e Python, o sistema e a arquitetura;
-   - o campo de força pedido e o usado, a semente, o número de confôrmeros e o índice do confôrmero da unidade;
+   - o campo de força pedido e o usado, a semente, o número de confôrmeros, o índice do confôrmero da unidade, o confôrmero pedido para a série (`unit_conformer_requested`) e se houve troca (`unit_conformer_switched`);
    - o modo de diedro;
    - o SHA-256 das coordenadas e o da unidade.
 
-   O `manifest.json` lista a chave, o hash e a origem (`gerada`, `reconstruida` ou `reutilizada`) de cada oligômero.
+   O `manifest.json` lista a chave, o hash, a origem (`gerada`, `reconstruida` ou `reutilizada`) e se houve troca de confôrmero de cada oligômero. Na construção por unidades com mesma unidade na série, se algum N não aceitar o confôrmero da série, a geração para por padrão; só prossegue quando `allow_unit_conformer_switch: true` (ou `--permitir-troca-conformero` na CLI), registrando a substituição na proveniência.
 2. **Arquivo de geometrias do estudo.** Na primeira vez em que um pacote é gerado, a unidade embutida (coordenadas
    em precisão total) e o XYZ de partida de cada N ficam guardados em `<home>/geometrias/<PRJ-…>/<chave>.json`. A
    chave identifica a receita: o SMILES da unidade com `[*:1]`/`[*:2]` e os parâmetros da pré-otimização (construção,

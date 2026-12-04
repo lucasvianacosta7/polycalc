@@ -64,6 +64,9 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     checks["hl_gap_eV"] = gap
     if gap is not None and gap <= 0:
         failures.append(f"gap HOMO–LUMO não positivo ({gap} eV)")
+    checks["xtb_suspect"] = bool(parsed_metadata.get("xtb_suspect"))
+    checks["fractional_occupation"] = parsed_metadata.get("fractional_occupation")
+    checks["near_zero_gap"] = parsed_metadata.get("near_zero_gap")
     start, opt = folder / "input.xyz", folder / "xtbopt.xyz"
     first = folder.parent / "00_ff" / "geom.xyz"
     ref = first if first.is_file() else start

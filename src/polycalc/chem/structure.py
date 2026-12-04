@@ -86,6 +86,47 @@ def count_wildcards(mol: "Chem.Mol") -> int:
     return sum(1 for atom in mol.GetAtoms() if atom.GetAtomicNum() == 0)
 
 
+def formal_charge_info(mol: "Chem.Mol") -> dict:
+    """Inspeciona átomos com carga formal no SMILES (lista de átomos e soma total)."""
+    charged = [
+        {"index": a.GetIdx(), "symbol": a.GetSymbol(), "charge": int(a.GetFormalCharge())}
+        for a in mol.GetAtoms() if a.GetFormalCharge() != 0
+    ]
+    return {
+        "has_formal_charges": bool(charged),
+        "charged_atoms": charged,
+        "formal_charge": sum(int(a["charge"]) for a in charged),
+    }
+
+
+def formal_charge_warnings(mol: "Chem.Mol") -> list[str]:
+    """Avisos de carga formal para a construção da estrutura."""
+    info = formal_charge_info(mol)
+    if not info["has_formal_charges"]:
+        return []
+    count = len(info["charged_atoms"])
+    total = int(info["formal_charge"])
+    if total != 0:
+        return [
+            f"A estrutura tem {count} átomo(s) com carga formal e soma total {total:+d}: "
+            "declare explicitamente a carga e a multiplicidade para gerar o pacote."
+        ]
+    return [
+        f"A estrutura tem {count} átomo(s) com carga formal com soma total 0 (ex.: grupo nitro ou zwitteríon): "
+        "declare explicitamente a carga e a multiplicidade para gerar o pacote."
+    ]
+
+
+def smiles_electron_count(smiles: str, charge: int = 0) -> int | None:
+    """Número total de elétrons de um SMILES (com H implícitos) para a carga informada."""
+    require_rdkit()
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None or any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
+        return None
+    mol_h = Chem.AddHs(mol)
+    return sum(a.GetAtomicNum() for a in mol_h.GetAtoms()) - int(charge)
+
+
 @dataclass
 class StructureSummary:
     canonical_smiles: str
@@ -98,6 +139,7 @@ class StructureSummary:
     formal_charge: int
     radical_electrons: int
     warnings: list[str] = field(default_factory=list)
+    has_formal_charges: bool = False
 
 
 def summarize(mol: "Chem.Mol") -> StructureSummary:
@@ -110,7 +152,8 @@ def summarize(mol: "Chem.Mol") -> StructureSummary:
     radicals = int(Descriptors.NumRadicalElectrons(mol))
     if radicals:
         warnings.append(f"A estrutura contém {radicals} elétron(s) desemparelhado(s) (radical).")
-    charge = int(Chem.GetFormalCharge(mol))
+    charge_info = formal_charge_info(mol)
+    warnings.extend(formal_charge_warnings(mol))
     return StructureSummary(
         canonical_smiles=canonical_smiles(mol),
         formula=rdMolDescriptors.CalcMolFormula(mol),
@@ -119,7 +162,8 @@ def summarize(mol: "Chem.Mol") -> StructureSummary:
         n_atoms=mol.GetNumAtoms(),
         n_wildcards=n_wild,
         n_fragments=n_frag,
-        formal_charge=charge,
+        formal_charge=int(charge_info["formal_charge"]),
         radical_electrons=radicals,
         warnings=warnings,
+        has_formal_charges=bool(charge_info["has_formal_charges"]),
     )

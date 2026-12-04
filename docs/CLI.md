@@ -41,7 +41,10 @@ Exemplo só com a pré-otimização e o xTB:
 `--n` substitui os tamanhos N da configuração.
 
 As geometrias de partida salvas no estudo são reaproveitadas por padrão. `--regerar-geometrias` gera de novo e
-compara com elas (código 4 se alguma diferir); veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md).
+compara com elas (código 4 se alguma diferir); veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md). Se a construção
+por unidades precisar trocar o confôrmero da série em algum N, o comando para por padrão e só troca com
+`--permitir-troca-conformero` (ou `allow_unit_conformer_switch: true` no JSON). Em `importar-saidas`, `--gap-suspeito EV`
+ajusta o limite de gap HOMO–LUMO abaixo do qual o xTB é marcado como suspeito sem descartar.
 
 ## Automação
 

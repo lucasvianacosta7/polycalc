@@ -228,7 +228,8 @@ def _geometry_label(pattern: str) -> str | None:
     return None
 
 
-def parse_folder(module: str, folder: Path, name_n: str, *, orbital_table: str = "last") -> tuple[ParseResult, dict, Counter | None]:
+def parse_folder(module: str, folder: Path, name_n: str, *, orbital_table: str = "last",
+                 xtb_gap_suspect_eV: float | None = None) -> tuple[ParseResult, dict, Counter | None]:
     """Lê os arquivos esperados de um módulo dentro da pasta de um cálculo."""
 
     from ..parsers import orca, stda, xtb
@@ -239,7 +240,8 @@ def parse_folder(module: str, folder: Path, name_n: str, *, orbital_table: str =
 
         roles = {"main_out": child(f"{name_n}.out"), "props_out": child(f"{name_n}_props.out"),
                  "opt_xyz": child("xtbopt.xyz")}
-        parsed = xtb.parse_xtb_run(roles["main_out"], roles["props_out"], roles["opt_xyz"])
+        gap_thr = xtb.BIRADICAL_GAP_EV if xtb_gap_suspect_eV is None else float(xtb_gap_suspect_eV)
+        parsed = xtb.parse_xtb_run(roles["main_out"], roles["props_out"], roles["opt_xyz"], gap_suspect_eV=gap_thr)
         elements = elements_from_xyz(roles["opt_xyz"]) if roles["opt_xyz"] else None
         return parsed, roles, elements
     if module == "stda":

@@ -146,6 +146,8 @@ def check_unit(name: str, smiles_full: str, smiles_truncated: str | None = None)
     charge = sum(a.GetFormalCharge() for a in mol.GetAtoms())
     if charge:
         check.errors.append(f"carga total {charge:+d} (o esperado é 0)")
+    elif any(a.GetFormalCharge() != 0 for a in mol.GetAtoms()):
+        check.review.append("átomos com carga formal (soma 0): declarar carga e multiplicidade ao gerar o pacote")
     radicals = sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
     if radicals:
         check.errors.append(f"{radicals} elétron(s) desemparelhado(s) na unidade")
