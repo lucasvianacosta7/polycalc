@@ -68,5 +68,24 @@ polycalc estudo geometrias conferir ME1 caminho/do/pacote      # 0 = todas iguai
 - A reutilização vale para a mesma receita. Mudar a semente, o campo de força ou outro parâmetro da pré-otimização
   cria outra receita, com geometrias próprias.
 
+## Derivar de um vizinho já otimizado (corte e extensão rígida)
+
+Para gerar um tamanho `n` a partir de uma geometria já otimizada de `n+1` (corte) ou `n−1` (extensão rígida)
+preservando os diedros inter-unidades da série:
+
+```bash
+# Corte n+1 → n (remove unidade terminal e tampa com H ou CH3; diedros restantes idênticos)
+polycalc estudo geometrias cortar ME1 Polimero --de-n 4 --xyz N4_opt.xyz --saida derivadas
+
+# Extensão rígida n−1 → n (anexa +1 unidade no quadrante anti/syn sem relaxamento solto)
+polycalc estudo geometrias estender ME1 Polimero --de-n 3 --xyz N3_opt.xyz --diedro anti --saida derivadas
+```
+
+- Cada derivação cria uma subpasta versionada (`<polimero>_N<alvo>_<corte|extensao>_v<k>/`) contendo `geom.xyz` e
+  `geom_provenance.json` (com `origem: "corte"` ou `"extensao"`, `parent_sha256` e `parent_n_units`), nunca
+  sobrescrevendo versões anteriores.
+- Com `--salvar-no-estudo`, a geometria derivada também entra no arquivo do estudo preservando qualquer geometria
+  anterior em `previous_oligomers` (e anotando `previous_sha256` na proveniência).
+
 Códigos de saída: os de [`CLI.md`](CLI.md), mais o **4**, que indica uma geometria de partida diferente da salva
 (`pacote --regerar-geometrias` ou `geometrias conferir`).

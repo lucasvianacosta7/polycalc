@@ -131,6 +131,30 @@ def add_parser(sub: Any) -> None:
     g_chk.add_argument("estudo", help=ESTUDO_HELP)
     g_chk.add_argument("pasta", help="pasta do pacote (com manifest.json)")
     json_flag(g_chk)
+    g_cut = geo_sub.add_parser("cortar", help="gera N a partir de um XYZ otimizado de N+1 preservando diedros (sem sobrescrever)")
+    g_cut.add_argument("estudo", help=ESTUDO_HELP)
+    g_cut.add_argument("polimero", help="nome do polímero no estudo")
+    g_cut.add_argument("--de-n", type=int, required=True, dest="de_n", help="tamanho N+1 da geometria-mãe (>= 2)")
+    g_cut.add_argument("--xyz", required=True, help="arquivo XYZ da geometria-mãe")
+    g_cut.add_argument("--saida", required=True, help="pasta onde será criada uma subpasta versionada")
+    g_cut.add_argument("--ponta", choices=("tail", "head"), default="tail", help="unidade terminal a remover (padrão: tail)")
+    g_cut.add_argument("--tampa", choices=("H", "CH3"), default="H", help="grupo terminal na valência aberta (padrão: H)")
+    g_cut.add_argument("--variante", default="full", help="variante do polímero no estudo (padrão: full)")
+    g_cut.add_argument("--salvar-no-estudo", action="store_true",
+                       help="registra também no arquivo de geometrias do estudo preservando versões anteriores")
+    json_flag(g_cut)
+    g_ext = geo_sub.add_parser("estender", help="estende rigidamente um XYZ otimizado de N−1 para N preservando diedros")
+    g_ext.add_argument("estudo", help=ESTUDO_HELP)
+    g_ext.add_argument("polimero", help="nome do polímero no estudo")
+    g_ext.add_argument("--de-n", type=int, required=True, dest="de_n", help="tamanho N−1 da geometria-mãe (>= 1)")
+    g_ext.add_argument("--xyz", required=True, help="arquivo XYZ da geometria-mãe")
+    g_ext.add_argument("--saida", required=True, help="pasta onde será criada uma subpasta versionada")
+    g_ext.add_argument("--diedro", choices=("anti", "syn"), default="anti", help="quadrante alvo da nova junção (padrão: anti)")
+    g_ext.add_argument("--ponta", choices=("tail", "head"), default="tail", help="ponta onde anexar +1 unidade (padrão: tail)")
+    g_ext.add_argument("--variante", default="full", help="variante do polímero no estudo (padrão: full)")
+    g_ext.add_argument("--salvar-no-estudo", action="store_true",
+                       help="registra também no arquivo de geometrias do estudo preservando versões anteriores")
+    json_flag(g_ext)
 
 
 # --------------------------------------------------------------------------- #
@@ -413,6 +437,8 @@ def _geometrias(args: argparse.Namespace, settings: Any, db: Any) -> int:
             data = {"estudo": study, **result}
             return _emit(args, data, [f"{study}: {result['receitas']} receita(s) gravada(s), {result['oligomeros']} "
                                       f"geometria(s); {result['iguais']} já eram iguais."])
+        if args.geometrias_command in ("cortar", "estender"):
+            return _geometrias_vizinho(args, settings, db, study)
         rows = G.check_package(settings.home, study, _package_dir(args.pasta))
     except G.GeometryStoreError as exc:
         raise Recusado(str(exc)) from exc
@@ -426,6 +452,90 @@ def _geometrias(args: argparse.Namespace, settings: Any, db: Any) -> int:
     if counts["divergente"]:
         return _emit(args, data, lines, EXIT_DIVERGENTE)
     return _emit(args, data, lines, EXIT_PARCIAL if counts["sem_registro"] or counts["sem_geometria"] else EXIT_OK)
+
+
+def _geometrias_vizinho(args: argparse.Namespace, settings: Any, db: Any, study: str) -> int:
+    from sqlalchemy import select
+
+    from .db import MonomerUnit
+    from .pipeline import geometry_neighbor as GN
+    from .pipeline import geometry_store as G
+    from .pipeline.geometry import GeometryError
+    from .services import structures as S
+
+    is_cut = args.geometrias_command == "cortar"
+    parent_n = int(args.de_n)
+    if is_cut and not (2 <= parent_n <= 50):
+        raise Recusado("--de-n para cortar precisa ficar entre 2 e 50.")
+    if not is_cut and not (1 <= parent_n <= 49):
+        raise Recusado("--de-n para estender precisa ficar entre 1 e 49.")
+    xyz_path = Path(args.xyz).expanduser()
+    if xyz_path.is_symlink():
+        raise Recusado(f"O arquivo XYZ não pode ser um link simbólico: {xyz_path}")
+    xyz_file = _input_file(str(xyz_path), 20 * 1024 * 1024, "Arquivo XYZ")
+    try:
+        parent_xyz = xyz_file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise Recusado(f"O XYZ precisa estar em UTF-8: {xyz_file.name}") from exc
+
+    with db.session() as s:
+        project = _study(s, study)
+        mon = s.scalar(select(MonomerUnit).where(
+            MonomerUnit.project_id == project.id,
+            MonomerUnit.name == args.polimero,
+            MonomerUnit.variant == args.variante,
+        ))
+        if mon is None or not mon.templates:
+            raise Recusado(f"Polímero '{args.polimero}' ({args.variante}) não encontrado no estudo {study}.")
+        template = mon.templates[0].template_smiles
+        poly_name = mon.name
+
+    try:
+        if is_cut:
+            geo, meta = GN.cut_oligomer(template, parent_xyz, parent_n, end=args.ponta, cap=args.tampa)
+            rec = G.recipe(template, {"builder": "neighbor_cut", "method": "corte", "dihedral": "none"})
+            op = "corte"
+        else:
+            geo, meta = GN.extend_oligomer(template, parent_xyz, parent_n, dihedral=args.diedro, end=args.ponta)
+            rec = G.recipe(template, {"builder": "neighbor_extend", "method": "extensao", "dihedral": args.diedro})
+            op = "extensao"
+        target_n = int(meta["target_n_units"])
+        prov = G.provenance(geo, rec, target_n, source=op, derived_meta=meta)
+        stem = S.safe_name(f"{poly_name}_N{target_n}_{op}")
+        written = G.write_derived_output(Path(args.saida), stem, geo, prov)
+        preserved_prev: str | None = None
+        if args.salvar_no_estudo:
+            entry = G.load_entry(settings.home, study, G.recipe_key(rec)) or G.new_entry(rec)
+            prev = G.set_oligomer_preserve(entry, target_n, geo, prov)
+            if prev is not None:
+                preserved_prev = prev["sha256"]
+            G.save_entry(settings.home, study, entry)
+    except (GeometryError, G.GeometryStoreError, ValueError) as exc:
+        raise Recusado(str(exc)) from exc
+
+    data = {
+        "estudo": study,
+        "polimero": poly_name,
+        "variante": args.variante,
+        "origem": op,
+        "n_mae": parent_n,
+        "n_alvo": target_n,
+        "parent_sha256": meta["parent_sha256"],
+        "coords_sha256": prov["coords_sha256"],
+        "diedros": geo.dihedrals,
+        "pasta": written["dir"],
+        "xyz": written["xyz"],
+        "proveniencia": written["provenance"],
+        "versao": written["version"],
+        "anterior_preservada_sha256": preserved_prev,
+        "avisos": geo.warnings,
+    }
+    lines = [
+        f"{study}: {poly_name} N={parent_n}→{target_n} ({op}, v{written['version']}) → {written['xyz']}",
+        f"  hash mãe: {meta['parent_sha256'][:12]} · hash novo: {prov['coords_sha256'][:12]}",
+    ]
+    lines += [f"  AVISO: {w}" for w in geo.warnings]
+    return _emit(args, data, lines)
 
 
 def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
