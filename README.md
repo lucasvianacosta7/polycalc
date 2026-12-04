@@ -36,10 +36,12 @@ O histórico (projetos, oligômeros, execuções e datasets) fica no menu **Estu
 | Descritores RDKit (≈217) e Mordred 2D (≈1613), com motivo de cada ausência | ✅ calculados no app |
 | xTB, sTDA, DFT e TD-DFT | ✅ **importação** e interpretação das saídas |
 | Geometria 3D por unidades (esticada, alternada) ou oligômero inteiro, UFF/MMFF94/MMFF94s/GAFF, centrada no centro de massa | ✅ |
-| Execução de xTB/g-xTB, sTDA, DFTB+ e ORCA (pacote, local ou cluster) | ✅ entradas geradas a partir dos parâmetros escolhidos |
+| Execução de xTB/g-xTB, sTDA, DFTB+ (molécula ou célula periódica, com pontos k) e ORCA (pacote, local ou cluster) | ✅ entradas geradas a partir dos parâmetros escolhidos |
+| Dinâmica molecular de uma cadeia (xtb, vácuo ou solvente implícito) | ✅ executada pelo pipeline |
+| Varredura torsional do dímero (xtb), para a partida anti ou syn das cadeias | ✅ executada pelo pipeline |
 | Script Lumerical FDTD (absorção da camada ativa, Jsc sob AM1.5G e LEDs) | ✅ gerado (conferir no Lumerical) |
 | Datasets por oligômero ou por polímero (N por módulo) | ✅ CSV + XLSX |
-| Dinâmica molecular, multiescala completa e modelos de ML | 🗓 parâmetros registrados / planejados |
+| Dinâmica clássica de várias cadeias em caixa, multiescala completa e modelos de ML | 🗓 planejados |
 
 ## Exemplo
 
@@ -132,6 +134,11 @@ Lint, tipos e a catraca do mypy estão em [`docs/ARQUITETURA.md`](docs/ARQUITETU
 src/polycalc/  chem · descriptors · parsers · pipeline · modules · runners · db · services · api · web
 tests/         química, parsers (trechos sintéticos), API, datasets, segurança e atualização
 installer/     instalador runtime (macOS e Linux), atualização por tag assinada e auditoria de conteúdo
-docs/          PIPELINE · CLI · REPRODUTIBILIDADE · INSTALACAO · ATUALIZACAO-LAB · ARQUITETURA · BACKUP · PRIVACIDADE · DIAGNOSTICO
+docs/          PIPELINE · CLI · REPRODUTIBILIDADE · INSTALACAO · ATUALIZACAO-LAB · ARQUITETURA · BACKUP · PRIVACIDADE · DIAGNOSTICO · ZENODO
 exemplos/      CSV com 4 polímeros da literatura (só nomes e SMILES)
 ```
+
+## Como citar
+
+Os metadados de citação estão em [`CITATION.cff`](CITATION.cff); o arquivamento no Zenodo está descrito em
+[`docs/ZENODO.md`](docs/ZENODO.md).

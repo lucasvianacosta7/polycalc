@@ -1,0 +1,26 @@
+# Metadados de citação (Citation File Format 1.2.0). A versão acompanha o pyproject.toml
+# (tests/test_readme_recursos.py confere). Sem campo `license`: o pyproject declara licença
+# proprietária, que não tem identificador SPDX. Ver docs/ZENODO.md antes de arquivar.
+cff-version: 1.2.0
+message: "Se usar o PolyCalc, cite-o com os metadados abaixo."
+type: software
+title: "PolyCalc: suíte de modelagem computacional de polímeros"
+abstract: >-
+  Suíte que parte do SMILES da unidade monomérica e segue até um dataset exportável,
+  com rastreabilidade em cada etapa: oligômeros, InChIKey, descritores RDKit e Mordred,
+  geração e execução de entradas de xTB, sTDA, DFTB+ e ORCA, importação das saídas e
+  datasets CSV/XLSX.
+authors:
+  - family-names: "Costa"
+    given-names: "L. V."
+version: "1.1.0"
+date-released: "2026-11-30"
+repository-code: "https://github.com/lucasvianacosta7/polycalc"
+keywords:
+  - polímeros
+  - química computacional
+  - descritores moleculares
+  - xTB
+  - DFT
+  - TD-DFT
+  - DFTB+

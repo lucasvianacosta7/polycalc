@@ -1,0 +1,28 @@
+{
+  "title": "PolyCalc: suíte de modelagem computacional de polímeros",
+  "upload_type": "software",
+  "version": "1.1.0",
+  "creators": [
+    {
+      "name": "Costa, L. V."
+    }
+  ],
+  "description": "Suíte que parte do SMILES da unidade monomérica e segue até um dataset exportável, com rastreabilidade em cada etapa: oligômeros, InChIKey, descritores RDKit e Mordred, geração e execução de entradas de xTB, sTDA, DFTB+ e ORCA, importação das saídas e datasets CSV/XLSX.",
+  "language": "por",
+  "keywords": [
+    "polímeros",
+    "química computacional",
+    "descritores moleculares",
+    "xTB",
+    "DFT",
+    "TD-DFT",
+    "DFTB+"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/lucasvianacosta7/polycalc",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}
