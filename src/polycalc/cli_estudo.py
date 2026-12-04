@@ -1,0 +1,395 @@
+"""``polycalc estudo``: o fluxo de um estudo pela linha de comando, sem abrir a interface.
+
+    polycalc estudo criar NOME [--codigo C]                  # cria ou localiza (por nome ou código)
+    polycalc estudo listar
+    polycalc estudo importar-polimeros ESTUDO arquivo.csv [--n 1 2 3]
+    polycalc estudo pacote ESTUDO [--config config.json] [--n 1 2 3] [--variante full] [--nome A --nome B]
+    polycalc estudo importar-saidas ESTUDO PASTA_DO_PACOTE
+    polycalc estudo exportar ESTUDO --saida PASTA [--formato csv|xlsx|ambos] [--modulo xtb]
+
+Tudo reaproveita os serviços da interface (importação de CSV, lote do pipeline em modo pacote, importação de
+resultados e datasets). Nada aqui pede senha, conecta a cluster ou roda cálculo: o pacote é gerado para rodar
+fora (``bash run.sh`` ou fila do cluster) e a pasta com as saídas volta por ``importar-saidas``.
+
+``--json`` imprime um único objeto JSON no stdout (erro: ``{"ok": false, "erro": ...}`` no stderr).
+Códigos de saída: 0 sucesso · 1 recusado ou erro (nada ou quase nada feito) · 2 uso incorreto · 3 concluído com
+pendências (linhas recusadas, pacotes que falharam, etapas importadas com falha).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+EXIT_OK = 0
+EXIT_ERRO = 1
+EXIT_PARCIAL = 3
+
+CSV_MAX_BYTES = 5 * 1024 * 1024
+FORMATOS = {"csv": ("csv",), "xlsx": ("xlsx",), "ambos": ("csv", "xlsx")}
+ESTUDO_HELP = "código PRJ-…, código curto ou nome do estudo"
+PIPELINE_UID = re.compile(r"^PIPE-[A-Za-z0-9]{4,40}$")
+
+
+class Recusado(Exception):
+    """Erro com mensagem para quem chamou (caminho inválido, estudo inexistente, CSV grande demais…)."""
+
+
+# --------------------------------------------------------------------------- #
+# Argumentos
+# --------------------------------------------------------------------------- #
+
+def add_parser(sub: Any) -> None:
+    est = sub.add_parser("estudo", help="estudos pela linha de comando: criar, importar polímeros, pacote, saídas, exportar",
+                         description="Fluxo completo de um estudo sem a interface web (bom para scripts e agentes). "
+                                     "Códigos de saída: 0 sucesso, 1 recusado/erro, 2 uso incorreto, "
+                                     "3 concluído com pendências.")
+    est.add_argument("--home", default=None, help="diretório de dados do PolyCalc (padrão: POLYCALC_HOME ou ./polycalc_data)")
+    est_sub = est.add_subparsers(dest="estudo_command", required=True)
+
+    def json_flag(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--json", action="store_true", help="saída em JSON (um objeto no stdout)")
+
+    criar = est_sub.add_parser("criar", help="cria o estudo ou localiza o que já existe com o mesmo nome ou código")
+    criar.add_argument("nome")
+    criar.add_argument("--codigo", default=None, help="código curto do estudo (procurado antes do nome)")
+    criar.add_argument("--descricao", default=None)
+    json_flag(criar)
+
+    listar = est_sub.add_parser("listar", help="lista os estudos com o número de polímeros")
+    json_flag(listar)
+
+    imp = est_sub.add_parser("importar-polimeros", help="importa polímeros de um CSV (mol_name, smiles_F*, smiles_T*)")
+    imp.add_argument("estudo", help=ESTUDO_HELP)
+    imp.add_argument("csv", help="CSV com o nome na 1ª coluna e SMILES com [*:1]/[*:2]")
+    imp.add_argument("--n", type=int, nargs="+", default=None, metavar="N", help="já gera os oligômeros com estes N")
+    json_flag(imp)
+
+    pac = est_sub.add_parser("pacote", help="gera a pasta de entradas (uma por polímero) para rodar fora do PolyCalc")
+    pac.add_argument("estudo", help=ESTUDO_HELP)
+    pac.add_argument("--config", default=None,
+                     help="configuração do pipeline em JSON ({\"stages\": …}); sem ela, valem os padrões ativos "
+                          "(neutros ou o pacote instalado com 'polycalc presets install')")
+    pac.add_argument("--n", type=int, nargs="+", default=None, metavar="N", help="tamanhos N dos oligômeros")
+    pac.add_argument("--variante", default="full", help="full, truncated ou truncated_h (padrão: full)")
+    pac.add_argument("--nome", action="append", default=None, help="só estes polímeros (repita a opção)")
+    json_flag(pac)
+
+    sai = est_sub.add_parser("importar-saidas", help="importa as saídas de um pacote já executado")
+    sai.add_argument("estudo", help=ESTUDO_HELP)
+    sai.add_argument("pasta", help="pasta do pacote (com manifest.json) depois de rodar")
+    json_flag(sai)
+
+    exp = est_sub.add_parser("exportar", help="exporta a tabela do estudo (CSV e/ou XLSX)")
+    exp.add_argument("estudo", help=ESTUDO_HELP)
+    exp.add_argument("--saida", required=True, help="pasta onde os arquivos serão gravados")
+    exp.add_argument("--formato", choices=sorted(FORMATOS), default="ambos")
+    exp.add_argument("--modulo", action="append", default=None, help="módulos da tabela (padrão: todos com resultado)")
+    exp.add_argument("--formato-linha", choices=("oligomer", "polymer"), default="oligomer", dest="linha",
+                     help="uma linha por oligômero (padrão) ou por polímero")
+    exp.add_argument("--nome", default=None, help="nome do dataset (padrão: cli)")
+    exp.add_argument("--sobrescrever", action="store_true", help="substitui arquivos de mesmo nome na pasta de saída")
+    json_flag(exp)
+
+
+# --------------------------------------------------------------------------- #
+# Saída
+# --------------------------------------------------------------------------- #
+
+def _emit(args: argparse.Namespace, data: dict, lines: list[str], code: int = EXIT_OK) -> int:
+    """Sucesso (0) e pendências (3) vão para o stdout; recusa (1) vai inteira para o stderr, com o mesmo resumo."""
+    stream = sys.stderr if code == EXIT_ERRO else sys.stdout
+    if getattr(args, "json", False):
+        doc = {"ok": code != EXIT_ERRO, **data}
+        if code == EXIT_ERRO:
+            doc = {"ok": False, "erro": lines[0] if lines else "recusado", **data}
+        print(json.dumps(doc, ensure_ascii=False, indent=2, default=str), file=stream)
+    else:
+        for line in lines:
+            print(line, file=stream)
+    return code
+
+
+def _fail(args: argparse.Namespace, message: str, detail: list[str] | None = None) -> int:
+    if getattr(args, "json", False):
+        print(json.dumps({"ok": False, "erro": message, "detalhes": detail or []}, ensure_ascii=False), file=sys.stderr)
+    else:
+        print(f"Recusado: {message}", file=sys.stderr)
+        for item in detail or []:
+            print(f"  - {item}", file=sys.stderr)
+    return EXIT_ERRO
+
+
+# --------------------------------------------------------------------------- #
+# Caminhos
+# --------------------------------------------------------------------------- #
+
+def _input_file(path: str, max_bytes: int, what: str) -> Path:
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise Recusado(f"{what} não encontrado ou não é um arquivo: {p}")
+    if p.stat().st_size > max_bytes:
+        raise Recusado(f"{what} maior que {max_bytes // (1024 * 1024)} MB: {p}")
+    return p.resolve()
+
+
+def _package_dir(path: str) -> Path:
+    """Pasta de pacote aceita: existe, tem manifest.json e nenhum link aponta para fora dela."""
+    root = Path(path).expanduser()
+    if not root.is_dir():
+        raise Recusado(f"Pasta não encontrada: {root}")
+    root = root.resolve()
+    if not (root / "manifest.json").is_file():
+        raise Recusado(f"{root} não é um pacote do PolyCalc (falta manifest.json).")
+    for item in root.rglob("*"):
+        if item.is_symlink():
+            target = item.resolve()
+            if not target.is_relative_to(root):
+                raise Recusado(f"Link para fora da pasta do pacote: {item.relative_to(root)}. "
+                               "Copie o arquivo para dentro do pacote ou apague o link.")
+    return root
+
+
+def _output_dir(path: str) -> Path:
+    out = Path(path).expanduser()
+    if out.exists() and not out.is_dir():
+        raise Recusado(f"A saída precisa ser uma pasta: {out}")
+    return out.resolve()
+
+
+# --------------------------------------------------------------------------- #
+# Estudos
+# --------------------------------------------------------------------------- #
+
+def _find_study(s: Any, ref: str) -> Any | None:
+    from sqlalchemy import select
+
+    from .db import Project
+
+    ref = (ref or "").strip()
+    if not ref:
+        return None
+    for column in (Project.uid, Project.code, Project.name):
+        found = list(s.scalars(select(Project).where(column == ref)))
+        if len(found) > 1:
+            raise Recusado(f"Mais de um estudo com '{ref}': " + ", ".join(p.uid for p in found) + ". Use o código PRJ-….")
+        if found:
+            return found[0]
+    return None
+
+
+def _study(s: Any, ref: str) -> Any:
+    project = _find_study(s, ref)
+    if project is None:
+        raise Recusado(f"Estudo não encontrado: {ref}. Veja 'polycalc estudo listar'.")
+    return project
+
+
+def _study_row(p: Any) -> dict:
+    from .services.structures import project_dict
+
+    d = project_dict(p)
+    return {k: d.get(k) for k in ("uid", "name", "code", "description", "n_monomers", "n_oligomers") if k in d}
+
+
+# --------------------------------------------------------------------------- #
+# Comandos
+# --------------------------------------------------------------------------- #
+
+def run(args: argparse.Namespace) -> int:
+    from .config import load_settings
+    from .db import Database
+    from .db.migrate import MigrationError, ensure_schema
+    from .services.errors import ServiceError
+
+    settings = load_settings(Path(args.home) if args.home else None)
+    try:
+        db = Database(settings.db_url)
+        ensure_schema(settings, db.engine)
+        handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
+                   "importar-saidas": _importar_saidas, "exportar": _exportar}[args.estudo_command]
+        return handler(args, settings, db)
+    except Recusado as exc:
+        return _fail(args, str(exc))
+    except ServiceError as exc:
+        detail = exc.detail if isinstance(exc.detail, list) else ([exc.detail] if exc.detail else None)
+        return _fail(args, str(exc), [str(d) for d in detail or []])
+    except (MigrationError, OSError, ValueError) as exc:
+        return _fail(args, str(exc))
+
+
+def _criar(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .services import structures as S
+
+    with db.session() as s:
+        existing = (_find_study(s, args.codigo) if args.codigo else None)
+        if existing is None:
+            existing = _find_study(s, args.nome)
+            if existing is not None and args.codigo and existing.code and existing.code != args.codigo:
+                raise Recusado(f"Já existe o estudo '{args.nome}' ({existing.uid}) com o código {existing.code}, "
+                               f"não {args.codigo}. Use outro nome ou o código certo.")
+        created = existing is None
+        project = existing or S.create_project(s, {"name": args.nome, "code": args.codigo, "description": args.descricao})
+        row = _study_row(project)
+    verb = "criado" if created else "já existia"
+    return _emit(args, {"criado": created, "estudo": row}, [f"{row['uid']}  {row['name']}  ({verb})"])
+
+
+def _listar(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from sqlalchemy import select
+
+    from .db import Project
+
+    with db.session() as s:
+        rows = [_study_row(p) for p in s.scalars(select(Project).order_by(Project.name))]
+    lines = [f"{r['uid']}  {r['name']}" + (f"  [{r['code']}]" if r.get("code") else "")
+             + (f"  {r['n_monomers']} polímero(s)" if r.get("n_monomers") is not None else "") for r in rows]
+    return _emit(args, {"estudos": rows}, lines or ["Nenhum estudo. Crie com: polycalc estudo criar NOME"])
+
+
+def _importar_polimeros(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .services import structures as S
+
+    path = _input_file(args.csv, CSV_MAX_BYTES, "CSV")
+    try:
+        content = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise Recusado(f"O CSV precisa estar em UTF-8: {path.name}") from exc
+    with db.session() as s:
+        project = _study(s, args.estudo)
+        result = S.import_units_csv(s, project, content, args.n)
+        study = project.uid
+    data = {"estudo": study, "importados": len(result["created"]), "ja_existiam": len(result["skipped"]),
+            "erros": len(result["errors"]), "itens": result["created"], "recusados": result["errors"],
+            "repetidos": result["skipped"]}
+    lines = [f"{study}: {data['importados']} importado(s), {data['ja_existiam']} já existia(m), {data['erros']} com erro."]
+    lines += [f"  linha {e['line']} {e['name'] or '?'} ({e['variant']}): {e['error']}" for e in result["errors"]]
+    if not result["created"] and not result["skipped"]:
+        code = EXIT_ERRO
+    else:
+        code = EXIT_PARCIAL if result["errors"] else EXIT_OK
+    return _emit(args, data, lines, code)
+
+
+def _load_config(path: str | None) -> dict:
+    if not path:
+        return {}
+    p = _input_file(path, 1024 * 1024, "Arquivo de configuração")
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise Recusado(f"Configuração inválida ({p.name}): {exc}") from exc
+    if not isinstance(doc, dict):
+        raise Recusado("A configuração precisa ser um objeto JSON com 'stages'.")
+    return doc.get("config", doc) if isinstance(doc.get("config"), dict) else doc
+
+
+def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from . import presets
+    from .pipeline import service as P
+    from .pipeline.schema import default_config
+    from .runners import InlineRunner
+    from .services.updates import source_root
+
+    active = presets.load(settings.home, repo_root=source_root())
+    config = _load_config(args.config) or default_config()
+    if args.n:
+        config.setdefault("stages", {}).setdefault("oligomer", {}).setdefault("params", {})["n_units"] = args.n
+    with db.session() as s:
+        project_uid = _study(s, args.estudo).uid
+    payload = {"project_uid": project_uid, "variant": args.variante, "mode": "package", "config": config,
+               "names": args.nome}
+    result = P.start_batch(db, settings, InlineRunner(db), payload)
+    pacotes, falhas = [], list(result["failed"])
+    with db.session() as s:
+        for item in result["created"]:
+            pipe = P.get_pipeline(s, item["uid"])
+            if pipe.status == "ready" and pipe.package_dir:
+                pacotes.append({"pipeline": pipe.uid, "nome": pipe.name, "pasta": pipe.package_dir, "zip": pipe.zip_path,
+                                "oligomeros": sorted(pipe.molecule_dirs), "avisos": list(pipe.warnings or [])})
+            else:
+                falhas.append({"name": pipe.name, "reason": "; ".join(pipe.errors or []) or f"status {pipe.status}"})
+    data = {"estudo": project_uid, "padroes": active.get("message"), "pacotes": pacotes,
+            "falhas": [{"nome": f["name"], "motivo": f["reason"]} for f in falhas]}
+    lines = [f"{project_uid}: {len(pacotes)} pacote(s) pronto(s), {len(falhas)} com falha."]
+    lines += [f"  {p['nome']}: {p['pasta']}" for p in pacotes]
+    lines += [f"  FALHOU {f['name']}: {f['reason']}" for f in falhas]
+    if pacotes:
+        lines.append("Rode 'bash run.sh' em cada pasta (ou envie ao cluster) e depois: polycalc estudo importar-saidas")
+    code = EXIT_ERRO if not pacotes else (EXIT_PARCIAL if falhas else EXIT_OK)
+    return _emit(args, data, lines, code)
+
+
+def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from sqlalchemy import select
+
+    from .db import CalculationRun
+    from .pipeline import service as P
+
+    root = _package_dir(args.pasta)
+    try:
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise Recusado(f"manifest.json ilegível: {exc}") from exc
+    uid = manifest.get("pipeline_uid") if isinstance(manifest, dict) else None
+    if not isinstance(uid, str) or not PIPELINE_UID.match(uid):
+        raise Recusado("manifest.json sem um código de pipeline válido.")
+    with db.session() as s:
+        project = _study(s, args.estudo)
+        pipe = P.get_pipeline(s, uid)
+        if pipe.project_id != project.id:
+            raise Recusado(f"O pacote {uid} não é do estudo {project.uid}.")
+        study = project.uid
+    result = P.import_results(db, settings, uid, root)
+    with db.session() as s:
+        runs = list(s.scalars(select(CalculationRun).where(CalculationRun.uid.in_(result["imported"]))))
+        by_status = {st: sum(1 for r in runs if r.status == st) for st in ("completed", "completed_with_warnings", "failed")}
+        failures = [{"etapa": r.module, "erros": list(r.errors or [])} for r in runs if r.status == "failed"]
+    data = {"estudo": study, "pipeline": uid, "status": result["status"], "importados": len(runs),
+            "com_avisos": by_status["completed_with_warnings"], "com_falha": by_status["failed"], "falhas": failures}
+    lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
+             f"{by_status['completed_with_warnings']} com aviso · {by_status['failed']} com falha · status {result['status']}"]
+    if not runs:
+        lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")
+        return _emit(args, data, lines, EXIT_PARCIAL)
+    return _emit(args, data, lines, EXIT_PARCIAL if by_status["failed"] else EXIT_OK)
+
+
+def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .modules.registry import MODULES
+    from .services import datasets as D
+    from .services import structures as S
+
+    out = _output_dir(args.saida)
+    with db.session() as s:
+        project = _study(s, args.estudo)
+        modules = args.modulo or sorted(m for m in D.available_protocols(s, project.uid)
+                                        if m in MODULES and MODULES[m].mode != "planned")
+        if not modules:
+            raise Recusado(f"O estudo {project.uid} ainda não tem resultados importados para exportar.")
+        name = args.nome or "cli"
+        # Mesmo nome que export_dataset dá aos arquivos: a saída é conferida antes de o dataset existir.
+        stem = S.safe_name(f"{project.name}_{name}")
+        targets = {fmt: out / f"{stem}.{fmt}" for fmt in FORMATOS[args.formato]}
+        links = [str(t) for t in targets.values() if t.is_symlink()]
+        if links:
+            raise Recusado("Na pasta de saída há um link com o nome do arquivo; apague-o antes: " + ", ".join(links))
+        clash = [str(t) for t in targets.values() if t.exists()]
+        if clash and not args.sobrescrever:
+            raise Recusado("Já existe na pasta de saída (use --sobrescrever): " + ", ".join(clash))
+        config: dict = {"mode": args.linha, "modules": [{"module": m} for m in modules]}
+        dataset = D.export_dataset(s, settings, project.uid, name, config)
+        files = {k: Path(v) for k, v in (dataset.files or {}).items()}
+        info = {"dataset": dataset.uid, "linhas": dataset.n_rows, "colunas": dataset.n_columns, "estudo": project.uid}
+    out.mkdir(parents=True, exist_ok=True)
+    for fmt, target in targets.items():
+        shutil.copyfile(files[fmt], target)
+    data = {**info, "modulos": modules, "arquivos": {fmt: str(t) for fmt, t in targets.items()}}
+    lines = [f"{info['estudo']}: {info['linhas']} linha(s) × {info['colunas']} coluna(s) ({', '.join(modules)})"]
+    lines += [f"  {fmt}: {t}" for fmt, t in targets.items()]
+    return _emit(args, data, lines)

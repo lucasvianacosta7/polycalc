@@ -64,6 +64,8 @@ pip install -e ".[dev]"
 polycalc check                          # sistema, RDKit, Mordred e programas de cálculo encontrados
 ```
 
+Sem a interface, `polycalc estudo` faz o fluxo inteiro pela linha de comando, com `--json` para scripts e agentes ([`docs/CLI.md`](docs/CLI.md)).
+
 Cluster com senha: o `paramiko` já vem na instalação. A senha é digitada a cada sessão e fica só
 na memória; o PolyCalc não grava credenciais. Antes do primeiro envio, confirme a chave do servidor uma vez pelo
 terminal (`ssh -p PORTA usuario@host`, conferindo a impressão digital); sem isso o PolyCalc não manda a senha.
@@ -130,6 +132,6 @@ Lint, tipos e a catraca do mypy estão em [`docs/ARQUITETURA.md`](docs/ARQUITETU
 src/polycalc/  chem · descriptors · parsers · pipeline · modules · runners · db · services · api · web
 tests/         química, parsers (trechos sintéticos), API, datasets, segurança e atualização
 installer/     instalador runtime (macOS e Linux), atualização por tag assinada e auditoria de conteúdo
-docs/          PIPELINE · INSTALACAO · ATUALIZACAO-LAB · ARQUITETURA · BACKUP · PRIVACIDADE · DIAGNOSTICO
+docs/          PIPELINE · CLI · INSTALACAO · ATUALIZACAO-LAB · ARQUITETURA · BACKUP · PRIVACIDADE · DIAGNOSTICO
 exemplos/      CSV com 4 polímeros da literatura (só nomes e SMILES)
 ```
