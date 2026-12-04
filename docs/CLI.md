@@ -19,7 +19,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo importar-saidas ESTUDO PASTA` | Lê as saídas de um pacote já executado com os parsers do PolyCalc e grava no estudo. |
 | `polycalc estudo exportar ESTUDO --saida PASTA [--formato csv\|xlsx\|ambos] [--modulo xtb]` | Exporta a tabela do estudo (dataset) para a pasta indicada. |
 | `polycalc estudo geometrias exportar\|importar\|conferir\|cortar\|estender …` | Leva as geometrias de partida do estudo para outra máquina, confere pacotes e deriva `n` por corte de `n+1` ou extensão rígida de `n−1` preservando diedros sem sobrescrever (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
-| `polycalc estudo tabelas juntar\|versionar\|comparar …` | Junta estruturas e alvos exclusivamente por InChIKey (falhando alto em qualquer perda/sobra) e versiona tabelas de estruturas com regressão automática (veja [`TABELAS.md`](TABELAS.md)). |
+| `polycalc estudo tabelas juntar\|versionar\|comparar\|limpar-2d\|congelar\|reconsolidar …` | Junta por InChIKey (falhando alto), versiona estruturas com regressão, limpa descritores 2D com auditoria, congela 2D+quânticos com SHA-256/diff numérico e reconsolida lotes parcialmente (veja [`TABELAS.md`](TABELAS.md)). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.

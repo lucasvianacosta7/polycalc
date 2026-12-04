@@ -35,3 +35,29 @@ polycalc estudo tabelas comparar --anterior tabelas/base_polimeros/v1/structures
 
 - **Validação química:** reaproveita as checagens de carga formal (incluindo grupos com soma 0, como nitro/zwitteríon) e recusa radicais por padrão (`--permitir-radicais` transforma em aviso). Unidades repetitivas com `[*:1]`/`[*:2]` têm o `InChIKey` calculado sobre o monômero `N=1`.
 - **Regressão automática contra a versão anterior:** lista adicionados, removidos, alterados, renomeados (mesmo `InChIKey`, outro nome) e inalterados; se algum sistema marcado em `--deve-ser-identico` mudar, for renomeado ou sumir, a gravação é recusada (a menos que `--permitir-regressao`).
+
+## Limpeza auditada de descritores 2D (`polycalc estudo tabelas limpar-2d`)
+
+```bash
+polycalc estudo tabelas limpar-2d --csv descritores.csv --saida limpo.csv --relatorio auditoria.json \
+  --correlacao 0.95 --escala-extrema 1e6 --log rdk_Ipc
+```
+
+- Remove colunas vazias, incompletas ou constantes registrando o motivo de cada uma.
+- Deduplica colunas numericamente idênticas por regra fixa (`rdk_*` antes de `mordred_*`, depois nome mais curto e ordem alfabética).
+- Aplica `signed_log1p` apenas às colunas declaradas em `--log` (ou às acima de `--escala-extrema` com `--auto-log`) e lista candidatas de escala extrema.
+- Registra posto da matriz e grupos conexos de colunas correlacionadas (`|r| >= limiar`) no JSON de auditoria.
+
+## Congelamento único e reconsolidação parcial (`congelar` e `reconsolidar`)
+
+```bash
+polycalc estudo tabelas congelar --descritores limpo.csv --quanticos q.csv \
+  --saida congelados --nome dataset_ml --coluna-energia xtb_total_energy_Eh
+
+polycalc estudo tabelas reconsolidar --atual congelados/dataset_ml/v1/frozen.csv \
+  --refeitos refeitos.csv --saida lotes --nome lote_ml
+```
+
+- **`congelar`:** une descritores 2D e quânticos por `InChIKey` (aplicando regra de menor energia quando há múltiplos candidatos), grava marcas por oligômero (`oligomer_origin`, `oligomer_warning`, `energy_selection_rule`), `column_provenance.json`, `numeric_diff.json` e `manifest.json` com SHA-256 em `v1`, `v2`, … sem sobrescrever. Se qualquer número mudar em relação à versão anterior sem `--permitir-mudanca-numerica`, a gravação é recusada.
+- **`reconsolidar`:** substitui apenas os sistemas presentes em `--refeitos`, preservando as linhas antigas substituídas em `v<k>/substituted_previous/replaced_rows.csv` e mantendo intactos os demais sistemas.
+- **Robustez na consolidação:** a comparação de grafo em `chem/connectivity.py` e `chem/geometry_check.py` tolera ligações espúrias `O···O` criadas em grupos nitro (triângulo `O–N–O` terminal, sem afetar peróxidos ou quebras reais), e o parser do xTB (`parsers/xtb.py`) interpreta a ocupação omitida do LUMO como `0.0`.
