@@ -103,10 +103,20 @@ def recipe_key(rec: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def provenance(geo: Any, rec: dict, n_units: int, *, source: str | None = None, env: dict | None = None) -> dict:
+def provenance(
+    geo: Any,
+    rec: dict,
+    n_units: int,
+    *,
+    source: str | None = None,
+    env: dict | None = None,
+    unit_sha256: str | None = None,
+    origin: dict | None = None,
+) -> dict:
     """Registro de uma geometria de partida (vai para ``00_ff/geom_provenance.json`` e para o arquivo do estudo)."""
     unit = getattr(geo, "unit", None)
-    return {
+    resolved_unit_sha = coords_sha256(unit["symbols"], unit["coords"]) if unit else unit_sha256
+    doc: dict[str, Any] = {
         "format": FORMAT, "version": VERSION, "key": recipe_key(rec), "n_units": int(n_units),
         "source": source or getattr(geo, "source", "gerada"),
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -115,9 +125,13 @@ def provenance(geo: Any, rec: dict, n_units: int, *, source: str | None = None, 
         "seed": rec.get("seed"), "n_conformers": rec.get("n_conformers"), "max_iters": rec.get("max_iters"),
         "unit_conformer_id": getattr(geo, "unit_conformer_id", None), "dihedral_mode": rec.get("dihedral"),
         "coords_sha256": xyz_sha256(geo.xyz),
-        "unit_sha256": coords_sha256(unit["symbols"], unit["coords"]) if unit else None,
+        "unit_sha256": resolved_unit_sha,
         "hash_rule": f"sha256 de '<símbolo> x y z' por átomo, coordenadas em Å com {ROUND_DECIMALS} casas",
     }
+    if origin:
+        doc["origin_created"] = origin.get("origin_created") or origin.get("created")
+        doc["origin_environment"] = origin.get("origin_environment") or origin.get("environment")
+    return doc
 
 
 # --------------------------------------------------------------------------- #
@@ -172,7 +186,7 @@ def _check_atoms(symbols: Any, coords: Any, what: str) -> None:
     if len(symbols) > MAX_ATOMS:
         raise GeometryStoreError(f"{what}: mais de {MAX_ATOMS} átomos.")
     for s in symbols:
-        if not isinstance(s, str) or not ELEMENT_RE.match(s):
+        if not isinstance(s, str) or not ELEMENT_RE.fullmatch(s):
             raise GeometryStoreError(f"{what}: símbolo de elemento inválido: {str(s)[:10]!r}.")
     for row in coords:
         if not isinstance(row, list) or len(row) != 3:
@@ -185,7 +199,16 @@ def _check_atoms(symbols: Any, coords: Any, what: str) -> None:
 def _check_xyz(xyz: Any, what: str) -> None:
     if not isinstance(xyz, str) or len(xyz) > MAX_ATOMS * 80:
         raise GeometryStoreError(f"{what}: XYZ ausente ou grande demais.")
+    lines = xyz.splitlines()
+    if len(lines) < 3:
+        raise GeometryStoreError(f"{what}: XYZ incompleto.")
+    try:
+        declared_n = int(lines[0].strip())
+    except ValueError as exc:
+        raise GeometryStoreError(f"{what}: contagem de átomos inválida no XYZ.") from exc
     symbols, coords = read_xyz(xyz)
+    if len(symbols) != declared_n or any(line.strip() for line in lines[2 + declared_n:]):
+        raise GeometryStoreError(f"{what}: número de átomos ou linhas extras incompatíveis no XYZ.")
     _check_atoms(symbols, [list(c) for c in coords], what)
 
 
@@ -197,7 +220,7 @@ def validate_entry(doc: Any) -> dict:
     if not isinstance(rec, dict) or not isinstance(rec.get("template"), str) or not rec["template"]:
         raise GeometryStoreError("Registro sem receita (SMILES da unidade e parâmetros).")
     key = doc.get("key")
-    if not isinstance(key, str) or not KEY_RE.match(key) or key != recipe_key(rec):
+    if not isinstance(key, str) or not KEY_RE.fullmatch(key) or key != recipe_key(rec):
         raise GeometryStoreError("A chave do registro não confere com a receita.")
     unit = doc.get("unit")
     if unit is not None:
@@ -228,7 +251,7 @@ def validate_entry(doc: Any) -> dict:
 # --------------------------------------------------------------------------- #
 
 def study_dir(home: Path, project_uid: str) -> Path:
-    if not re.match(r"^PRJ-[A-Za-z0-9]{4,40}$", project_uid or ""):
+    if not re.fullmatch(r"PRJ-[A-Za-z0-9]{4,40}", project_uid or ""):
         raise GeometryStoreError("Código de estudo inválido.")
     return Path(home) / "geometrias" / project_uid
 
@@ -238,7 +261,7 @@ def new_entry(rec: dict) -> dict:
 
 
 def load_entry(home: Path, project_uid: str, key: str) -> dict | None:
-    if not KEY_RE.match(key or ""):
+    if not KEY_RE.fullmatch(key or ""):
         raise GeometryStoreError("Chave de receita inválida.")
     path = study_dir(home, project_uid) / f"{key}.json"
     if not path.is_file():
@@ -273,7 +296,7 @@ def list_entries(home: Path, project_uid: str) -> list[dict]:
     folder = study_dir(home, project_uid)
     if not folder.is_dir():
         return []
-    return [e for e in (load_entry(home, project_uid, p.stem) for p in sorted(folder.glob("*.json")) if KEY_RE.match(p.stem))
+    return [e for e in (load_entry(home, project_uid, p.stem) for p in sorted(folder.glob("*.json")) if KEY_RE.fullmatch(p.stem))
             if e is not None]
 
 
@@ -285,6 +308,8 @@ def export_bundle(home: Path, project_uid: str) -> dict:
 
 def read_bundle(path: Path) -> dict:
     """Lê um arquivo exportado (só JSON, tamanho limitado) e confere todas as entradas antes de devolver."""
+    if path.is_symlink():
+        raise GeometryStoreError(f"Arquivo de geometrias não pode ser link simbólico: {path}")
     if not path.is_file():
         raise GeometryStoreError(f"Arquivo não encontrado ou não é um arquivo: {path}")
     if path.stat().st_size > MAX_BUNDLE_BYTES:
@@ -298,13 +323,24 @@ def read_bundle(path: Path) -> dict:
     entries = doc.get("entries")
     if not isinstance(entries, list):
         raise GeometryStoreError("Arquivo sem a lista de geometrias.")
+    seen_keys: set[str] = set()
     for entry in entries:
         validate_entry(entry)
+        key = entry["key"]
+        if key in seen_keys:
+            raise GeometryStoreError(f"Chave duplicada no arquivo de geometrias: {key}.")
+        seen_keys.add(key)
     return doc
 
 
 def import_bundle(home: Path, project_uid: str, doc: dict, *, replace: bool = False) -> dict:
     """Grava as entradas no estudo. Sem ``replace``, uma geometria salva diferente da importada faz recusar tudo."""
+    seen_keys: set[str] = set()
+    for entry in doc["entries"]:
+        key = entry["key"]
+        if key in seen_keys:
+            raise GeometryStoreError(f"Chave duplicada no arquivo de geometrias: {key}.")
+        seen_keys.add(key)
     plan: list[dict] = []
     conflicts: list[str] = []
     same = 0
@@ -344,8 +380,12 @@ def import_bundle(home: Path, project_uid: str, doc: dict, *, replace: bool = Fa
 
 def check_package(home: Path, project_uid: str, root: Path) -> list[dict]:
     """Cada ``00_ff/geom.xyz`` do pacote contra o arquivo do estudo (pela chave registrada no manifest.json)."""
+    root = Path(root).resolve()
+    manifest_path = root / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise GeometryStoreError("manifest.json ausente, link ou grande demais.")
     try:
-        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise GeometryStoreError(f"manifest.json ilegível: {exc}") from exc
     geometries = manifest.get("geometries") if isinstance(manifest, dict) else None
@@ -356,8 +396,16 @@ def check_package(home: Path, project_uid: str, root: Path) -> list[dict]:
         if not isinstance(info, dict) or not isinstance(info.get("key"), str) or not isinstance(info.get("n_units"), int):
             raise GeometryStoreError(f"Registro de geometria inválido no manifest.json: {str(mol_dir)[:60]}")
         row: dict[str, Any] = {"oligomero": mol_dir, "n_units": info["n_units"], "chave": info["key"]}
+        mol_path = (root / str(mol_dir)).resolve()
         geom = root / str(mol_dir) / "00_ff" / "geom.xyz"
-        if (root / str(mol_dir)).resolve().parent != root or not geom.is_file():
+        try:
+            geom_resolved = geom.resolve()
+        except OSError:
+            row.update(situacao="sem_geometria")
+            out.append(row)
+            continue
+        if (mol_path.parent != root or geom.is_symlink() or not geom.is_file()
+                or not geom_resolved.is_relative_to(root) or geom.stat().st_size > MAX_ATOMS * 80):
             row.update(situacao="sem_geometria")
             out.append(row)
             continue

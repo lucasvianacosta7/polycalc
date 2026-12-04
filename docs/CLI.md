@@ -45,7 +45,7 @@ compara com elas (código 4 se alguma diferir); veja [`REPRODUTIBILIDADE.md`](RE
 
 ## Automação
 
-- `--json` em qualquer subcomando imprime um único objeto JSON. Com código 0 ou 3, ele vai para o stdout. Com
+- `--json` em qualquer subcomando imprime um único objeto JSON. Com código 0, 3 ou 4, ele vai para o stdout. Com
   código 1, o stdout fica vazio e o stderr recebe `{"ok": false, "erro": "...", ...}`, com os detalhes do que foi
   recusado. Sem `--json`, vale a mesma regra para o texto.
 - Nenhum comando pede nada pelo teclado.

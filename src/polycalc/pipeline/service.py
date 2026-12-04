@@ -334,11 +334,13 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         series_conformer: int | None = None
         reuse = bool(config.get("reuse_geometries", True))
         rec = G.recipe(mon_info["template_smiles"], prm)
+        can_save = True
         try:
             entry = G.load_entry(settings.home, project_uid, G.recipe_key(rec)) or G.new_entry(rec)
         except G.GeometryStoreError as exc:  # registro estragado: gera de novo, sem apagar o arquivo, e avisa
             geo_warnings.append(f"Geometrias salvas do estudo ignoradas: {exc}")
             entry = G.new_entry(rec)
+            can_save = False
         env_now = G.environment()
         dirty = False
         saved_unit = entry.get("unit") if reuse and prm.get("builder") == "units" else None
@@ -364,7 +366,13 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                 geometries[mol_dir] = geo
                 if series_conformer is None and geo.unit_conformer_id is not None and prm.get("same_unit_conformer", True):
                     series_conformer = geo.unit_conformer_id
-                prov = G.provenance(geo, rec, int(n or 0), env=env_now)
+                saved_prov = (saved.get("provenance") or {}) if saved is not None else {}
+                saved_unit_sha = saved_prov.get("unit_sha256") or (entry.get("unit") or {}).get("sha256")
+                prov = G.provenance(
+                    geo, rec, int(n or 0), env=env_now,
+                    unit_sha256=saved_unit_sha if geo.source == "reutilizada" else None,
+                    origin=saved_prov if geo.source == "reutilizada" and saved_prov else None,
+                )
                 if saved is not None and geo.source != "reutilizada":
                     cmp = G.compare(saved, geo.xyz, env_now)
                     prov["comparison"] = cmp
@@ -381,7 +389,7 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                 raise
             except (GeometryError, G.GeometryStoreError) as exc:
                 geometries[mol_dir] = exc if isinstance(exc, GeometryError) else GeometryError(str(exc))
-        if dirty:
+        if dirty and can_save:
             try:
                 G.save_entry(settings.home, project_uid, entry)
             except (OSError, G.GeometryStoreError) as exc:
@@ -417,7 +425,7 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                 (base / "00_ff" / "ff_report.json").write_text(json.dumps(geo.report(), indent=2))
                 if mol_dir in geo_records:
                     (base / "00_ff" / "geom_provenance.json").write_text(
-                        json.dumps(geo_records[mol_dir], indent=2, ensure_ascii=False))
+                        json.dumps(geo_records[mol_dir], indent=2, ensure_ascii=False), encoding="utf-8")
                 (base / "00_ff" / ".polycalc_status").write_text("completed\n")
                 stage_status[mol_dir]["ff"] = "completed"
                 with db.session() as s:

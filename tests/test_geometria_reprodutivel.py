@@ -161,6 +161,15 @@ def test_outra_maquina_parte_das_mesmas_coordenadas_pelo_arquivo_exportado(study
     code, out = cli(capsys, "estudo", "--home", home_a, "geometrias", "exportar", "SIN", "--saida", str(bundle), "--json")
     assert code == 0 and out["oligomeros"] == 3
 
+    # Simula origem em outra plataforma no arquivo exportado para conferir preservação na proveniência reutilizada
+    exported = json.loads(bundle.read_text(encoding="utf-8"))
+    expected_unit_sha = exported["entries"][0]["unit"]["sha256"]
+    origin_created = {}
+    for n, item in exported["entries"][0]["oligomers"].items():
+        item["provenance"]["environment"].update(system="SistemaOrigem", machine="arquitetura-origem")
+        origin_created[int(n)] = item["provenance"]["created"]
+    bundle.write_text(json.dumps(exported), encoding="utf-8")
+
     home_b = study("maquina_b")
     code, out = cli(capsys, "estudo", "--home", home_b, "geometrias", "importar", "SIN", str(bundle), "--json")
     assert code == 0 and out["oligomeros"] == 3
@@ -170,6 +179,14 @@ def test_outra_maquina_parte_das_mesmas_coordenadas_pelo_arquivo_exportado(study
     a = sorted(g["sha256"] for g in first["pacotes"][0]["geometrias"].values())
     b = sorted(g["sha256"] for g in second["pacotes"][0]["geometrias"].values())
     assert a == b
+    folder_b = Path(second["pacotes"][0]["pasta"])
+    for mol_dir, info in second["pacotes"][0]["geometrias"].items():
+        prov = json.loads((folder_b / mol_dir / "00_ff" / "geom_provenance.json").read_text(encoding="utf-8"))
+        assert prov["source"] == "reutilizada"
+        assert prov["unit_sha256"] == expected_unit_sha
+        assert prov["origin_environment"]["system"] == "SistemaOrigem"
+        assert prov["origin_environment"]["machine"] == "arquitetura-origem"
+        assert prov["origin_created"] == origin_created[info["n_units"]]
 
     # importar de novo o mesmo arquivo não muda nada
     code, out = cli(capsys, "estudo", "--home", home_b, "geometrias", "importar", "SIN", str(bundle), "--json")
@@ -229,6 +246,9 @@ def _valid_bundle(study, tmp_path, capsys) -> tuple[str, dict]:
     (lambda d: d["entries"][0].update(key="0123456789abcdef") or d, "chave"),
     (lambda d: d["entries"][0]["unit"]["symbols"].__setitem__(0, "Xx1") or d, "símbolo"),
     (lambda d: d["entries"][0]["unit"]["coords"].__setitem__(0, [float("nan"), 0.0, 0.0]) or d, "coordenada"),
+    (lambda d: d["entries"].append(json.loads(json.dumps(d["entries"][0]))) or d, "Chave duplicada"),
+    (lambda d: d["entries"][0]["oligomers"]["1"].update(xyz=d["entries"][0]["oligomers"]["1"]["xyz"] + "EXTRA lixo\n") or d,
+     "incompatíveis"),
 ])
 def test_importar_recusa_arquivo_fora_do_formato(study, tmp_path, capsys, mutate, message):
     _, doc = _valid_bundle(study, tmp_path, capsys)
@@ -283,3 +303,62 @@ def test_exportar_sem_geometrias_e_conferir_pacote_antigo_sao_recusados(study, t
     (old / "manifest.json").write_text(json.dumps({"pipeline_uid": "PIPE-abcd1234"}))
     code, err = cli(capsys, "estudo", "--home", home, "geometrias", "conferir", "SIN", str(old))
     assert code == 1 and "não registra" in err
+
+
+def test_registro_corrompido_gera_aviso_e_nao_e_sobrescrito(study, tmp_path, capsys):
+    home, cfg = study("corrompido"), config_file(tmp_path)
+    code, _ = package(capsys, home, cfg)
+    assert code == 0
+    folder = next((Path(home) / "geometrias").iterdir())
+    store_file = next(folder.glob("*.json"))
+    broken_content = "{registro corrompido"
+    store_file.write_text(broken_content, encoding="utf-8")
+
+    code, out = package(capsys, home, cfg)
+    assert code == 0, out
+    warnings = " ".join(out["pacotes"][0]["avisos"])
+    assert "Geometrias salvas do estudo ignoradas" in warnings
+    assert store_file.read_text(encoding="utf-8") == broken_content
+
+
+def test_check_package_funciona_com_caminho_via_link_simbolico(study, tmp_path, capsys):
+    home, cfg = study("symlink_root"), config_file(tmp_path)
+    code, first = package(capsys, home, cfg)
+    assert code == 0, first
+    folder = Path(first["pacotes"][0]["pasta"])
+    project_uid = next((Path(home) / "geometrias").iterdir()).name
+    alias = tmp_path / "atalho_pacote"
+    try:
+        os.symlink(folder, alias)
+    except (OSError, NotImplementedError):
+        pytest.skip("sistema sem links simbólicos")
+    rows = G.check_package(Path(home), project_uid, alias)
+    assert len(rows) == 3 and {r["situacao"] for r in rows} == {"igual"}
+
+
+def test_import_bundle_recusa_chaves_duplicadas_diretamente(study, tmp_path, capsys):
+    home, doc = _valid_bundle(study, tmp_path, capsys)
+    project_uid = next((Path(home) / "geometrias").iterdir()).name
+    dup = json.loads(json.dumps(doc))
+    dup["entries"].append(json.loads(json.dumps(dup["entries"][0])))
+    with pytest.raises(G.GeometryStoreError, match="Chave duplicada"):
+        G.import_bundle(Path(home), project_uid, dup)
+
+
+def test_n_novo_e_reconstruido_da_unidade_salva_pela_cli(study, tmp_path, capsys):
+    home, cfg = study("n_novo"), config_file(tmp_path)
+    code, first = package(capsys, home, cfg, "--n", "1", "2")
+    assert code == 0, first
+    assert {g["source"] for g in first["pacotes"][0]["geometrias"].values()} == {"gerada"}
+
+    code, second = package(capsys, home, cfg, "--n", "1", "2", "3")
+    assert code == 0, second
+    geos = second["pacotes"][0]["geometrias"]
+    by_n = {info["n_units"]: info["source"] for info in geos.values()}
+    assert by_n == {1: "reutilizada", 2: "reutilizada", 3: "reconstruida"}
+    folder = Path(second["pacotes"][0]["pasta"])
+    unit_shas = {
+        json.loads((folder / mol_dir / "00_ff" / "geom_provenance.json").read_text(encoding="utf-8"))["unit_sha256"]
+        for mol_dir in geos
+    }
+    assert len(unit_shas) == 1 and next(iter(unit_shas)) is not None

@@ -128,7 +128,7 @@ def add_parser(sub: Any) -> None:
 # --------------------------------------------------------------------------- #
 
 def _emit(args: argparse.Namespace, data: dict, lines: list[str], code: int = EXIT_OK) -> int:
-    """Sucesso (0) e pendências (3) vão para o stdout; recusa (1) vai inteira para o stderr, com o mesmo resumo."""
+    """Sucesso (0), pendências (3) e divergência (4) vão para o stdout; recusa (1) vai inteira para o stderr."""
     stream = sys.stderr if code == EXIT_ERRO else sys.stdout
     if getattr(args, "json", False):
         doc = {"ok": code != EXIT_ERRO, **data}
