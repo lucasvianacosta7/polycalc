@@ -31,7 +31,7 @@ from ..services import structures as S
 from ..services.calculations import software_from_metadata, store_parse_result
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
-from . import gates, inputs, notify, powershell
+from . import gates, inputs, notify, powershell, sizing
 from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
@@ -1259,6 +1259,26 @@ def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
     return "completed_with_warnings" if result["status"] != "completed" else "completed"
 
 
+def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) -> None:
+    """Checagem de memória e de nó antes do envio: bloqueia (``PreflightError``) pedido acima do limite da RAM,
+    input incoerente com o script de fila e quando nenhum nó está apto (down, excluído ou pequeno demais)."""
+    config = sizing.load_local_config(settings.home)
+    command = sizing.node_state_command(scheduler, profile.get("partition"))
+    node_text = None
+    if command:
+        try:
+            code, out, _err = conn.run(f"{inputs.SCHEDULER_ENV}{command}")
+            node_text = out if code == 0 else None
+        except Exception as exc:  # noqa: BLE001 - sem o estado dos nós, só a coerência local é checada
+            log(f"Estado dos nós indisponível: {exc}")
+    report = sizing.check_package(root, scheduler, node_text=node_text, config=config)
+    for line in report.lines():
+        log(line)
+    if not report.ok:
+        raise sizing.PreflightError("Envio bloqueado pela checagem de memória/nó: " + " | ".join(report.errors),
+                                       code="PREFLIGHT", detail=report.lines())
+
+
 def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str:
     profile = env.get_profile(settings, profile_name)
     log = ctx.log if ctx else (lambda _msg: None)
@@ -1266,9 +1286,10 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     remote_dir = f"{remote_parent}/{root.name}"
     log(f"Conectando a {profile['username']}@{profile['host']}…")
     conn = conn or env.connect(profile)
+    scheduler = profile.get("scheduler") or "slurm"
+    _preflight_remote(settings, root, scheduler, profile, conn, log)
     conn.put_dir(root, remote_parent)
     log(f"Pacote enviado para {remote_dir}")
-    scheduler = profile.get("scheduler") or "slurm"
     q = shlex.quote(remote_dir)
     if scheduler == "slurm":
         code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && sbatch submit_slurm.sh")
