@@ -19,12 +19,14 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
 from ..chem._rdkit import Chem, require_rdkit
+from ..chem.geometry_check import DEFAULT_NONBONDED_MIN_TOPO, min_nonbonded_distance
 from ..chem.valence import ValenceError, check_valence
 from ..parsers.geometry import atomic_mass, read_xyz_block, strip_charge
 
 BOND_LENGTH_A = 1.46  # ligação entre unidades
 UNIT_CONFORMERS = 50
-MIN_ATOM_DISTANCE_A = 0.9  # abaixo disso dois átomos estão sobrepostos (a menor ligação, C–H, tem ~1,09 Å)
+MIN_NONBONDED_TOPO_DISTANCE = DEFAULT_NONBONDED_MIN_TOPO  # exclui ligações covalentes (d_topo=1) e pares geminais (d_topo=2)
+MIN_ATOM_DISTANCE_A = 1.2  # abaixo disso dois átomos não ligados (d_topo >= 3) estão sobrepostos
 
 
 class GeometryError(RuntimeError):
@@ -63,6 +65,7 @@ class GeometryResult:
     unit_conformer_switched: bool = False  # True quando este N precisou trocar o confôrmero da série
     dihedral_mode: str | None = None  # anti | syn | tabela | none
     dihedrals: list = field(default_factory=list)  # um por ligação entre unidades: átomos, alvo, partida e final
+    min_nonbonded_distance_A: float | None = None  # menor distância (Å) entre pares com d_topo >= 3
     connectivity_ok: bool | None = None  # grafo do XYZ igual ao do SMILES do oligômero (portão A)
     electrons_even: bool | None = None
     # Unidade embutida que gerou a série (símbolos, coordenadas em precisão total, confôrmero): é o que se guarda para
@@ -215,6 +218,16 @@ def _build_3d_whole(smiles: str, method: str, n_conformers: int, max_iters: int,
     best_id, best_energy, converged = min(energies, key=lambda item: item[1])
     if not converged:
         warnings.append("A minimização do melhor conformero atingiu o limite de iterações.")
+    import numpy as np
+
+    best_conf = mol.GetConformer(best_id)
+    best_pos = np.array([list(best_conf.GetAtomPosition(i)) for i in range(mol.GetNumAtoms())], dtype=float)
+    min_nb = min_nonbonded_distance(mol, best_pos, min_topo_distance=MIN_NONBONDED_TOPO_DISTANCE)
+    if min_nb is not None and min_nb < MIN_ATOM_DISTANCE_A:
+        warnings.append(
+            f"Contato muito curto entre átomos não ligados (d_topo ≥ {MIN_NONBONDED_TOPO_DISTANCE}): "
+            f"{min_nb:.2f} Å (< {MIN_ATOM_DISTANCE_A:.2f} Å). Confira a geometria antes de calcular."
+        )
     xyz = Chem.MolToXYZBlock(mol, confId=best_id)
     if title:
         lines = xyz.splitlines()
@@ -224,7 +237,7 @@ def _build_3d_whole(smiles: str, method: str, n_conformers: int, max_iters: int,
         xyz=xyz, method=requested, energy=float(best_energy), energy_unit=unit,
         n_conformers_requested=int(n_conformers), n_conformers_embedded=len(conf_ids), converged=converged,
         formula=rdMolDescriptors.CalcMolFormula(mol), n_atoms=mol.GetNumAtoms(), seed=int(seed), warnings=warnings,
-        method_used=method,
+        method_used=method, min_nonbonded_distance_A=None if min_nb is None else round(min_nb, 3),
     )
 
 
@@ -470,15 +483,17 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
                 quadrant_ok = quadrant_ok and bool(row["quadrant_ok"])
         final_pos = np.array([list(mol.GetConformer().GetAtomPosition(i)) for i in range(mol.GetNumAtoms())])
         a_end, b_end = first_head - removed_before(first_head), last_tail - removed_before(last_tail)
-        dist = np.linalg.norm(final_pos[:, None] - final_pos[None], axis=-1) + np.eye(len(final_pos)) * 99
+        min_nb = min_nonbonded_distance(mol, final_pos, min_topo_distance=MIN_NONBONDED_TOPO_DISTANCE)
+        min_nb_rank = float("inf") if min_nb is None else min_nb
         after = float(np.linalg.norm(final_pos[a_end] - final_pos[b_end]))
         intact = check_valence(Chem.MolToXYZBlock(mol)).ok  # nenhuma ligação rompida pela pré-otimização
         return {"mol": mol, "energy": energy, "converged": converged, "before": before, "after": after, "ff": use_ff,
-                "min_dist": float(dist.min()), "intact": intact, "dihedrals": dihedrals, "quadrant_ok": quadrant_ok,
-                "ok": intact and dist.min() >= MIN_ATOM_DISTANCE_A and after >= 0.9 * before and quadrant_ok}
+                "min_dist": min_nb, "min_dist_rank": min_nb_rank, "intact": intact, "dihedrals": dihedrals,
+                "quadrant_ok": quadrant_ok,
+                "ok": intact and (min_nb is None or min_nb >= MIN_ATOM_DISTANCE_A) and after >= 0.9 * before and quadrant_ok}
 
-    # Portão B: a mais esticada que saia íntegra (sem ligação rompida), sem átomos sobrepostos, sem encurtar a cadeia em
-    # mais de 10% e com os diedros no quadrante pedido.
+    # Portão B: a mais esticada que saia íntegra (sem ligação rompida), sem átomos não-ligados sobrepostos (d_topo >= 3),
+    # sem encurtar a cadeia em mais de 10% e com os diedros no quadrante pedido.
     chosen = None
     for rank, cid in enumerate(ranked):
         tried = attempt(cid)
@@ -486,8 +501,8 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         if tried["ok"]:
             chosen = tried
             break
-        if chosen is None or (tried["intact"], tried["quadrant_ok"], tried["min_dist"], tried["after"]) > (
-                chosen["intact"], chosen["quadrant_ok"], chosen["min_dist"], chosen["after"]):
+        if chosen is None or (tried["intact"], tried["quadrant_ok"], tried["min_dist_rank"], tried["after"]) > (
+                chosen["intact"], chosen["quadrant_ok"], chosen["min_dist_rank"], chosen["after"]):
             chosen = tried  # nenhuma serviu até agora: guarda a menos ruim (íntegra antes de tudo)
     chosen = cast(dict, chosen)  # ranked nunca é vazia (sem conformação, GeometryError acima)
     conformer_id = int(saved_conformer if saved_conformer is not None else chosen["cid"])
@@ -501,13 +516,15 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
             "para permitir a troca explicitamente, defina allow_unit_conformer_switch=true na configuração do pipeline "
             "(ou --permitir-troca-conformero na CLI)."
         )
+    dist_info = (f"distância mínima não-ligada {chosen['min_dist']:.2f} Å"
+                 if chosen["min_dist"] is not None else "sem pares não-ligados")
     if not chosen["ok"] and unit_coords is not None:
         warnings.append("A unidade salva não deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de 10% e com "
-                        f"os diedros no quadrante pedido neste N (distância mínima {chosen['min_dist']:.2f} Å). "
+                        f"os diedros no quadrante pedido neste N ({dist_info}). "
                         "Confira a geometria antes de calcular.")
     elif not chosen["ok"]:
         warnings.append("Nenhuma das conformações da unidade deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de "
-                        f"10% e com os diedros no quadrante pedido; usada a menos ruim (distância mínima {chosen['min_dist']:.2f} Å). "
+                        f"10% e com os diedros no quadrante pedido; usada a menos ruim ({dist_info}). "
                         "Confira a geometria antes de calcular.")
         if switched:
             warnings.append(f"O confôrmero {requested_conformer} da unidade (o da série) não serviu neste N; usado o {conformer_id}.")
@@ -539,7 +556,9 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         builder="units", unit_head_tail_A=span(best), end_to_end_before_A=ends_before, end_to_end_after_A=ends_after,
         method_used=chosen["ff"], unit_conformer_id=conformer_id, unit_conformer_requested=requested_conformer,
         unit_conformer_switched=switched, dihedral_mode=dihedral,
-        dihedrals=chosen["dihedrals"], unit=unit_record, source="reconstruida" if unit_coords is not None else "gerada",
+        dihedrals=chosen["dihedrals"],
+        min_nonbonded_distance_A=None if chosen["min_dist"] is None else round(chosen["min_dist"], 3),
+        unit=unit_record, source="reconstruida" if unit_coords is not None else "gerada",
     )
 
 

@@ -456,13 +456,15 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
         by_status = {st: sum(1 for r in runs if r.status == st) for st in ("completed", "completed_with_warnings", "failed")}
         suspects = sum(1 for r in runs if (r.run_metadata or {}).get("xtb_suspect"))
         failures = [{"etapa": r.module, "erros": list(r.errors or [])} for r in runs if r.status == "failed"]
+    geom_warnings = list(result.get("geometry_warnings") or [])
     data = {"estudo": study, "pipeline": uid, "status": result["status"], "importados": len(runs),
             "com_avisos": by_status["completed_with_warnings"], "suspeitos": suspects,
-            "com_falha": by_status["failed"], "falhas": failures}
+            "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings}
     lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
              f"{by_status['completed_with_warnings']} com aviso"
              + (f" ({suspects} suspeito(s))" if suspects else "")
              + f" · {by_status['failed']} com falha · status {result['status']}"]
+    lines += [f"  GEOMETRIA: {w}" for w in geom_warnings]
     if not runs:
         lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")
         return _emit(args, data, lines, EXIT_PARCIAL)
@@ -494,11 +496,15 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
         config: dict = {"mode": args.linha, "modules": [{"module": m} for m in modules]}
         dataset = D.export_dataset(s, settings, project.uid, name, config)
         files = {k: Path(v) for k, v in (dataset.files or {}).items()}
+        series_alerts = ((dataset.report or {}).get("alerts") or {}).get("series") or {"energy": [], "trend": []}
+        series_msgs = [a["message"] for a in (*series_alerts.get("energy", []), *series_alerts.get("trend", []))]
         info = {"dataset": dataset.uid, "linhas": dataset.n_rows, "colunas": dataset.n_columns, "estudo": project.uid}
     out.mkdir(parents=True, exist_ok=True)
     for fmt, target in targets.items():
         shutil.copyfile(files[fmt], target)
-    data = {**info, "modulos": modules, "arquivos": {fmt: str(t) for fmt, t in targets.items()}}
+    data = {**info, "modulos": modules, "arquivos": {fmt: str(t) for fmt, t in targets.items()},
+            "avisos_serie": series_msgs}
     lines = [f"{info['estudo']}: {info['linhas']} linha(s) × {info['colunas']} coluna(s) ({', '.join(modules)})"]
     lines += [f"  {fmt}: {t}" for fmt, t in targets.items()]
+    lines += [f"  SERIE: {m}" for m in series_msgs]
     return _emit(args, data, lines)

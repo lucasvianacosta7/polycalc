@@ -47,7 +47,11 @@ por unidades precisar trocar o confôrmero da série em algum N, o comando para 
 formal, declare carga e multiplicidade das etapas quânticas no `--config` e confirme com `--carga-declarada` (ou
 `charge_declared: true` no JSON); sem a confirmação, o pacote é recusado. Em `importar-saidas`, `--gap-suspeito EV`
 (número positivo e finito) ajusta o limite de gap HOMO–LUMO abaixo do qual o xTB é marcado como suspeito sem
-descartar; o diagnóstico de birradical segue no limite fixo de 0,3 eV.
+descartar; o diagnóstico de birradical segue no limite fixo de 0,3 eV. A importação também roda a validação
+geométrica pós-otimização (planaridade de anéis aromáticos/fundidos, variação intra-anel entre vizinhos, contatos
+não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante `syn`/`anti`), listada em
+`avisos_geometria`. Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
+`avisos_serie` e nos avisos do dataset.
 
 ## Automação
 
