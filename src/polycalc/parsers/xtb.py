@@ -39,6 +39,7 @@ ORIGIN_TOLERANCE_A = 0.05  # acima disso o quadrupolo não está referido ao cen
 BIRADICAL_HOMO_OCC = 1.9
 BIRADICAL_LUMO_OCC = 0.1
 BIRADICAL_GAP_EV = 0.3
+FRACTIONAL_OCC_TOL = 1e-3
 
 QUAD_COMPONENTS = ["xx", "xy", "xz", "yy", "yz", "zz"]
 
@@ -247,8 +248,13 @@ def max_interatomic_distance(xyz_path: str | Path) -> float | None:
 # --------------------------------------------------------------------------- #
 
 def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = None,
-                  opt_xyz: str | Path | None = None, *, solvent_props: dict[str, Path] | None = None) -> ParseResult:
+                  opt_xyz: str | Path | None = None, *, solvent_props: dict[str, Path] | None = None,
+                  gap_suspect_eV: float = BIRADICAL_GAP_EV, occ_tolerance: float = FRACTIONAL_OCC_TOL) -> ParseResult:
     """Lê um cálculo xTB (``<nome>.out`` + ``<nome>_props.out`` opcional + ``xtbopt.xyz`` opcional)."""
+    if isinstance(gap_suspect_eV, bool) or not math.isfinite(float(gap_suspect_eV)) or float(gap_suspect_eV) < 0:
+        raise ValueError("gap_suspect_eV precisa ser um número não negativo.")
+    gap_threshold = float(gap_suspect_eV)
+    occ_tol = float(occ_tolerance)
 
     result = ParseResult(module="xtb")
     candidates = [Path(p) for p in (main_out, props_out) if p]
@@ -382,8 +388,9 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
     lumo_occ = occupations.get("_lumo_occupation")
     result.metadata["homo_occupation"] = homo_occ
     result.metadata["lumo_occupation"] = lumo_occ
-    fractional = [o for o in (homo_occ, lumo_occ) if o is not None and abs(o - round(o)) > 1e-3]
-    if fractional:
+    fractional = [o for o in (homo_occ, lumo_occ) if o is not None and abs(o - round(o)) > occ_tol]
+    has_fractional = bool(fractional)
+    if has_fractional:
         result.warnings.append(
             f"Ocupação fracionária na fronteira HOMO/LUMO (HOMO={homo_occ}, LUMO={lumo_occ}): "
             "orbitais quase degenerados; interprete HOMO/LUMO/gap com cautela."
@@ -392,6 +399,9 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
     orbital_gap = None
     if "HOMO_eV" in found and "LUMO_eV" in found:
         orbital_gap = round(found["LUMO_eV"][0] - found["HOMO_eV"][0], 4)  # a saída do xtb tem 4 casas
+    hl_gap_prop = next((p.value for p in result.properties if p.key == "hl_gap_eV" and p.value is not None), None)
+    effective_gap = orbital_gap if orbital_gap is not None else hl_gap_prop
+
     def br(value: float, spec: str) -> str:  # número com vírgula decimal, como no resto da interface
         return format(value, spec).replace(".", ",")
 
@@ -400,6 +410,7 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
         reasons.append(f"ocupação do HOMO {br(homo_occ, '.4f')} (menor que {br(BIRADICAL_HOMO_OCC, 'g')})")
     if lumo_occ is not None and lumo_occ > BIRADICAL_LUMO_OCC:
         reasons.append(f"ocupação do LUMO {br(lumo_occ, '.4f')} (maior que {br(BIRADICAL_LUMO_OCC, 'g')})")
+    # O diagnóstico de birradical (valência livre) usa o limite fixo; o limite configurável só marca o suspeito.
     if orbital_gap is not None and orbital_gap < BIRADICAL_GAP_EV:
         reasons.append(f"gap orbital de {br(orbital_gap, '.2f')} eV (menor que {br(BIRADICAL_GAP_EV, 'g')} eV)")
     result.metadata["biradical_suspect"] = bool(reasons)
@@ -407,6 +418,25 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
         result.warnings.append(
             "Possível birradical: " + "; ".join(reasons) + ". É o sintoma de geometria com valência livre "
             "(átomos faltando, como os H das pontas da cadeia); confira a geometria antes de usar HOMO, LUMO e gap.")
+
+    near_zero_gap = effective_gap is not None and effective_gap < gap_threshold
+    suspect_reasons: list[str] = []
+    if has_fractional:
+        suspect_reasons.append(f"ocupação fracionária (HOMO={homo_occ}, LUMO={lumo_occ})")
+    if near_zero_gap:
+        suspect_reasons.append(
+            f"gap HOMO–LUMO de {br(cast(float, effective_gap), '.2f')} eV (menor que {br(gap_threshold, 'g')} eV)"
+        )
+        if not reasons:  # sem diagnóstico de birradical (só hl_gap_eV ou gap entre os dois limites)
+            result.warnings.append(
+                f"Resultado xTB suspeito: gap HOMO–LUMO de {br(cast(float, effective_gap), '.2f')} eV "
+                f"(abaixo do limite de {br(gap_threshold, 'g')} eV); mantido sem descartar."
+            )
+    result.metadata["fractional_occupation"] = has_fractional
+    result.metadata["near_zero_gap"] = near_zero_gap
+    result.metadata["gap_suspect_threshold_eV"] = gap_threshold
+    result.metadata["xtb_suspect"] = bool(suspect_reasons or result.metadata["biradical_suspect"])
+    result.metadata["suspect_reasons"] = suspect_reasons
 
     missing = [k for k in FEATURE_UNITS if k not in found]
     if missing and len(missing) < len(FEATURE_UNITS):

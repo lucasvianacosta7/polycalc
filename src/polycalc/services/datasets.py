@@ -43,6 +43,12 @@ from .structures import get_project, safe_name
 
 DESCRIPTOR_MODULES = ("rdkit", "mordred")
 VALID_RUN_STATUS = ("completed", "completed_with_warnings")
+CONFORMER_SINGLE_LABEL = "confôrmero único"
+CONFORMER_SENSITIVE_KEYS = frozenset({
+    "dipole_Debye",
+    "Qxx_raw", "Qxy_raw", "Qxz_raw", "Qyy_raw", "Qyz_raw", "Qzz_raw",
+    "quad_q1", "quad_q2", "quad_q3", "quad_trace", "quad_anisotropy",
+})
 
 
 def _prefix(module: str, n: int | None, mode: str, repeated: bool) -> str:
@@ -177,7 +183,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                 r.pop(k, None)
     for col in next(iter(rows.values())).keys():
         columns.append({"column": col, "kind": "identifier/metadata", "module": None, "key": None, "unit": None,
-                        "n_units": None})
+                        "n_units": None, "conformer_scope": None})
 
     # ---------------- features ----------------
     module_counts: dict[str, int] = {}
@@ -226,6 +232,10 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
             all_keys.append(res.key)
 
         col_name: dict[str, str] = {}
+        has_conformer_sensitive = any(
+            res.key in CONFORMER_SENSITIVE_KEYS and res.value is not None
+            for res_list in by_run.values() for res in res_list
+        )
         for key in all_keys:
             bare = key
             for p in ("rdk_", "mordred_"):
@@ -234,14 +244,17 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
             col_name[key] = f"{prefix}{bare}"
             feature_columns.append(col_name[key])
             columns.append({"column": col_name[key], "kind": "feature", "module": module, "key": key,
-                            "unit": units.get(key), "n_units": n if mode == "polymer" else None})
+                            "unit": units.get(key), "n_units": n if mode == "polymer" else None,
+                            "conformer_scope": CONFORMER_SINGLE_LABEL if key in CONFORMER_SENSITIVE_KEYS else None})
 
         meta_cols = [f"{prefix}run_uid", f"{prefix}status"]
+        if has_conformer_sensitive:
+            meta_cols.append(f"{prefix}conformer_scope")
         if len(signatures) > 1 or config.get("include_protocol_columns"):
             meta_cols.append(f"{prefix}protocol")
         for c in meta_cols:
             columns.append({"column": c, "kind": "provenance", "module": module, "key": None, "unit": None,
-                            "n_units": n if mode == "polymer" else None})
+                            "n_units": n if mode == "polymer" else None, "conformer_scope": None})
 
         for row_key in order:
             row = rows[row_key]
@@ -251,12 +264,23 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                 row[col_name[key]] = np.nan
             row[f"{prefix}run_uid"] = run.uid if run else None
             row[f"{prefix}status"] = (run.status if run else ("sem oligômero" if olig is None else "sem execução"))
+            if f"{prefix}conformer_scope" in meta_cols:
+                has_row_sensitive = run is not None and any(
+                    res.key in CONFORMER_SENSITIVE_KEYS and res.value is not None
+                    for res in by_run.get(run.id, [])
+                )
+                row[f"{prefix}conformer_scope"] = (
+                    (run.run_metadata or {}).get("conformer_scope") or CONFORMER_SINGLE_LABEL
+                ) if has_row_sensitive and run is not None else None
             if f"{prefix}protocol" in meta_cols:
                 row[f"{prefix}protocol"] = run.protocol_signature if run else None
             if run:
                 olig = cast(Oligomer, olig)  # só há execução quando há oligômero (linha acima)
+                meta_run = run.run_metadata or {}
                 provenance[run.uid] = {
                     "run_uid": run.uid, "module": module, "mode": run.mode, "status": run.status,
+                    "suspect": bool(meta_run.get("xtb_suspect")),
+                    "suspect_reasons": " | ".join(meta_run.get("suspect_reasons") or []),
                     "oligomer_uid": olig.uid, "polymer": olig.template.monomer.name,
                     "variant": olig.template.monomer.variant, "n_units": olig.n_units,
                     "protocol": run.protocol_signature, "software": json.dumps(run.software, ensure_ascii=False),
@@ -290,6 +314,13 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
     report["n_rows"] = int(len(df))
     report["n_feature_columns"] = int(sum(1 for c in columns if c["kind"] == "feature"))
     report["missing_cells"] = int(df[[c["column"] for c in columns if c["kind"] == "feature"]].isna().sum().sum()) if report["n_feature_columns"] else 0
+    conformer_cols = [c["column"] for c in columns if c.get("conformer_scope") == CONFORMER_SINGLE_LABEL]
+    if conformer_cols:
+        report["conformer_scope"] = {
+            "label": CONFORMER_SINGLE_LABEL,
+            "columns": conformer_cols,
+            "note": "Dipolo e quadrupolo vêm de um único confôrmero (não são médias de ensemble).",
+        }
     return {"data": df, "columns": pd.DataFrame(columns), "provenance": pd.DataFrame(list(provenance.values())),
             "audit": audit, "report": report, "catalog": catalog}
 
@@ -357,18 +388,23 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
     csv_path = folder / f"{stem}.csv"
     xlsx_path = folder / f"{stem}.xlsx"
 
-    meta = pd.DataFrame(
-        [
-            {"campo": "dataset_uid", "valor": dataset.uid},
-            {"campo": "projeto", "valor": f"{project.name} ({project.uid})"},
-            {"campo": "gerado_em", "valor": dataset.created_at.isoformat()},
-            {"campo": "polycalc_version", "valor": __version__},
-            {"campo": "configuracao", "valor": json.dumps(config, ensure_ascii=False)},
-            {"campo": "avisos", "valor": " | ".join(built["report"]["warnings"]) or "nenhum"},
-            {"campo": "limpeza", "valor": json.dumps(built["report"]["cleaning"], ensure_ascii=False)},
-            {"campo": "valores_ausentes", "valor": "células vazias = ausente/não calculado (nunca zero)"},
-        ]
-    )
+    meta_rows = [
+        {"campo": "dataset_uid", "valor": dataset.uid},
+        {"campo": "projeto", "valor": f"{project.name} ({project.uid})"},
+        {"campo": "gerado_em", "valor": dataset.created_at.isoformat()},
+        {"campo": "polycalc_version", "valor": __version__},
+        {"campo": "configuracao", "valor": json.dumps(config, ensure_ascii=False)},
+        {"campo": "avisos", "valor": " | ".join(built["report"]["warnings"]) or "nenhum"},
+        {"campo": "limpeza", "valor": json.dumps(built["report"]["cleaning"], ensure_ascii=False)},
+        {"campo": "valores_ausentes", "valor": "células vazias = ausente/não calculado (nunca zero)"},
+    ]
+    if built["report"].get("conformer_scope"):
+        scope = built["report"]["conformer_scope"]
+        meta_rows.append({
+            "campo": "dependencia_conformacional",
+            "valor": f"{scope['label']} (não são médias de ensemble): " + ", ".join(scope["columns"]),
+        })
+    meta = pd.DataFrame(meta_rows)
     # Escrita atômica (NFR-CONF-3): os dois arquivos vão para *.tmp e só ganham o nome final no fim.
     try:
         with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx:

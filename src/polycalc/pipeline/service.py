@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import shlex
 import shutil
 import subprocess
@@ -31,9 +32,16 @@ from ..services.calculations import software_from_metadata, store_parse_result
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
 from . import gates, inputs, notify, powershell
-from .schema import parameter_sources, validate_config
+from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
+CHARGE_STAGES: dict[str, tuple[str, str]] = {
+    "xtb": ("charge", "uhf"),
+    "dft": ("charge", "multiplicity"),
+    "tddft": ("charge", "multiplicity"),
+    "md": ("charge", "uhf"),
+    "scan": ("charge", "uhf"),
+}
 TOOLS_BY_STAGE = {"xtb": ["XTB"], "stda": ["XTB4STDA", "STDA"], "dftb": ["DFTBPLUS"], "dft": ["ORCA"], "tddft": ["ORCA"],
                   "md": ["XTB"], "scan": ["XTB"]}
 FINAL = ("completed", "completed_with_warnings", "failed")
@@ -77,10 +85,143 @@ def get_pipeline(s, uid: str) -> PipelineRun:
 # Início
 # --------------------------------------------------------------------------- #
 
+def _stage_charge_mult(config: dict) -> list[tuple[str, int, int]]:
+    out: list[tuple[str, int, int]] = []
+    for sid, (ckey, skey) in CHARGE_STAGES.items():
+        st = config["stages"].get(sid) or {}
+        if not st.get("enabled"):
+            continue
+        prm = st.get("params") or {}
+        charge = _as_int(prm.get(ckey), 0, f"{sid}.{ckey}")
+        mult = _as_int(prm.get(skey), 1, f"{sid}.{skey}") if skey == "multiplicity" else _as_int(prm.get(skey), 0, f"{sid}.{skey}") + 1
+        out.append((sid, charge, mult))
+    return out
+
+
+def _as_int(value: Any, default: int, label: str) -> int:
+    """Inteiro exato (carga, multiplicidade, uhf): recusa texto, booleano e frações em vez de truncar."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{label} precisa ser um número inteiro.")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            pass
+    raise ValueError(f"{label} precisa ser um número inteiro (recebido: {value!r}).")
+
+
+def _primary_charge(config: dict) -> int:
+    stages = _stage_charge_mult(config)
+    return stages[0][1] if stages else int(config.get("charge") or 0)
+
+
+def _check_charge_and_electrons(payload: dict, config: dict, raw_config: dict) -> tuple[list[str], list[str]]:
+    """Valida cargas formais no SMILES e paridade elétrons × multiplicidade antes de gerar o pacote."""
+    smiles = (payload.get("smiles") or "").strip()
+    if not smiles:
+        return [], []
+    try:
+        from ..chem._rdkit import Chem
+        from ..chem.oligomer import build_oligomer
+        from ..chem.repeat_unit import repeat_unit_from_selection
+        from ..chem.structure import (
+            StructureError,
+            count_wildcards,
+            formal_charge_info,
+            formal_charge_warnings,
+            parse_smiles,
+            smiles_electron_count,
+        )
+    except Exception:  # noqa: BLE001 - ambiente sem RDKit não impede validação de config pura
+        return [], []
+
+    try:
+        mol = parse_smiles(smiles)
+    except StructureError:
+        return [], []
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    info = formal_charge_info(mol)
+    # Só um sinal explícito do usuário conta como declaração: a tela manda a config completa, com carga e
+    # multiplicidade pré-preenchidas, então a presença das chaves não diz que alguém as conferiu.
+    declared = raw_config.get("charge_declared") is True
+    active_q = [sid for sid in CHARGE_STAGES if config["stages"][sid]["enabled"]]
+
+    if info["has_formal_charges"]:
+        warnings.extend(formal_charge_warnings(mol))
+        if not declared:
+            titles = {st["id"]: st["title"] for st in STAGES}
+            where = (f"em {', '.join(titles.get(sid, sid) for sid in active_q)}" if active_q else "na configuração")
+            total = (f"carga formal total {info['formal_charge']:+d}" if info["formal_charge"] != 0
+                     else "átomos com carga formal (soma 0)")
+            errors.append(
+                f"O SMILES tem {total}: confira a carga e a multiplicidade {where} e marque a confirmação "
+                "para gerar o pacote."
+            )
+
+    raw_n = config["stages"]["oligomer"]["params"].get("n_units") or []
+    if not isinstance(raw_n, (list, tuple)):
+        raise ValueError("n_units precisa ser uma lista de inteiros.")
+    n_list = [_as_int(n, 1, "n_units") for n in raw_n]
+    oligomers_to_check: list[tuple[int, str]] = []
+    n_wild = count_wildcards(mol)
+    if n_wild == 2:
+        for n in n_list:
+            built = build_oligomer(smiles, n)
+            if built.smiles:
+                oligomers_to_check.append((n, built.smiles))
+    elif n_wild == 0:
+        if payload.get("tail_idx") is not None and payload.get("head_idx") is not None:
+            try:
+                tpl = repeat_unit_from_selection(smiles, int(payload["tail_idx"]), int(payload["head_idx"])).template_smiles
+                for n in n_list:
+                    built = build_oligomer(tpl, n)
+                    if built.smiles:
+                        oligomers_to_check.append((n, built.smiles))
+            except (StructureError, ValueError, TypeError):
+                oligomers_to_check.append((1, smiles))
+        else:
+            oligomers_to_check.append((1, smiles))
+
+    checks = _stage_charge_mult(config) or [
+        ("ff", _as_int(raw_config.get("charge"), 0, "charge"), _as_int(raw_config.get("multiplicity"), 1, "multiplicity"))
+    ]
+    for n, olig_smi in oligomers_to_check:
+        olig_mol = Chem.MolFromSmiles(olig_smi)
+        olig_q = int(Chem.GetFormalCharge(olig_mol)) if olig_mol is not None else 0
+        for sid, charge, mult in checks:
+            if info["has_formal_charges"] and olig_q != 0 and charge != olig_q:
+                warnings.append(
+                    f"N={n} ({sid}): carga declarada ({charge:+d}) difere da soma das cargas formais do oligômero ({olig_q:+d})."
+                )
+            n_elec = smiles_electron_count(olig_smi, charge)
+            if n_elec is None:
+                continue
+            if n_elec % 2 == 1 and mult == 1:
+                errors.append(
+                    f"N={n} ({sid}): número ímpar de elétrons ({n_elec}) com carga {charge:+d} e multiplicidade 1 "
+                    "(camada fechada) é inválido. Ajuste a carga ou a multiplicidade."
+                )
+            elif (n_elec % 2) != ((mult - 1) % 2):
+                errors.append(
+                    f"N={n} ({sid}): paridade incompatível entre {n_elec} elétrons (carga {charge:+d}) "
+                    f"e multiplicidade {mult}."
+                )
+    return errors, warnings
+
+
 def preflight(settings: Settings, payload: dict) -> dict:
     """Valida tudo sem gravar: configuração, modo, programas e perfil."""
 
-    config, errors, warnings = validate_config(payload.get("config") or {})
+    raw_config = payload.get("config") or {}
+    config, errors, warnings = validate_config(raw_config)
     mode = payload.get("mode") or "package"
     enabled = [s for s in EXEC_STAGES if config["stages"][s]["enabled"]]
     if mode not in ("package", "local", "remote"):
@@ -105,16 +246,44 @@ def preflight(settings: Settings, payload: dict) -> dict:
         except ValueError as exc:
             errors.append(str(exc))
     # Correção automática das falhas (E17): ligada a menos que o pesquisador desligue.
-    config["auto_fix"] = bool((payload.get("config") or {}).get("auto_fix", True))
+    config["auto_fix"] = bool(raw_config.get("auto_fix", True))
     # Geometrias de partida: reaproveita as salvas no estudo, a menos que se peça para regerar (e comparar).
-    config["reuse_geometries"] = bool((payload.get("config") or {}).get("reuse_geometries", True))
+    config["reuse_geometries"] = bool(raw_config.get("reuse_geometries", True))
+    # Construção por unidades: por padrão para se algum N precisar trocar o confôrmero da série.
+    config["allow_unit_conformer_switch"] = bool(raw_config.get("allow_unit_conformer_switch", False))
+    if "xtb_gap_suspect_eV" in raw_config and raw_config["xtb_gap_suspect_eV"] is not None:
+        raw_gap = raw_config["xtb_gap_suspect_eV"]
+        if isinstance(raw_gap, bool) or not isinstance(raw_gap, (int, float)) or not math.isfinite(float(raw_gap)) or float(raw_gap) <= 0:
+            errors.append("xtb_gap_suspect_eV precisa ser um número positivo (em eV).")
+        else:
+            config["xtb_gap_suspect_eV"] = float(raw_gap)
     if not payload.get("name"):
         errors.append("Dê um nome/código ao material.")
     if not payload.get("smiles"):
         errors.append("Informe o SMILES.")
     if config["stages"]["ff"]["enabled"] is False and enabled:
         errors.append("As etapas quânticas precisam da geometria 3D gerada na pré-otimização.")
-    return {"config": config, "errors": errors, "warnings": warnings, "parameter_sources": parameter_sources(config)}
+    try:
+        charge_errors, charge_warnings = _check_charge_and_electrons(payload, config, raw_config)
+    except (TypeError, ValueError) as exc:  # entrada malformada vira erro legível, nunca exceção (API → 500)
+        charge_errors, charge_warnings = [f"Não foi possível conferir carga e elétrons: {exc}"], []
+    errors.extend(charge_errors)
+    warnings.extend(charge_warnings)
+    return {"config": config, "errors": errors, "warnings": warnings, "parameter_sources": parameter_sources(config),
+            "formal_charge": _has_formal_charge(payload)}
+
+
+def _has_formal_charge(payload: dict) -> bool:
+    """A tela mostra a confirmação de carga só quando o SMILES tem carga formal."""
+    smiles = (payload.get("smiles") or "").strip()
+    if not smiles:
+        return False
+    try:
+        from ..chem.structure import formal_charge_info, parse_smiles
+
+        return bool(formal_charge_info(parse_smiles(smiles))["has_formal_charges"])
+    except Exception:  # noqa: BLE001 - SMILES inválido ou sem RDKit: o erro já sai por outro caminho
+        return False
 
 
 def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: dict, *, cap: bool = True) -> dict:
@@ -312,7 +481,8 @@ def _write_run_script(root: Path, uid: str, mode: str, created: str, config: dic
 
 def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | None = None) -> Path:
     from . import geometry_store as G
-    from .geometry import FreeValenceError, GeometryError, build_3d, from_saved
+    from .geometry import FreeValenceError, GeometryError, UnitConformerSwitchError, build_3d, from_saved
+    from ..chem.structure import smiles_electron_count
 
     with db.session() as s:
         pipe = get_pipeline(s, uid)
@@ -323,16 +493,37 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         monomer = s.get(MonomerUnit, pipe.monomer_id)
         mon_info = {"name": monomer.name, "variant": monomer.variant, "input_smiles": monomer.input_smiles,
                     "template_smiles": monomer.templates[0].template_smiles, "uid": monomer.uid}
-    # Geometrias antes de qualquer arquivo: se a guarda de valência recusar uma delas (FreeValenceError), a
-    # exceção sobe daqui e nenhum pacote chega a existir. Outras falhas de geometria só marcam a etapa.
+    # Segunda barreira de paridade de elétrons × multiplicidade sobre os oligômeros efetivos do pacote.
+    stage_checks = _stage_charge_mult(config)
+    for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in olig.items():
+        if not smiles:
+            continue
+        for sid, charge, mult in stage_checks:
+            n_elec = smiles_electron_count(cast(str, smiles), charge)
+            if n_elec is not None and n_elec % 2 == 1 and mult == 1:
+                raise ServiceError(
+                    f"{mol_dir} ({sid}): número ímpar de elétrons ({n_elec}) com carga {charge:+d} e multiplicidade 1 "
+                    "(camada fechada) é inválido.",
+                    code="INVALID_ELECTRON_PARITY",
+                )
+            if n_elec is not None and (n_elec % 2) != ((mult - 1) % 2):
+                raise ServiceError(
+                    f"{mol_dir} ({sid}): paridade incompatível entre {n_elec} elétrons (carga {charge:+d}) "
+                    f"e multiplicidade {mult}.",
+                    code="INVALID_ELECTRON_PARITY",
+                )
+    # Geometrias antes de qualquer arquivo: se a guarda de valência ou a trava de troca de confôrmero recusarem uma
+    # delas, a exceção sobe daqui e nenhum pacote chega a existir. Outras falhas de geometria só marcam a etapa.
     geometries: dict = {}
     geo_records: dict[str, dict] = {}  # proveniência de cada geometria de partida (manifesto e 00_ff/)
     geo_warnings: list[str] = []
+    primary_charge = _primary_charge(config)
     if config["stages"]["ff"]["enabled"]:
         prm = config["stages"]["ff"]["params"]
         table = json.loads(prm.get("dihedral_table") or "{}") if prm.get("dihedral") == "tabela" else None
         series_conformer: int | None = None
         reuse = bool(config.get("reuse_geometries", True))
+        allow_switch = bool(config.get("allow_unit_conformer_switch", False))
         rec = G.recipe(mon_info["template_smiles"], prm)
         can_save = True
         try:
@@ -352,7 +543,8 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                 if reuse and saved is not None:
                     if ctx:
                         ctx.log(f"{mol_dir}: geometria de partida salva no estudo ({saved['sha256'][:12]})")
-                    geo = from_saved(saved["xyz"], saved.get("report") or {}, cast(str, smiles), title)
+                    geo = from_saved(saved["xyz"], saved.get("report") or {}, cast(str, smiles), title,
+                                     charge=primary_charge)
                 else:
                     if ctx:
                         ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, "
@@ -362,8 +554,14 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                         title=title, template=mon_info["template_smiles"],
                         n_units=n, builder=prm["builder"], dihedral=prm.get("dihedral") or "none", dihedral_table=table,
                         unit_conformer=series_conformer if prm.get("same_unit_conformer", True) else None,
-                        fallback_uff=bool(prm.get("fallback_uff")), unit_coords=saved_unit)
+                        fallback_uff=bool(prm.get("fallback_uff")), unit_coords=saved_unit,
+                        allow_conformer_switch=allow_switch, charge=primary_charge)
                 geometries[mol_dir] = geo
+                if geo.unit_conformer_switched:
+                    geo_warnings.append(
+                        f"{mol_dir}: o confôrmero {geo.unit_conformer_requested} da unidade (o da série) não serviu em "
+                        f"N={n}; usado o {geo.unit_conformer_id} (troca autorizada por allow_unit_conformer_switch)."
+                    )
                 if series_conformer is None and geo.unit_conformer_id is not None and prm.get("same_unit_conformer", True):
                     series_conformer = geo.unit_conformer_id
                 saved_prov = (saved.get("provenance") or {}) if saved is not None else {}
@@ -385,7 +583,7 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                     G.set_unit(entry, geo.unit)
                     dirty = True
                 geo_records[mol_dir] = prov
-            except FreeValenceError:
+            except (FreeValenceError, UnitConformerSwitchError):
                 raise
             except (GeometryError, G.GeometryStoreError) as exc:
                 geometries[mol_dir] = exc if isinstance(exc, GeometryError) else GeometryError(str(exc))
@@ -485,7 +683,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         "config": config, "parameter_sources": parameter_sources(config),
         "stage_dirs": inputs.STAGE_DIRS,
         "geometries": {d: {"key": r["key"], "n_units": r["n_units"], "sha256": r["coords_sha256"], "source": r["source"],
-                           "divergent": bool((r.get("comparison") or {}).get("divergent"))}
+                           "divergent": bool((r.get("comparison") or {}).get("divergent")),
+                           "unit_conformer_requested": r.get("unit_conformer_requested"),
+                           "unit_conformer_switched": bool(r.get("unit_conformer_switched"))}
                        for d, r in geo_records.items()},
     }
     atomic_write_text(root / "manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
@@ -555,7 +755,7 @@ def _parse_stda_both(folder: Path) -> list:
     return out
 
 
-def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | None]:
+def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = None) -> tuple[ParseResult, dict, Counter | None]:
     from ..parsers import dftb, orca, stda, xtb
     from ..parsers.common import read_text
 
@@ -563,8 +763,9 @@ def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | N
         roles = {"main_out": folder / "xtb.out", "props_out": folder / "props.out", "opt_xyz": folder / "xtbopt.xyz"}
         roles = {k: v for k, v in roles.items() if v.is_file()}
         solvent_props = {p.stem.removeprefix("props_alpb_"): p for p in sorted(folder.glob("props_alpb_*.out"))}
+        gap_thr = xtb.BIRADICAL_GAP_EV if xtb_gap_suspect_eV is None else float(xtb_gap_suspect_eV)
         parsed = xtb.parse_xtb_run(roles.get("main_out"), roles.get("props_out"), roles.get("opt_xyz"),
-                                   solvent_props=solvent_props)
+                                   solvent_props=solvent_props, gap_suspect_eV=gap_thr)
         for solvent, path in solvent_props.items():
             roles[f"props_alpb_{solvent}"] = path
         if (folder / ".polycalc_attempts").is_file():  # pacote da rodada de produção: portão C
@@ -619,7 +820,8 @@ def _parse_stage(sid: str, folder: Path) -> tuple[ParseResult, dict, Counter | N
 
 
 def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,
-                   ctx: JobContext | None = None, announce: bool = True) -> dict:
+                   ctx: JobContext | None = None, announce: bool = True,
+                   *, xtb_gap_suspect_eV: float | None = None) -> dict:
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         root = Path(cast("Path | str", root or pipe.package_dir))
@@ -627,6 +829,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         already = set(pipe.run_uids or [])
     if not root.is_dir():
         raise ServiceError(f"Pasta de resultados não encontrada: {root}")
+    gap_thr = xtb_gap_suspect_eV if xtb_gap_suspect_eV is not None else config.get("xtb_gap_suspect_eV")
     status = read_stage_status(root, dirs, config)
     # Depois de um reenvio (E17) só entram as etapas que rodaram de novo; as outras já foram importadas.
     rerun = ((config.get("corrections") or [{}])[-1]).get("rerun")
@@ -645,7 +848,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 if status[mol_dir].get(sid) == "skipped":
                     problems += 1
                 continue
-            variants = [(None, _parse_stage(sid, folder))]
+            variants = [(None, _parse_stage(sid, folder, xtb_gap_suspect_eV=gap_thr))]
             if sid == "stda" and config["stages"]["stda"]["params"].get("method") == "both":
                 variants = _parse_stda_both(folder)
             for method_override, (parsed, roles, elements) in variants:

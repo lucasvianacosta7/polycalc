@@ -212,7 +212,44 @@ export async function viewPipeline(app, ctx) {
     tail: draft?.tail ?? null, head: draft?.head ?? null, mode: draft?.mode || "package", profile: draft?.profile || "",
     project: draft?.project || "", all: false, expanded: new Set(), help: new Set(), preview: null,
   };
-  const persist = () => saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config });
+  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
+  // Carga formal no SMILES: o pacote só sai com a confirmação explícita de carga e multiplicidade (não volta do rascunho).
+  delete config.charge_declared;
+  // O que o pesquisador confirma: carga e multiplicidade das etapas quânticas ligadas.
+  const chargeValues = () => schema.stages.flatMap((sg) => {
+    const st = config.stages[sg.id];
+    const prms = st?.enabled ? sg.params.filter((p) => ["charge", "uhf", "multiplicity"].includes(p.key)) : [];
+    return prms.length ? [`${sg.title}: ${prms.map((p) => `${p.label.toLowerCase()} ${st.params[p.key] ?? "—"}`).join(", ")}`] : [];
+  }).join("; ") || "nenhuma etapa quântica ligada";
+  // A marca vale para o que estava na tela: se os valores (ou o alvo) mudarem, ela se desfaz.
+  const chargeConfirmation = (id, label, scope, target, onchange) => {
+    let seen = null;
+    const signature = () => JSON.stringify([chargeValues(), target()]);
+    const box = h("input", { type: "checkbox", "aria-describedby": id, onchange: () => { seen = box.checked ? signature() : null; onchange(); } });
+    const help = h("p", { class: "small muted", id });
+    const el = h("div", {}, h("label", { class: "check-row" }, box, label), help);
+    const reset = () => { box.checked = false; seen = null; };
+    const sync = () => {
+      if (box.checked && seen !== signature()) reset();
+      help.textContent = `${scope()} Valores atuais: ${chargeValues()}. Para mudar, ajuste em “Etapas”.`;
+    };
+    return { el, box, reset, sync };
+  };
+  const applyCharge = (cfg, confirmation) => {
+    if (confirmation.box.checked) cfg.charge_declared = true; else delete cfg.charge_declared;
+    return cfg;
+  };
+  const chargeConfirm = chargeConfirmation("charge-help", "Conferi a carga e a multiplicidade das etapas quânticas",
+    () => state.all ? "Vale para todos os polímeros do projeto que tenham carga formal; rode em separado os que pedirem outros valores."
+      : "Necessário porque o SMILES tem átomos com carga formal.",
+    () => [state.smiles, state.all, state.all ? state.project : null],
+    () => { applyCharge(config, chargeConfirm); recheck(); });
+  // A lista tem a própria confirmação: a da estrutura não vale para os polímeros colados.
+  const listChargeConfirm = chargeConfirmation("list-charge-help", "Conferi a carga e a multiplicidade para os polímeros desta lista",
+    () => "Marque se algum SMILES da lista tiver átomos com carga formal; vale para todos eles.",
+    () => null, () => {});
+  const syncChargeConfirms = () => { chargeConfirm.sync(); listChargeConfirm.sync(); applyCharge(config, chargeConfirm); };
+  const resetChargeConfirm = () => { chargeConfirm.reset(); applyCharge(config, chargeConfirm); };
 
   // ---------- estrutura ----------
   const nameIn = h("input", { value: state.name, placeholder: "nome / código (ex.: Polimero1)", oninput: (e) => { state.name = e.target.value; persist(); recheck(); } });
@@ -302,7 +339,7 @@ export async function viewPipeline(app, ctx) {
     recheck();
   }
   const refreshSoon = debounce(() => { state.tail = state.head = null; refreshStructure(); persist(); }, 450);
-  smilesIn.addEventListener("input", (e) => { state.smiles = e.target.value; refreshSoon(); });
+  smilesIn.addEventListener("input", (e) => { state.smiles = e.target.value; resetChargeConfirm(); refreshSoon(); });
 
   function pick(idx) {
     if (state.tail === idx) state.tail = null;
@@ -397,6 +434,9 @@ export async function viewPipeline(app, ctx) {
   // ---------- execução ----------
   const modeHost = h("div");
   const checkHost = h("div", { class: "checks" });
+  // Fora do checkHost, que é redesenhado a cada checagem: a caixa não perde o foco do teclado.
+  const chargeHost = h("div", { class: "checks" }, chargeConfirm.el);
+  chargeHost.hidden = true;
   const submitErrHost = h("div", { class: "submit-error" });
   const runBtn = h("button", { class: "primary big" }, "Gerar pacote");
   let tools = null;
@@ -458,7 +498,9 @@ export async function viewPipeline(app, ctx) {
 
   const recheck = debounce(async () => {
     mount(submitErrHost);
+    syncChargeConfirms();
     if (state.all) {  // lote: o servidor confere cada polímero; aqui só precisa do projeto
+      chargeHost.hidden = false;
       runBtn.disabled = !state.project;
       mount(checkHost, state.project
         ? h("div", { class: "ok-line" }, "✓ Um pipeline por polímero do projeto, na variante escolhida.")
@@ -477,6 +519,7 @@ export async function viewPipeline(app, ctx) {
     mount(checkHost,
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
       res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
+    chargeHost.hidden = !res.formal_charge;
   }, 350);
 
   runBtn.addEventListener("click", async () => {
@@ -516,7 +559,7 @@ export async function viewPipeline(app, ctx) {
     });
   }
   function listPanel() {
-    const area = h("textarea", { rows: 5, spellcheck: "false", placeholder: "Polimero1, [*:1]c1cc(OCCCCCC)c([*:2])s1\nOutroPolimero, [*:1]...[*:2]" });
+    const area = h("textarea", { rows: 5, spellcheck: "false", "aria-label": "Lista de polímeros", oninput: () => listChargeConfirm.reset(), placeholder: "Polimero1, [*:1]c1cc(OCCCCCC)c([*:2])s1\nOutroPolimero, [*:1]...[*:2]" });
     const out = h("div", { class: "small" });
     const go = h("button", { type: "button", onclick: async () => {
       const polymers = parseList(area.value);
@@ -525,7 +568,7 @@ export async function viewPipeline(app, ctx) {
       go.disabled = true;
       try {
         const res = await api.post("/api/pipeline/batch", { project_uid: state.project, variant: state.variant === "full" ? "truncated" : state.variant,
-          mode: state.mode, profile: state.profile || null, config, polymers });
+          mode: state.mode, profile: state.profile || null, config: applyCharge({ ...config }, listChargeConfirm), polymers });
         mount(out, h("p", {}, `${res.created.length} polímero(s) iniciado(s).`),
           res.failed.length ? h("ul", { class: "issues" }, res.failed.map((f) => h("li", {}, `${f.name || "(sem nome)"}: ${f.reason}`))) : null);
         drawRuns();
@@ -533,7 +576,7 @@ export async function viewPipeline(app, ctx) {
     } }, "Rodar a lista");
     return h("details", { class: "panel" }, h("summary", { class: "panel-head" }, h("h2", {}, "Ou uma lista de polímeros")),
       h("p", { class: "small muted" }, "Uma linha por polímero: nome, SMILES da unidade com [*:1] e [*:2] (e, se quiser, o SMILES já capeado). A capeada com CH3 é calculada sozinha. Os cálculos quânticos rodam na capeada, os descritores na completa, com as etapas e o modo escolhidos abaixo. O projeto vem do seletor da Estrutura."),
-      area, h("div", { class: "row end", style: { marginTop: "8px" } }, go), out);
+      area, listChargeConfirm.el, h("div", { class: "row end", style: { marginTop: "8px" } }, go), out);
   }
 
   // ---------- avisos ----------
@@ -588,12 +631,13 @@ export async function viewPipeline(app, ctx) {
         h("section", { class: "panel", id: "sec-execucao" },
           h("div", { class: "panel-head" }, h("span", { class: "num" }, "03"), h("h2", {}, "Execução")),
           h("label", { class: "check-row" },
-            h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; recheck(); } }),
+            h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; syncChargeConfirms(); recheck(); } }),
             " Aplicar a todos os polímeros do projeto escolhido (na variante escolhida)"),
-          modeHost, checkHost, submitErrHost, h("div", { class: "row end" }, runBtn))),
+          modeHost, checkHost, chargeHost, submitErrHost, h("div", { class: "row end" }, runBtn))),
       h("aside", { class: "pipeline-side" }, h("h3", {}, "Avisos"), alertsHost, h("h3", {}, "Execuções"), runsHost,
         h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")))));
 
+  syncChargeConfirms();
   drawStages();
   drawRuns();
   drawAlerts();

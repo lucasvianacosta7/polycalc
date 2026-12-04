@@ -35,6 +35,10 @@ class FreeValenceError(GeometryError, ValenceError):
     """A geometria gerada tem átomo com valência livre: não pode virar pacote de cálculo."""
 
 
+class UnitConformerSwitchError(GeometryError):
+    """O confôrmero da unidade usado na série não serviu neste N e a troca não foi autorizada."""
+
+
 @dataclass
 class GeometryResult:
     xyz: str
@@ -55,6 +59,8 @@ class GeometryResult:
     valence: dict | None = None  # resultado da guarda de valência (chem/valence.py) sobre o XYZ final
     method_used: str | None = None  # campo de força que de fato rodou (MMFF94s sem parâmetro → UFF)
     unit_conformer_id: int | None = None  # confôrmero da unidade usado (o mesmo em toda a série)
+    unit_conformer_requested: int | None = None  # confôrmero da série pedido antes de montar este N
+    unit_conformer_switched: bool = False  # True quando este N precisou trocar o confôrmero da série
     dihedral_mode: str | None = None  # anti | syn | tabela | none
     dihedrals: list = field(default_factory=list)  # um por ligação entre unidades: átomos, alvo, partida e final
     connectivity_ok: bool | None = None  # grafo do XYZ igual ao do SMILES do oligômero (portão A)
@@ -74,7 +80,7 @@ class GeometryResult:
 REPORT_FIELDS = {f for f in GeometryResult.__dataclass_fields__ if f not in ("xyz", "unit")}
 
 
-def from_saved(xyz: str, report: dict, smiles: str | None, title: str = "") -> GeometryResult:
+def from_saved(xyz: str, report: dict, smiles: str | None, title: str = "", *, charge: int = 0) -> GeometryResult:
     """Geometria de partida guardada (do próprio estudo ou importada): nada é regerado, mas a guarda de valência e o
     portão A rodam de novo sobre o XYZ, como em qualquer geometria que vira pacote."""
     fields = {k: v for k, v in (report or {}).items() if k in REPORT_FIELDS}
@@ -87,18 +93,20 @@ def from_saved(xyz: str, report: dict, smiles: str | None, title: str = "") -> G
     result = GeometryResult(xyz=xyz, **fields)
     result.source = "reutilizada"
     result = _guard_valence(result, title, _expected_formula(smiles))
-    return _check_identity(result, smiles)
+    return _check_identity(result, smiles, charge=charge)
 
 
 def build_3d(smiles: str, method: str = "MMFF94", n_conformers: int = 10, max_iters: int = 2000,
              seed: int = 42, title: str = "", *, template: str | None = None, n_units: int | None = None,
              builder: str = "whole", dihedral: str = "none", dihedral_table: dict | None = None,
              unit_conformer: int | None = None, fallback_uff: bool = False,
-             unit_coords: dict | None = None) -> GeometryResult:
+             unit_coords: dict | None = None, allow_conformer_switch: bool = False,
+             charge: int = 0) -> GeometryResult:
     if builder == "units" and template and n_units and method != "GAFF":
         result = build_3d_units(template, int(n_units), method, int(n_conformers), int(max_iters), int(seed), title,
                                 dihedral=dihedral, dihedral_table=dihedral_table, unit_conformer=unit_conformer,
-                                fallback_uff=fallback_uff, unit_coords=unit_coords)
+                                fallback_uff=fallback_uff, unit_coords=unit_coords,
+                                allow_conformer_switch=allow_conformer_switch)
     else:
         result = _build_3d_whole(smiles, method, n_conformers, max_iters, seed, title, fallback_uff=fallback_uff)
         result.xyz = center_xyz_block(result.xyz)
@@ -106,11 +114,11 @@ def build_3d(smiles: str, method: str = "MMFF94", n_conformers: int = 10, max_it
             result.warnings.append("Construção por unidades não disponível para este caso (GAFF ou sem modelo da unidade); "
                                    "usado o oligômero inteiro.")
     result = _guard_valence(result, title, _expected_formula(smiles))
-    return _check_identity(result, smiles)
+    return _check_identity(result, smiles, charge=charge)
 
 
-def _check_identity(result: GeometryResult, smiles: str | None) -> GeometryResult:
-    """Portão A: o grafo do XYZ é o do SMILES do oligômero e o número de elétrons é par (camada fechada, carga 0)."""
+def _check_identity(result: GeometryResult, smiles: str | None, *, charge: int = 0) -> GeometryResult:
+    """Portão A: o grafo do XYZ é o do SMILES do oligômero e a paridade de elétrons corresponde à carga."""
     from ..chem.connectivity import electron_count, smiles_skeleton, xyz_skeleton
 
     if smiles:
@@ -118,10 +126,10 @@ def _check_identity(result: GeometryResult, smiles: str | None) -> GeometryResul
         result.connectivity_ok = None if want is None or got is None else want == got
         if result.connectivity_ok is False:
             result.warnings.append("A conectividade do XYZ difere da do SMILES do oligômero (ligação formada ou rompida).")
-    electrons = electron_count(result.xyz, 0)
+    electrons = electron_count(result.xyz, charge)
     result.electrons_even = None if electrons is None else electrons % 2 == 0
     if result.electrons_even is False:
-        result.warnings.append(f"Número ímpar de elétrons ({electrons}) com carga 0: não é camada fechada.")
+        result.warnings.append(f"Número ímpar de elétrons ({electrons}) com carga {int(charge)}: não é camada fechada.")
     return result
 
 
@@ -316,7 +324,8 @@ def _reference_neighbor(mol, atom_idx: int, partner: int) -> int | None:
 def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformers: int = UNIT_CONFORMERS,
                    max_iters: int = 2000, seed: int = 42, title: str = "", *, dihedral: str = "none",
                    dihedral_table: dict | None = None, unit_conformer: int | None = None,
-                   fallback_uff: bool = False, unit_coords: dict | None = None) -> GeometryResult:
+                   fallback_uff: bool = False, unit_coords: dict | None = None,
+                   allow_conformer_switch: bool = False) -> GeometryResult:
     """Oligômero de ``n_units`` unidades a partir do SMILES com wildcards ``[*:1]``/``[*:2]`` da unidade.
 
     ``dihedral``: ``none`` mantém o diedro que o empilhamento der (comportamento antigo); ``anti``/``syn`` fixa todo
@@ -481,6 +490,17 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
                 chosen["intact"], chosen["quadrant_ok"], chosen["min_dist"], chosen["after"]):
             chosen = tried  # nenhuma serviu até agora: guarda a menos ruim (íntegra antes de tudo)
     chosen = cast(dict, chosen)  # ranked nunca é vazia (sem conformação, GeometryError acima)
+    conformer_id = int(saved_conformer if saved_conformer is not None else chosen["cid"])
+    requested_conformer = int(unit_conformer) if unit_conformer is not None else None
+    switched = requested_conformer is not None and conformer_id != requested_conformer
+    if switched and not allow_conformer_switch:
+        prefix = f"{title}: " if title else ""
+        raise UnitConformerSwitchError(
+            f"{prefix}O confôrmero {requested_conformer} da unidade (o da série) não serviu em N={n_units} "
+            f"(seria trocado pelo confôrmero {conformer_id}). Geração interrompida para manter a unidade fixa na série; "
+            "para permitir a troca explicitamente, defina allow_unit_conformer_switch=true na configuração do pipeline "
+            "(ou --permitir-troca-conformero na CLI)."
+        )
     if not chosen["ok"] and unit_coords is not None:
         warnings.append("A unidade salva não deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de 10% e com "
                         f"os diedros no quadrante pedido neste N (distância mínima {chosen['min_dist']:.2f} Å). "
@@ -489,8 +509,10 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         warnings.append("Nenhuma das conformações da unidade deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de "
                         f"10% e com os diedros no quadrante pedido; usada a menos ruim (distância mínima {chosen['min_dist']:.2f} Å). "
                         "Confira a geometria antes de calcular.")
-    elif chosen["rank"] and unit_conformer is not None:
-        warnings.append(f"O confôrmero {unit_conformer} da unidade (o da série) não serviu neste N; usado o {chosen['cid']}.")
+        if switched:
+            warnings.append(f"O confôrmero {requested_conformer} da unidade (o da série) não serviu neste N; usado o {conformer_id}.")
+    elif switched:
+        warnings.append(f"O confôrmero {requested_conformer} da unidade (o da série) não serviu neste N; usado o {conformer_id}.")
     elif chosen["rank"]:
         warnings.append(f"A conformação mais esticada da unidade dava átomos sobrepostos ou encurtava a cadeia; usada a "
                         f"nº {chosen['rank'] + 1} em esticamento.")
@@ -507,7 +529,6 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
     lines[1] = title or f"PolyCalc {method} unidades N={n_units}"
     xyz = center_xyz_block("\n".join(lines) + "\n")
     best_conf = unit.GetConformer(best)
-    conformer_id = int(saved_conformer if saved_conformer is not None else best)
     unit_record = {"symbols": [a.GetSymbol() for a in unit.GetAtoms()],
                    "coords": [[float(v) for v in best_conf.GetAtomPosition(i)] for i in range(n_atoms)],
                    "conformer_id": conformer_id}
@@ -516,7 +537,8 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
         n_conformers_requested=int(n_conformers), n_conformers_embedded=len(conf_ids), converged=converged,
         formula=rdMolDescriptors.CalcMolFormula(mol), n_atoms=mol.GetNumAtoms(), seed=int(seed), warnings=warnings,
         builder="units", unit_head_tail_A=span(best), end_to_end_before_A=ends_before, end_to_end_after_A=ends_after,
-        method_used=chosen["ff"], unit_conformer_id=conformer_id, dihedral_mode=dihedral,
+        method_used=chosen["ff"], unit_conformer_id=conformer_id, unit_conformer_requested=requested_conformer,
+        unit_conformer_switched=switched, dihedral_mode=dihedral,
         dihedrals=chosen["dihedrals"], unit=unit_record, source="reconstruida" if unit_coords is not None else "gerada",
     )
 

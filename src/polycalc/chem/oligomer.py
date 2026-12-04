@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from ._rdkit import Chem, Descriptors, require_rdkit
 from .repeat_unit import identify_wildcards
-from .structure import StructureError, parse_smiles
+from .structure import StructureError, formal_charge_warnings, parse_smiles
 
 PROPAGATION_RULE = "[*:2] da unidade i liga-se a [*:1] da unidade i+1; wildcards removidos"
 END_GROUP_TREATMENT = "hydrogen"  # extremidades terminadas em H (H implícito do RDKit)
@@ -132,6 +132,7 @@ def build_oligomer(template_smiles: str, n_units: int) -> OligomerBuild:
         warnings.append(
             f"O oligômero gerado tem {radicals} elétron(s) desemparelhado(s); verifique os átomos de conexão."
         )
+    warnings.extend(formal_charge_warnings(mol))
     return OligomerBuild(
         n_units=n_units,
         smiles=smiles,

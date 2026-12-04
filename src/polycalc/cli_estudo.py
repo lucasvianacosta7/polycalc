@@ -20,6 +20,8 @@ da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``).
 
 from __future__ import annotations
 
+import math
+
 import argparse
 import json
 import re
@@ -84,11 +86,19 @@ def add_parser(sub: Any) -> None:
     pac.add_argument("--regerar-geometrias", action="store_true",
                      help="gera as geometrias de partida de novo em vez de usar as salvas no estudo e compara com elas "
                           "(código 4 se alguma diferir)")
+    pac.add_argument("--permitir-troca-conformero", action="store_true",
+                     help="permite trocar o confôrmero da unidade em algum N da série quando o da série não servir "
+                          "(por padrão a geração para)")
+    pac.add_argument("--carga-declarada", action="store_true",
+                     help="confirma a carga e a multiplicidade das etapas quânticas no --config; exigida quando o "
+                          "SMILES tem átomos com carga formal")
     json_flag(pac)
 
     sai = est_sub.add_parser("importar-saidas", help="importa as saídas de um pacote já executado")
     sai.add_argument("estudo", help=ESTUDO_HELP)
     sai.add_argument("pasta", help="pasta do pacote (com manifest.json) depois de rodar")
+    sai.add_argument("--gap-suspeito", type=float, default=None, metavar="EV",
+                     help="limite de gap HOMO–LUMO (eV) abaixo do qual o xTB é marcado como suspeito sem descartar")
     json_flag(sai)
 
     exp = est_sub.add_parser("exportar", help="exporta a tabela do estudo (CSV e/ou XLSX)")
@@ -319,15 +329,18 @@ def _load_config(path: str | None) -> dict:
 def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from . import presets
     from .pipeline import service as P
-    from .pipeline.schema import default_config
     from .runners import InlineRunner
     from .services.updates import source_root
 
     active = presets.load(settings.home, repo_root=source_root())
-    config = _load_config(args.config) or default_config()
+    config = _load_config(args.config)
     if args.n:
         config.setdefault("stages", {}).setdefault("oligomer", {}).setdefault("params", {})["n_units"] = args.n
     config["reuse_geometries"] = not args.regerar_geometrias
+    if args.permitir_troca_conformero:
+        config["allow_unit_conformer_switch"] = True
+    if args.carga_declarada:
+        config["charge_declared"] = True
     with db.session() as s:
         project_uid = _study(s, args.estudo).uid
     payload = {"project_uid": project_uid, "variant": args.variante, "mode": "package", "config": config,
@@ -349,6 +362,11 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     lines = [f"{project_uid}: {len(pacotes)} pacote(s) pronto(s), {len(falhas)} com falha."]
     lines += [f"  {p['nome']}: {p['pasta']}" for p in pacotes]
     lines += [f"  FALHOU {f['name']}: {f['reason']}" for f in falhas]
+    if not args.carga_declarada and any("marque a confirmação" in str(f["reason"]) for f in falhas):
+        dica = ("Na CLI, a confirmação de carga é --carga-declarada (ou charge_declared: true no --config), "
+                "depois de declarar carga e multiplicidade das etapas quânticas no --config.")
+        data["dica"] = dica
+        lines.append(f"Dica: {dica}")
     divergent = [f"{p['nome']}/{d}" for p in pacotes for d, g in p["geometrias"].items() if g.get("divergent")]
     data["divergencias"] = divergent
     lines += [f"  DIVERGE {d}: geometria de partida diferente da salva (veja os avisos do pacote)" for d in divergent]
@@ -430,15 +448,21 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
         if pipe.project_id != project.id:
             raise Recusado(f"O pacote {uid} não é do estudo {project.uid}.")
         study = project.uid
-    result = P.import_results(db, settings, uid, root)
+    if args.gap_suspeito is not None and (not math.isfinite(args.gap_suspeito) or args.gap_suspeito <= 0):
+        raise Recusado("--gap-suspeito precisa ser um número positivo (em eV).")
+    result = P.import_results(db, settings, uid, root, xtb_gap_suspect_eV=args.gap_suspeito)
     with db.session() as s:
         runs = list(s.scalars(select(CalculationRun).where(CalculationRun.uid.in_(result["imported"]))))
         by_status = {st: sum(1 for r in runs if r.status == st) for st in ("completed", "completed_with_warnings", "failed")}
+        suspects = sum(1 for r in runs if (r.run_metadata or {}).get("xtb_suspect"))
         failures = [{"etapa": r.module, "erros": list(r.errors or [])} for r in runs if r.status == "failed"]
     data = {"estudo": study, "pipeline": uid, "status": result["status"], "importados": len(runs),
-            "com_avisos": by_status["completed_with_warnings"], "com_falha": by_status["failed"], "falhas": failures}
+            "com_avisos": by_status["completed_with_warnings"], "suspeitos": suspects,
+            "com_falha": by_status["failed"], "falhas": failures}
     lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
-             f"{by_status['completed_with_warnings']} com aviso · {by_status['failed']} com falha · status {result['status']}"]
+             f"{by_status['completed_with_warnings']} com aviso"
+             + (f" ({suspects} suspeito(s))" if suspects else "")
+             + f" · {by_status['failed']} com falha · status {result['status']}"]
     if not runs:
         lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")
         return _emit(args, data, lines, EXIT_PARCIAL)
