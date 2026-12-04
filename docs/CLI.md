@@ -18,6 +18,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo pacote ESTUDO [--config config.json] [--n 1 2 3] [--variante full] [--nome A]` | Gera uma pasta de entradas por polímero (modo pacote), com `run.sh`, `manifest.json` e as entradas de cada etapa. |
 | `polycalc estudo importar-saidas ESTUDO PASTA` | Lê as saídas de um pacote já executado com os parsers do PolyCalc e grava no estudo. |
 | `polycalc estudo exportar ESTUDO --saida PASTA [--formato csv\|xlsx\|ambos] [--modulo xtb]` | Exporta a tabela do estudo (dataset) para a pasta indicada. |
+| `polycalc estudo geometrias exportar\|importar\|conferir …` | Leva as geometrias de partida do estudo para outra máquina e confere se um pacote partiu delas (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -39,6 +40,9 @@ Exemplo só com a pré-otimização e o xTB:
 
 `--n` substitui os tamanhos N da configuração.
 
+As geometrias de partida salvas no estudo são reaproveitadas por padrão. `--regerar-geometrias` gera de novo e
+compara com elas (código 4 se alguma diferir); veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md).
+
 ## Automação
 
 - `--json` em qualquer subcomando imprime um único objeto JSON. Com código 0 ou 3, ele vai para o stdout. Com
@@ -53,6 +57,7 @@ Exemplo só com a pré-otimização e o xTB:
 | 1 | recusado ou erro (estudo inexistente, caminho inválido, configuração incompleta, nada importado do CSV) |
 | 2 | uso incorreto (opção desconhecida, argumento faltando) |
 | 3 | concluído com pendências (linhas do CSV recusadas, pacotes que falharam, etapas importadas com falha ou nenhuma etapa concluída) |
+| 4 | geometria de partida diferente da salva no estudo (`pacote --regerar-geometrias` ou `geometrias conferir`) |
 
 ## Caminhos aceitos
 
