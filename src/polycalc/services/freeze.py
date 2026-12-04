@@ -104,9 +104,11 @@ def _select_lowest_energy(
     origin_col: str | None,
     warning_col: str | None,
 ) -> pd.DataFrame:
+    if quantum_df.empty:
+        raise ServiceError("A tabela quântica está vazia.")
     if key_col not in quantum_df.columns:
         raise ServiceError(f"Tabela quântica sem coluna de chave '{key_col}'.")
-    q = quantum_df.copy()
+    q = quantum_df.reset_index(drop=True).copy()
     q[key_col] = [_clean_str(v) or "" for v in q[key_col].tolist()]
     invalid = [i for i, k in enumerate(q[key_col].tolist()) if not INCHIKEY_RE.fullmatch(k)]
     if invalid:
@@ -125,20 +127,21 @@ def _select_lowest_energy(
 
     chosen_rows: list[dict[str, Any]] = []
     for key, grp in q.groupby(key_col, sort=True):
-        if len(grp) == 1:
-            row = grp.iloc[0].to_dict()
+        grp_pos = grp.reset_index(drop=True)
+        if len(grp_pos) == 1:
+            row = grp_pos.iloc[0].to_dict()
             rule = "unico"
             n_cand = 1
         else:
             assert energy_col is not None
-            energies = pd.to_numeric(grp[energy_col], errors="coerce")
-            valid_mask = energies.notna() & np.isfinite(energies.to_numpy(dtype=float))
-            if not bool(valid_mask.any()):
-                raise ServiceError(f"Oligômero {key} tem {len(grp)} candidatos sem energia finita em '{energy_col}'.")
-            best_idx = energies[valid_mask].idxmin()
-            row = grp.loc[best_idx].to_dict()
+            energies = pd.to_numeric(grp_pos[energy_col], errors="coerce").to_numpy(dtype=float)
+            valid_positions = np.flatnonzero(np.isfinite(energies))
+            if valid_positions.size == 0:
+                raise ServiceError(f"Oligômero {key} tem {len(grp_pos)} candidatos sem energia finita em '{energy_col}'.")
+            best_pos = int(valid_positions[int(np.argmin(energies[valid_positions]))])
+            row = grp_pos.iloc[best_pos].to_dict()
             rule = f"menor_energia ({energy_col})"
-            n_cand = int(len(grp))
+            n_cand = int(len(grp_pos))
 
         origin_val = _clean_str(row.get(origin_col)) if origin_col and origin_col in row else None
         warn_val = _clean_str(row.get(warning_col)) if warning_col and warning_col in row else None
@@ -402,10 +405,32 @@ def reconcile_partial_batch(
     previous_replaced_df = curr[curr[key_col].isin(replaced_keys)].sort_values([key_col], kind="stable").reset_index(drop=True)
     untouched_df = curr[curr[key_col].isin(preserved_keys)].copy()
 
+    if unknown_keys:
+        missing_for_new = [c for c in curr.columns if c not in rep.columns]
+        if missing_for_new:
+            raise ServiceError(
+                f"Sistemas novos em refeitos ({', '.join(unknown_keys[:5])}) omitem colunas existentes no lote atual: "
+                f"{', '.join(missing_for_new)}."
+            )
+
     # Mantém a ordem de colunas do lote atual, acrescentando novas colunas se houver.
     all_cols = list(curr.columns) + [c for c in rep.columns if c not in curr.columns]
+
+    # Para chaves substituídas, preserva colunas do lote atual que não foram informadas em replacements_df.
+    curr_by_key = {
+        str(row[key_col]): row.to_dict()
+        for _, row in curr[curr[key_col].isin(replaced_keys)].iterrows()
+    }
+    merged_rep_rows: list[dict[str, Any]] = []
+    for _, rep_row in rep.iterrows():
+        k = str(rep_row[key_col])
+        base_row = dict(curr_by_key.get(k, {}))
+        base_row.update(rep_row.to_dict())
+        merged_rep_rows.append(base_row)
+    merged_rep_df = pd.DataFrame(merged_rep_rows)
+
     consolidated_df = (
-        pd.concat([untouched_df, rep], ignore_index=True, sort=False)[all_cols]
+        pd.concat([untouched_df, merged_rep_df], ignore_index=True, sort=False)[all_cols]
         .sort_values([key_col], kind="stable")
         .reset_index(drop=True)
     )
@@ -436,8 +461,8 @@ def reconcile_partial_batch(
         "replaced_keys": replaced_keys,
         "added_keys": unknown_keys,
         "preserved_keys": preserved_keys,
-        "previous_records_dir": str(prev_dir_sub),
-        "previous_replaced_csv": str(prev_rows_csv),
+        "previous_records_dir": "substituted_previous",
+        "previous_replaced_csv": "substituted_previous/replaced_rows.csv",
         "previous_replaced_sha256": prev_rows_sha,
         "numeric_diff": numeric_diff,
     }

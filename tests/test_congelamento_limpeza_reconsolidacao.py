@@ -336,3 +336,55 @@ def test_cli_limpar_congelar_and_reconsolidar(tmp_path: Path, capsys):
     doc_rec = json.loads(capsys.readouterr().out)
     assert doc_rec["replaced_keys"] == [ik_th]
     assert Path(doc_rec["previous_replaced_csv"]).is_file()
+
+
+def test_freeze_dataset_handles_duplicate_index_labels_and_empty_quantum(tmp_path: Path):
+    ik_th, ik_bz = _ik("c1ccsc1"), _ik("c1ccccc1")
+    desc = pd.DataFrame([
+        {"inchikey": ik_th, "polymer": "Tiofeno", "rdk_MolWt": 84.0},
+        {"inchikey": ik_bz, "polymer": "Benzeno", "rdk_MolWt": 78.0},
+    ])
+    # pd.concat sem ignore_index=True produz índices [0, 0, 0] repetidos.
+    q1 = pd.DataFrame([{"inchikey": ik_th, "xtb_total_energy_Eh": -10.10, "xtb_hl_gap_eV": 4.90}])
+    q2 = pd.DataFrame([{"inchikey": ik_th, "xtb_total_energy_Eh": -10.50, "xtb_hl_gap_eV": 5.10}])
+    q3 = pd.DataFrame([{"inchikey": ik_bz, "xtb_total_energy_Eh": -12.00, "xtb_hl_gap_eV": 6.50}])
+    q_dup_idx = pd.concat([q1, q2, q3])
+    assert list(q_dup_idx.index) == [0, 0, 0]
+
+    res = freeze_dataset(desc, q_dup_idx, tmp_path / "congelados", "dup_idx", energy_col="xtb_total_energy_Eh")
+    df = pd.read_csv(res["csv"])
+    assert len(df) == 2
+    assert df.loc[df["inchikey"] == ik_th, "xtb_total_energy_Eh"].iloc[0] == pytest.approx(-10.50)
+
+    # Tabela quântica vazia falha com mensagem clara.
+    with pytest.raises(ServiceError, match="vazia"):
+        freeze_dataset(desc, pd.DataFrame(columns=["inchikey", "xtb_total_energy_Eh"]), tmp_path / "congelados", "empty_q")
+
+
+def test_reconcile_partial_batch_preserves_omitted_columns_and_relative_manifest_paths(tmp_path: Path):
+    ik_th, ik_bz, ik_et = _ik("c1ccsc1"), _ik("c1ccccc1"), _ik("C=C")
+    current = pd.DataFrame([
+        {"inchikey": ik_th, "polymer": "Tiofeno", "rdk_MolWt": 84.0, "xtb_hl_gap_eV": 4.80},
+        {"inchikey": ik_bz, "polymer": "Benzeno", "rdk_MolWt": 78.0, "xtb_hl_gap_eV": 6.50},
+    ])
+    # Refeito traz apenas a chave e a coluna quântica atualizada (omitindo polymer e rdk_MolWt).
+    partial_rep = pd.DataFrame([
+        {"inchikey": ik_th, "xtb_hl_gap_eV": 5.15},
+    ])
+    res = reconcile_partial_batch(current, partial_rep, tmp_path / "lotes", "parcial_cols")
+    cons = pd.read_csv(res["csv"])
+    row_th = cons.loc[cons["inchikey"] == ik_th].iloc[0]
+    assert row_th["polymer"] == "Tiofeno"
+    assert row_th["rdk_MolWt"] == pytest.approx(84.0)
+    assert row_th["xtb_hl_gap_eV"] == pytest.approx(5.15)
+
+    # manifest.json grava caminhos relativos (portabilidade/privacidade).
+    manifest = json.loads(Path(res["manifest"]).read_text(encoding="utf-8"))
+    assert manifest["previous_records_dir"] == "substituted_previous"
+    assert manifest["previous_replaced_csv"] == "substituted_previous/replaced_rows.csv"
+
+    # Sistema novo omitindo colunas existentes no lote atual é recusado mesmo com allow_new_systems=True.
+    incomplete_new = pd.DataFrame([{"inchikey": ik_et, "xtb_hl_gap_eV": 7.0}])
+    with pytest.raises(ServiceError, match="omitem colunas"):
+        reconcile_partial_batch(current, incomplete_new, tmp_path / "lotes", "parcial_cols", allow_new_systems=True)
+
