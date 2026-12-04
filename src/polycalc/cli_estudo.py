@@ -7,6 +7,7 @@
     polycalc estudo importar-saidas ESTUDO PASTA_DO_PACOTE
     polycalc estudo exportar ESTUDO --saida PASTA [--formato csv|xlsx|ambos] [--modulo xtb]
     polycalc estudo geometrias exportar|importar|conferir …   # geometrias de partida (reprodutíveis entre máquinas)
+    polycalc estudo envio checar --entrada dft.inp [--fila job.pbs] --nos estado.txt [--no ALVO]  # memória e nós
 
 Tudo reaproveita os serviços da interface (importação de CSV, lote do pipeline em modo pacote, importação de
 resultados e datasets). Nada aqui pede senha, conecta a cluster ou roda cálculo: o pacote é gerado para rodar
@@ -232,6 +233,28 @@ def add_parser(sub: Any) -> None:
     t_rec.add_argument("--permitir-novos", action="store_true", dest="permitir_novos")
     json_flag(t_rec)
 
+    env_p = est_sub.add_parser("envio", help="checagem de memória e de nó antes de enviar um job ao cluster",
+                               description="Compara nprocs × %%maxcore do input do ORCA com o script de fila (PBS/Slurm) "
+                                           "e com a RAM do nó, recusa nós down/offline e os da lista de exclusão "
+                                           "local e imprime o resumo de dimensionamento. Código 1 = envio bloqueado.")
+    env_sub = env_p.add_subparsers(dest="envio_command", required=True)
+    e_chk = env_sub.add_parser("checar", help="confere memória, coerência input × fila e estado dos nós")
+    e_chk.add_argument("--entrada", action="append", required=True, help="input do ORCA (repita para vários)")
+    e_chk.add_argument("--fila", default=None, help="script de fila (#PBS ou #SBATCH) que vai ser enviado")
+    e_chk.add_argument("--nos", default=None,
+                       help="saída salva de 'pbsnodes -a', 'sinfo -N -h -o \"%%N %%c %%m %%T\"', "
+                            "'scontrol show node' ou 'free'")
+    e_chk.add_argument("--formato", default="auto", choices=["auto", "pbsnodes", "sinfo", "scontrol", "free"])
+    e_chk.add_argument("--unidade-free", default="k", choices=["b", "k", "m", "g"], dest="unidade_free",
+                       help="unidade da saída do free (padrão k = free sem opção; m = free -m)")
+    e_chk.add_argument("--no", default=None, help="nó alvo (sem ele, basta um nó apto)")
+    e_chk.add_argument("--ram-no", default=None, dest="ram_no", help="RAM do nó sem a saída dos nós (ex.: 64gb)")
+    e_chk.add_argument("--limite", default=None, help="fração máxima da RAM do nó (padrão: config local ou 0.75)")
+    e_chk.add_argument("--folga-mb", default=None, dest="folga_mb", help="folga de memória por processo, em MB")
+    e_chk.add_argument("--excluidos", default=None,
+                       help="arquivo com nós a recusar (um por linha), somado ao checagem_envio.json local")
+    json_flag(e_chk)
+
 
 # --------------------------------------------------------------------------- #
 # Saída
@@ -349,7 +372,7 @@ def run(args: argparse.Namespace) -> int:
         ensure_schema(settings, db.engine)
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
-                   "geometrias": _geometrias, "tabelas": _tabelas}[args.estudo_command]
+                   "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio}[args.estudo_command]
         return handler(args, settings, db)
     except Recusado as exc:
         return _fail(args, str(exc))
@@ -848,3 +871,64 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
     lines += [f"  {fmt}: {t}" for fmt, t in targets.items()]
     lines += [f"  SERIE: {m}" for m in series_msgs]
     return _emit(args, data, lines)
+
+
+# --------------------------------------------------------------------------- #
+# Envio: checagem de memória e de nó
+# --------------------------------------------------------------------------- #
+
+ENVIO_MAX_BYTES = 2 * 1024 * 1024
+NOS_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _read_text_safe(path_str: str, max_bytes: int, what: str) -> tuple[Path, str]:
+    raw = Path(path_str).expanduser()
+    if raw.is_symlink():
+        raise Recusado(f"{what} não pode ser um link simbólico: {raw}")
+    p = _input_file(str(raw), max_bytes, what)
+    try:
+        return p, p.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise Recusado(f"{what} não é texto UTF-8 ({p.name}).") from exc
+
+
+def _envio(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .pipeline import sizing
+
+    config = sizing.load_local_config(settings.home)
+    limit = sizing.validate_limit(args.limite) if args.limite is not None else config.limit
+    overhead = sizing.validate_overhead(args.folga_mb) if args.folga_mb is not None else config.overhead_mb_per_proc
+    excluded = list(config.excluded)
+    if args.excluidos:
+        excluded += sizing.parse_exclusions(_read_text_safe(args.excluidos, ENVIO_MAX_BYTES, "Lista de exclusão")[1])
+    jobs = []
+    for entry in args.entrada:
+        p, text = _read_text_safe(entry, ENVIO_MAX_BYTES, "Input")
+        job = sizing.parse_orca_resources(text, p.name)
+        if job is None:
+            raise Recusado(f"{p.name} não parece input do ORCA (sem linha '!' nem %pal/%maxcore).")
+        jobs.append(job)
+    queue = None
+    if args.fila:
+        p, text = _read_text_safe(args.fila, ENVIO_MAX_BYTES, "Script de fila")
+        queue = sizing.parse_queue_script(text, p.name)
+        if queue is None:
+            raise Recusado(f"{p.name} não tem diretivas #PBS nem #SBATCH.")
+    nodes = None
+    if args.nos:
+        _p, text = _read_text_safe(args.nos, NOS_MAX_BYTES, "Estado dos nós")
+        nodes = sizing.parse_node_states(text, args.formato, free_unit=args.unidade_free,
+                                         local_name=args.no or "maquina")
+    ram = None
+    if args.ram_no is not None:
+        if nodes is not None:
+            raise Recusado("Use --nos ou --ram-no, não os dois.")
+        ram = sizing.mem_to_mb(args.ram_no, "g")
+        if ram is None or ram <= 0:
+            raise Recusado(f"--ram-no ilegível: {args.ram_no!r} (ex.: 64gb).")
+    report = sizing.evaluate(jobs, queue=queue, nodes=nodes, target=args.no, node_ram_mb=ram, excluded=excluded,
+                             limit=limit, overhead_mb_per_proc=overhead)
+    lines = report.lines()
+    if not report.ok:
+        return _emit(args, report.as_dict(), ["Envio bloqueado: " + report.errors[0], *lines], EXIT_ERRO)
+    return _emit(args, report.as_dict(), lines)

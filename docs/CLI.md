@@ -20,6 +20,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo exportar ESTUDO --saida PASTA [--formato csv\|xlsx\|ambos] [--modulo xtb]` | Exporta a tabela do estudo (dataset) para a pasta indicada. |
 | `polycalc estudo geometrias exportar\|importar\|conferir\|cortar\|estender …` | Leva as geometrias de partida do estudo para outra máquina, confere pacotes e deriva `n` por corte de `n+1` ou extensão rígida de `n−1` preservando diedros sem sobrescrever (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
 | `polycalc estudo tabelas juntar\|versionar\|comparar\|limpar-2d\|congelar\|reconsolidar …` | Junta por InChIKey (falhando alto), versiona estruturas com regressão, limpa descritores 2D com auditoria, congela 2D+quânticos com SHA-256/diff numérico e reconsolida lotes parcialmente (veja [`TABELAS.md`](TABELAS.md)). |
+| `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -65,7 +66,7 @@ não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante
 | Código | Significado |
 |---|---|
 | 0 | sucesso |
-| 1 | recusado ou erro (estudo inexistente, caminho inválido, configuração incompleta, nada importado do CSV) |
+| 1 | recusado ou erro (estudo inexistente, caminho inválido, configuração incompleta, nada importado do CSV, envio bloqueado em `envio checar`) |
 | 2 | uso incorreto (opção desconhecida, argumento faltando) |
 | 3 | concluído com pendências (linhas do CSV recusadas, pacotes que falharam, etapas importadas com falha ou nenhuma etapa concluída) |
 | 4 | geometria de partida diferente da salva no estudo (`pacote --regerar-geometrias` ou `geometrias conferir`) |

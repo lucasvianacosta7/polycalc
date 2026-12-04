@@ -1,0 +1,43 @@
+# Checagem de memória e de nó antes do envio
+
+Antes de copiar um pacote para o cluster (`sbatch`/`qsub` ou `nohup`), o PolyCalc confere três coisas e **bloqueia o
+envio** se alguma falhar. A mesma checagem existe na linha de comando para inputs e scripts feitos à mão.
+
+1. **Memória pedida × RAM do nó.** Para cada input do ORCA: `total = nprocs × (%maxcore + folga por processo)`.
+   Passar de 75 % da RAM do nó (limite configurável) bloqueia. Os 75 % já são a folga que o manual do ORCA recomenda
+   (`%maxcore` ≈ 75 % da memória física por núcleo); por isso a folga extra começa em 0 MB. Com vários inputs no
+   pacote (DFT, TD-DFT), vale o maior.
+2. **Input × script de fila.** `%pal nprocs` (ou `! PALn`) não pode passar dos processos reservados
+   (`#PBS -l nodes=1:ppn=N`, `ncpus`/`mpiprocs` no `select`, `#SBATCH --ntasks`), e o total não pode passar da
+   memória reservada (`#PBS -l mem=`, `pmem=`, `#SBATCH --mem`, `--mem-per-cpu`). Input sem `%maxcore` também
+   bloqueia. Núcleos sobrando e script sem memória declarada são só avisos.
+3. **Estado dos nós.** Lê a saída de `pbsnodes -a` (Torque/PBS), `sinfo -N -h -o "%N %c %m %T"` ou
+   `scontrol show node` (Slurm), ou `free` (máquina avulsa). Nó down, offline, drenado, sem resposta ou em estado
+   desconhecido é recusado (na dúvida, não envia), assim como nó da lista de exclusão local e nó com menos núcleos
+   que o pedido.
+
+No envio pela tela, o PolyCalc roda o comando de estado dos nós no cluster e exige **pelo menos um nó apto**. O
+escalonador ainda escolhe o nó; para fixar um nó, use a linha de comando com `--no` e ajuste o seu script. Se o
+cluster não deixar ler o estado dos nós, vale só a coerência input × fila, com aviso no log.
+
+## Configuração local (fora do git)
+
+`$POLYCALC_HOME/checagem_envio.json` (opcional; arquivo malformado bloqueia o envio):
+
+```json
+{"limite_ram": 0.75, "folga_mb_por_processo": 0, "nos_excluidos": ["nome-do-no", "prefixo*"]}
+```
+
+Nomes aceitam `*` e `?` e valem também para o nome curto (sem domínio).
+
+## Linha de comando
+
+```bash
+pbsnodes -a > nos.txt            # ou: sinfo -N -h -o "%N %c %m %T" > nos.txt
+polycalc estudo envio checar --entrada dft.inp --fila job.pbs --nos nos.txt [--no NOME] \
+    [--limite 0.75] [--folga-mb 0] [--excluidos lista.txt] [--json]
+polycalc estudo envio checar --entrada dft.inp --ram-no 64gb   # sem a saída dos nós
+```
+
+Código 0 = apto (resumo no stdout); código 1 = envio bloqueado (resumo e motivo no stderr). O resumo traz núcleos,
+memória por núcleo, total, % da RAM do nó, limite e nós aptos/recusados.
