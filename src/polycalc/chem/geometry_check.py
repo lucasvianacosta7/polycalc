@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 
 from ._rdkit import Chem, require_rdkit
-from .connectivity import smiles_skeleton, xyz_skeleton
+from .connectivity import prune_nitro_oo_artifacts, smiles_skeleton, xyz_skeleton
 from .validation import _ring_name
 from ..parsers.geometry import read_xyz_block
 
@@ -64,7 +64,7 @@ def _strip_skeleton_mol(mol: "Chem.Mol") -> "Chem.Mol":
     return rw.GetMol()
 
 
-def _xyz_to_connected_mol(xyz: str) -> "Chem.Mol | None":
+def _xyz_to_connected_mol(xyz: str, *, tolerate_nitro_oo: bool = True) -> "Chem.Mol | None":
     require_rdkit()
     from rdkit.Chem import rdDetermineBonds
 
@@ -73,6 +73,8 @@ def _xyz_to_connected_mol(xyz: str) -> "Chem.Mol | None":
         return None
     try:
         rdDetermineBonds.DetermineConnectivity(mol)
+        if tolerate_nitro_oo:
+            mol, _ = prune_nitro_oo_artifacts(mol)
         Chem.GetSymmSSSR(mol)
     except Exception:  # noqa: BLE001 - RDKit lança tipos variados em geometrias degeneradas
         return None
@@ -449,13 +451,24 @@ def check_optimized_geometry(
     warnings: list[str] = []
 
     graph_preserved: bool | None = None
+    nitro_oo_tolerated = False
     if smiles:
-        want, got = smiles_skeleton(smiles), xyz_skeleton(xyz)
-        graph_preserved = None if want is None or got is None else (want == got)
+        want = smiles_skeleton(smiles)
+        got_strict = xyz_skeleton(xyz, tolerate_nitro_oo=False)
+        if want is not None and got_strict is not None:
+            if want == got_strict:
+                graph_preserved = True
+            else:
+                got_tol = xyz_skeleton(xyz, tolerate_nitro_oo=True)
+                if got_tol == want:
+                    graph_preserved = True
+                    nitro_oo_tolerated = True
+                else:
+                    graph_preserved = False
         if graph_preserved is False:
             warnings.append("O grafo molecular da geometria otimizada difere do SMILES de entrada (ligação formada ou rompida).")
 
-    xyz_mol = _xyz_to_connected_mol(xyz)
+    xyz_mol = _xyz_to_connected_mol(xyz, tolerate_nitro_oo=nitro_oo_tolerated or not bool(smiles))
     ref_mol: "Chem.Mol | None" = None
     ref_to_xyz: list[int] | None = None
     if smiles and xyz_mol is not None:
@@ -559,6 +572,7 @@ def check_optimized_geometry(
     return {
         "ok": ok,
         "graph_preserved": graph_preserved,
+        "nitro_oo_tolerated": nitro_oo_tolerated,
         "ring_planarity": ring_planarity,
         "nonplanar_rings": nonplanar_rings,
         "short_contacts": short_contacts,

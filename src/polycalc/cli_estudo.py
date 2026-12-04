@@ -197,6 +197,41 @@ def add_parser(sub: Any) -> None:
     t_cmp.add_argument("--falhar-regressao", action="store_true", dest="falhar_regressao")
     json_flag(t_cmp)
 
+    t_cln = tab_sub.add_parser("limpar-2d", help="limpeza auditada de descritores 2D (RDKit + Mordred)")
+    t_cln.add_argument("--csv", required=True, help="CSV com descritores 2D")
+    t_cln.add_argument("--saida", required=True, help="arquivo CSV limpo a gravar")
+    t_cln.add_argument("--relatorio", required=True, help="arquivo JSON de auditoria a gravar")
+    t_cln.add_argument("--correlacao", type=float, default=0.95, help="limiar |r| para grupos correlacionados (padrão: 0.95)")
+    t_cln.add_argument("--escala-extrema", type=float, default=1.0e6, dest="escala_extrema",
+                       help="limiar de magnitude para sinalizar/transformar escala extrema (padrão: 1e6)")
+    t_cln.add_argument("--log", action="append", default=None, help="coluna declarada para transformação signed_log1p")
+    t_cln.add_argument("--auto-log", action="store_true", dest="auto_log",
+                       help="aplica signed_log1p automaticamente às colunas acima de --escala-extrema")
+    t_cln.add_argument("--sobrescrever", action="store_true")
+    json_flag(t_cln)
+
+    t_frz = tab_sub.add_parser("congelar", help="congelamento único (2D + quânticos) com SHA-256 e diff numérico")
+    t_frz.add_argument("--descritores", required=True, help="CSV com descritores 2D (por InChIKey)")
+    t_frz.add_argument("--quanticos", required=True, help="CSV com propriedades quânticas (por InChIKey)")
+    t_frz.add_argument("--saida", required=True, help="pasta raiz onde as versões congeladas serão gravadas")
+    t_frz.add_argument("--nome", required=True, help="nome do congelamento")
+    t_frz.add_argument("--chave", default="inchikey", help="coluna de chave canônica (padrão: inchikey)")
+    t_frz.add_argument("--coluna-energia", default=None, dest="coluna_energia",
+                       help="coluna usada na regra de menor energia quando há múltiplos candidatos")
+    t_frz.add_argument("--esperado-sistemas", type=int, default=None, dest="esperado_sistemas")
+    t_frz.add_argument("--obrigatorio", action="append", default=None)
+    t_frz.add_argument("--permitir-mudanca-numerica", action="store_true", dest="permitir_mudanca_numerica")
+    json_flag(t_frz)
+
+    t_rec = tab_sub.add_parser("reconsolidar", help="substitui só sistemas refeitos preservando antigos em pasta própria")
+    t_rec.add_argument("--atual", required=True, help="CSV do lote consolidado atual")
+    t_rec.add_argument("--refeitos", required=True, help="CSV apenas com os sistemas refeitos")
+    t_rec.add_argument("--saida", required=True, help="pasta raiz onde a versão reconsolidada será gravada")
+    t_rec.add_argument("--nome", required=True, help="nome do lote reconsolidado")
+    t_rec.add_argument("--chave", default="inchikey")
+    t_rec.add_argument("--permitir-novos", action="store_true", dest="permitir_novos")
+    json_flag(t_rec)
+
 
 # --------------------------------------------------------------------------- #
 # Saída
@@ -649,16 +684,88 @@ def _tabelas(args: argparse.Namespace, settings: Any, db: Any) -> int:
         lines += [f"  AVISO: {w}" for w in res["report"]["warnings"]]
         return _emit(args, res, lines)
 
-    prev_df = _read_csv_safe(args.anterior, "CSV anterior")
-    curr_df = _read_csv_safe(args.atual, "CSV atual")
-    reg = T.compare_structure_versions(prev_df, curr_df, must_be_identical=args.deve_ser_identico)
+    if cmd == "comparar":
+        prev_df = _read_csv_safe(args.anterior, "CSV anterior")
+        curr_df = _read_csv_safe(args.atual, "CSV atual")
+        reg = T.compare_structure_versions(prev_df, curr_df, must_be_identical=args.deve_ser_identico)
+        lines = [
+            f"Comparação: {reg['n_unchanged']} igual(is), {len(reg['changed'])} alterado(s), "
+            f"{len(reg['added'])} novo(s), {len(reg['removed'])} removido(s), {len(reg['renamed'])} renomeado(s)."
+        ]
+        lines += [f"  VIOLAÇÃO: {v['item']} ({v['reason']})" for v in reg["regression_violations"]]
+        code = EXIT_ERRO if (args.falhar_regressao and not reg["regression_ok"]) else EXIT_OK
+        return _emit(args, reg, lines, code)
+
+    if cmd == "limpar-2d":
+        from .descriptors.cleaning import clean_descriptors_2d
+
+        raw_df = _read_csv_safe(args.csv, "CSV de descritores 2D")
+        out_csv = Path(args.saida).expanduser()
+        out_rep = Path(args.relatorio).expanduser()
+        for label, p in (("saída", out_csv), ("relatório", out_rep)):
+            if p.is_symlink() or p.is_dir():
+                raise Recusado(f"O arquivo de {label} precisa ser um arquivo comum (não pasta nem link): {p}")
+            if p.exists() and not args.sobrescrever:
+                raise Recusado(f"Já existe (use --sobrescrever): {p}")
+        res = clean_descriptors_2d(
+            raw_df,
+            corr_threshold=args.correlacao,
+            extreme_scale_threshold=args.escala_extrema,
+            log_columns=args.log,
+            auto_log_extreme=args.auto_log,
+        )
+        out_csv.parent.mkdir(parents=True, exist_ok=True)
+        out_rep.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(out_csv, res["data"].to_csv(index=False, lineterminator="\n"))
+        atomic_write_text(out_rep, json.dumps(res["audit"], ensure_ascii=False, indent=2, allow_nan=False))
+        aud = res["audit"]
+        data = {"arquivo": str(out_csv.resolve()), "relatorio": str(out_rep.resolve()), "auditoria": aud}
+        lines = [
+            f"Descritores 2D limpos: {aud['n_features_retained']}/{aud['n_features_input']} coluna(s) retida(s), "
+            f"{aud['n_dropped_quality']} removida(s) por qualidade, {aud['n_duplicates_dropped']} duplicada(s), "
+            f"posto {aud['matrix_rank']}, {len(aud['correlated_groups'])} grupo(s) correlacionado(s) → {out_csv}"
+        ]
+        return _emit(args, data, lines)
+
+    if cmd == "congelar":
+        from .services.freeze import freeze_dataset
+
+        df_2d = _read_csv_safe(args.descritores, "CSV de descritores 2D")
+        df_q = _read_csv_safe(args.quanticos, "CSV de propriedades quânticas")
+        res = freeze_dataset(
+            df_2d,
+            df_q,
+            Path(args.saida),
+            args.nome,
+            key_col=args.chave,
+            energy_col=args.coluna_energia,
+            expected_systems=args.esperado_sistemas,
+            required_systems=args.obrigatorio,
+            allow_numeric_changes=args.permitir_mudanca_numerica,
+        )
+        lines = [
+            f"{args.nome} v{res['version']} congelada ({res['n_rows']}×{res['n_columns']}, "
+            f"sha256 {res['sha256'][:12]}) → {res['csv']}"
+        ]
+        return _emit(args, res, lines)
+
+    from .services.freeze import reconcile_partial_batch
+
+    df_curr = _read_csv_safe(args.atual, "CSV do lote atual")
+    df_rep = _read_csv_safe(args.refeitos, "CSV de sistemas refeitos")
+    res = reconcile_partial_batch(
+        df_curr,
+        df_rep,
+        Path(args.saida),
+        args.nome,
+        key_col=args.chave,
+        allow_new_systems=args.permitir_novos,
+    )
     lines = [
-        f"Comparação: {reg['n_unchanged']} igual(is), {len(reg['changed'])} alterado(s), "
-        f"{len(reg['added'])} novo(s), {len(reg['removed'])} removido(s), {len(reg['renamed'])} renomeado(s)."
+        f"{args.nome} v{res['version']} reconsolidada: {len(res['replaced_keys'])} substituído(s), "
+        f"{len(res['preserved_keys'])} preservado(s), {len(res['added_keys'])} novo(s) → {res['csv']}"
     ]
-    lines += [f"  VIOLAÇÃO: {v['item']} ({v['reason']})" for v in reg["regression_violations"]]
-    code = EXIT_ERRO if (args.falhar_regressao and not reg["regression_ok"]) else EXIT_OK
-    return _emit(args, reg, lines, code)
+    return _emit(args, res, lines)
 
 
 def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:

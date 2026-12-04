@@ -87,13 +87,17 @@ def _orbital_block(text: str, header: re.Match) -> dict | None:
     required = [homo - 1, homo, lumo, lumo + 1]
     if not all(i in orbital_energies for i in required):
         return None
+    lumo_occ = occupations.get(lumo)
+    if lumo_occ is None and occupations:
+        # O xTB omite a coluna Occupation nos orbitais virtuais vazios (imprime só Energy/Eh e Energy/eV).
+        lumo_occ = 0.0
     return {
         "HOMO_eV": orbital_energies[homo],
         "LUMO_eV": orbital_energies[lumo],
         "HOMO_minus_1_eV": orbital_energies[homo - 1],
         "LUMO_plus_1_eV": orbital_energies[lumo + 1],
         "_homo_occupation": occupations.get(homo),
-        "_lumo_occupation": occupations.get(lumo),
+        "_lumo_occupation": lumo_occ,
     }
 
 

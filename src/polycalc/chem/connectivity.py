@@ -32,7 +32,32 @@ def smiles_skeleton(smiles: str) -> str | None:
     return _skeleton(Chem.AddHs(mol))
 
 
-def xyz_skeleton(xyz: str) -> str | None:
+def prune_nitro_oo_artifacts(mol: "Chem.Mol") -> tuple["Chem.Mol", int]:
+    """Remove ligações espúrias ``O–O`` que métodos semiempíricos/distância criam em grupos nitro (triângulo ``O–N–O``).
+
+    Remove apenas ligações ``O–O`` em que ambos os oxigênios têm grau 2 e compartilham o mesmo vizinho ``N``,
+    preservando intactos peróxidos reais (``R–O–O–R``) e quaisquer outras ligações.
+    """
+    to_remove: list[tuple[int, int]] = []
+    for bond in mol.GetBonds():
+        a, b = bond.GetBeginAtom(), bond.GetEndAtom()
+        if a.GetAtomicNum() != 8 or b.GetAtomicNum() != 8:
+            continue
+        if a.GetDegree() != 2 or b.GetDegree() != 2:
+            continue
+        nbs_a = {nb.GetIdx() for nb in a.GetNeighbors() if nb.GetIdx() != b.GetIdx() and nb.GetAtomicNum() == 7}
+        nbs_b = {nb.GetIdx() for nb in b.GetNeighbors() if nb.GetIdx() != a.GetIdx() and nb.GetAtomicNum() == 7}
+        if nbs_a & nbs_b:
+            to_remove.append((a.GetIdx(), b.GetIdx()))
+    if not to_remove:
+        return mol, 0
+    rw = Chem.RWMol(mol)
+    for u, v in to_remove:
+        rw.RemoveBond(u, v)
+    return rw.GetMol(), len(to_remove)
+
+
+def xyz_skeleton(xyz: str, *, tolerate_nitro_oo: bool = True) -> str | None:
     """Grafo do XYZ pelas distâncias (raios covalentes do RDKit). ``None`` se o RDKit não conseguir ler."""
     require_rdkit()
     from rdkit.Chem import rdDetermineBonds
@@ -44,6 +69,8 @@ def xyz_skeleton(xyz: str) -> str | None:
         rdDetermineBonds.DetermineConnectivity(mol)
     except Exception:  # noqa: BLE001 - RDKit lança tipos variados
         return None
+    if tolerate_nitro_oo:
+        mol, _ = prune_nitro_oo_artifacts(mol)
     return _skeleton(mol)
 
 
@@ -55,8 +82,9 @@ def electron_count(xyz: str, charge: int = 0) -> int | None:
     return sum(a.GetAtomicNum() for a in mol.GetAtoms()) - int(charge)
 
 
-def same_connectivity_xyz(xyz_a: str, xyz_b: str) -> bool | None:
-    a, b = xyz_skeleton(xyz_a), xyz_skeleton(xyz_b)
+def same_connectivity_xyz(xyz_a: str, xyz_b: str, *, tolerate_nitro_oo: bool = True) -> bool | None:
+    a = xyz_skeleton(xyz_a, tolerate_nitro_oo=tolerate_nitro_oo)
+    b = xyz_skeleton(xyz_b, tolerate_nitro_oo=tolerate_nitro_oo)
     if a is None or b is None:
         return None
     return a == b
