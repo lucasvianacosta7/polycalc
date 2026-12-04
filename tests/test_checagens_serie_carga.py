@@ -191,7 +191,8 @@ def test_item2_construcao_avisa_carga_formal_soma_zero_e_diferente_de_zero():
     assert s_clean.has_formal_charges is False and not any("carga formal" in w for w in s_clean.warnings)
 
 
-def test_item2_preflight_exige_carga_declarada_e_recusa_eletrons_impares_com_mult_1(settings):
+def test_item2_preflight_exige_carga_declarada_e_recusa_eletrons_impares_com_mult_1(settings, neutral_presets):
+    # Padrões neutros: a série (n_units) não pode vir de um pacote de padrões do ambiente.
     # Nitro-areno (soma 0) sem carga/uhf declarados: aviso + erro.
     res = PS.preflight(settings, {"name": "NIT", "smiles": NITRO_ARENE, "config": _only_xtb_cfg()})
     assert any("carga formal" in w for w in res["warnings"])
