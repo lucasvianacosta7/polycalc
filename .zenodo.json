@@ -17,12 +17,5 @@
     "DFT",
     "TD-DFT",
     "DFTB+"
-  ],
-  "related_identifiers": [
-    {
-      "identifier": "https://github.com/lucasvianacosta7/polycalc",
-      "relation": "isSupplementTo",
-      "scheme": "url"
-    }
   ]
 }

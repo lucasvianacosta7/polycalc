@@ -22,5 +22,7 @@ publicação do DOI são feitos à mão pelo dono do repositório.
 ## Publicar (dono do repositório)
 
 1. Em zenodo.org, entrar com a conta do GitHub e ativar o repositório em *GitHub*.
-2. Criar uma release no GitHub a partir de uma tag assinada; o Zenodo arquiva o código e gera o DOI.
-3. Acrescentar o DOI ao `CITATION.cff` (`doi:`) e ao README.
+2. Antes de cada release, rodar `python installer/audit_release.py --tree` com as regras privadas: o que vai
+   para o Zenodo fica arquivado para sempre, mesmo que saia do repositório depois.
+3. Criar uma release no GitHub a partir de uma tag assinada; o Zenodo arquiva o código e gera o DOI.
+4. Acrescentar o DOI ao `CITATION.cff` (`doi:`) e ao README.
