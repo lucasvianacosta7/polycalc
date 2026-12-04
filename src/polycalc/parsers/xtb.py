@@ -410,8 +410,9 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
         reasons.append(f"ocupação do HOMO {br(homo_occ, '.4f')} (menor que {br(BIRADICAL_HOMO_OCC, 'g')})")
     if lumo_occ is not None and lumo_occ > BIRADICAL_LUMO_OCC:
         reasons.append(f"ocupação do LUMO {br(lumo_occ, '.4f')} (maior que {br(BIRADICAL_LUMO_OCC, 'g')})")
-    if orbital_gap is not None and orbital_gap < gap_threshold:
-        reasons.append(f"gap orbital de {br(orbital_gap, '.2f')} eV (menor que {br(gap_threshold, 'g')} eV)")
+    # O diagnóstico de birradical (valência livre) usa o limite fixo; o limite configurável só marca o suspeito.
+    if orbital_gap is not None and orbital_gap < BIRADICAL_GAP_EV:
+        reasons.append(f"gap orbital de {br(orbital_gap, '.2f')} eV (menor que {br(BIRADICAL_GAP_EV, 'g')} eV)")
     result.metadata["biradical_suspect"] = bool(reasons)
     if reasons:
         result.warnings.append(
@@ -426,7 +427,7 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
         suspect_reasons.append(
             f"gap HOMO–LUMO de {br(cast(float, effective_gap), '.2f')} eV (menor que {br(gap_threshold, 'g')} eV)"
         )
-        if not reasons:  # saída sem tabela orbital completa, apenas hl_gap_eV
+        if not reasons:  # sem diagnóstico de birradical (só hl_gap_eV ou gap entre os dois limites)
             result.warnings.append(
                 f"Resultado xTB suspeito: gap HOMO–LUMO de {br(cast(float, effective_gap), '.2f')} eV "
                 f"(abaixo do limite de {br(gap_threshold, 'g')} eV); mantido sem descartar."

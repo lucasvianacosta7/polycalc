@@ -198,10 +198,18 @@ def test_item2_preflight_exige_carga_declarada_e_recusa_eletrons_impares_com_mul
     assert any("carga formal" in w for w in res["warnings"])
     assert any("declare explicitamente" in e for e in res["errors"])
 
-    # Nitro-areno (soma 0) com carga e uhf declarados: passa com aviso.
-    res_ok = PS.preflight(settings, {
+    # Nitro-areno (soma 0) com carga e uhf preenchidos mas sem confirmação: as chaves sozinhas não declaram.
+    res_keys = PS.preflight(settings, {
         "name": "NIT", "smiles": NITRO_ARENE,
         "config": _only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0}),
+    })
+    assert any("declare explicitamente" in e for e in res_keys["errors"])
+    assert res_keys["formal_charge"] is True
+
+    # Nitro-areno (soma 0) com carga e uhf declarados e confirmados: passa com aviso.
+    res_ok = PS.preflight(settings, {
+        "name": "NIT", "smiles": NITRO_ARENE,
+        "config": _only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0}, charge_declared=True),
     })
     assert res_ok["errors"] == []
     assert any("carga formal" in w for w in res_ok["warnings"])
@@ -214,14 +222,14 @@ def test_item2_preflight_exige_carga_declarada_e_recusa_eletrons_impares_com_mul
     # Cátion (soma +1) declarando charge=0 e uhf=0 (mult 1) → elétrons ímpares com multiplicidade 1 = ERRO.
     res_odd = PS.preflight(settings, {
         "name": "CAT", "smiles": CATION_ARENE,
-        "config": _only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0}),
+        "config": _only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0}, charge_declared=True),
     })
     assert any("número ímpar de elétrons" in e and "multiplicidade 1" in e for e in res_odd["errors"])
 
     # Cátion (soma +1) declarando charge=1 e uhf=0 (elétrons pares, camada fechada) → passa!
     res_cat_ok = PS.preflight(settings, {
         "name": "CAT", "smiles": CATION_ARENE,
-        "config": _only_xtb_cfg(xtb_params={"charge": 1, "uhf": 0}),
+        "config": _only_xtb_cfg(xtb_params={"charge": 1, "uhf": 0}, charge_declared=True),
     })
     assert res_cat_ok["errors"] == []
 
@@ -244,10 +252,44 @@ def test_item2_cli_pacote_recusa_nitro_sem_carga_e_gera_quando_declarada(home, t
 
     cfg_ok = tmp_path / "com_carga.json"
     cfg_ok.write_text(json.dumps(_only_xtb_cfg(xtb_params={"charge": 0, "uhf": 0})), encoding="utf-8")
-    code, out, _ = _cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(cfg_ok), "--n", "1", "--json")
+    code, err, _ = _cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(cfg_ok), "--n", "1",
+                        "--json")
+    assert code == 1 and "declare explicitamente" in json.dumps(err, ensure_ascii=False)  # sem confirmar
+    code, out, _ = _cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(cfg_ok), "--n", "1",
+                        "--carga-declarada", "--json")
     assert code == 0, out
     assert len(out["pacotes"]) == 1
     assert any("carga formal" in w for w in out["pacotes"][0]["avisos"])
+
+
+def test_item2_config_completa_da_tela_exige_confirmacao(settings, neutral_presets):
+    # A tela manda a config completa (default_config) com carga/multiplicidade pré-preenchidas.
+    from polycalc.pipeline.schema import default_config
+
+    cfg = default_config()
+    cfg["stages"]["oligomer"]["params"]["n_units"] = [1]
+    cfg["stages"]["xtb"]["enabled"] = True
+    res = PS.preflight(settings, {"name": "NIT", "smiles": NITRO_ARENE, "config": cfg})
+    assert res["formal_charge"] is True
+    assert any("declare explicitamente" in e for e in res["errors"])
+
+    res_ok = PS.preflight(settings, {"name": "NIT", "smiles": NITRO_ARENE, "config": {**cfg, "charge_declared": True}})
+    assert not any("declare explicitamente" in e for e in res_ok["errors"])
+    assert not any("ímpar" in e or "paridade" in e for e in res_ok["errors"])
+
+    res_clean = PS.preflight(settings, {"name": "TH", "smiles": THIOPHENE, "config": cfg})
+    assert res_clean["formal_charge"] is False
+    assert not any("declare explicitamente" in e for e in res_clean["errors"])
+
+
+@pytest.mark.parametrize("bad", [
+    {"stages": {"oligomer": {"params": {"n_units": 3}}}},
+    {"stages": {"xtb": {"enabled": True, "params": {"charge": "a"}}}},
+    {"stages": {"xtb": {"enabled": True, "params": {"charge": 1.5}}}},
+])
+def test_item2_preflight_com_entrada_malformada_devolve_erro_sem_excecao(settings, neutral_presets, bad):
+    res = PS.preflight(settings, {"name": "TH", "smiles": THIOPHENE, "config": bad})
+    assert res["errors"], res
 
 
 # ---------------------------------------------------------------- Item 3: pós-xTB suspeito sem descartar
@@ -276,6 +318,10 @@ def test_item3_xtb_ocupacao_fracionaria_e_gap_configuravel_marcam_sem_descartar(
     assert custom_res.metadata["near_zero_gap"] is True
     assert custom_res.metadata["xtb_suspect"] is True
     assert custom_res.metadata["gap_suspect_threshold_eV"] == pytest.approx(0.5)
+    # O limite configurável não muda o diagnóstico de birradical (valência livre), que segue no limite fixo.
+    assert custom_res.metadata["biradical_suspect"] is False
+    assert not any("birradical" in w for w in custom_res.warnings)
+    assert any("Resultado xTB suspeito" in w for w in custom_res.warnings)
 
 
 # ---------------------------------------------------------------- Itens 3 + 4: fluxo CLI e exportação
@@ -355,6 +401,12 @@ def test_item3_cli_gap_suspeito_e_item4_sem_dipolo_sem_coluna_extra(home, tmp_pa
     # Gap de 0,40 eV e sem dipolo/quadrupolo.
     (stage / "xtb.out").write_text(_xtb_out(homo_ev=-9.0, lumo_ev=-8.6, with_dipole_quad=False), encoding="utf-8")
     (stage / ".polycalc_status").write_text("completed\n", encoding="utf-8")
+
+    # --gap-suspeito não finito é recusado na própria CLI (código 1), antes de importar.
+    for bad in ("nan", "inf"):
+        code, err, _ = _cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(pkg_dir),
+                            "--gap-suspeito", bad, "--json")
+        assert code == 1 and "gap-suspeito" in json.dumps(err, ensure_ascii=False)
 
     # --gap-suspeito 0.5 marca como suspeito sem descartar.
     code, imp_out, _ = _cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(pkg_dir),

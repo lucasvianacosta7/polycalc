@@ -213,6 +213,15 @@ export async function viewPipeline(app, ctx) {
     project: draft?.project || "", all: false, expanded: new Set(), help: new Set(), preview: null,
   };
   const persist = () => saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config });
+  // Carga formal no SMILES: o pacote só sai com a confirmação explícita de carga e multiplicidade (não volta do rascunho).
+  delete config.charge_declared;
+  const chargeBox = h("input", { type: "checkbox", onchange: () => {
+    if (chargeBox.checked) config.charge_declared = true; else delete config.charge_declared;
+    recheck();
+  } });
+  const chargeConfirm = h("label", { class: "check-inline", title: "Exigido quando o SMILES tem átomos com carga formal" },
+    chargeBox, " Conferi a carga e a multiplicidade das etapas quânticas");
+  const resetChargeConfirm = () => { chargeBox.checked = false; delete config.charge_declared; };
 
   // ---------- estrutura ----------
   const nameIn = h("input", { value: state.name, placeholder: "nome / código (ex.: Polimero1)", oninput: (e) => { state.name = e.target.value; persist(); recheck(); } });
@@ -302,7 +311,7 @@ export async function viewPipeline(app, ctx) {
     recheck();
   }
   const refreshSoon = debounce(() => { state.tail = state.head = null; refreshStructure(); persist(); }, 450);
-  smilesIn.addEventListener("input", (e) => { state.smiles = e.target.value; refreshSoon(); });
+  smilesIn.addEventListener("input", (e) => { state.smiles = e.target.value; resetChargeConfirm(); refreshSoon(); });
 
   function pick(idx) {
     if (state.tail === idx) state.tail = null;
@@ -462,7 +471,7 @@ export async function viewPipeline(app, ctx) {
       runBtn.disabled = !state.project;
       mount(checkHost, state.project
         ? h("div", { class: "ok-line" }, "✓ Um pipeline por polímero do projeto, na variante escolhida.")
-        : h("ul", { class: "issues" }, h("li", {}, "Escolha um projeto.")));
+        : h("ul", { class: "issues" }, h("li", {}, "Escolha um projeto.")), chargeConfirm);
       return;
     }
     const issues = [];
@@ -476,7 +485,8 @@ export async function viewPipeline(app, ctx) {
     drawFlow(errors.length === 0);
     mount(checkHost,
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
-      res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
+      res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null,
+      res.formal_charge ? chargeConfirm : null);
   }, 350);
 
   runBtn.addEventListener("click", async () => {

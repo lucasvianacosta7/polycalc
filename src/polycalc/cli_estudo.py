@@ -20,6 +20,8 @@ da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``).
 
 from __future__ import annotations
 
+import math
+
 import argparse
 import json
 import re
@@ -87,6 +89,9 @@ def add_parser(sub: Any) -> None:
     pac.add_argument("--permitir-troca-conformero", action="store_true",
                      help="permite trocar o confôrmero da unidade em algum N da série quando o da série não servir "
                           "(por padrão a geração para)")
+    pac.add_argument("--carga-declarada", action="store_true",
+                     help="confirma a carga e a multiplicidade das etapas quânticas no --config; exigida quando o "
+                          "SMILES tem átomos com carga formal")
     json_flag(pac)
 
     sai = est_sub.add_parser("importar-saidas", help="importa as saídas de um pacote já executado")
@@ -334,6 +339,8 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     config["reuse_geometries"] = not args.regerar_geometrias
     if args.permitir_troca_conformero:
         config["allow_unit_conformer_switch"] = True
+    if args.carga_declarada:
+        config["charge_declared"] = True
     with db.session() as s:
         project_uid = _study(s, args.estudo).uid
     payload = {"project_uid": project_uid, "variant": args.variante, "mode": "package", "config": config,
@@ -436,7 +443,7 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
         if pipe.project_id != project.id:
             raise Recusado(f"O pacote {uid} não é do estudo {project.uid}.")
         study = project.uid
-    if args.gap_suspeito is not None and args.gap_suspeito <= 0:
+    if args.gap_suspeito is not None and (not math.isfinite(args.gap_suspeito) or args.gap_suspeito <= 0):
         raise Recusado("--gap-suspeito precisa ser um número positivo (em eV).")
     result = P.import_results(db, settings, uid, root, xtb_gap_suspect_eV=args.gap_suspeito)
     with db.session() as s:

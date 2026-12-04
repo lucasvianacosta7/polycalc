@@ -92,10 +92,28 @@ def _stage_charge_mult(config: dict) -> list[tuple[str, int, int]]:
         if not st.get("enabled"):
             continue
         prm = st.get("params") or {}
-        charge = int(prm.get(ckey) or 0)
-        mult = int(prm.get(skey) or 1) if skey == "multiplicity" else int(prm.get(skey) or 0) + 1
+        charge = _as_int(prm.get(ckey), 0, f"{sid}.{ckey}")
+        mult = _as_int(prm.get(skey), 1, f"{sid}.{skey}") if skey == "multiplicity" else _as_int(prm.get(skey), 0, f"{sid}.{skey}") + 1
         out.append((sid, charge, mult))
     return out
+
+
+def _as_int(value: Any, default: int, label: str) -> int:
+    """Inteiro exato (carga, multiplicidade, uhf): recusa texto, booleano e frações em vez de truncar."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{label} precisa ser um número inteiro.")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            pass
+    raise ValueError(f"{label} precisa ser um número inteiro (recebido: {value!r}).")
 
 
 def _primary_charge(config: dict) -> int:
@@ -131,55 +149,26 @@ def _check_charge_and_electrons(payload: dict, config: dict, raw_config: dict) -
     errors: list[str] = []
     warnings: list[str] = []
     info = formal_charge_info(mol)
-    raw_stages_val = raw_config.get("stages")
-    raw_stages: dict[str, Any] = raw_stages_val if isinstance(raw_stages_val, dict) else {}
-    explicit_flag = raw_config.get("charge_declared")
+    # Só um sinal explícito do usuário conta como declaração: a tela manda a config completa, com carga e
+    # multiplicidade pré-preenchidas, então a presença das chaves não diz que alguém as conferiu.
+    declared = raw_config.get("charge_declared") is True
     active_q = [sid for sid in CHARGE_STAGES if config["stages"][sid]["enabled"]]
 
     if info["has_formal_charges"]:
         warnings.extend(formal_charge_warnings(mol))
-        if active_q:
-            missing_decl: list[str] = []
-            for sid in active_q:
-                ckey, skey = CHARGE_STAGES[sid]
-                rprm = (raw_stages.get(sid) or {}).get("params") or {}
-                if explicit_flag is True:
-                    declared = True
-                elif explicit_flag is False:
-                    declared = False
-                else:
-                    declared = (ckey in rprm and rprm[ckey] is not None
-                                and skey in rprm and rprm[skey] is not None)
-                if not declared:
-                    missing_decl.append(sid)
-            if missing_decl:
-                if info["formal_charge"] != 0:
-                    errors.append(
-                        f"O SMILES tem carga formal total {info['formal_charge']:+d}: declare explicitamente "
-                        f"carga e multiplicidade em {', '.join(missing_decl)} para gerar o pacote."
-                    )
-                else:
-                    errors.append(
-                        "O SMILES tem átomos com carga formal (soma 0): declare explicitamente "
-                        f"carga e multiplicidade em {', '.join(missing_decl)} para gerar o pacote."
-                    )
-        else:
-            has_top_charge = raw_config.get("charge") is not None
-            has_xtb_charge = "charge" in ((raw_stages.get("xtb") or {}).get("params") or {})
-            declared_any = explicit_flag is True or (explicit_flag is None and (has_top_charge or has_xtb_charge))
-            if not declared_any:
-                if info["formal_charge"] != 0:
-                    errors.append(
-                        f"O SMILES tem carga formal total {info['formal_charge']:+d}: declare explicitamente "
-                        "a carga na configuração para gerar o pacote."
-                    )
-                else:
-                    errors.append(
-                        "O SMILES tem átomos com carga formal (soma 0): declare explicitamente "
-                        "a carga na configuração para gerar o pacote."
-                    )
+        if not declared:
+            where = (f"em {', '.join(active_q)}" if active_q else "na configuração")
+            total = (f"carga formal total {info['formal_charge']:+d}" if info["formal_charge"] != 0
+                     else "átomos com carga formal (soma 0)")
+            errors.append(
+                f"O SMILES tem {total}: declare explicitamente carga e multiplicidade {where} e confirme "
+                "(charge_declared: true; na CLI, --carga-declarada) para gerar o pacote."
+            )
 
-    n_list = [int(n) for n in (config["stages"]["oligomer"]["params"].get("n_units") or [])]
+    raw_n = config["stages"]["oligomer"]["params"].get("n_units") or []
+    if not isinstance(raw_n, (list, tuple)):
+        raise ValueError("n_units precisa ser uma lista de inteiros.")
+    n_list = [_as_int(n, 1, "n_units") for n in raw_n]
     oligomers_to_check: list[tuple[int, str]] = []
     n_wild = count_wildcards(mol)
     if n_wild == 2:
@@ -200,7 +189,9 @@ def _check_charge_and_electrons(payload: dict, config: dict, raw_config: dict) -
         else:
             oligomers_to_check.append((1, smiles))
 
-    checks = _stage_charge_mult(config) or [("ff", int(raw_config.get("charge") or 0), int(raw_config.get("multiplicity") or 1))]
+    checks = _stage_charge_mult(config) or [
+        ("ff", _as_int(raw_config.get("charge"), 0, "charge"), _as_int(raw_config.get("multiplicity"), 1, "multiplicity"))
+    ]
     for n, olig_smi in oligomers_to_check:
         olig_mol = Chem.MolFromSmiles(olig_smi)
         olig_q = int(Chem.GetFormalCharge(olig_mol)) if olig_mol is not None else 0
@@ -271,10 +262,27 @@ def preflight(settings: Settings, payload: dict) -> dict:
         errors.append("Informe o SMILES.")
     if config["stages"]["ff"]["enabled"] is False and enabled:
         errors.append("As etapas quânticas precisam da geometria 3D gerada na pré-otimização.")
-    charge_errors, charge_warnings = _check_charge_and_electrons(payload, config, raw_config)
+    try:
+        charge_errors, charge_warnings = _check_charge_and_electrons(payload, config, raw_config)
+    except (TypeError, ValueError) as exc:  # entrada malformada vira erro legível, nunca exceção (API → 500)
+        charge_errors, charge_warnings = [f"Não foi possível conferir carga e elétrons: {exc}"], []
     errors.extend(charge_errors)
     warnings.extend(charge_warnings)
-    return {"config": config, "errors": errors, "warnings": warnings, "parameter_sources": parameter_sources(config)}
+    return {"config": config, "errors": errors, "warnings": warnings, "parameter_sources": parameter_sources(config),
+            "formal_charge": _has_formal_charge(payload)}
+
+
+def _has_formal_charge(payload: dict) -> bool:
+    """A tela mostra a confirmação de carga só quando o SMILES tem carga formal."""
+    smiles = (payload.get("smiles") or "").strip()
+    if not smiles:
+        return False
+    try:
+        from ..chem.structure import formal_charge_info, parse_smiles
+
+        return bool(formal_charge_info(parse_smiles(smiles))["has_formal_charges"])
+    except Exception:  # noqa: BLE001 - SMILES inválido ou sem RDKit: o erro já sai por outro caminho
+        return False
 
 
 def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: dict, *, cap: bool = True) -> dict:
@@ -495,6 +503,12 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                 raise ServiceError(
                     f"{mol_dir} ({sid}): número ímpar de elétrons ({n_elec}) com carga {charge:+d} e multiplicidade 1 "
                     "(camada fechada) é inválido.",
+                    code="INVALID_ELECTRON_PARITY",
+                )
+            if n_elec is not None and (n_elec % 2) != ((mult - 1) % 2):
+                raise ServiceError(
+                    f"{mol_dir} ({sid}): paridade incompatível entre {n_elec} elétrons (carga {charge:+d}) "
+                    f"e multiplicidade {mult}.",
                     code="INVALID_ELECTRON_PARITY",
                 )
     # Geometrias antes de qualquer arquivo: se a guarda de valência ou a trava de troca de confôrmero recusarem uma
