@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from .. import __version__, platform
-from ..files import atomic_write_text
+from ..files import atomic_write_text, is_within
 from ..chem import rdkit_version
 from ..config import Settings
 from ..db import Database, MonomerUnit, Oligomer, PipelineRun, Project
@@ -257,6 +257,15 @@ def preflight(settings: Settings, payload: dict) -> dict:
             errors.append("xtb_gap_suspect_eV precisa ser um número positivo (em eV).")
         else:
             config["xtb_gap_suspect_eV"] = float(raw_gap)
+    if "geometry_check" in raw_config and raw_config["geometry_check"] is not None:
+        gc_raw = raw_config["geometry_check"]
+        if not isinstance(gc_raw, dict):
+            errors.append("geometry_check precisa ser um objeto JSON de limiares.")
+        else:
+            gc_clean, gc_errors = _validate_geometry_check_config(gc_raw)
+            errors.extend(gc_errors)
+            if gc_clean:
+                config["geometry_check"] = gc_clean
     if not payload.get("name"):
         errors.append("Dê um nome/código ao material.")
     if not payload.get("smiles"):
@@ -271,6 +280,31 @@ def preflight(settings: Settings, payload: dict) -> dict:
     warnings.extend(charge_warnings)
     return {"config": config, "errors": errors, "warnings": warnings, "parameter_sources": parameter_sources(config),
             "formal_charge": _has_formal_charge(payload)}
+
+
+def _validate_geometry_check_config(raw: dict) -> tuple[dict[str, Any], list[str]]:
+    float_keys = ("planarity_max_A", "ring_bond_delta_A", "hh_min_A", "heavy_h_min_A", "heavy_heavy_min_A")
+    int_keys = ("short_contact_min_topo",)
+    allowed = set(float_keys) | set(int_keys)
+    clean: dict[str, Any] = {}
+    errors: list[str] = []
+    for key, val in raw.items():
+        if key not in allowed:
+            errors.append(f"Parâmetro desconhecido em geometry_check: '{key}'.")
+            continue
+        if val is None:
+            continue
+        if key in int_keys:
+            if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                errors.append(f"geometry_check.{key} precisa ser um inteiro >= 1.")
+            else:
+                clean[key] = int(val)
+        else:
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)) or float(val) <= 0:
+                errors.append(f"geometry_check.{key} precisa ser um número positivo.")
+            else:
+                clean[key] = float(val)
+    return clean, errors
 
 
 def _has_formal_charge(payload: dict) -> bool:
@@ -819,9 +853,77 @@ def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = N
     raise ValueError(sid)
 
 
+_OPT_GEOM_FILES = {"xtb": "xtbopt.xyz", "dft": "dft.xyz"}
+_MAX_GEOM_BYTES = 20 * 1024 * 1024
+_MAX_FF_REPORT_BYTES = 5 * 1024 * 1024
+
+
+def _safe_read_within(root: Path, path: Path, max_bytes: int) -> str | None:
+    if not path.is_file() or not is_within(root, path):
+        return None
+    try:
+        if path.stat().st_size > max_bytes:
+            return None
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _check_stage_geometry(
+    root: Path,
+    mol_dir: str,
+    sid: str,
+    folder: Path,
+    smiles: str | None,
+    config: dict,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Validação geométrica pós-otimização (planaridade, contatos curtos, ring piercing, grafo e diedros)."""
+    from ..chem import geometry_check as GC
+
+    fname = _OPT_GEOM_FILES.get(sid)
+    if not fname:
+        return None, []
+    xyz_text = _safe_read_within(root, folder / fname, _MAX_GEOM_BYTES)
+    if not xyz_text:
+        return None, []
+
+    ff_dir = root / mol_dir / inputs.STAGE_DIRS["ff"]
+    ref_dihedrals: list[dict[str, Any]] | None = None
+    ff_text = _safe_read_within(root, ff_dir / "ff_report.json", _MAX_FF_REPORT_BYTES)
+    if ff_text:
+        try:
+            ff_doc = json.loads(ff_text)
+            if isinstance(ff_doc, dict) and isinstance(ff_doc.get("dihedrals"), list):
+                ref_dihedrals = ff_doc["dihedrals"]
+        except ValueError:
+            ref_dihedrals = None
+    ref_xyz = _safe_read_within(root, ff_dir / "geom.xyz", _MAX_GEOM_BYTES)
+
+    raw_gc = config.get("geometry_check")
+    gc_cfg: dict[str, Any] = raw_gc if isinstance(raw_gc, dict) else {}
+    kwargs: dict[str, Any] = {}
+    for k in ("planarity_max_A", "hh_min_A", "heavy_h_min_A", "heavy_heavy_min_A", "short_contact_min_topo"):
+        if k in gc_cfg and gc_cfg[k] is not None:
+            kwargs[k] = gc_cfg[k]
+
+    report = GC.check_optimized_geometry(
+        xyz_text,
+        smiles,
+        reference_dihedrals=ref_dihedrals,
+        reference_xyz=ref_xyz,
+        **kwargs,
+    )
+    ring_bonds = report.pop("ring_bonds", [])
+    report["n_ring_bonds"] = len(ring_bonds)
+    return report, ring_bonds
+
+
 def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,
                    ctx: JobContext | None = None, announce: bool = True,
                    *, xtb_gap_suspect_eV: float | None = None) -> dict:
+    from ..chem import geometry_check as GC
+    from ..db import CalculationRun
+
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         root = Path(cast("Path | str", root or pipe.package_dir))
@@ -834,6 +936,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     # Depois de um reenvio (E17) só entram as etapas que rodaram de novo; as outras já foram importadas.
     rerun = ((config.get("corrections") or [{}])[-1]).get("rerun")
     new_runs, problems = [], 0
+    geom_warnings: list[str] = []
+    series_ring_bonds: dict[str, list[dict[str, Any]]] = {}
     for mol_dir, ouid in dirs.items():
         for sid in EXEC_STAGES:
             if not config["stages"][sid]["enabled"]:
@@ -859,6 +963,18 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                     params["method"] = method_override
                 with db.session() as s:
                     o = S.get_oligomer(s, ouid)
+                    ring_bonds: list[dict[str, Any]] = []
+                    if sid in _OPT_GEOM_FILES:
+                        try:
+                            gcheck, ring_bonds = _check_stage_geometry(root, mol_dir, sid, folder, o.smiles, config)
+                        except (ValueError, IndexError, OSError) as exc:
+                            gcheck = None
+                            parsed.warnings.append(f"Validação geométrica pós-otimização não concluída: {exc}")
+                        if gcheck is not None:
+                            parsed.metadata["geometry_check"] = gcheck
+                            for w in gcheck.get("warnings") or []:
+                                parsed.warnings.append(w)
+                                geom_warnings.append(f"{mol_dir} ({sid}): {w}")
                     run = store_parse_result(
                         s, settings, o, parsed, file_roles=roles, parameters=params,
                         software=software_from_metadata(sid, parsed.metadata) if sid != "dftb" else
@@ -868,18 +984,57 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                         mode="computed" if mode in ("local", "remote") else "imported",
                     )
                     new_runs.append(run.uid)
+                    if ring_bonds:
+                        series_ring_bonds.setdefault(sid, []).append({
+                            "n_units": o.n_units, "label": mol_dir, "ring_bonds": ring_bonds, "run_uid": run.uid,
+                        })
                     if run.status != "completed":
                         problems += 1
             if ctx:
                 ctx.log(f"{mol_dir} · {sid}: {status[mol_dir][sid]} → importado ({run.uid})")
+
+    raw_gc = config.get("geometry_check")
+    gc_cfg: dict[str, Any] = raw_gc if isinstance(raw_gc, dict) else {}
+    bond_delta_thr = gc_cfg.get("ring_bond_delta_A", GC.DEFAULT_RING_BOND_DELTA_A)
+    series_bond_alerts: list[dict[str, Any]] = []
+    for sid, items in series_ring_bonds.items():
+        if len(items) < 2:
+            continue
+        by_n = {int(it["n_units"]): it["run_uid"] for it in items}
+        for alert in GC.compare_series_ring_bonds(items, max_delta_A=bond_delta_thr):
+            alert_rec = {"stage": sid, **alert}
+            series_bond_alerts.append(alert_rec)
+            msg = f"{sid}: {alert['message']}"
+            geom_warnings.append(msg)
+            target_uid = by_n.get(int(alert["suspect_n"]))
+            if target_uid:
+                with db.session() as s:
+                    run_obj = s.scalar(select(CalculationRun).where(CalculationRun.uid == target_uid))
+                    if run_obj is not None:
+                        run_obj.warnings = [*(run_obj.warnings or []), alert["message"]]
+                        meta = dict(run_obj.run_metadata or {})
+                        gmeta = dict(meta.get("geometry_check") or {})
+                        gmeta["neighbor_bond_deltas"] = [*(gmeta.get("neighbor_bond_deltas") or []), alert]
+                        gmeta["ok"] = False
+                        meta["geometry_check"] = gmeta
+                        run_obj.run_metadata = meta
+                        if run_obj.status == "completed":
+                            run_obj.status = "completed_with_warnings"
+                            problems += 1
+
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         pipe.stage_status = {**(pipe.stage_status or {}), **{m: {**(pipe.stage_status or {}).get(m, {}), **v}
                                                              for m, v in status.items()}}
         pipe.run_uids = [*already, *new_runs]
+        if series_bond_alerts:
+            pipe.warnings = [*(pipe.warnings or []), *(f"{a['stage']}: {a['message']}" for a in series_bond_alerts)]
         pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
         pipe.finished_at = utcnow()
-        result = {"imported": new_runs, "status": pipe.status}
+        result: dict[str, Any] = {
+            "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
+            "neighbor_bond_deltas": series_bond_alerts,
+        }
         profile_name = pipe.profile_name
     try:  # manifesto por cálculo: nunca derruba a importação
         profile = env.get_profile(settings, profile_name) if profile_name else None

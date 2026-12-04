@@ -39,6 +39,7 @@ from ..db.models import RepeatUnitTemplate
 from ..descriptors.common import audit_features
 from ..modules import MODULES
 from .errors import ServiceError
+from .series_consistency import check_dataframe_series
 from .structures import get_project, safe_name
 
 DESCRIPTOR_MODULES = ("rdkit", "mordred")
@@ -355,6 +356,24 @@ def _alerts_order_and_columns(config: dict, df: pd.DataFrame, audit: pd.DataFram
                                "n_units": int(row["n_units"]) if "n_units" in df.columns and pd.notna(row.get("n_units")) else None,
                                "missing": missing})
     report["alerts"] = {"columns": col_alerts, "rows": row_alerts}
+
+    sc_raw = config.get("series_consistency")
+    sc_kwargs: dict[str, float] = {}
+    if sc_raw is not None:
+        if not isinstance(sc_raw, dict):
+            raise ServiceError("series_consistency precisa ser um objeto com limiares numéricos.")
+        for key in sc_raw:
+            if key not in ("energy_jump_kcal_mol", "trend_residual_eV"):
+                raise ServiceError(f"Parâmetro desconhecido em series_consistency: '{key}'.")
+            if sc_raw[key] is not None:
+                sc_kwargs[key] = sc_raw[key]
+    if config.get("mode", "oligomer") == "oligomer":
+        try:
+            series_check = check_dataframe_series(df, columns, **sc_kwargs)
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        report["alerts"]["series"] = {"energy": series_check["energy"], "trend": series_check["trend"]}
+        report["warnings"].extend(series_check["warnings"])
 
     sort = config.get("sort") or "polymer"
     keys = (["n_units", "polymer", "variant"] if sort == "n_units" and "n_units" in df.columns

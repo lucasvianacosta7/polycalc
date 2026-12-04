@@ -24,6 +24,7 @@ from ..db import CalculationRun, MonomerUnit, Oligomer, PipelineRun, Project, Re
 from ..parsers.spectra import DEFAULT_SETTINGS, gaussian_broaden
 from ..parsers.timing import classify_keywords
 from .errors import ServiceError
+from .series_consistency import check_inverse_n_trend
 
 VALID = ("completed", "completed_with_warnings")
 # UX v2 (1B): só estes módulos têm grandeza ou espectro para os gráficos. ff, rdkit, mordred, scan, md e dftb ficam de
@@ -318,7 +319,9 @@ def convergence(records: list[dict], quantity: str, label: str, *, variant: str 
     for (polymer, var), points in sorted(by_polymer.items()):
         points.sort(key=lambda p: p["n"])
         fit = fit_inverse_n(points)
+        trend = check_inverse_n_trend(points)
         polymers.append({"polymer": polymer, "variant": var, "points": points, "fit": fit,
+                         "outliers": trend["outliers"],
                          "reason": None if fit else f"São precisos {MIN_POINTS} pontos para a reta em 1/N; há {len(points)}."})
     return {"quantity": quantity, "label": label, "polymers": polymers}
 
