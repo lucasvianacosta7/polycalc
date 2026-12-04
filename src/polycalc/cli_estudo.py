@@ -6,6 +6,7 @@
     polycalc estudo pacote ESTUDO [--config config.json] [--n 1 2 3] [--variante full] [--nome A --nome B]
     polycalc estudo importar-saidas ESTUDO PASTA_DO_PACOTE
     polycalc estudo exportar ESTUDO --saida PASTA [--formato csv|xlsx|ambos] [--modulo xtb]
+    polycalc estudo geometrias exportar|importar|conferir …   # geometrias de partida (reprodutíveis entre máquinas)
 
 Tudo reaproveita os serviços da interface (importação de CSV, lote do pipeline em modo pacote, importação de
 resultados e datasets). Nada aqui pede senha, conecta a cluster ou roda cálculo: o pacote é gerado para rodar
@@ -13,7 +14,8 @@ fora (``bash run.sh`` ou fila do cluster) e a pasta com as saídas volta por ``i
 
 ``--json`` imprime um único objeto JSON no stdout (erro: ``{"ok": false, "erro": ...}`` no stderr).
 Códigos de saída: 0 sucesso · 1 recusado ou erro (nada ou quase nada feito) · 2 uso incorreto · 3 concluído com
-pendências (linhas recusadas, pacotes que falharam, etapas importadas com falha).
+pendências (linhas recusadas, pacotes que falharam, etapas importadas com falha) · 4 geometria de partida diferente
+da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from typing import Any
 EXIT_OK = 0
 EXIT_ERRO = 1
 EXIT_PARCIAL = 3
+EXIT_DIVERGENTE = 4
 
 CSV_MAX_BYTES = 5 * 1024 * 1024
 FORMATOS = {"csv": ("csv",), "xlsx": ("xlsx",), "ambos": ("csv", "xlsx")}
@@ -48,7 +51,7 @@ def add_parser(sub: Any) -> None:
     est = sub.add_parser("estudo", help="estudos pela linha de comando: criar, importar polímeros, pacote, saídas, exportar",
                          description="Fluxo completo de um estudo sem a interface web (bom para scripts e agentes). "
                                      "Códigos de saída: 0 sucesso, 1 recusado/erro, 2 uso incorreto, "
-                                     "3 concluído com pendências.")
+                                     "3 concluído com pendências, 4 geometria de partida diferente da salva.")
     est.add_argument("--home", default=None, help="diretório de dados do PolyCalc (padrão: POLYCALC_HOME ou ./polycalc_data)")
     est_sub = est.add_subparsers(dest="estudo_command", required=True)
 
@@ -78,6 +81,9 @@ def add_parser(sub: Any) -> None:
     pac.add_argument("--n", type=int, nargs="+", default=None, metavar="N", help="tamanhos N dos oligômeros")
     pac.add_argument("--variante", default="full", help="full, truncated ou truncated_h (padrão: full)")
     pac.add_argument("--nome", action="append", default=None, help="só estes polímeros (repita a opção)")
+    pac.add_argument("--regerar-geometrias", action="store_true",
+                     help="gera as geometrias de partida de novo em vez de usar as salvas no estudo e compara com elas "
+                          "(código 4 se alguma diferir)")
     json_flag(pac)
 
     sai = est_sub.add_parser("importar-saidas", help="importa as saídas de um pacote já executado")
@@ -96,13 +102,33 @@ def add_parser(sub: Any) -> None:
     exp.add_argument("--sobrescrever", action="store_true", help="substitui arquivos de mesmo nome na pasta de saída")
     json_flag(exp)
 
+    geo = est_sub.add_parser("geometrias", help="geometrias de partida do estudo: exportar, importar e conferir",
+                             description="A semente fixa só repete a geometria na mesma plataforma. Estes comandos "
+                                         "levam as geometrias de partida de um estudo para outra máquina e conferem "
+                                         "se um pacote partiu delas (hash SHA-256 das coordenadas).")
+    geo_sub = geo.add_subparsers(dest="geometrias_command", required=True)
+    g_exp = geo_sub.add_parser("exportar", help="grava as geometrias salvas do estudo num arquivo JSON")
+    g_exp.add_argument("estudo", help=ESTUDO_HELP)
+    g_exp.add_argument("--saida", required=True, help="arquivo .json a gravar")
+    g_exp.add_argument("--sobrescrever", action="store_true")
+    json_flag(g_exp)
+    g_imp = geo_sub.add_parser("importar", help="importa um arquivo exportado (de outra máquina) para o estudo")
+    g_imp.add_argument("estudo", help=ESTUDO_HELP)
+    g_imp.add_argument("arquivo", help="arquivo .json exportado por 'geometrias exportar'")
+    g_imp.add_argument("--substituir", action="store_true", help="troca geometrias salvas que forem diferentes")
+    json_flag(g_imp)
+    g_chk = geo_sub.add_parser("conferir", help="confere se um pacote partiu das geometrias salvas (código 4 se não)")
+    g_chk.add_argument("estudo", help=ESTUDO_HELP)
+    g_chk.add_argument("pasta", help="pasta do pacote (com manifest.json)")
+    json_flag(g_chk)
+
 
 # --------------------------------------------------------------------------- #
 # Saída
 # --------------------------------------------------------------------------- #
 
 def _emit(args: argparse.Namespace, data: dict, lines: list[str], code: int = EXIT_OK) -> int:
-    """Sucesso (0) e pendências (3) vão para o stdout; recusa (1) vai inteira para o stderr, com o mesmo resumo."""
+    """Sucesso (0), pendências (3) e divergência (4) vão para o stdout; recusa (1) vai inteira para o stderr."""
     stream = sys.stderr if code == EXIT_ERRO else sys.stdout
     if getattr(args, "json", False):
         doc = {"ok": code != EXIT_ERRO, **data}
@@ -212,7 +238,8 @@ def run(args: argparse.Namespace) -> int:
         db = Database(settings.db_url)
         ensure_schema(settings, db.engine)
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
-                   "importar-saidas": _importar_saidas, "exportar": _exportar}[args.estudo_command]
+                   "importar-saidas": _importar_saidas, "exportar": _exportar,
+                   "geometrias": _geometrias}[args.estudo_command]
         return handler(args, settings, db)
     except Recusado as exc:
         return _fail(args, str(exc))
@@ -300,18 +327,21 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     config = _load_config(args.config) or default_config()
     if args.n:
         config.setdefault("stages", {}).setdefault("oligomer", {}).setdefault("params", {})["n_units"] = args.n
+    config["reuse_geometries"] = not args.regerar_geometrias
     with db.session() as s:
         project_uid = _study(s, args.estudo).uid
     payload = {"project_uid": project_uid, "variant": args.variante, "mode": "package", "config": config,
                "names": args.nome}
     result = P.start_batch(db, settings, InlineRunner(db), payload)
-    pacotes, falhas = [], list(result["failed"])
+    pacotes: list[dict[str, Any]] = []
+    falhas = list(result["failed"])
     with db.session() as s:
         for item in result["created"]:
             pipe = P.get_pipeline(s, item["uid"])
             if pipe.status == "ready" and pipe.package_dir:
                 pacotes.append({"pipeline": pipe.uid, "nome": pipe.name, "pasta": pipe.package_dir, "zip": pipe.zip_path,
-                                "oligomeros": sorted(pipe.molecule_dirs), "avisos": list(pipe.warnings or [])})
+                                "oligomeros": sorted(pipe.molecule_dirs), "avisos": list(pipe.warnings or []),
+                                "geometrias": _package_geometries(Path(pipe.package_dir))})
             else:
                 falhas.append({"name": pipe.name, "reason": "; ".join(pipe.errors or []) or f"status {pipe.status}"})
     data = {"estudo": project_uid, "padroes": active.get("message"), "pacotes": pacotes,
@@ -319,10 +349,65 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     lines = [f"{project_uid}: {len(pacotes)} pacote(s) pronto(s), {len(falhas)} com falha."]
     lines += [f"  {p['nome']}: {p['pasta']}" for p in pacotes]
     lines += [f"  FALHOU {f['name']}: {f['reason']}" for f in falhas]
+    divergent = [f"{p['nome']}/{d}" for p in pacotes for d, g in p["geometrias"].items() if g.get("divergent")]
+    data["divergencias"] = divergent
+    lines += [f"  DIVERGE {d}: geometria de partida diferente da salva (veja os avisos do pacote)" for d in divergent]
     if pacotes:
         lines.append("Rode 'bash run.sh' em cada pasta (ou envie ao cluster) e depois: polycalc estudo importar-saidas")
-    code = EXIT_ERRO if not pacotes else (EXIT_PARCIAL if falhas else EXIT_OK)
+    code = EXIT_ERRO if not pacotes else (EXIT_PARCIAL if falhas else (EXIT_DIVERGENTE if divergent else EXIT_OK))
     return _emit(args, data, lines, code)
+
+
+def _package_geometries(root: Path) -> dict:
+    try:
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    geometries = manifest.get("geometries") if isinstance(manifest, dict) else None
+    return geometries if isinstance(geometries, dict) else {}
+
+
+def _geometrias(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .pipeline import geometry_store as G
+
+    with db.session() as s:
+        study = _study(s, args.estudo).uid
+    try:
+        if args.geometrias_command == "exportar":
+            target = Path(args.saida).expanduser()
+            if target.is_dir() or target.is_symlink():
+                raise Recusado(f"A saída precisa ser um arquivo (não pasta nem link): {target}")
+            if target.exists() and not args.sobrescrever:
+                raise Recusado(f"Já existe (use --sobrescrever): {target}")
+            bundle = G.export_bundle(settings.home, study)
+            if not bundle["entries"]:
+                raise Recusado(f"O estudo {study} ainda não tem geometrias de partida salvas (gere um pacote antes).")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(bundle, ensure_ascii=False, indent=1), encoding="utf-8")
+            n = sum(len(e["oligomers"]) for e in bundle["entries"])
+            data = {"estudo": study, "arquivo": str(target.resolve()), "receitas": len(bundle["entries"]), "oligomeros": n}
+            return _emit(args, data, [f"{study}: {len(bundle['entries'])} receita(s), {n} geometria(s) → {target}"])
+        if args.geometrias_command == "importar":
+            path = Path(args.arquivo).expanduser()
+            if path.is_symlink():
+                raise Recusado(f"O arquivo não pode ser um link: {path}")
+            result = G.import_bundle(settings.home, study, G.read_bundle(path), replace=args.substituir)
+            data = {"estudo": study, **result}
+            return _emit(args, data, [f"{study}: {result['receitas']} receita(s) gravada(s), {result['oligomeros']} "
+                                      f"geometria(s); {result['iguais']} já eram iguais."])
+        rows = G.check_package(settings.home, study, _package_dir(args.pasta))
+    except G.GeometryStoreError as exc:
+        raise Recusado(str(exc)) from exc
+    counts = {k: sum(1 for r in rows if r["situacao"] == k)
+              for k in ("igual", "quase_igual", "divergente", "sem_registro", "sem_geometria")}
+    data = {"estudo": study, "oligomeros": rows, **counts}
+    lines = [f"{study}: {counts['igual']} igual(is), {counts['quase_igual']} quase igual(is), {counts['divergente']} "
+             f"divergente(s), {counts['sem_registro']} sem registro, {counts['sem_geometria']} sem geometria."]
+    lines += [f"  {r['oligomero']}: {r['situacao']}" + (f" (RMSD {r['rmsd_A']} Å)" if r.get("rmsd_A") else "")
+              for r in rows if r["situacao"] != "igual"]
+    if counts["divergente"]:
+        return _emit(args, data, lines, EXIT_DIVERGENTE)
+    return _emit(args, data, lines, EXIT_PARCIAL if counts["sem_registro"] or counts["sem_geometria"] else EXIT_OK)
 
 
 def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:

@@ -106,6 +106,8 @@ def preflight(settings: Settings, payload: dict) -> dict:
             errors.append(str(exc))
     # Correção automática das falhas (E17): ligada a menos que o pesquisador desligue.
     config["auto_fix"] = bool((payload.get("config") or {}).get("auto_fix", True))
+    # Geometrias de partida: reaproveita as salvas no estudo, a menos que se peça para regerar (e comparar).
+    config["reuse_geometries"] = bool((payload.get("config") or {}).get("reuse_geometries", True))
     if not payload.get("name"):
         errors.append("Dê um nome/código ao material.")
     if not payload.get("smiles"):
@@ -309,11 +311,13 @@ def _write_run_script(root: Path, uid: str, mode: str, created: str, config: dic
 
 
 def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | None = None) -> Path:
-    from .geometry import FreeValenceError, GeometryError, build_3d
+    from . import geometry_store as G
+    from .geometry import FreeValenceError, GeometryError, build_3d, from_saved
 
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         config, dirs, mode, profile_name = pipe.config, dict(pipe.molecule_dirs), pipe.mode, pipe.profile_name
+        project_uid = s.get(Project, pipe.project_id).uid
         olig = {d: (o.uid, o.smiles, o.formula, o.inchikey, o.n_units)
                 for d, ouid in dirs.items() for o in [S.get_oligomer(s, ouid)]}
         monomer = s.get(MonomerUnit, pipe.monomer_id)
@@ -322,28 +326,74 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
     # Geometrias antes de qualquer arquivo: se a guarda de valência recusar uma delas (FreeValenceError), a
     # exceção sobe daqui e nenhum pacote chega a existir. Outras falhas de geometria só marcam a etapa.
     geometries: dict = {}
+    geo_records: dict[str, dict] = {}  # proveniência de cada geometria de partida (manifesto e 00_ff/)
+    geo_warnings: list[str] = []
     if config["stages"]["ff"]["enabled"]:
         prm = config["stages"]["ff"]["params"]
         table = json.loads(prm.get("dihedral_table") or "{}") if prm.get("dihedral") == "tabela" else None
         series_conformer: int | None = None
+        reuse = bool(config.get("reuse_geometries", True))
+        rec = G.recipe(mon_info["template_smiles"], prm)
+        can_save = True
+        try:
+            entry = G.load_entry(settings.home, project_uid, G.recipe_key(rec)) or G.new_entry(rec)
+        except G.GeometryStoreError as exc:  # registro estragado: gera de novo, sem apagar o arquivo, e avisa
+            geo_warnings.append(f"Geometrias salvas do estudo ignoradas: {exc}")
+            entry = G.new_entry(rec)
+            can_save = False
+        env_now = G.environment()
+        dirty = False
+        saved_unit = entry.get("unit") if reuse and prm.get("builder") == "units" else None
         # Maior N primeiro: o confôrmero da unidade que serve para a cadeia mais longa é reaproveitado nas outras (Ajuste 2).
         for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in sorted(olig.items(), key=lambda kv: -(kv[1][4] or 0)):
-            if ctx:
-                ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, {prm['n_conformers']} conformeros)")
+            title = f"{mol_dir} PolyCalc {uid} {prm['method']}"
+            saved = entry["oligomers"].get(str(int(n or 0)))
             try:
-                geo = build_3d(
-                    cast(str, smiles), prm["method"], prm["n_conformers"], prm["max_iters"], prm["seed"],
-                    title=f"{mol_dir} PolyCalc {uid} {prm['method']}", template=mon_info["template_smiles"],
-                    n_units=n, builder=prm["builder"], dihedral=prm.get("dihedral") or "none", dihedral_table=table,
-                    unit_conformer=series_conformer if prm.get("same_unit_conformer", True) else None,
-                    fallback_uff=bool(prm.get("fallback_uff")))
+                if reuse and saved is not None:
+                    if ctx:
+                        ctx.log(f"{mol_dir}: geometria de partida salva no estudo ({saved['sha256'][:12]})")
+                    geo = from_saved(saved["xyz"], saved.get("report") or {}, cast(str, smiles), title)
+                else:
+                    if ctx:
+                        ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, "
+                                + ("unidade salva no estudo)" if saved_unit else f"{prm['n_conformers']} conformeros)"))
+                    geo = build_3d(
+                        cast(str, smiles), prm["method"], prm["n_conformers"], prm["max_iters"], prm["seed"],
+                        title=title, template=mon_info["template_smiles"],
+                        n_units=n, builder=prm["builder"], dihedral=prm.get("dihedral") or "none", dihedral_table=table,
+                        unit_conformer=series_conformer if prm.get("same_unit_conformer", True) else None,
+                        fallback_uff=bool(prm.get("fallback_uff")), unit_coords=saved_unit)
                 geometries[mol_dir] = geo
                 if series_conformer is None and geo.unit_conformer_id is not None and prm.get("same_unit_conformer", True):
                     series_conformer = geo.unit_conformer_id
+                saved_prov = (saved.get("provenance") or {}) if saved is not None else {}
+                saved_unit_sha = saved_prov.get("unit_sha256") or (entry.get("unit") or {}).get("sha256")
+                prov = G.provenance(
+                    geo, rec, int(n or 0), env=env_now,
+                    unit_sha256=saved_unit_sha if geo.source == "reutilizada" else None,
+                    origin=saved_prov if geo.source == "reutilizada" and saved_prov else None,
+                )
+                if saved is not None and geo.source != "reutilizada":
+                    cmp = G.compare(saved, geo.xyz, env_now)
+                    prov["comparison"] = cmp
+                    if cmp["divergent"]:
+                        geo_warnings.append(G.divergence_message(mol_dir, cmp))
+                if saved is None:  # a primeira geometria de cada N fica como a de referência do estudo
+                    G.set_oligomer(entry, int(n or 0), geo, prov)
+                    dirty = True
+                if entry.get("unit") is None and geo.unit is not None and prm.get("builder") == "units":
+                    G.set_unit(entry, geo.unit)
+                    dirty = True
+                geo_records[mol_dir] = prov
             except FreeValenceError:
                 raise
-            except GeometryError as exc:
-                geometries[mol_dir] = exc
+            except (GeometryError, G.GeometryStoreError) as exc:
+                geometries[mol_dir] = exc if isinstance(exc, GeometryError) else GeometryError(str(exc))
+        if dirty and can_save:
+            try:
+                G.save_entry(settings.home, project_uid, entry)
+            except (OSError, G.GeometryStoreError) as exc:
+                geo_warnings.append(f"Não consegui guardar as geometrias de partida no estudo: {exc}")
     root = settings.home / "pipelines" / uid
     if root.exists():
         shutil.rmtree(root)
@@ -352,7 +402,7 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
     stage_status: dict = {}
     run_uids: list[str] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(geo_warnings)
     charges = {}
 
     for mol_dir, (ouid, smiles, formula, inchikey, n) in olig.items():
@@ -373,6 +423,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
             else:
                 (base / "00_ff" / "geom.xyz").write_text(geo.xyz)
                 (base / "00_ff" / "ff_report.json").write_text(json.dumps(geo.report(), indent=2))
+                if mol_dir in geo_records:
+                    (base / "00_ff" / "geom_provenance.json").write_text(
+                        json.dumps(geo_records[mol_dir], indent=2, ensure_ascii=False), encoding="utf-8")
                 (base / "00_ff" / ".polycalc_status").write_text("completed\n")
                 stage_status[mol_dir]["ff"] = "completed"
                 with db.session() as s:
@@ -431,6 +484,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                       for d, v in olig.items()],
         "config": config, "parameter_sources": parameter_sources(config),
         "stage_dirs": inputs.STAGE_DIRS,
+        "geometries": {d: {"key": r["key"], "n_units": r["n_units"], "sha256": r["coords_sha256"], "source": r["source"],
+                           "divergent": bool((r.get("comparison") or {}).get("divergent"))}
+                       for d, r in geo_records.items()},
     }
     atomic_write_text(root / "manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
     (root / "LEIA-ME.txt").write_text(

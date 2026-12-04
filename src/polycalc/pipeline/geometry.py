@@ -59,21 +59,46 @@ class GeometryResult:
     dihedrals: list = field(default_factory=list)  # um por ligação entre unidades: átomos, alvo, partida e final
     connectivity_ok: bool | None = None  # grafo do XYZ igual ao do SMILES do oligômero (portão A)
     electrons_even: bool | None = None
+    # Unidade embutida que gerou a série (símbolos, coordenadas em precisão total, confôrmero): é o que se guarda para
+    # reconstruir a mesma geometria sem novo embedding. Fica fora do relatório (é grande e vai para o arquivo do estudo).
+    unit: dict | None = None
+    source: str = "gerada"  # gerada | reconstruida (unidade salva) | reutilizada (XYZ salvo)
 
     def report(self) -> dict:
         data = asdict(self)
         data.pop("xyz")
+        data.pop("unit")
         return data
+
+
+REPORT_FIELDS = {f for f in GeometryResult.__dataclass_fields__ if f not in ("xyz", "unit")}
+
+
+def from_saved(xyz: str, report: dict, smiles: str | None, title: str = "") -> GeometryResult:
+    """Geometria de partida guardada (do próprio estudo ou importada): nada é regerado, mas a guarda de valência e o
+    portão A rodam de novo sobre o XYZ, como em qualquer geometria que vira pacote."""
+    fields = {k: v for k, v in (report or {}).items() if k in REPORT_FIELDS}
+    fields.setdefault("method", "salva")
+    for key, default in (("energy", None), ("energy_unit", "kcal/mol"), ("n_conformers_requested", 0),
+                         ("n_conformers_embedded", 0), ("converged", True), ("formula", ""), ("n_atoms", 0), ("seed", 0)):
+        fields.setdefault(key, default)
+    fields["warnings"] = []
+    fields["valence"] = fields["connectivity_ok"] = fields["electrons_even"] = None
+    result = GeometryResult(xyz=xyz, **fields)
+    result.source = "reutilizada"
+    result = _guard_valence(result, title, _expected_formula(smiles))
+    return _check_identity(result, smiles)
 
 
 def build_3d(smiles: str, method: str = "MMFF94", n_conformers: int = 10, max_iters: int = 2000,
              seed: int = 42, title: str = "", *, template: str | None = None, n_units: int | None = None,
              builder: str = "whole", dihedral: str = "none", dihedral_table: dict | None = None,
-             unit_conformer: int | None = None, fallback_uff: bool = False) -> GeometryResult:
+             unit_conformer: int | None = None, fallback_uff: bool = False,
+             unit_coords: dict | None = None) -> GeometryResult:
     if builder == "units" and template and n_units and method != "GAFF":
         result = build_3d_units(template, int(n_units), method, int(n_conformers), int(max_iters), int(seed), title,
                                 dihedral=dihedral, dihedral_table=dihedral_table, unit_conformer=unit_conformer,
-                                fallback_uff=fallback_uff)
+                                fallback_uff=fallback_uff, unit_coords=unit_coords)
     else:
         result = _build_3d_whole(smiles, method, n_conformers, max_iters, seed, title, fallback_uff=fallback_uff)
         result.xyz = center_xyz_block(result.xyz)
@@ -291,7 +316,7 @@ def _reference_neighbor(mol, atom_idx: int, partner: int) -> int | None:
 def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformers: int = UNIT_CONFORMERS,
                    max_iters: int = 2000, seed: int = 42, title: str = "", *, dihedral: str = "none",
                    dihedral_table: dict | None = None, unit_conformer: int | None = None,
-                   fallback_uff: bool = False) -> GeometryResult:
+                   fallback_uff: bool = False, unit_coords: dict | None = None) -> GeometryResult:
     """Oligômero de ``n_units`` unidades a partir do SMILES com wildcards ``[*:1]``/``[*:2]`` da unidade.
 
     ``dihedral``: ``none`` mantém o diedro que o empilhamento der (comportamento antigo); ``anti``/``syn`` fixa todo
@@ -301,6 +326,11 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
     o portão B confere se o diedro final ficou no mesmo quadrante (anti > 90°, syn < 90°).
 
     ``unit_conformer``: confôrmero da unidade a tentar primeiro (o mesmo da série inteira, Ajuste 2).
+
+    ``unit_coords``: unidade já embutida (``{"symbols", "coords", "conformer_id"}``, como em ``GeometryResult.unit``).
+    Com ela não há embedding: a série parte exatamente dessas coordenadas. A semente fixa só repete o embedding na mesma
+    plataforma (binários de arm64 e x86_64 podem cair em confôrmeros diferentes), então é a unidade salva que garante
+    a mesma partida em outra máquina.
     """
     require_rdkit()
     import numpy as np
@@ -329,15 +359,20 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
     warnings: list[str] = []
     if dihedral == "tabela" and bond_key not in (dihedral_table or {}):
         warnings.append(f"Ligação {bond_key} fora da tabela de ligações; usado anti.")
-    params = AllChem.ETKDGv3()
-    params.randomSeed = int(seed)
-    conf_ids = list(AllChem.EmbedMultipleConfs(unit, numConfs=int(n_conformers), params=params))
-    if not conf_ids:
-        params.useRandomCoords = True
+    saved_conformer: int | None = None
+    if unit_coords is not None:
+        conf_ids = [_set_saved_unit(unit, unit_coords)]
+        saved_conformer = unit_coords.get("conformer_id")
+    else:
+        params = AllChem.ETKDGv3()
+        params.randomSeed = int(seed)
         conf_ids = list(AllChem.EmbedMultipleConfs(unit, numConfs=int(n_conformers), params=params))
-        warnings.append("Embedding da unidade falhou; usadas coordenadas iniciais aleatórias.")
-    if not conf_ids:
-        raise GeometryError("O RDKit não conseguiu gerar coordenadas 3D para a unidade.")
+        if not conf_ids:
+            params.useRandomCoords = True
+            conf_ids = list(AllChem.EmbedMultipleConfs(unit, numConfs=int(n_conformers), params=params))
+            warnings.append("Embedding da unidade falhou; usadas coordenadas iniciais aleatórias.")
+        if not conf_ids:
+            raise GeometryError("O RDKit não conseguiu gerar coordenadas 3D para a unidade.")
 
     def span(cid: int) -> float:
         conf = unit.GetConformer(cid)
@@ -446,7 +481,11 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
                 chosen["intact"], chosen["quadrant_ok"], chosen["min_dist"], chosen["after"]):
             chosen = tried  # nenhuma serviu até agora: guarda a menos ruim (íntegra antes de tudo)
     chosen = cast(dict, chosen)  # ranked nunca é vazia (sem conformação, GeometryError acima)
-    if not chosen["ok"]:
+    if not chosen["ok"] and unit_coords is not None:
+        warnings.append("A unidade salva não deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de 10% e com "
+                        f"os diedros no quadrante pedido neste N (distância mínima {chosen['min_dist']:.2f} Å). "
+                        "Confira a geometria antes de calcular.")
+    elif not chosen["ok"]:
         warnings.append("Nenhuma das conformações da unidade deu uma cadeia íntegra, sem átomos sobrepostos, sem encurtar mais de "
                         f"10% e com os diedros no quadrante pedido; usada a menos ruim (distância mínima {chosen['min_dist']:.2f} Å). "
                         "Confira a geometria antes de calcular.")
@@ -467,10 +506,30 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
     lines = xyz.splitlines()
     lines[1] = title or f"PolyCalc {method} unidades N={n_units}"
     xyz = center_xyz_block("\n".join(lines) + "\n")
+    best_conf = unit.GetConformer(best)
+    conformer_id = int(saved_conformer if saved_conformer is not None else best)
+    unit_record = {"symbols": [a.GetSymbol() for a in unit.GetAtoms()],
+                   "coords": [[float(v) for v in best_conf.GetAtomPosition(i)] for i in range(n_atoms)],
+                   "conformer_id": conformer_id}
     return GeometryResult(
         xyz=xyz, method=method, energy=None if energy is None else float(energy), energy_unit=unit_label,
         n_conformers_requested=int(n_conformers), n_conformers_embedded=len(conf_ids), converged=converged,
         formula=rdMolDescriptors.CalcMolFormula(mol), n_atoms=mol.GetNumAtoms(), seed=int(seed), warnings=warnings,
         builder="units", unit_head_tail_A=span(best), end_to_end_before_A=ends_before, end_to_end_after_A=ends_after,
-        method_used=chosen["ff"], unit_conformer_id=int(best), dihedral_mode=dihedral, dihedrals=chosen["dihedrals"],
+        method_used=chosen["ff"], unit_conformer_id=conformer_id, dihedral_mode=dihedral,
+        dihedrals=chosen["dihedrals"], unit=unit_record, source="reconstruida" if unit_coords is not None else "gerada",
     )
+
+
+def _set_saved_unit(unit, saved: dict) -> int:
+    """Põe as coordenadas salvas da unidade como o único confôrmero; recusa se os átomos não forem os mesmos."""
+    symbols = [a.GetSymbol() for a in unit.GetAtoms()]
+    coords = saved.get("coords") or []
+    if list(saved.get("symbols") or []) != symbols or len(coords) != len(symbols):
+        raise GeometryError("A unidade salva não corresponde a esta unidade (átomos diferentes ou em outra ordem). "
+                            "Gere a geometria de novo ou importe a unidade certa.")
+    conformer = Chem.Conformer(len(symbols))
+    for i, xyz in enumerate(coords):
+        conformer.SetAtomPosition(i, [float(v) for v in xyz])
+    unit.RemoveAllConformers()
+    return int(unit.AddConformer(conformer, assignId=True))

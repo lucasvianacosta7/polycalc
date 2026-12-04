@@ -132,6 +132,6 @@ Lint, tipos e a catraca do mypy estão em [`docs/ARQUITETURA.md`](docs/ARQUITETU
 src/polycalc/  chem · descriptors · parsers · pipeline · modules · runners · db · services · api · web
 tests/         química, parsers (trechos sintéticos), API, datasets, segurança e atualização
 installer/     instalador runtime (macOS e Linux), atualização por tag assinada e auditoria de conteúdo
-docs/          PIPELINE · CLI · INSTALACAO · ATUALIZACAO-LAB · ARQUITETURA · BACKUP · PRIVACIDADE · DIAGNOSTICO
+docs/          PIPELINE · CLI · REPRODUTIBILIDADE · INSTALACAO · ATUALIZACAO-LAB · ARQUITETURA · BACKUP · PRIVACIDADE · DIAGNOSTICO
 exemplos/      CSV com 4 polímeros da literatura (só nomes e SMILES)
 ```
