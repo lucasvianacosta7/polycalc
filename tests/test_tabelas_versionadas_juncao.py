@@ -276,3 +276,98 @@ def test_cli_tabelas_versionar_comparar_juntar_and_security(tmp_path: Path, caps
     ])
     assert rc_trav == 1
     assert "inválido" in json.loads(capsys.readouterr().err)["erro"].lower()
+
+
+def test_regression_detects_wildcard_attachment_and_kind_changes(tmp_path: Path):
+    root = tmp_path / "tabelas_wild"
+    # v1: unidade de tiofeno 2,5 + molécula de benzeno
+    v1_raw = pd.DataFrame([
+        {"polymer": "TiofenoUnit", "smiles": "[*:1]c1ccc([*:2])s1"},
+        {"polymer": "BenzenoMol", "smiles": "c1ccccc1"},
+    ])
+    T.save_structure_table_version(root, "unidades", v1_raw)
+
+    # Reescrita equivalente do mesmo tiofeno 2,5 continua unchanged.
+    v2_equiv = pd.DataFrame([
+        {"polymer": "TiofenoUnit", "smiles": "[*:1]c1sc([*:2])cc1"},
+        {"polymer": "BenzenoMol", "smiles": "c1ccccc1"},
+    ])
+    res2 = T.save_structure_table_version(
+        root, "unidades", v2_equiv, must_be_identical=["TiofenoUnit", "BenzenoMol"]
+    )
+    assert res2["regression"]["regression_ok"] is True
+    assert sorted(res2["regression"]["unchanged"]) == ["BenzenoMol", "TiofenoUnit"]
+
+    # Troca de pontos de ligação 2,5 → 2,4 (mesmo InChIKey do monômero N=1!) precisa falhar em must_be_identical.
+    v3_24 = pd.DataFrame([
+        {"polymer": "TiofenoUnit", "smiles": "[*:1]c1cc([*:2])cs1"},
+        {"polymer": "BenzenoMol", "smiles": "c1ccccc1"},
+    ])
+    with pytest.raises(StructureRegressionError) as exc_24:
+        T.save_structure_table_version(root, "unidades", v3_24, must_be_identical=["TiofenoUnit"])
+    assert "template_smiles" in exc_24.value.report["changed"][0]["diffs"]
+    assert not (root / "unidades" / "v3").exists()
+
+    # Troca molecule ↔ repeat_unit (c1ccccc1 → [*:1]c1ccc([*:2])cc1) também precisa ser detectada.
+    v3_kind = pd.DataFrame([
+        {"polymer": "TiofenoUnit", "smiles": "[*:1]c1ccc([*:2])s1"},
+        {"polymer": "BenzenoMol", "smiles": "[*:1]c1ccc([*:2])cc1"},
+    ])
+    with pytest.raises(StructureRegressionError) as exc_kind:
+        T.save_structure_table_version(root, "unidades", v3_kind, must_be_identical=["BenzenoMol"])
+    diffs = exc_kind.value.report["changed"][0]["diffs"]
+    assert "structure_kind" in diffs and "template_smiles" in diffs
+
+
+def test_compare_structure_versions_rejects_duplicates_and_malformed_ints(tmp_path: Path, capsys):
+    ik_th = _ik("c1ccsc1")
+    ik_bz = _ik("c1ccccc1")
+    good = pd.DataFrame([
+        {"polymer": "Tiofeno", "canonical_smiles": "c1ccsc1", "inchikey": ik_th, "formal_charge": 0, "radical_electrons": 0},
+    ])
+
+    # Nomes duplicados na tabela não podem ser descartados em silêncio.
+    dup_name = pd.DataFrame([
+        {"polymer": "Tiofeno", "canonical_smiles": "c1ccsc1", "inchikey": ik_th},
+        {"polymer": "Tiofeno", "canonical_smiles": "c1ccccc1", "inchikey": ik_bz},
+    ])
+    with pytest.raises(ServiceError, match="duplicado"):
+        T.compare_structure_versions(good, dup_name)
+
+    # Nome vazio recusado.
+    empty_name = pd.DataFrame([{"polymer": "", "canonical_smiles": "c1ccsc1", "inchikey": ik_th}])
+    with pytest.raises(ServiceError, match="ausente"):
+        T.compare_structure_versions(good, empty_name)
+
+    # InChIKey duplicado recusado.
+    dup_ik = pd.DataFrame([
+        {"polymer": "A", "canonical_smiles": "c1ccsc1", "inchikey": ik_th},
+        {"polymer": "B", "canonical_smiles": "c1ccsc1", "inchikey": ik_th},
+    ])
+    with pytest.raises(ServiceError, match="InChIKey duplicado"):
+        T.compare_structure_versions(good, dup_ik)
+
+    # formal_charge / radical_electrons malformados levantam ServiceError (e CLI retorna código 1 sem traceback).
+    bad_int = pd.DataFrame([
+        {"polymer": "Tiofeno", "canonical_smiles": "c1ccsc1", "inchikey": ik_th, "formal_charge": "bad", "radical_electrons": 0},
+    ])
+    with pytest.raises(ServiceError, match="formal_charge"):
+        T.compare_structure_versions(good, bad_int)
+
+    bad_inf = pd.DataFrame([
+        {"polymer": "Tiofeno", "canonical_smiles": "c1ccsc1", "inchikey": ik_th, "formal_charge": 0, "radical_electrons": float("inf")},
+    ])
+    with pytest.raises(ServiceError, match="radical_electrons"):
+        T.compare_structure_versions(good, bad_inf)
+
+    p_good = tmp_path / "good.csv"
+    p_bad = tmp_path / "bad.csv"
+    good.to_csv(p_good, index=False)
+    bad_int.to_csv(p_bad, index=False)
+    rc = cli_main([
+        "estudo", "--home", str(tmp_path / "home"), "tabelas", "comparar",
+        "--anterior", str(p_good), "--atual", str(p_bad), "--json",
+    ])
+    assert rc == 1
+    assert "formal_charge" in json.loads(capsys.readouterr().err)["erro"]
+

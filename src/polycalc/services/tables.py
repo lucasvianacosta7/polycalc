@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -201,8 +203,8 @@ def join_by_inchikey(
 
     valid_s_keys = [k for k in s_keys if k]
     valid_t_keys = [k for k in t_keys if k]
-    dup_s = sorted({k for k in valid_s_keys if valid_s_keys.count(k) > 1})
-    dup_t = sorted({k for k in valid_t_keys if valid_t_keys.count(k) > 1})
+    dup_s = sorted(k for k, cnt in Counter(valid_s_keys).items() if cnt > 1)
+    dup_t = sorted(k for k, cnt in Counter(valid_t_keys).items() if cnt > 1)
     if dup_s:
         detail["duplicate_structure_keys"] = dup_s
         problems.append(f"InChIKey duplicado em estruturas: {', '.join(dup_s)}.")
@@ -375,10 +377,12 @@ def build_structure_table(
                 continue
             eval_smi = built.smiles
             eval_mol = parse_smiles(eval_smi)
+            tpl_smi = canonical_smiles(mol)
             kind = "repeat_unit"
         elif n_wild == 0:
             eval_smi = canonical_smiles(mol)
             eval_mol = mol
+            tpl_smi = ""
             kind = "molecule"
         else:
             errors.append({"row": name, "error": f"Número inválido de pontos de conexão ([*]): {n_wild} (use 0 ou 2)."})
@@ -414,6 +418,7 @@ def build_structure_table(
         rows.append({
             "polymer": name,
             "input_smiles": smi,
+            "template_smiles": tpl_smi,
             "canonical_smiles": eval_smi,
             "inchikey": ident.inchikey,
             "inchikey_status": ident.status,
@@ -445,6 +450,32 @@ def build_structure_table(
     }
 
 
+def _parse_int_field(raw: Any, field: str, table_label: str, name: str) -> int:
+    if raw is None or pd.isna(raw):
+        return 0
+    if isinstance(raw, bool):
+        raise ServiceError(f"Tabela '{table_label}' ({name}): '{field}' precisa ser um inteiro.")
+    if isinstance(raw, int):
+        return int(raw)
+    if isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            raise ServiceError(f"Tabela '{table_label}' ({name}): '{field}' inválido ({raw!r}).")
+        return int(raw)
+    text = str(raw).strip()
+    if not text:
+        return 0
+    try:
+        return int(text)
+    except ValueError:
+        try:
+            fval = float(text)
+        except ValueError as exc:
+            raise ServiceError(f"Tabela '{table_label}' ({name}): '{field}' inválido ({raw!r}).") from exc
+        if not math.isfinite(fval) or not fval.is_integer():
+            raise ServiceError(f"Tabela '{table_label}' ({name}): '{field}' inválido ({raw!r}).")
+        return int(fval)
+
+
 def compare_structure_versions(
     previous: pd.DataFrame,
     current: pd.DataFrame,
@@ -458,25 +489,46 @@ def compare_structure_versions(
         if missing:
             raise ServiceError(f"Tabela '{label}' sem colunas obrigatórias: {', '.join(missing)}.")
 
-    def _index(df: pd.DataFrame) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    has_kind = "structure_kind" in previous.columns or "structure_kind" in current.columns
+    has_template = "template_smiles" in previous.columns or "template_smiles" in current.columns
+    compare_fields = ["inchikey", "canonical_smiles", "formal_charge", "radical_electrons"]
+    if has_kind:
+        compare_fields.append("structure_kind")
+    if has_template:
+        compare_fields.append("template_smiles")
+
+    def _index(df: pd.DataFrame, label: str) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
         by_name: dict[str, dict[str, Any]] = {}
         key_to_name: dict[str, str] = {}
-        for _, r in df.iterrows():
-            name = _clean_str(r["polymer"]) or ""
+        for row_idx, r in df.iterrows():
+            name = _clean_str(r["polymer"])
+            if not name:
+                raise ServiceError(f"Tabela '{label}' (linha {row_idx}): nome de polímero ('polymer') ausente.")
+            if name in by_name:
+                raise ServiceError(f"Tabela '{label}': nome de polímero duplicado ('{name}').")
             key = _clean_str(r["inchikey"]) or ""
+            if key and key in key_to_name:
+                raise ServiceError(
+                    f"Tabela '{label}': InChIKey duplicado ('{key}') entre '{key_to_name[key]}' e '{name}'."
+                )
             smi = _clean_str(r["canonical_smiles"]) or ""
-            fc = int(r["formal_charge"]) if "formal_charge" in df.columns and pd.notna(r.get("formal_charge")) else 0
-            rad = int(r["radical_electrons"]) if "radical_electrons" in df.columns and pd.notna(r.get("radical_electrons")) else 0
-            by_name[name] = {
+            fc = _parse_int_field(r.get("formal_charge"), "formal_charge", label, name) if "formal_charge" in df.columns else 0
+            rad = _parse_int_field(r.get("radical_electrons"), "radical_electrons", label, name) if "radical_electrons" in df.columns else 0
+            rec: dict[str, Any] = {
                 "polymer": name, "inchikey": key, "canonical_smiles": smi,
                 "formal_charge": fc, "radical_electrons": rad,
             }
+            if has_kind:
+                rec["structure_kind"] = (_clean_str(r.get("structure_kind")) or "") if "structure_kind" in df.columns else ""
+            if has_template:
+                rec["template_smiles"] = (_clean_str(r.get("template_smiles")) or "") if "template_smiles" in df.columns else ""
+            by_name[name] = rec
             if key:
                 key_to_name[key] = name
         return by_name, key_to_name
 
-    prev_map, prev_keys = _index(previous)
-    curr_map, curr_keys = _index(current)
+    prev_map, prev_keys = _index(previous, "anterior")
+    curr_map, curr_keys = _index(current, "atual")
 
     unchanged: list[str] = []
     changed: list[dict[str, Any]] = []
@@ -488,7 +540,7 @@ def compare_structure_versions(
         a, b = prev_map[name], curr_map[name]
         diffs = {
             field: {"before": a[field], "after": b[field]}
-            for field in ("inchikey", "canonical_smiles", "formal_charge", "radical_electrons")
+            for field in compare_fields
             if a[field] != b[field]
         }
         if diffs:
