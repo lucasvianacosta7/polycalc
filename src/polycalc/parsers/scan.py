@@ -75,7 +75,7 @@ def parse_xtb_scan(folder: str | Path) -> ParseResult:
         angle = None
         if atoms and len(coords) > max(atoms):
             angle = abs(dihedral_deg(*(coords[i] for i in atoms)))  # 0–180°: o sinal não muda anti/syn
-        profile.append({"dihedral_deg": None if angle is None else round(angle, 2), "energy_Eh": energy})
+        profile.append({"dihedral_deg": angle, "energy_Eh": energy})  # valor completo: decide syn/anti e vai ao dataset
     valid: list[dict] = [{"dihedral_deg": float(p["dihedral_deg"]), "energy_Eh": float(p["energy_Eh"])}
                          for p in profile if p["energy_Eh"] is not None and p["dihedral_deg"] is not None]
     if len(valid) < 3:
@@ -84,14 +84,14 @@ def parse_xtb_scan(folder: str | Path) -> ParseResult:
         return result
     e_min = min(p["energy_Eh"] for p in valid)
     for p in valid:
-        p["rel_kcal_mol"] = round((p["energy_Eh"] - e_min) * HARTREE_TO_KCAL, 3)
+        p["rel_kcal_mol"] = (p["energy_Eh"] - e_min) * HARTREE_TO_KCAL
     best = min(valid, key=lambda p: p["energy_Eh"])
     planar_syn = min(valid, key=lambda p: p["dihedral_deg"])
     planar_anti = max(valid, key=lambda p: p["dihedral_deg"])
     result.add("scan_min_dihedral_deg", best["dihedral_deg"], "°", source_file=log.name)
     result.add("scan_barrier_kcal_mol", max(p["rel_kcal_mol"] for p in valid), "kcal/mol", source_file=log.name,
                derived_from="maior energia relativa da varredura")
-    result.add("scan_syn_minus_anti_kcal_mol", round((planar_syn["energy_Eh"] - planar_anti["energy_Eh"]) * HARTREE_TO_KCAL, 3),
+    result.add("scan_syn_minus_anti_kcal_mol", (planar_syn["energy_Eh"] - planar_anti["energy_Eh"]) * HARTREE_TO_KCAL,
                "kcal/mol", source_file=log.name, derived_from="E(menor diedro) − E(maior diedro)")
     result.metadata.update(profile=sorted(valid, key=lambda p: p["dihedral_deg"]), bond_type=meta.get("bond_type"), atoms=atoms,
                            preferred="anti" if best["dihedral_deg"] > 90 else "syn")

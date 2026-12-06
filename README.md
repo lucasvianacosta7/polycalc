@@ -107,6 +107,10 @@ A API é documentada automaticamente em `http://127.0.0.1:8765/docs`.
 - Cada execução guarda módulo, modo (calculado ou importado), parâmetros, versões, assinatura de
   protocolo, avisos, arquivos (copiados, com SHA-256) e a checagem de fórmula da geometria.
 - Resultados ausentes ficam `NULL`, com status e motivo, e nunca viram zero.
+- Nem a leitura nem a exportação arredondam: o CSV traz o valor completo de cada célula (o que o programa de
+  cálculo imprimiu, ou a conta feita sobre esses valores). O XLSX guarda 16 algarismos significativos (limite do
+  openpyxl na versão atual); só valores de 17 algarismos perdem a última casa. Arredonde uma vez só, na hora de
+  apresentar.
 - No XLSX exportado: `dataset`, `colunas` (dicionário com unidade e módulo), `proveniencia`
   (execução de cada célula), `auditoria_features` e `sobre`.
 

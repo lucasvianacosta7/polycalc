@@ -244,7 +244,7 @@ def max_interatomic_distance(xyz_path: str | Path) -> float | None:
             d = math.sqrt((xi - xj) ** 2 + (yi - yj) ** 2 + (zi - zj) ** 2)
             if d > best:
                 best = d
-    return round(best, 3)
+    return best  # valor completo; o arredondamento fica para a apresentação
 
 
 # --------------------------------------------------------------------------- #

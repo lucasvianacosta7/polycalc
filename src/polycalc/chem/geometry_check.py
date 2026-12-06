@@ -229,7 +229,7 @@ def _extract_ring_bonds(ref_mol: "Chem.Mol", ref_to_xyz: list[int], coords: np.n
             "elements": [s1, s2],
             "aromatic": bool(bond.GetIsAromatic()),
             "atoms": [int(u_xyz), int(v_xyz)],
-            "length_A": round(length, 5),
+            "length_A": length,  # valor completo: a comparação entre vizinhos subtrai comprimentos
         })
     return out
 
