@@ -10,7 +10,7 @@ Fontes de referência:
   tabela ``ORBITAL ENERGIES`` (HOMO = último orbital ocupado, LUMO = primeiro
   desocupado), ``TOTAL RUN TIME`` e terminação normal.
 
-Divergência documentada (docs/AUDIT.md, Q-ORCA-1): as versões do notebook
+Divergência em relação aos notebooks (item Q-ORCA-1): as versões do notebook
 leem a **primeira** tabela ``ORBITAL ENERGIES`` do arquivo; para cálculos de
 otimização a tabela relevante é a da geometria final. O PolyCalc expõe as
 duas opções (``orbital_table="first" | "last"``) e usa ``"last"`` como padrão,
@@ -165,16 +165,16 @@ def parse_absorption_table(text: str) -> list[dict]:
 
     Uma saída pode trazer várias tabelas (TD-DFT a cada passo de uma otimização, por exemplo); a que vale é a do
     resultado final. Só conta o título no começo da linha, para não confundir com tabelas de outro tipo cujo título
-    contém o mesmo texto (como a corrigida por spin-órbita).
+    contém o mesmo texto (como a corrigida por spin-órbita). A seção termina no título seguinte de qualquer espectro
+    (velocidade, spin-órbita, CD...), e não só no de velocidade: sem ele, a tabela seguinte vazava para esta.
     """
     start_marker = "ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS"
-    end_marker = "ABSORPTION SPECTRUM VIA TRANSITION VELOCITY DIPOLE MOMENTS"
     titles = list(re.finditer(rf"^[ \t]*{re.escape(start_marker)}", text, flags=re.MULTILINE))
     if not titles:
         return []
-    start = titles[-1].end() - len(start_marker)
-    end = text.find(end_marker, start + len(start_marker))
-    section = text[start: end if end >= 0 else None]
+    start = titles[-1].end()
+    next_title = re.compile(r"^[^\n]*\bSPECTRUM\b", re.MULTILINE).search(text, start)
+    section = text[start: next_title.start() if next_title else None]
     rows: list[dict] = []
     for line in section.splitlines():
         if "->" not in line:
