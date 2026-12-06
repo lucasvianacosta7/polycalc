@@ -11,9 +11,9 @@ Cada módulo declara:
   (ex.: sTDA e TD-DFT usam geometrias otimizadas por xTB ou DFT).
 - ``outputs``: propriedades produzidas, com unidade.
 
-A execução direta de xTB/sTDA/ORCA (geração de entradas e submissão local ou em
-cluster) depende de decisões ainda em aberto (docs/AUDIT.md), por isso não foi
-inventada aqui.
+A execução de xTB/sTDA/ORCA (geração de entradas e envio local ou ao cluster)
+fica no pipeline (``polycalc.pipeline``, ver docs/PIPELINE.md); este registro só
+descreve os módulos.
 """
 
 from __future__ import annotations

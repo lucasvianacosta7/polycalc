@@ -65,6 +65,21 @@ def test_tddft_reads_the_final_absorption_table(tmp_path: Path):
     assert [s["state"] for s in result.states] == [1, 2]
 
 
+def test_tddft_next_table_without_velocity_block_does_not_leak():
+    # Tabela final seguida direto da de spin-órbita, sem o bloco de velocidade no meio: só os 2 estados da final.
+    text = _orca_output(
+        _davidson_iterations(),
+        _table(TITLE, [2.50, 2.90], [0.80, 0.20]),
+        _table(SOC_TITLE, [2.45, 2.85], [0.70, 0.30]),
+    )
+    states = parse_absorption_table(text)
+    assert [s["energy_eV"] for s in states] == [2.50, 2.90]
+    assert [s["oscillator_strength"] for s in states] == [0.80, 0.20]
+    # Qualquer outro título de espectro também fecha a seção (ex.: dicroísmo circular).
+    cd = _orca_output(_table(TITLE, [2.50], [0.80]), _table("         CD SPECTRUM", [2.40], [0.10]))
+    assert [s["energy_eV"] for s in parse_absorption_table(cd)] == [2.50]
+
+
 def test_tddft_single_table_is_unchanged():
     text = _orca_output(_davidson_iterations(), _table(TITLE, [2.20, 2.60, 3.10], [0.40, 0.00, 0.90]), VELOCITY)
     states = parse_absorption_table(text)

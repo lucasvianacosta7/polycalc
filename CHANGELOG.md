@@ -23,6 +23,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Corrigido
+- TD-DFT (ORCA): quando a saída tem mais de uma tabela de absorção (por exemplo, uma por passo de otimização), vale
+  agora a última, a do resultado final, e a tabela seguinte (spin-órbita, CD) não entra mais nela. **Reimportar** uma
+  saída assim pode mudar os estados e o espectro; saídas com uma tabela só dão o mesmo resultado de antes.
 - Análises (UX v2, lote 1B): o espectro é desenhado numa janela **só de exibição** ajustada aos estados com f ≥ 0,01
   (margem de 2 × FWHM); antes a janela fixa de 250–1200 nm cortava os oligômeros pequenos. A janela científica, os
   descritores (`summarize_states`), os presets e o CSV não mudam. A aba abre no N mais completo dito pelo servidor,
