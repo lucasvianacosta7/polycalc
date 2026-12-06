@@ -349,6 +349,7 @@ def check_short_contacts(
                 "distance_A": round(d, 3),
                 "topo_distance": None if t_val > n else int(round(t_val)),
                 "threshold_A": thr,
+                "margin_A": round(d - thr, 3),  # folga até o mínimo; negativa = quanto falta
             })
     contacts.sort(key=lambda item: item["distance_A"])
     return contacts
@@ -491,6 +492,7 @@ def check_optimized_geometry(
                 "max_out_of_plane_A": round(max_dev, 4),
                 "rms_out_of_plane_A": round(rms_dev, 4),
                 "threshold_A": plan_thr,
+                "margin_A": round(plan_thr - max_dev, 4),  # folga até o limite; negativa = quanto passou
                 "ok": ok,
             }
             ring_planarity.append(rec)
@@ -633,6 +635,7 @@ def compare_series_ring_bonds(
                             "neighbor_length_A": round(nearest, 4),
                             "delta_A": round(delta, 4),
                             "threshold_A": thr,
+                            "margin_A": round(thr - delta, 4),  # negativa: quanto a variação passou do limite
                             "message": (
                                 f"Variação de ligação intra-anel ({bond['ring']} {'-'.join(bond['elements'])}) "
                                 f"entre N={n_a} e N={n_b}: {side_label} tem {bond['length_A']:.3f} Å "

@@ -14,7 +14,8 @@ Divergência documentada (docs/AUDIT.md, Q-ORCA-1): as versões do notebook
 leem a **primeira** tabela ``ORBITAL ENERGIES`` do arquivo; para cálculos de
 otimização a tabela relevante é a da geometria final. O PolyCalc expõe as
 duas opções (``orbital_table="first" | "last"``) e usa ``"last"`` como padrão,
-registrando a escolha nos parâmetros da execução.
+registrando a escolha nos parâmetros da execução. Pelo mesmo motivo, a tabela de
+absorção lida é a **última** do arquivo (a do resultado final).
 """
 
 from __future__ import annotations
@@ -160,11 +161,18 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
 
 
 def parse_absorption_table(text: str) -> list[dict]:
+    """Estados da **última** tabela de absorção (dipolo elétrico) do arquivo.
+
+    Uma saída pode trazer várias tabelas (TD-DFT a cada passo de uma otimização, por exemplo); a que vale é a do
+    resultado final. Só conta o título no começo da linha, para não confundir com tabelas de outro tipo cujo título
+    contém o mesmo texto (como a corrigida por spin-órbita).
+    """
     start_marker = "ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS"
     end_marker = "ABSORPTION SPECTRUM VIA TRANSITION VELOCITY DIPOLE MOMENTS"
-    start = text.find(start_marker)
-    if start < 0:
+    titles = list(re.finditer(rf"^[ \t]*{re.escape(start_marker)}", text, flags=re.MULTILINE))
+    if not titles:
         return []
+    start = titles[-1].end() - len(start_marker)
     end = text.find(end_marker, start + len(start_marker))
     section = text[start: end if end >= 0 else None]
     rows: list[dict] = []
