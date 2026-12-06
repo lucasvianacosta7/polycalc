@@ -23,6 +23,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Corrigido
+- Checagens de série e de geometria: o salto de energia por unidade e a variação de ligação intra-anel entre
+  vizinhos são calculados a partir dos valores completos, e não dos já arredondados (diferença só nas últimas
+  casas). O comprimento das ligações no relatório de geometria passa a vir completo.
 - TD-DFT (ORCA): quando a saída tem mais de uma tabela de absorção (por exemplo, uma por passo de otimização), vale
   agora a última, a do resultado final, e a tabela seguinte (spin-órbita, CD) não entra mais nela. **Reimportar** uma
   saída assim pode mudar os estados e o espectro; saídas com uma tabela só dão o mesmo resultado de antes.

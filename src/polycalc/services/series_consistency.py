@@ -86,10 +86,12 @@ def check_energy_increments(
 
     scale = _unit_to_kcal(unit)
     increments: list[dict[str, Any]] = []
+    per_unit_full: list[float] = []  # o salto é a diferença dos incrementos completos, não dos arredondados
     for a, b in zip(pts, pts[1:]):
         dn = b["n"] - a["n"]
         delta = b["value"] - a["value"]
         per_unit = delta / dn
+        per_unit_full.append(per_unit)
         increments.append({
             "from_n": a["n"],
             "to_n": b["n"],
@@ -100,8 +102,8 @@ def check_energy_increments(
         })
 
     alerts: list[dict[str, Any]] = []
-    for prev, curr in zip(increments, increments[1:]):
-        jump = curr["per_unit"] - prev["per_unit"]
+    for i, (prev, curr) in enumerate(zip(increments, increments[1:])):
+        jump = per_unit_full[i + 1] - per_unit_full[i]
         jump_kcal = abs(jump) * scale
         if jump_kcal >= thr_kcal:
             alerts.append({
