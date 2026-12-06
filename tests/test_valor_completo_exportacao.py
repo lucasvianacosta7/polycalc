@@ -102,6 +102,39 @@ def test_energy_jump_comes_from_full_increments():
     assert alert["margin_kcal_mol"] == round(1e-9 - abs(full_jump), 2)
 
 
+def test_xtb_chain_length_keeps_full_value(tmp_path: Path):
+    from polycalc.parsers.xtb import max_interatomic_distance
+
+    xyz = tmp_path / "xtbopt.xyz"
+    xyz.write_text("3\nsintetico\nC 0 0 0\nC 1.23456789 0 0\nH 0.5 0.5 0\n")
+    assert max_interatomic_distance(xyz) == pytest.approx(1.23456789, abs=1e-12)  # antes: 1.235
+
+
+def test_torsion_scan_keeps_full_values_and_decides_before_rounding(tmp_path: Path):
+    import json
+    import math
+
+    from polycalc.parsers.scan import HARTREE_TO_KCAL, parse_xtb_scan
+
+    # Mínimo em 90,004°: arredondado a 2 casas viraria 90,0 e cairia em "syn" (> 90 é anti).
+    points = [(0.0, -10.0000123), (45.0, -10.0004567), (90.004, -10.0009999), (135.0, -10.0001234), (179.995, -10.0000789)]
+    frames = []
+    for ang, e in points:
+        rad = math.radians(ang)
+        frames.append(f"4\n energy: {e:.7f} gnorm: 0.0001 xtb: 6.6.1\nC 0 1 0\nC 0 0 0\nC 1.5 0 0\n"
+                      f"C 1.5 {math.cos(rad)!r} {math.sin(rad)!r}\n")
+    (tmp_path / "xtbscan.log").write_text("".join(frames))
+    (tmp_path / "dihedral.json").write_text(json.dumps({"atoms": [0, 1, 2, 3], "bond_type": "exemplo"}))
+    r = parse_xtb_scan(tmp_path)
+    assert not r.errors
+    assert r.get("scan_min_dihedral_deg") == pytest.approx(90.004, abs=1e-9)
+    assert r.metadata["preferred"] == "anti"
+    e_min = min(e for _, e in points)
+    assert r.get("scan_barrier_kcal_mol") == pytest.approx((-10.0000123 - e_min) * HARTREE_TO_KCAL, abs=1e-12)
+    assert r.get("scan_syn_minus_anti_kcal_mol") == pytest.approx((-10.0000123 - -10.0000789) * HARTREE_TO_KCAL,
+                                                                  abs=1e-12)
+
+
 def test_ring_bond_lengths_keep_full_value():
     pytest.importorskip("rdkit")
     from rdkit import Chem

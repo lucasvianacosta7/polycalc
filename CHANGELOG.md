@@ -26,6 +26,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - Checagens de série e de geometria: o salto de energia por unidade e a variação de ligação intra-anel entre
   vizinhos são calculados a partir dos valores completos, e não dos já arredondados (diferença só nas últimas
   casas). O comprimento das ligações no relatório de geometria passa a vir completo.
+- xTB e varredura torsional: comprimento máximo da cadeia, diedro, energias relativas, barreira e syn − anti são
+  gravados com o valor completo (antes, 2 ou 3 casas). Reimportar pode mudar esses números nas últimas casas e, num
+  mínimo colado em 90°, a escolha entre syn e anti, que agora é feita antes de qualquer arredondamento.
 - TD-DFT (ORCA): quando a saída tem mais de uma tabela de absorção (por exemplo, uma por passo de otimização), vale
   agora a última, a do resultado final, e a tabela seguinte (spin-órbita, CD) não entra mais nela. **Reimportar** uma
   saída assim pode mudar os estados e o espectro; saídas com uma tabela só dão o mesmo resultado de antes.
