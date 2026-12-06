@@ -971,11 +971,17 @@ async function showRun(uid) {
 
 // Módulo ainda sem resultado no estudo: em vez de dizer onde ir, leva até lá.
 // Descritores saem da aba Oligômeros; o resto que o PolyCalc calcula roda pelo Novo cálculo; o importado vem da aba Cálculos.
+// Etapas quânticas (xTB, sTDA, DFT, TD-DFT) têm os dois caminhos: rodar pelo pipeline ou importar saída já calculada.
+// Revisão de UX: cada link leva o nome do módulo no aria-label (as linhas repetem o mesmo texto de link).
 function missingResultLink(m, project) {
-  const [href, text] = ["rdkit", "mordred"].includes(m.id)
-    ? [`#/p/${project.uid}/oligomers`, "Calcular na aba Oligômeros"]
-    : m.mode === "compute" ? ["#/", "Rodar em Novo cálculo"] : [`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"];
-  return h("a", { class: "small", href }, `${text} →`);
+  const link = (href, text) => {
+    const a = h("a", { class: "small", href }, `${text} →`);
+    a.setAttribute("aria-label", `${text}: ${m.name}`);
+    return a;
+  };
+  if (["rdkit", "mordred"].includes(m.id)) return link(`#/p/${project.uid}/oligomers`, "Calcular na aba Oligômeros");
+  if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
+  return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
 }
 
 async function tabDatasets(project, body) {
