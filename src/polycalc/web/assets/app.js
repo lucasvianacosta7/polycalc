@@ -969,6 +969,21 @@ async function showRun(uid) {
 // Aba Datasets
 // ---------------------------------------------------------------------------
 
+// Módulo ainda sem resultado no estudo: em vez de dizer onde ir, leva até lá.
+// Descritores saem da aba Oligômeros; o resto que o PolyCalc calcula roda pelo Novo cálculo; o importado vem da aba Cálculos.
+// Etapas quânticas (xTB, sTDA, DFT, TD-DFT) têm os dois caminhos: rodar pelo pipeline ou importar saída já calculada.
+// Revisão de UX: cada link leva o nome do módulo no aria-label (as linhas repetem o mesmo texto de link).
+function missingResultLink(m, project) {
+  const link = (href, text) => {
+    const a = h("a", { class: "small", href }, `${text} →`);
+    a.setAttribute("aria-label", `${text}: ${m.name}`);
+    return a;
+  };
+  if (["rdkit", "mordred"].includes(m.id)) return link(`#/p/${project.uid}/oligomers`, "Calcular na aba Oligômeros");
+  if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
+  return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
+}
+
 async function tabDatasets(project, body) {
   const [datasets, protocols, monomers] = await Promise.all([
     api.get(`/api/projects/${project.uid}/datasets`), api.get(`/api/projects/${project.uid}/protocols`), api.get(`/api/projects/${project.uid}/monomers`),
@@ -1000,7 +1015,7 @@ async function tabDatasets(project, body) {
     return { id: m.id, check, n, proto, row: h("tr", {},
       h("td", {}, h("label", { class: "check", style: { margin: 0 } }, check, m.name)),
       h("td", { class: "n-col" }, n),
-      h("td", {}, protos.length ? proto : h("span", { class: "small muted" }, m.mode === "compute" ? "calcule na aba Oligômeros" : "importe na aba Cálculos"))) };
+      h("td", {}, protos.length ? proto : missingResultLink(m, project))) };
   });
 
   const syncMode = () => {
