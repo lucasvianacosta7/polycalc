@@ -113,6 +113,7 @@ def check_energy_increments(
                 "unit": unit,
                 "jump_kcal_mol": round(jump_kcal, 2),
                 "threshold_kcal_mol": thr_kcal,
+                "margin_kcal_mol": round(thr_kcal - jump_kcal, 2),  # zero ou negativa: quanto o salto passou
             })
 
     suspect_n: int | None = None
@@ -175,6 +176,7 @@ def check_inverse_n_trend(
                 "residual": round(float(resid_ols[worst_idx]), 6),
                 "method": "ols",
                 "threshold": thr,
+                "margin": round(thr - abs(float(resid_ols[worst_idx])), 6),  # zero ou negativa: quanto o resíduo passou
             })
         return {"checked": True, "n_points": k, "fit": fit, "outliers": outliers}
 
@@ -216,6 +218,7 @@ def check_inverse_n_trend(
                 "residual_ols": round(best["residual_ols"], 6),
                 "method": "loo",
                 "threshold": thr,
+                "margin": round(thr - abs(best["residual_loo"]), 6),  # zero ou negativa: quanto o resíduo passou
             })
             return {"checked": True, "n_points": k, "fit": fit, "outliers": outliers}
 
@@ -228,6 +231,7 @@ def check_inverse_n_trend(
                 "residual": round(float(resid_ols[i]), 6),
                 "method": "ols",
                 "threshold": thr,
+                "margin": round(thr - abs(float(resid_ols[i])), 6),  # zero ou negativa: quanto o resíduo passou
             })
     return {"checked": True, "n_points": k, "fit": fit, "outliers": outliers}
 
