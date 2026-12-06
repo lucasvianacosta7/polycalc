@@ -177,7 +177,14 @@ function stageSummary(stage, values) {
     return o ? o.label : v;
   };
   // Método composto (3c) já traz a base: o resumo não repete uma base que não vai para a entrada.
-  const level = () => (visible(stage.params.find((p) => p.key === "basis"), values) ? `${label("functional")}/${values.basis}` : label("functional"));
+  // Sem padrão neutro, funcional e base podem estar vazios: o resumo diz o que falta, nunca "null".
+  const level = () => {
+    const fn = values.functional ? label("functional") : null;
+    if (!visible(stage.params.find((p) => p.key === "basis"), values)) return fn || "funcional a escolher";
+    const basis = values.basis || null;
+    if (!fn && !basis) return "funcional e base a escolher";
+    return `${fn || "funcional a escolher"}/${basis || "base a escolher"}`;
+  };
   switch (stage.id) {
     case "oligomer": return `N = ${(values.n_units || []).join(", ") || "—"}`;
     case "ff": return `${label("method")} · ${values.n_conformers} conformeros`;

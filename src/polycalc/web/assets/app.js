@@ -969,6 +969,15 @@ async function showRun(uid) {
 // Aba Datasets
 // ---------------------------------------------------------------------------
 
+// Módulo ainda sem resultado no estudo: em vez de dizer onde ir, leva até lá.
+// Descritores saem da aba Oligômeros; o resto que o PolyCalc calcula roda pelo Novo cálculo; o importado vem da aba Cálculos.
+function missingResultLink(m, project) {
+  const [href, text] = ["rdkit", "mordred"].includes(m.id)
+    ? [`#/p/${project.uid}/oligomers`, "Calcular na aba Oligômeros"]
+    : m.mode === "compute" ? ["#/", "Rodar em Novo cálculo"] : [`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"];
+  return h("a", { class: "small", href }, `${text} →`);
+}
+
 async function tabDatasets(project, body) {
   const [datasets, protocols, monomers] = await Promise.all([
     api.get(`/api/projects/${project.uid}/datasets`), api.get(`/api/projects/${project.uid}/protocols`), api.get(`/api/projects/${project.uid}/monomers`),
@@ -1000,7 +1009,7 @@ async function tabDatasets(project, body) {
     return { id: m.id, check, n, proto, row: h("tr", {},
       h("td", {}, h("label", { class: "check", style: { margin: 0 } }, check, m.name)),
       h("td", { class: "n-col" }, n),
-      h("td", {}, protos.length ? proto : h("span", { class: "small muted" }, m.mode === "compute" ? "calcule na aba Oligômeros" : "importe na aba Cálculos"))) };
+      h("td", {}, protos.length ? proto : missingResultLink(m, project))) };
   });
 
   const syncMode = () => {

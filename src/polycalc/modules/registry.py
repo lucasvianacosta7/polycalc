@@ -129,7 +129,8 @@ MODULES: dict[str, ModuleSpec] = {
             summary="Otimização GFN2-xTB + IP/EA verticais (--vipea).",
             explanation=(
                 "Método semiempírico rápido para geometria e propriedades eletrônicas (orbitais de fronteira, "
-                "dipolo, quadrupolo, IP/EA). Na v1 o PolyCalc importa as saídas dos cálculos já executados."
+                "dipolo, quadrupolo, IP/EA). O pipeline roda o xtb (pacote, este computador ou cluster) e o PolyCalc "
+                "também importa saídas já calculadas."
             ),
             feature_prefix="xtb",
             outputs=_XTB_OUT,
