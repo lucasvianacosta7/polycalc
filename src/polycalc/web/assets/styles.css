@@ -813,3 +813,42 @@ button.side-pane, button.plan-card { color: var(--text); }
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   #app > *, .signin-card, .modal-card { animation: none !important; transform: none !important; }
 }
+
+/* ===== PR2 (Faber, UX 07/12): Novo cálculo em 3 passos e toggle de nível por gráfico. Bloco próprio, no fim,
+   para não colidir com o PR da Venustas (Fontes de luz e abas). ===== */
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.pipeline-layout.no-side { grid-template-columns: minmax(0, 1fr); }
+.wz-steps { display: flex; gap: 0; margin: 0 0 18px; padding: 0; list-style: none; }
+.wz-steps li { flex: 1; }
+.wz-steps button { width: 100%; display: flex; align-items: center; gap: 10px; justify-content: flex-start; padding: 10px 14px; border-radius: 0;
+  background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-bottom: 3px solid var(--border); font-weight: 500; }
+.wz-steps li:first-child button { border-radius: var(--radius) 0 0 var(--radius); }
+.wz-steps li:last-child button { border-radius: 0 var(--radius) var(--radius) 0; }
+.wz-steps button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.wz-steps .n { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; font-weight: 700;
+  background: var(--surface-2); border: 1px solid var(--border-control); color: var(--text); flex: none; }
+.wz-steps li.done button { color: var(--ok-text); }
+.wz-steps li.done .n { background: var(--ok-soft); border-color: var(--ok); color: var(--ok-text); }
+.wz-steps li.cur button { background: var(--accent-soft); color: var(--accent); border-bottom-color: var(--brand-cyan); font-weight: 600; }
+.wz-steps li.cur .n { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.wz-pane[hidden] { display: none; }
+.wz-title { font-family: var(--display-sans); font-size: 18px; font-weight: 600; margin: 0 0 14px; }
+.wz-title:focus { outline: none; }
+.wz-footer { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.wz-footer .ok { color: var(--ok-text); font-weight: 500; }
+.fld-label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+details.more { margin-top: 12px; }
+details.more > summary { cursor: pointer; color: var(--accent); font-weight: 500; padding: 6px 0; }
+details.more[open] > summary { margin-bottom: 8px; }
+.sumlist { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.sumlist li { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; background: var(--surface-2); border-radius: var(--radius); }
+.sumlist li b { min-width: 90px; }
+@media (max-width: 720px) { .wz-steps { flex-direction: column; } .wz-steps button { border-radius: var(--radius) !important; } }
+/* toggle de nível de cálculo por gráfico */
+.level-toggle { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
+.seg button .cnt { font-size: 11px; opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.seg button[disabled] { opacity: .45; cursor: not-allowed; }
+/* ===== fim do PR2 ===== */
+/* ===== PR2: cabeçalho do gráfico com o seletor de nível ===== */
+.chart-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.chart-head h2 { margin: 0; font-size: 16px; }

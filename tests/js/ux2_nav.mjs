@@ -181,8 +181,13 @@ const PIPE_FAIL = {
   enabled_stages: ["xtb"], stage_status: { POL_A_N1: { xtb: "failed" } },
 };
 const SCHEMA = {
-  stages: [{ id: "oligomer", title: "Oligômeros", always_on: true, program: "RDKit", summary: "Gera", params: [] }],
-  default_config: { stages: { oligomer: { enabled: true, params: {} } }, execution: { mode: "package" } },
+  // Mesmas etapas e o mesmo "ligado por padrão" do schema real (o atalho marcado depende disso).
+  stages: [{ id: "oligomer", title: "Oligômeros", always_on: true, program: "RDKit", summary: "Gera", params: [] },
+    ...["desc", "ff", "xtb", "dftb", "dft", "stda", "tddft", "md", "scan"].map((id) => ({ id, title: id, program: id, summary: id,
+      params: ["dft", "tddft"].includes(id) ? [{ key: "functional", options: [] }, { key: "basis" }] : [] }))],
+  default_config: { stages: { oligomer: { enabled: true, params: {} },
+    ...Object.fromEntries(["desc", "ff", "xtb", "dftb", "dft", "stda", "tddft", "md", "scan"].map((id) => [id, { enabled: !["dftb", "md", "scan"].includes(id), params: {} }])) },
+  execution: { mode: "package" } },
 };
 
 function respond(url, method = "GET") {
@@ -261,6 +266,12 @@ for (const hash of testHashes) {
     h1,
     h2: h2.slice(0, 4),
     hasErrorCallout: find(appEl, (e) => e.className.includes("callout fail")).length > 0,
+    // Novo cálculo em 3 passos (07/12): trilho, passo atual e quais painéis estão visíveis.
+    steps: find(appEl, (e) => e.tagName === "ol" && e.className.includes("wz-steps"))
+      .flatMap((ol) => find(ol, (e) => e.tagName === "button").map((bt) => `${bt.textContent}${bt.getAttribute("aria-current") === "step" ? " *" : ""}`)),
+    panesShown: find(appEl, (e) => e.className.includes("wz-pane") && !e.hidden && e.getAttribute("hidden") === null).map((e) => e.getAttribute("id")),
+    presets: find(appEl, (e) => e.getAttribute("aria-label") === "Atalhos de etapas")
+      .flatMap((g) => find(g, (e) => e.tagName === "button").map((bt) => `${bt.textContent}${bt.getAttribute("aria-pressed") === "true" ? " *" : ""}`)),
   };
 }
 

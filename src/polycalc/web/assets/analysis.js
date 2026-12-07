@@ -57,6 +57,26 @@ const eV = (v) => (v === null || v === undefined ? "—" : fmtNumber(v, 3));
 // Aba "Análises" do projeto
 // ---------------------------------------------------------------------------
 
+// Toggle de nível de cálculo por gráfico (maquete 03 aprovada, 07/12/2026): cada gráfico tem o seu seletor; os botões
+// vêm dos métodos presentes nos dados, com quantos polímeros têm cada um, e "Sobrepor níveis" desenha todos juntos.
+export const METHOD_ORDER = ["xtb", "stda", "dftb", "dft", "tddft"];
+export const METHOD_NAME = { xtb: "xTB", stda: "sTDA-xTB", dftb: "DFTB+", dft: "DFT", tddft: "TD-DFT" };
+export function methodsPresent(labels, moduleOf, haveOf, total) {
+  const ids = [...new Set(labels.map(moduleOf))];
+  ids.sort((a, b) => (METHOD_ORDER.indexOf(a) + 1 || 99) - (METHOD_ORDER.indexOf(b) + 1 || 99));
+  return ids.map((id) => ({ id, name: METHOD_NAME[id] || id || "outro", have: haveOf(id), total }));
+}
+export function levelToggle(chart, methods, current, onPick) {
+  if (!methods.length) return null;
+  const btn = (id, label, extra, aria) => h("button", { type: "button", class: current === id ? "on" : "", "aria-pressed": String(current === id),
+    "aria-label": aria, onclick: () => { if (current !== id) onPick(id); } }, label, extra);
+  return h("div", { class: "level-toggle" }, h("span", { "aria-hidden": "true" }, "Nível de cálculo"),
+    h("div", { class: "seg small", role: "group", "aria-label": `Nível de cálculo do gráfico ${chart}` },
+      methods.map((m) => btn(m.id, m.name, h("span", { class: "cnt", "aria-hidden": "true" }, `${m.have}/${m.total}`),
+        `${m.name}: ${m.have} de ${m.total} polímeros`)),
+      methods.length > 1 ? btn("", "Sobrepor níveis", null, "Sobrepor níveis: todos os métodos juntos") : null));
+}
+
 export async function tabAnalysis(project, body) {
   const base = `/api/projects/${project.uid}`;
   const ov = await api.get(`${base}/analysis/overview`);
@@ -73,7 +93,10 @@ export async function tabAnalysis(project, body) {
     levelLabels: null, x: null, y: null, convLabel: null, convPolymer: "", expKey: null,
     polymers: null,  // E22: polímeros nos gráficos (null = todos)
     specAll: true, specLabel: null,  // UX v2: espectro abre com todos os polímeros que têm espectro, um protocolo por vez
+    specMethod: null, levelMethod: null,  // toggle de nível por gráfico: null = escolha padrão; "" = sobrepor níveis
   };
+  const moduleOf = (label) => ov.labels.find((l) => l.label === label)?.module || "";
+  const chartHead = (title, toggle) => h("div", { class: "chart-head" }, h("h2", {}, title), toggle);
   const polyParam = () => (st.polymers ? st.polymers.join(",") : null);
   // UX v2: leituras desta aba guardadas por 30 s, para trocar de seletor sem repetir a mesma consulta.
   const memo = new Map();
@@ -144,8 +167,16 @@ export async function tabAnalysis(project, body) {
 
   async function drawLevels() {
     const data = await get(levelsUrl(st.n));
+    const withData = data.polymers.filter((p) => p.series.length);
+    const methods = methodsPresent(data.labels, moduleOf,
+      (m) => withData.filter((p) => p.series.some((sr) => moduleOf(sr.label) === m)).length, withData.length);
+    if (st.levelMethod === null || (st.levelMethod && !methods.some((m) => m.id === st.levelMethod))) {
+      st.levelMethod = methods.some((m) => m.id === "xtb") ? "xtb" : (methods[0]?.id ?? "");
+    }
     if (!st.levelTouched) st.levelLabels = data.labels.slice(0, 4);  // sem escolha explícita, mostra os protocolos deste N
-    const chosen = st.levelLabels.filter((l) => data.labels.includes(l));
+    // Um nível escolhido = os protocolos desse método; "Sobrepor níveis" = a escolha livre por protocolo (até 6).
+    const chosen = st.levelMethod ? data.labels.filter((l) => moduleOf(l) === st.levelMethod).slice(0, 6)
+      : st.levelLabels.filter((l) => data.labels.includes(l));
     const hasExp = data.polymers.some((p) => p.experimental.homo || p.experimental.lumo);
     const checks = h("div", { class: "chips", role: "group", "aria-label": "Protocolos no diagrama" },
       data.labels.map((label) => h("button", { type: "button", class: `chip with-swatch ${chosen.includes(label) ? "on" : ""}`, "aria-pressed": String(chosen.includes(label)),
@@ -165,9 +196,10 @@ export async function tabAnalysis(project, body) {
         lumo: p.experimental.lumo?.mean ?? null, gap: p.experimental.gap?.mean ?? null, note: `${p.experimental.homo?.n || p.experimental.lumo?.n} medida(s)` }] : []),
     ]);
     return [
+      chartHead("Níveis de energia (HOMO e LUMO)", levelToggle("Níveis de energia", methods, st.levelMethod, (id) => { st.levelMethod = id; draw(); })),
       h("div", { class: "analysis-controls" }, nPicker(), variantPicker(),
         hasExp ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExp, onchange: (e) => { st.showExp = e.target.checked; draw(); } }), "mostrar experimental") : null),
-      h("div", {}, h("label", {}, "Protocolos (até 6)"), checks),
+      st.levelMethod ? null : h("div", {}, h("label", {}, "Protocolos (até 6)"), checks),
       hasExp && st.showExp ? legend([{ label: "Experimental", cls: "experimental", dashed: true }]) : null,
       data.missing ? whyNote(data.missing, "Sem HOMO/LUMO")
         : missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
@@ -198,8 +230,17 @@ export async function tabAnalysis(project, body) {
     let parts = withSpec.filter((d) => !drawable(d) || ++slots <= 6);
     const labels = [...new Set(parts.flatMap((d) => d.series.map((sr) => sr.label)))].sort();
     const cover = (l) => parts.filter((d) => d.series.some((sr) => sr.label === l)).length;
+    const mostCovered = (ls) => ls.reduce((a, b) => (cover(b) > cover(a) ? b : a));
+    const methods = methodsPresent(labels, moduleOf,
+      (m) => parts.filter((d) => d.series.some((sr) => moduleOf(sr.label) === m)).length, parts.length);
+    if (st.specMethod === null || (st.specMethod && !methods.some((m) => m.id === st.specMethod))) {
+      st.specMethod = labels.length ? moduleOf(mostCovered(labels)) : "";
+    }
+    // Nível escolhido: um protocolo desse método (o que mais polímeros têm); "Sobrepor níveis": todos os protocolos.
+    const inMethod = st.specMethod ? labels.filter((l) => moduleOf(l) === st.specMethod) : labels;
     let label = st.specLabel;
-    if (label === null || (label && !labels.includes(label))) label = parts.length > 1 && labels.length ? labels.reduce((a, b) => (cover(b) > cover(a) ? b : a)) : "";
+    if (!st.specMethod) label = "";
+    else if (label === null || !inMethod.includes(label)) label = inMethod.length ? mostCovered(inMethod) : "";
     const multi = parts.length > 1;
     const tag = (sr) => (multi && !label ? `${sr.polymer} · ${sr.label}` : multi ? sr.polymer : sr.label);
     const pick = (ps) => ps.flatMap((d) => d.series.filter((sr) => !label || sr.label === label).map((sr) => ({ ...sr, polymer: d.polymer })));
@@ -244,17 +285,18 @@ export async function tabAnalysis(project, body) {
     const lackText = lacking.length ? `Sem ${label} com N = ${st.n}: ${lacking.join(", ")}.` : "";
     const top = [noSpecText, lackText, drawn.length ? blindText : ""].filter(Boolean).join(" ");
     return [
+      chartHead("Espectro de absorção", levelToggle("Espectro de absorção", methods, st.specMethod, (id) => { st.specMethod = id; st.specLabel = null; draw(); })),
       h("div", { class: "analysis-controls" },
         st.polymers ? h("div", { class: "small muted" }, `Polímeros marcados acima: ${st.polymers.length}.`)
           : picker("Polímero", [["*", "todos com espectro"], ...ov.polymers.map((p) => [p, p])], st.specAll ? "*" : st.polymer,
             (v) => { st.specAll = v === "*"; if (!st.specAll) st.polymer = v; draw(); }),
-        labels.length > 1 ? picker("Protocolo", [["", "todos"], ...labels.map((l) => [l, l])], label, (v) => { st.specLabel = v; draw(); }) : null,
+        st.specMethod && inMethod.length > 1 ? picker("Protocolo", inMethod.map((l) => [l, l]), label, (v) => { st.specLabel = v; draw(); }) : null,
         nPicker(), variantPicker(),
         h("div", {}, h("label", { for: "an-fwhm" }, "Largura FWHM (nm)"), fwhm),
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva")),
       top ? h("div", { class: "callout warn small", role: "note" }, top) : null,
       !complete ? h("p", { class: "small muted" }, "Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”.") : null,
-      nDrawable > 6 ? h("p", { class: "small muted" }, `Mostrando 6 de ${nDrawable} curvas. Escolha um protocolo.`) : null,
+      nDrawable > 6 ? h("p", { class: "small muted" }, `Mostrando 6 de ${nDrawable} curvas. Escolha um nível de cálculo.`) : null,
       drawn.length ? legend(series) : null,
       drawn.length
         ? xyChart({ series, xDomain, width: 960, xLabel: "Comprimento de onda (nm)", yLabel: st.normalize ? "Intensidade normalizada" : "Intensidade (força de oscilador alargada)",

@@ -172,8 +172,16 @@ const out = {
     chipSwatches: find(body, (e) => e.tagName === "button" && has(e, "chip") && find(e, (x) => has(x, "swatch")).length).length,
   },
 };
+// Toggle de nível por gráfico (07/12): abre no xTB; "Sobrepor níveis" volta à escolha livre por protocolo.
+const toggleOf = (root) => find(root, (e) => has(e, "level-toggle")).map((tg) => find(tg, (e) => e.tagName === "button")
+  .map((bt) => `${bt.textContent}${bt.getAttribute("aria-pressed") === "true" ? " *" : ""}`));
+out.levels.toggle = toggleOf(body);
+await tab(body, "Sobrepor níveis");
+out.levelsOverlay = { notes: notes(body), toggle: toggleOf(body),
+  chipSwatches: find(body, (e) => e.tagName === "button" && has(e, "chip") && find(e, (x) => has(x, "swatch")).length).length };
 await tab(body, "Espectros");
 out.spectra = readSpectra(body);
+out.spectra.toggle = toggleOf(body);
 await choose(body, "an-pol-mero", "P3HT");
 out.spectraOne = readSpectra(body);
 await tab(body, "Níveis de energia");

@@ -289,8 +289,13 @@ def test_ux2_levels_open_on_the_most_complete_n(ux2_screen):
     lv = ux2_screen["levels"]
     assert lv["n"] == ["1"]
     assert lv["categories"] == ["D18", "P3HT", "PM6", "PTQ10"]
-    assert lv["notes"] == ["Parcial com N = 1: D18 e PM6 sem TD-DFT teste/base."]   # o que falta é dito
-    assert lv["legends"] == 0 and lv["chipSwatches"] == 2                              # cor no botão, sem legenda repetida
+    # Toggle de nível (07/12): abre só no xTB, que os 4 têm; botões vêm dos métodos presentes, com a contagem.
+    assert lv["toggle"] == [["xTB4/4 *", "TD-DFT2/4", "Sobrepor níveis"]]
+    assert lv["notes"] == [] and lv["chipSwatches"] == 0
+    over = ux2_screen["levelsOverlay"]
+    assert over["toggle"] == [["xTB4/4", "TD-DFT2/4", "Sobrepor níveis *"]]
+    assert over["notes"] == ["Parcial com N = 1: D18 e PM6 sem TD-DFT teste/base."]   # o que falta é dito
+    assert lv["legends"] == 0 and over["chipSwatches"] == 2                            # cor no botão, sem legenda repetida
 
 
 def test_ux2_spectra_open_with_every_polymer_that_has_one(ux2_screen):
@@ -496,10 +501,20 @@ def test_ux2_lote3_advanced_group_starts_collapsed_and_follows_active_route(ux2_
         assert res[h_route]["hasErrorCallout"] is False, h_route
 
 
+def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
+    """Maquete 01 aprovada (07/12): três passos, só o primeiro visível, e os três atalhos de etapas."""
+    home = ux2_nav["results"]["#/"]
+    assert home["steps"] == ["1Estrutura *", "2Etapas", "3Executar"]
+    assert home["panesShown"] == ["sec-estrutura"]
+    assert [p.removesuffix(" *") for p in home["presets"]] == ["Rápido", "Padrão", "Completo"]
+    # O padrão do schema liga descritores, campo de força, xTB, DFT, sTDA e TD-DFT = o atalho "Completo".
+    assert home["presets"] == ["Rápido", "Padrão", "Completo *"]
+
+
 def test_ux2_lote3_legacy_routes_keep_opening_their_screens(ux2_nav):
     """Rotas antigas (#/, #/projects, #/env, #/install, #/benchmark, #/p/..., #/m/...) seguem abrindo as mesmas telas."""
     res = ux2_nav["results"]
-    assert res["#/"]["h1"] == ["Novo cálculo"] and "Estrutura" in res["#/"]["h2"]
+    assert res["#/"]["h1"] == ["Novo cálculo"] and "Qual é a unidade repetitiva?" in res["#/"]["h2"]
     assert res["#/projects"]["h1"] == ["Estudos"] and res["#/projects"]["h2"] == ["Novo estudo"]
     assert res["#/env"]["h1"] == ["Ambiente"] and "Perfis de cluster" in res["#/env"]["h2"]
     assert res["#/install"]["h1"] == ["Instalação"] and "1. PolyCalc" in res["#/install"]["h2"]
