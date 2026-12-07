@@ -60,6 +60,12 @@ def external_quantities(uid: str, request: Request, s: Session = Depends(get_ses
     return external.for_project(request.app.state.settings.home, svc.get_project(s, uid))
 
 
+@router.get("/projects/{uid}/analysis/experimental-curves")
+def experimental_curves(uid: str, request: Request, s: Session = Depends(get_session)):
+    """Curvas experimentais (λ × intensidade) do CSV local da home, para sobrepor aos espectros calculados."""
+    return external.curves_for_project(request.app.state.settings.home, svc.get_project(s, uid))
+
+
 @router.get("/projects/{uid}/analysis/overview")
 def overview(uid: str, s: Session = Depends(get_session)):
     project, records, exp = _context(s, uid)

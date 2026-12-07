@@ -48,3 +48,25 @@ def test_missing_columns(tmp_path):
     (tmp_path / external.FILE_NAME).write_text("estudo,valor\nA,1\n", encoding="utf-8")
     rows, errors = external.read(tmp_path)
     assert rows == [] and "faltam as colunas" in errors[0]
+
+
+CURVE_HEADER = "estudo,polimero,curva,comprimento_nm,intensidade,fonte,sha256,nota\n"
+
+
+def test_curves_grouped_sorted_and_filtered(tmp_path):
+    (tmp_path / external.CURVES_FILE).write_text(CURVE_HEADER + "\n".join([
+        f"EST-A,Poli,Solução,410,0.5,c.csv,{SHA},",
+        f"EST-A,Poli,Solução,400,\"0,2\",c.csv,{SHA},",
+        "EST-A,Poli,Filme,400,0.1,c.csv,,ilustrativo",
+        "EST-A,Poli,Filme,x,0.1,c.csv,,",
+        "EST-B,Outro,Solução,400,1,c.csv,,",
+    ]) + "\n", encoding="utf-8")
+    out = external.curves_for_project(tmp_path, SimpleNamespace(code="EST-A", uid="PRJ-1"))
+    assert [c["label"] for c in out["curves"]] == ["Filme", "Solução"]
+    sol = out["curves"][1]
+    assert sol["wavelength_nm"] == [400.0, 410.0] and sol["intensity"] == [0.2, 0.5] and sol["sha256"] == SHA
+    assert out["curves"][0]["note"] == "ilustrativo" and len(out["errors"]) == 1
+
+
+def test_curves_without_file(tmp_path):
+    assert external.curves_for_project(tmp_path, SimpleNamespace(code="A", uid="B")) == {"curves": [], "errors": []}

@@ -71,3 +71,49 @@ def for_project(home: Path | None, project: Project) -> dict:
     mine = [r for r in rows if r["study"] in keys]
     mine.sort(key=lambda r: (r["quantity"], r["method"], r["polymer"], r["n_units"]))
     return {"rows": mine, "errors": errors}
+
+
+CURVES_FILE = "curvas_experimentais.csv"
+CURVE_COLUMNS = ("estudo", "polimero", "curva", "comprimento_nm", "intensidade", "fonte", "sha256", "nota")
+
+
+def curves_for_project(home: Path | None, project: Project) -> dict:
+    """Curvas experimentais (λ × intensidade) do estudo, de ``curvas_experimentais.csv`` na home: uma curva por
+    (polímero, nome da curva), pontos em ordem de λ. Só para sobrepor aos espectros; o PolyCalc não ajusta nada."""
+    if home is None:
+        return {"curves": [], "errors": []}
+    try:
+        text = (Path(home) / CURVES_FILE).read_text(encoding="utf-8-sig")
+    except OSError:
+        return {"curves": [], "errors": []}
+    reader = csv.DictReader(text.splitlines())
+    absent = [c for c in CURVE_COLUMNS[:6] if c not in (reader.fieldnames or [])]
+    if absent:
+        return {"curves": [], "errors": [f"{CURVES_FILE}: faltam as colunas {', '.join(absent)}"]}
+    keys = {k for k in (project.code, project.uid) if k}
+    curves: dict[tuple[str, str], dict] = {}
+    errors: list[str] = []
+    for line, raw in enumerate(reader, start=2):
+        row = {k: (raw.get(k) or "").strip() for k in CURVE_COLUMNS}
+        if row["estudo"] not in keys:
+            continue
+        try:
+            x = float(row["comprimento_nm"].replace(",", "."))
+            y = float(row["intensidade"].replace(",", "."))
+        except ValueError:
+            errors.append(f"linha {line}: comprimento e intensidade devem ser números")
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)) or x <= 0 or not row["polimero"] or not row["curva"]:
+            errors.append(f"linha {line}: falta polímero ou curva, ou valor inválido")
+            continue
+        sha = row["sha256"].lower()
+        curve = curves.setdefault((row["polimero"], row["curva"]), {
+            "polymer": row["polimero"], "label": row["curva"], "source": row["fonte"],
+            "sha256": sha if _SHA.match(sha) else None, "note": row["nota"] or None, "points": []})
+        curve["points"].append((x, y))
+    out = []
+    for curve in curves.values():
+        pts = sorted(curve.pop("points"))
+        out.append({**curve, "wavelength_nm": [p[0] for p in pts], "intensity": [p[1] for p in pts]})
+    out.sort(key=lambda c: (c["polymer"], c["label"]))
+    return {"curves": out, "errors": errors}

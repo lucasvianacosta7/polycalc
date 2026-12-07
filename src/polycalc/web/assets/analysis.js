@@ -173,12 +173,15 @@ export async function tabAnalysis(project, body) {
     variant: ov.variants.length === 1 ? ov.variants[0] : (ov.variants.includes("truncated") ? "truncated" : ov.variants[0]),
     quantity: "homo", fwhm: 25, normalize: true, xAxis: "inv", polymer: null, showExp: true,
     levelLabels: null, x: null, y: null, convLabel: null, convPolymer: "", expKey: null,
+    showExpCurves: true,
     polymers: null,  // E22: polímeros nos gráficos (null = todos)
     specAll: true, specLabel: null,  // UX v2: espectro abre com todos os polímeros que têm espectro, um protocolo por vez
     specMethod: null, levelMethod: null,  // toggle de nível por gráfico: null = escolha padrão; "" = sobrepor níveis
   };
   // Grandezas calculadas fora do PolyCalc (CSV local da home); a sub-aba só aparece quando há linhas.
   const ext = await api.get(`${base}/analysis/external`).catch(() => ({ rows: [], errors: [] }));
+  // Curvas experimentais (λ × intensidade) do CSV local da home; aparecem tracejadas nos espectros do mesmo polímero.
+  const expCurves = await api.get(`${base}/analysis/experimental-curves`).catch(() => ({ curves: [], errors: [] }));
   const moduleOf = (label) => ov.labels.find((l) => l.label === label)?.module || "";
   const chartHead = (title, toggle) => h("div", { class: "chart-head" }, h("h2", {}, title), toggle);
   const polyParam = () => (st.polymers ? st.polymers.join(",") : null);
@@ -340,13 +343,20 @@ export async function tabAnalysis(project, body) {
     const blind = curves.filter((sr) => !bright(sr));
     const drawn = curves.filter(bright).slice(0, 6);
     const nDrawable = curves.length - blind.length;
-    const xDomain = drawn.length && drawn[0].window_nm ? [Math.min(...drawn.map((sr) => sr.window_nm[0])), Math.max(...drawn.map((sr) => sr.window_nm[1]))] : undefined;
+    const shownPolymers = new Set(drawn.map((sr) => sr.polymer));
+    const expShown = st.showExpCurves && drawn.length ? expCurves.curves.filter((c) => shownPolymers.has(c.polymer)) : [];
+    const spans = [...drawn.map((sr) => sr.window_nm).filter(Boolean), ...expShown.map((c) => [c.wavelength_nm[0], c.wavelength_nm[c.wavelength_nm.length - 1]])];
+    const xDomain = drawn.length && drawn[0].window_nm ? [Math.min(...spans.map((w) => w[0])), Math.max(...spans.map((w) => w[1]))] : undefined;
     const series = drawn.map((sr, i) => {
       const top = Math.max(1e-12, ...sr.intensity);
       // IRIS: as séries 1 e 2 são dois azuis; a 2ª vai tracejada para não depender só da cor.
       return { label: tag(sr), cls: seriesClass(i), line: true, markers: false, dashed: i === 1,
         points: sr.wavelength_nm.map((x, k) => ({ x, y: st.normalize ? sr.intensity[k] / top : sr.intensity[k] })) };
-    });
+    }).concat(expShown.map((c, j) => {
+      const top = Math.max(1e-12, ...c.intensity);
+      return { label: `Experimental · ${multi ? `${c.polymer} · ` : ""}${c.label}`, cls: seriesClass(drawn.length + j), line: true, markers: false, dashed: true,
+        points: c.wavelength_nm.map((x, k) => ({ x, y: c.intensity[k] / top })) };
+    }));
     const who = (sr) => (!multi ? sr.label : label ? sr.polymer : `${sr.polymer} · ${sr.label}`);
     const outside = (sr) => (sr.n_below ?? 0) + (sr.n_above ?? 0);
     const out = drawn.filter((sr) => outside(sr) > 0).map((sr) => `${who(sr)}, ${outside(sr)} de ${sr.n_states} estados${sr.n_bright_outside ? "" : " (todos com f < 0,01)"}`);
@@ -377,7 +387,8 @@ export async function tabAnalysis(project, body) {
         st.specMethod && inMethod.length > 1 ? picker("Protocolo", inMethod.map((l) => [l, l]), label, (v) => { st.specLabel = v; draw(); }) : null,
         nPicker(), variantPicker(),
         h("div", {}, h("label", { for: "an-fwhm" }, "Largura FWHM (nm)"), fwhm),
-        h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva")),
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva"),
+        expCurves.curves.length ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExpCurves, onchange: (e) => { st.showExpCurves = e.target.checked; draw(); } }), "mostrar curvas experimentais") : null),
       top ? h("div", { class: "callout warn small", role: "note" }, top) : null,
       !complete ? h("p", { class: "small muted" }, "Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”.") : null,
       nDrawable > 6 ? h("p", { class: "small muted" }, `Mostrando 6 de ${nDrawable} curvas. Escolha um nível de cálculo.`) : null,
@@ -388,6 +399,7 @@ export async function tabAnalysis(project, body) {
         : h("div", { class: "empty" }, blind.length ? blindText : `Nenhum espectro (sTDA ou TD-DFT)${where} com N = ${st.n}.`),
       out.length || cut.length ? h("div", { class: "callout warn small", role: "note" },
         [out.length ? `Fora do eixo (só a cauda aparece): ${out.join("; ")}.` : "", cut.length ? `Curva cortada na borda: ${andList(cut)}.` : ""].filter(Boolean).join(" ")) : null,
+      expShown.length ? h("p", { class: "origin-note" }, `Tracejadas: curvas experimentais do polímero (normalizadas; ${expShown.map((c) => `${c.label}${c.note ? ` — ${c.note}` : ""}`).join("; ")}). O oligômero calculado com N = ${st.n} é uma cadeia curta: quanto menor N, mais para o UV ele absorve; o polímero real, de cadeia longa, absorve no visível. Compare a tendência com N, não o pico de um N só.`) : null,
       h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental. Descritores e CSV usam a janela de 250–1200 nm.`),
       rows.length ? dataTable([{ label: "Polímero", key: "polymer" }, { label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
         { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados") : null,
