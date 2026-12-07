@@ -90,6 +90,7 @@ function route(url) {
   throw new Error(`rota não prevista no teste: ${url}`);
 }
 globalThis.fetch = async (url) => {
+  if (url.endsWith("/refresh") && refreshError === "__sem_servidor") { calls.push(url); throw new TypeError("Failed to fetch"); }
   const data = route(url);
   const failed = data && data.__error;
   const b = JSON.stringify(failed ? { error: { message: data.__error } } : data);
@@ -223,5 +224,7 @@ const remoteRun = async (error) => {
 out.remote = {
   refused: await remoteRun("Permission denied (publickey)"),
   offline: await remoteRun("Computador de cálculo fora do ar: não consegui falar com calc."),
+  noServer: await remoteRun("__sem_servidor"),
 };
+out.remote.noServerText = modalBody.textContent.includes("o PolyCalc não respondeu") && !modalBody.textContent.includes("Failed to fetch");
 console.log(JSON.stringify(out));

@@ -1083,8 +1083,10 @@ export async function showPipeline(uid) {
           await api.post(`/api/pipeline/${uid}/refresh`);
           remoteFails = 0;
         } catch (err) {
+          // "fora do ar" ou o próprio PolyCalc sem resposta (erro que não veio da API): tenta mais 2 vezes.
+          const transient = err.status === undefined || /fora do ar/i.test(err.message);
           remoteFails += 1;
-          if (!/fora do ar/i.test(err.message) || remoteFails >= 3) remoteStopped = err.message;
+          if (!transient || remoteFails >= 3) remoteStopped = err.status === undefined ? "o PolyCalc não respondeu." : err.message;
         }
       }
       if (modal.hidden || !liveHost.isConnected) return;

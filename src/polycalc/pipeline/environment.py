@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -265,6 +266,22 @@ _OFFLINE = re.compile(r"could not resolve hostname|connection timed out|operatio
 
 def is_offline(text: str) -> bool:
     return bool(_OFFLINE.search(text or ""))
+
+
+_DENIED = re.compile(r"permission denied|authentication failed|auth.*fail|host key|too many authentication", re.IGNORECASE)
+
+
+def status_error_message(exc: BaseException, profile_name: str) -> str:
+    """Falha ao consultar o andamento de um job já enviado, em português e sem usuário, host ou IP (o texto do ssh vai
+    só para o log local). O cálculo continua na máquina: não sugere trocar de perfil."""
+    text = str(exc)
+    if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError, ConnectionError, socket.gaierror)) or is_offline(text):
+        return (f"Computador de cálculo fora do ar: não consegui falar com {profile_name} para ver o andamento. "
+                "Confira a conexão de rede (e a VPN, se ela for necessária); o cálculo continua lá.")
+    if _DENIED.search(text):
+        return (f"O computador de cálculo {profile_name} recusou o acesso (chave ou senha). Confira o perfil em "
+                "Ambiente; o cálculo continua lá.")
+    return f"Não consegui ler o andamento em {profile_name}; o cálculo continua lá. Tente de novo em alguns minutos."
 
 
 def offline_message(profile_name: str) -> str:

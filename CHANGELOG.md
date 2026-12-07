@@ -30,7 +30,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - Envio ao computador de cálculo: com o job ainda não terminado, a janela aberta consulta a máquina a cada 30 s e
     diz isso ("↻ Atualizar andamento" no lugar de "consultar cluster"); para no primeiro erro que não é "fora do ar"
     (ex.: chave recusada, que repetida pode fazer a máquina bloquear o servidor) e depois de 3 "fora do ar" seguidos,
-    dizendo o motivo. Envio que falhou sem job: sem andamento em
+    dizendo o motivo. A consulta do andamento responde em português e sem usuário, host nem IP ("fora do ar",
+    "recusou o acesso" ou "não consegui ler o andamento"; o texto do ssh vai só para o log local). Envio que falhou sem job: sem andamento em
     frases, sem "Ver resultados" e pontos "não enviado" na barra Execuções. O texto do perfil padrão diz que ele vale
     mesmo com os programas neste computador.
   - "Baixar figura (PNG)" funciona com a política de segurança da página (imagem por `data:`); CSV com texto que

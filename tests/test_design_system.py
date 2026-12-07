@@ -439,6 +439,8 @@ def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):
     refused, offline = ux2_pipeline["remote"]["refused"], ux2_pipeline["remote"]["offline"]
     assert refused["delays"] == [30000] and refused["refreshes"] == 1 and refused["timersLeft"] == 0 and refused["stopped"]
     assert offline["refreshes"] == 3 and offline["timersLeft"] == 0 and offline["stopped"] and offline["button"] == 1
+    no_server = ux2_pipeline["remote"]["noServer"]           # o próprio PolyCalc sem resposta: como "fora do ar"
+    assert no_server["refreshes"] == 3 and no_server["stopped"] and ux2_pipeline["remote"]["noServerText"]
 
 
 def test_leigo_r1_item4_package_ready_shows_download_without_reopening(ux2_pipeline):
