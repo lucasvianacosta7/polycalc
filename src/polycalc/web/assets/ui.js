@@ -399,6 +399,45 @@ export function spectrumChart(spectrum, { width = 760, height = 260 } = {}) {
   return svg;
 }
 
+// Sprint leigo R1, item 5: baixar a figura como PNG. O SVG da tela usa classes e variáveis de CSS; a cópia leva os
+// estilos calculados em cada elemento, para a imagem sair igual fora da página (fundo branco, 2× a resolução).
+const SVG_STYLE = ["fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity", "fill-opacity", "opacity",
+  "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline", "visibility", "display"];
+export async function downloadSvgAsPng(svg, filename, { scale = 2 } = {}) {
+  const box = svg.viewBox?.baseVal;
+  const width = box?.width || svg.clientWidth || 760, height = box?.height || svg.clientHeight || 260;
+  const copy = svg.cloneNode(true);
+  const from = [svg, ...svg.querySelectorAll("*")], to = [copy, ...copy.querySelectorAll("*")];
+  from.forEach((el, i) => {
+    const cs = getComputedStyle(el);
+    to[i].setAttribute("style", SVG_STYLE.map((k) => `${k}:${cs.getPropertyValue(k)}`).join(";"));
+  });
+  copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  copy.setAttribute("width", width);
+  copy.setAttribute("height", height);
+  // data: e não blob: — a política de segurança da página (img-src 'self' data:) bloqueia imagem vinda de blob:.
+  const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+  const img = new Image();
+  await new Promise((ok, fail) => { img.onload = ok; img.onerror = fail; img.src = url; });
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale; canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
+  downloadBlob(blob, filename);
+}
+export function downloadBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 export function parseNList(text) {
   const out = new Set();
   for (const part of String(text).split(/[,;\s]+/)) {

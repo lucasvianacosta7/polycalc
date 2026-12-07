@@ -152,7 +152,8 @@ const choose = async (root, id, value) => { const s = select(root, id); s.value 
 const tab = async (root, name) => { find(root, (e) => e.tagName === "button" && e.textContent === name)[0].fire("click"); await settle(); };
 
 const assets = path.resolve(process.argv[2]);
-const { tabAnalysis } = await import(pathToFileURL(path.join(assets, "analysis.js")).href);
+const { ANSWER, tabAnalysis } = await import(pathToFileURL(path.join(assets, "analysis.js")).href);
+ANSWER.show = false;  // os cenários abaixo leem os gráficos; o cartão de resposta tem o cenário próprio, no fim
 const { levelDiagram } = await import(pathToFileURL(path.join(assets, "charts.js")).href);
 
 // Cenário base
@@ -227,4 +228,21 @@ await settle();
 await tab(off, "Espectros");
 out.fora = readSpectra(off);
 calls.splice(0);
+
+// Sprint leigo R1, item 5: cartão de resposta no topo (λmax da transição mais forte; níveis de DFT/TD-DFT antes do xTB).
+SC = SCENARIOS.base;
+ANSWER.show = true;
+const ans = new Element("div");
+await tabAnalysis({ uid: "PRJ-TESTE-5" }, ans);
+await settle(); await settle();
+const card = () => find(ans, (e) => has(e, "answer") && e.tagName === "section")[0];
+const items = () => find(card(), (e) => has(e, "answer-item")).map((e) => e.textContent);
+out.answer = { first: items(), buttons: find(card(), (e) => e.tagName === "button" && !has(e, "on") && e.textContent.startsWith("Baixar"))
+  .map((b) => `${b.textContent}${b.getAttribute("disabled") !== null && b.getAttribute("disabled") !== "false" ? " (desligado)" : ""}`) };
+const pol = find(card(), (e) => e.tagName === "select" && e.getAttribute("aria-label") === "Polímero")[0];
+pol.value = "P3HT"; pol.fire("change");
+await settle(); await settle();
+out.answer.p3ht = items();
+out.answer.note = find(card(), (e) => e.tagName === "p" && e.textContent.startsWith("Níveis do")).map((e) => e.textContent);
+out.answer.chart = find(card(), (e) => e.tagName === "svg").length;
 console.log(JSON.stringify(out));

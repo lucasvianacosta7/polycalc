@@ -638,3 +638,19 @@ def test_fetch_results_importantes_e_completos(tmp_path):
 def test_fetch_results_falha_com_o_motivo_do_cluster(tmp_path):
     with pytest.raises(env.RemoteError, match="erro remoto"):
         env.fetch_results(BytesConn(b"", code=2), "/scratch/pesquisador/pkg", tmp_path)
+
+
+@pytest.mark.parametrize(("stderr", "expected"), [
+    ("ssh: connect to host maquina.exemplo port 22: Operation timed out", "fora do ar"),
+    ("usuario@maquina.exemplo: Permission denied (publickey).", "recusou o acesso"),
+    ("bash: /trabalho/x: Input/output error", "Não consegui ler o andamento"),
+])
+def test_refresh_errors_are_plain_portuguese_without_host(world, stderr, expected):
+    """Sprint leigo R1 (#41 r3, Venustas): a consulta do andamento não repassa o texto do ssh (com usuário@host); a
+    janela para de consultar e mostra a frase. A rota responde com a mesma frase."""
+    _, uid = remote_pipeline(world)
+    world["conn"].run = lambda command, timeout=120: (255, "", stderr)
+    r = world["client"].post(f"/api/pipeline/{uid}/refresh")
+    message = r.json()["error"]["message"]
+    assert r.status_code >= 400 and expected in message and "maquina.exemplo" not in message and "usuario" not in message
+    assert "o cálculo continua lá" in message and "outro perfil" not in message

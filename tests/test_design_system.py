@@ -433,6 +433,16 @@ def test_ux2_pipeline_links_to_the_charts(ux2_pipeline):
     assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
 
 
+def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):
+    """Job no computador de cálculo: consulta a cada 30 s com a janela aberta; chave recusada para na primeira falha
+    (repetir pode fazer a máquina bloquear o servidor) e "fora do ar" para depois de 3 seguidas, com o motivo na tela."""
+    refused, offline = ux2_pipeline["remote"]["refused"], ux2_pipeline["remote"]["offline"]
+    assert refused["delays"] == [30000] and refused["refreshes"] == 1 and refused["timersLeft"] == 0 and refused["stopped"]
+    assert offline["refreshes"] == 3 and offline["timersLeft"] == 0 and offline["stopped"] and offline["button"] == 1
+    no_server = ux2_pipeline["remote"]["noServer"]           # o próprio PolyCalc sem resposta: como "fora do ar"
+    assert no_server["refreshes"] == 3 and no_server["stopped"] and ux2_pipeline["remote"]["noServerText"]
+
+
 def test_leigo_r1_item4_package_ready_shows_download_without_reopening(ux2_pipeline):
     """Sprint leigo R1, item 4: o pacote fica pronto com a janela aberta; baixar, passos e arquivos chegam pela leitura de 3 s."""
     pkg = ux2_pipeline["pkg"]
@@ -511,14 +521,45 @@ def test_ux2_lote3_advanced_group_starts_collapsed_and_follows_active_route(ux2_
         assert res[h_route]["hasErrorCallout"] is False, h_route
 
 
+def test_leigo_r1_item5_answer_card(ux2_screen):
+    """Sprint leigo R1, item 5: a resposta primeiro. λmax da transição mais forte; níveis de TD-DFT/DFT antes do xTB;
+    sem espectro, o λmax diz por quê e a figura não baixa."""
+    ans = ux2_screen["answer"]
+    assert ans["first"][0] == "Absorve mais em λmax—sem espectro com 1 unidade"
+    assert ans["buttons"] == ["Baixar figura (PNG) (desligado)", "Baixar tabela (CSV)"]
+    assert ans["p3ht"][0].startswith("Absorve mais em λmax300 nm") and "transição mais forte" in ans["p3ht"][0]
+    assert ans["p3ht"][1].startswith("HOMO-5,5 eV") and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
+    assert ans["chart"] == 1
+    assert "ultravioleta" in ans["p3ht"][0] and "esta cadeia de" in ans["p3ht"][0]   # 300 nm: fora do visível
+
+
+def test_leigo_r1_png_uses_data_url_allowed_by_the_csp():
+    """A CSP da página (img-src 'self' data:) bloqueia imagem de blob:; a figura PNG passa por data:."""
+    from pathlib import Path
+
+    src = (Path(__file__).parents[1] / "src" / "polycalc" / "web" / "assets" / "ui.js").read_text(encoding="utf-8")
+    body = src[src.index("export async function downloadSvgAsPng"):src.index("export function downloadBlob")]
+    assert "data:image/svg+xml" in body and "createObjectURL" not in body
+
+
+def test_leigo_r1_item3_plain_progress(ux2_nav):
+    """Falha parcial diz o que ficou pronto; o tempo típico só aparece nas etapas rápidas do primeiro uso."""
+    pr = ux2_nav["progress"]
+    assert "orbitais prontos; espectro não terminou" in pr["parcial"]
+    assert "Costuma levar" in pr["rapido"] and "Costuma levar" not in pr["comDft"]
+
+
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
     """Maquete 01 aprovada (07/12): três passos, só o primeiro visível, e os três atalhos de etapas."""
     home = ux2_nav["results"]["#/"]
     assert home["steps"] == ["1Estrutura *", "2Etapas", "3Executar"]
     assert home["panesShown"] == ["sec-estrutura"]
     assert [p.removesuffix(" *") for p in home["presets"]] == ["Rápido", "Padrão", "Completo"]
-    # O padrão do schema liga descritores, campo de força, xTB, DFT, sTDA e TD-DFT = o atalho "Completo".
-    assert home["presets"] == ["Rápido", "Padrão", "Completo *"]
+    # Sprint leigo R1, item 1: sem rascunho, abre no caminho rápido (atalho "Padrão": sem DFT, nada pede funcional ou
+    # base), com as duas perguntas marcadas e N = 1, 2 e 3. Os atalhos ficam em "Opções para especialista".
+    assert home["presets"] == ["Rápido", "Padrão *", "Completo"]
+    assert home["goals"] == ["Espectro de absorção *", "Orbitais de fronteira *"]
+    assert "1, 2 e 3 unidades" in home["goalText"][0] and "Método rápido (aproximado), já escolhido." in home["goalText"][0]
 
 
 def test_ux2_lote3_legacy_routes_keep_opening_their_screens(ux2_nav):

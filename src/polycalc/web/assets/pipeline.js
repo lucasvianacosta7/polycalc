@@ -4,7 +4,7 @@ import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
 import { draftKey } from "./session.js";
-import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, PURPOSE, toast } from "./ui.js";
+import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, parseNList, PURPOSE, toast } from "./ui.js";
 
 const FETCH_OPTIONS = [
   ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no cluster; é o que menos pesa no PC."],
@@ -44,7 +44,18 @@ function saveDraft(draft) {
   try { localStorage.setItem(draftKey(), JSON.stringify(draft)); } catch { /* sem storage */ }
 }
 
-const DRAFT_VERSION = 4; // 2: padrões novos e etapas reordenadas (2026-11-11); rascunho antigo não sobrepõe
+const DRAFT_VERSION = 5; // 2: padrões novos e etapas reordenadas (2026-11-11); 5: padrão do primeiro uso; rascunho antigo não sobrepõe
+// Sprint leigo R1, item 1: sem rascunho, o Novo cálculo abre no caminho rápido que responde espectro e orbitais
+// (xTB com IP/EA vertical + sTDA, N = 1, 2 e 3), sem DFT: nada pede funcional ou base. O resto fica em "Opções para especialista".
+const FIRST_USE_STAGES = ["desc", "ff", "xtb", "stda"];
+const FIRST_USE_N = [1, 2, 3];
+function applyFirstUse(config) {
+  for (const [sid, st] of Object.entries(config.stages)) {
+    if (sid !== "oligomer" && "enabled" in st && !st.always_on) st.enabled = FIRST_USE_STAGES.includes(sid);
+  }
+  if (config.stages.oligomer) config.stages.oligomer.params.n_units = [...FIRST_USE_N];
+  if (config.stages.xtb) config.stages.xtb.params.vipea = true;  // HOMO/LUMO no xTB = −IP e −EA verticais
+}
 
 // Botão "?" de cada campo: abre, logo abaixo do rótulo, a explicação curta e as ressalvas das opções.
 function helpButton(prm, id, open, onToggle) {
@@ -213,6 +224,8 @@ export async function viewPipeline(app, ctx) {
       config.stages[sid].enabled = st.enabled;
       Object.assign(config.stages[sid].params, st.params);
     }
+  } else {
+    applyFirstUse(config);
   }
   const state = {
     name: draft?.name || "", variant: draft?.variant || "full", smiles: draft?.smiles || "",
@@ -393,6 +406,7 @@ export async function viewPipeline(app, ctx) {
   // ---------- etapas ----------
   const stagesHost = h("div", { class: "stages" });
   function drawStages() {
+    drawGoals();  // as caixas do passo 2 seguem as etapas (atalhos e chaves das Opções para especialista)
     mount(stagesHost, schema.stages.map((stage) => {
       const st = config.stages[stage.id];
       const open = state.expanded.has(stage.id);
@@ -680,6 +694,36 @@ export async function viewPipeline(app, ctx) {
     unitStatus.textContent = unitOk ? "✓ Pronto para o próximo passo" : unitMissing();
   }
 
+  // Sprint leigo R1, item 1: o passo 2 pergunta o que a pessoa quer saber; as etapas e os métodos ficam para o especialista.
+  const goalsHost = h("div", { class: "goals" });
+  const toExec = h("button", { type: "button", class: "primary big", onclick: () => go(3) }, "Continuar: Executar →");
+  const nOf = () => config.stages.oligomer?.params.n_units || [];
+  function drawGoals() {
+    const xtb = config.stages.xtb, stda = config.stages.stda;
+    const spectrum = !!stda?.enabled;
+    const orbitals = !!xtb?.enabled && !!xtb.params.vipea;
+    const goal = (checked, title, why, onchange) => h("label", { class: "check-row goal" },
+      h("input", { type: "checkbox", checked, onchange: (e) => { onchange(e.target.checked); persist(); drawGoals(); drawStages(); recheck(); } }),
+      h("span", {}, h("strong", {}, title), h("span", { class: "small muted" }, ` (${why})`)));
+    const nInput = h("input", { value: nOf().join(", "), style: { width: "120px" }, "aria-label": "Tamanhos da cadeia (unidades)",
+      onchange: (e) => { const list = parseNList(e.target.value); if (list.length) { config.stages.oligomer.params.n_units = list; persist(); drawStages(); recheck(); } drawGoals(); } });
+    const nEdit = h("span", { hidden: true }, " ", nInput);
+    const sizes = nOf().length ? `${nOf().slice(0, -1).join(", ")}${nOf().length > 1 ? " e " : ""}${nOf().at(-1)} unidade${nOf().length > 1 || nOf()[0] > 1 ? "s" : ""}` : "nenhum";
+    const fast = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).every((sg) => FIRST_USE_STAGES.includes(sg.id));
+    // Nada a calcular (as duas metas desmarcadas e nenhuma etapa de especialista): não deixa seguir para gerar um pacote vazio.
+    const expertOnly = schema.stages.some((sg) => config.stages[sg.id]?.enabled && !sg.always_on && !FIRST_USE_STAGES.includes(sg.id));
+    const nothing = !spectrum && !orbitals && !expertOnly;
+    toExec.disabled = nothing;
+    mount(goalsHost,
+      goal(spectrum, "Espectro de absorção", "em que comprimento de onda, λ, a molécula calculada absorve", (v) => { stda.enabled = v; if (v) xtb.enabled = true; }),
+      goal(orbitals, "Orbitais de fronteira", "HOMO, LUMO e a diferença entre eles, o gap", (v) => { xtb.params.vipea = v; if (v) xtb.enabled = true; }),
+      nothing ? h("p", { class: "small", role: "alert" }, "Marque ao menos um: o espectro ou os orbitais.") : null,
+      h("p", { style: { margin: "12px 0 2px" } }, h("strong", {}, "Tamanhos da cadeia: "), sizes, " ",
+        h("button", { type: "button", class: "link", onclick: () => { nEdit.hidden = false; nInput.focus(); } }, "mudar"), nEdit),
+      h("p", { class: "small muted", style: { margin: "0 0 8px" } }, "Calculamos pedaços curtos do polímero para ver a tendência quando a cadeia cresce."),
+      h("p", { class: "small muted" }, fast ? "Método rápido (aproximado), já escolhido." : "Métodos escolhidos nas Opções para especialista."));
+  }
+
   // Atalhos de etapas: só ligam e desligam; parâmetros e etapas fora da lista ficam como estão no rascunho.
   const PRESETS = [
     ["rapido", "Rápido", ["desc", "ff", "xtb"]],
@@ -747,14 +791,16 @@ export async function viewPipeline(app, ctx) {
       h("div", { class: "struct-row two" }, variantIn, projectSel), sideHost, listPanel()),
     h("div", { class: "wz-footer" }, unitStatus, h("span", { class: "spacer" }), toStages));
   panes[2] = h("section", { class: "panel wz-pane", id: "sec-etapas", "aria-labelledby": "wz-t2", hidden: true },
-    title(2, "O que calcular?"),
-    h("div", { class: "row", style: { marginBottom: "14px" } }, h("span", { class: "small muted" }, "Atalho:"), presetsHost,
-      h("span", { class: "spacer" }),
-      h("button", { class: "ghost small", onclick: () => { if (confirmReset()) { saveDraft(null); location.reload(); } } }, "restaurar padrões")),
-    h("p", { class: "small muted" }, "Ligue ou desligue cada etapa; clique no nome para ver os parâmetros. Os avançados ficam recolhidos dentro de cada etapa."),
-    stagesHost,
+    title(2, "O que você quer descobrir?"),
+    goalsHost,
+    h("details", { class: "more expert" }, h("summary", {}, "Opções para especialista"),
+      h("div", { class: "row", style: { margin: "10px 0 14px" } }, h("span", { class: "small muted" }, "Atalho:"), presetsHost,
+        h("span", { class: "spacer" }),
+        h("button", { class: "ghost small", onclick: () => { if (confirmReset()) { saveDraft(null); location.reload(); } } }, "restaurar padrões")),
+      h("p", { class: "small muted" }, "Ligue ou desligue cada etapa; clique no nome para ver os parâmetros. Os avançados ficam recolhidos dentro de cada etapa."),
+      stagesHost),
     h("div", { class: "wz-footer" }, h("button", { type: "button", class: "secondary", onclick: () => go(1) }, "← Estrutura"),
-      h("span", { class: "spacer" }), h("button", { type: "button", class: "primary big", onclick: () => go(3) }, "Continuar: Executar →")));
+      h("span", { class: "spacer" }), toExec));
   panes[3] = h("section", { class: "panel wz-pane", id: "sec-execucao", "aria-labelledby": "wz-t3", hidden: true },
     title(3, "Confira e execute"),
     summaryHost,
@@ -817,6 +863,11 @@ const MOL_MAX_H = 280;
 // Pacote gerado e ainda não rodado: "falta calcular" (o estado "ready" seria lido como concluído). Mesma regra na barra
 // de execuções e na janela do pipeline.
 const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
+// Envio ao computador de cálculo que falhou antes de virar job: nada rodou nem está na fila.
+const isNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id;
+// Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
+const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
+const REMOTE_POLL_MS = 30000;
 const runCount = (n) => `${n} ${n === 1 ? "execução registrada" : "execuções registradas"} no projeto`;
 
 export function recentRuns(ctx = {}) {
@@ -840,7 +891,7 @@ export function recentRuns(ctx = {}) {
             isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
-        hasResults(r) && !isPackageReady(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+        hasResults(r) && !isPackageReady(r) && !isNotSent(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
           "aria-label": resultsLabel(r) }, "Ver resultados") : null))
         : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
     }
@@ -858,7 +909,8 @@ function stageDots(r) {
   return h("div", { class: "dots" }, mols.map(([mol, stages]) => h("div", { class: "dot-row", title: mol },
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
     Object.entries(stages).map(([sid, st]) => {
-      const label = isPackageReady(r) && st === "pending" ? "falta calcular" : stateLabel(st);
+      const label = isPackageReady(r) && st === "pending" ? "falta calcular"
+        : isNotSent(r) && ["pending", "queued", "submitted"].includes(st) ? "não enviado" : stateLabel(st);
       return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
     }))));
 }
@@ -872,6 +924,51 @@ let pipelineTimer = null;
 // Etapas na ordem do pipeline (inputs.RUN_ORDER), com a geometria (ff) na frente. Antes a lista era fixa e sem md e scan.
 const STAGE_COLUMNS = ["ff", "xtb", "stda", "dftb", "dft", "tddft", "md", "scan"];
 
+// Sprint leigo R1, item 3: andamento em português simples, sem códigos de etapa. A tabela técnica fica em "Detalhes".
+const STAGE_PLAIN = { ff: "montando a molécula", xtb: "achando a forma da molécula", stda: "calculando o espectro",
+  dftb: "calculando com DFTB+", dft: "refinando a forma (DFT)", tddft: "calculando o espectro (TD-DFT)",
+  md: "simulando o movimento", scan: "girando as ligações" };
+const STAGE_DONE = ["completed", "completed_with_warnings", "done", "ok"];
+const STAGE_BAD = ["failed", "skipped"];
+const unitsText = (n) => (n ? `${n} unidade${n > 1 ? "s" : ""}` : "oligômero");
+// O que cada etapa entrega, para dizer o que ficou pronto e o que não terminou numa falha parcial.
+const STAGE_RESULT = { xtb: "orbitais", stda: "espectro", dft: "orbitais (DFT)", tddft: "espectro (TD-DFT)",
+  dftb: "DFTB+", md: "simulação", scan: "varredura" };
+const andJoin = (list) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} e ${list.at(-1)}` : list[0] || "");
+function failedText(st, stages) {
+  const done = stages.filter((sid) => STAGE_RESULT[sid] && STAGE_DONE.includes(st[sid])).map((sid) => STAGE_RESULT[sid]);
+  const bad = stages.filter((sid) => STAGE_RESULT[sid] && STAGE_BAD.includes(st[sid])).map((sid) => STAGE_RESULT[sid]);
+  if (!bad.length) return ": não terminou";
+  const plural = (list) => list.length > 1 || /s$/.test(list[0].split(" ")[0]);  // "orbitais prontos", "espectro pronto"
+  return `: ${done.length ? `${andJoin(done)} pronto${plural(done) ? "s" : ""}; ` : ""}${andJoin(bad)} não ${plural(bad) ? "terminaram" : "terminou"}`;
+}
+export function plainProgress(p, stages) {
+  const mols = Object.entries(p.stage_status || {}).map(([mol, st]) => ({ n: Number(/_N(\d+)$/.exec(mol)?.[1]) || null, st }))
+    .sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
+  if (!mols.length) return null;
+  const stateOf = (st) => {
+    const vals = stages.map((sid) => st[sid]).filter(Boolean);
+    const cur = stages.find((sid) => st[sid] === "running");
+    if (cur) return { kind: "running", stage: cur };
+    if (vals.length && vals.every((v) => STAGE_DONE.includes(v))) return { kind: "done" };
+    if (vals.some((v) => STAGE_BAD.includes(v)) && !vals.some((v) => v === "pending")) return { kind: "failed" };
+    return { kind: vals.some((v) => STAGE_DONE.includes(v)) ? "partial" : "waiting" };
+  };
+  const items = mols.map((m) => ({ ...m, state: stateOf(m.st) }));
+  const running = items.find((x) => x.state.kind === "running");
+  const done = items.filter((x) => x.state.kind === "done").length;
+  const head = done === items.length ? `${p.name}: tudo calculado`
+    : running ? `${p.name}: calculando ${unitsText(running.n)} (${items.indexOf(running) + 1} de ${items.length})`
+      : `${p.name}: ${done} de ${items.length} prontos`;
+  const mark = { done: "✓", running: "●", failed: "✕", partial: "◐", waiting: "○" };
+  return h("div", { class: "plain-progress", role: "status" },
+    h("strong", {}, head),
+    h("div", { class: "row small" }, items.map((x) => h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n)}`,
+      x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? failedText(x.st, stages) : ""))),
+    // O tempo típico só vale para as etapas rápidas do primeiro uso (sem DFT, TD-DFT, MD nem varredura).
+    running && stages.every((sid) => sid === "ff" || FIRST_USE_STAGES.includes(sid)) ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);
+}
+
 export async function showPipeline(uid) {
   clearTimeout(pipelineTimer);
   pipelineTimer = null;
@@ -883,6 +980,7 @@ export async function showPipeline(uid) {
   const packageHost = h("div");
   const filesHost = h("div");
   let drawnPackage = null;
+  let detailsOpen = false;  // a leitura de 3 s redesenha: a tabela técnica fica aberta se a pessoa abriu
   const packageReady = () => isPackageReady(p);
   const importDone = (r) => { toast(`${r.imported.length} resultados importados.`); showPipeline(uid); };
   // UX v2, lote 2: só esta parte muda sozinha a cada 3 s. A janela não é reaberta: rolagem, arquivo aberto e o que foi
@@ -893,22 +991,32 @@ export async function showPipeline(uid) {
   const linksHost = h("span", { class: "row" });
   let drawnStatus = null;
   let drawnLinks = null;
+  // Consulta automática ao computador de cálculo: para no primeiro erro que não seja "fora do ar" (ex.: chave
+  // recusada — repetir a cada 30 s pode fazer a máquina bloquear este servidor) e depois de 3 "fora do ar" seguidos.
+  let remoteFails = 0;
+  let remoteStopped = null;
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
-    const notSent = p.mode === "remote" && p.status === "failed" && !p.remote_job_id;
+    const notSent = isNotSent(p);
     const cell = (st) => notSent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "não enviado") : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
-      h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
+      isRemoteWaiting(p) ? (remoteStopped
+        ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
+        : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.")) : null,
+      packageReady() || notSent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
+      h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
+        h("summary", {}, "Detalhes técnicos (etapas)"),
+        h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
         h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
           // Pacote pronto: as etapas não estão "na fila" de ninguém; faltam rodar fora do PolyCalc.
           stages.map((s) => h("td", {}, !st[s] ? "—" : packageReady() && st[s] === "pending"
-            ? h("span", { class: "badge" }, "falta calcular") : cell(st[s])))))))));
+            ? h("span", { class: "badge" }, "falta calcular") : cell(st[s]))))))))));
     if (drawnStatus !== p.status) {  // o diagnóstico tem campos próprios: só redesenha quando o estado muda
       drawnStatus = p.status;
       mount(diagHost, diagnosisSection(p, () => showPipeline(uid)));
@@ -918,10 +1026,10 @@ export async function showPipeline(uid) {
       drawnPackage = pkg;
       drawPackage();
     }
-    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}`;
+    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${isNotSent(p)}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
       drawnLinks = links;
-      keepFocus(linksHost, () => mount(linksHost, packageReady() ? null : [
+      keepFocus(linksHost, () => mount(linksHost, packageReady() || isNotSent(p) ? null : [
         hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
           "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
         p.run_uids.length ? h("span", { class: "small muted" }, runCount(p.run_uids.length)) : null]));
@@ -962,15 +1070,31 @@ export async function showPipeline(uid) {
   }
   const modal = document.getElementById("modal");
   function schedule() {
-    if (!LIVE.includes(p.status)) return;
+    // Job no computador de cálculo: a janela aberta consulta a máquina a cada 30 s (o vigia automático pode estar
+    // desligado); o resto, como antes, relê o banco a cada 3 s.
+    const remote = isRemoteWaiting(p);
+    if (remote && remoteStopped) return;
+    if (!LIVE.includes(p.status) && !remote) return;
     pipelineTimer = setTimeout(async () => {
       pipelineTimer = null;
       if (modal.hidden || !liveHost.isConnected) return;  // janela fechada ou trocada por outra
+      if (remote) {
+        try {
+          await api.post(`/api/pipeline/${uid}/refresh`);
+          remoteFails = 0;
+        } catch (err) {
+          // "fora do ar" ou o próprio PolyCalc sem resposta (erro que não veio da API): tenta mais 2 vezes.
+          const transient = err.status === undefined || /fora do ar/i.test(err.message);
+          remoteFails += 1;
+          if (!transient || remoteFails >= 3) remoteStopped = err.status === undefined ? "o PolyCalc não respondeu." : err.message;
+        }
+      }
+      if (modal.hidden || !liveHost.isConnected) return;
       try { p = await api.get(`/api/pipeline/${uid}`); } catch { return; }
       if (modal.hidden || !liveHost.isConnected) return;
       drawLive();
       schedule();
-    }, 3000);
+    }, remote ? REMOTE_POLL_MS : 3000);
   }
   drawLive();
   openModal(
@@ -984,7 +1108,7 @@ export async function showPipeline(uid) {
         e.target.disabled = true;
         try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
-      } }, "↻ consultar cluster") : null,
+      } }, "↻ Atualizar andamento") : null,
       linksHost),
     p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar de uma pasta deste computador"),
       h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Se a pasta do pacote já executado está neste computador, informe o caminho:"),
@@ -1031,7 +1155,7 @@ function profileForm(existing, onSaved) {
   const isDefault = h("input", { type: "checkbox", checked: !!v.default });
   const form = h("form", { class: "stack", autocomplete: "off" },
     h("h2", {}, existing ? `Perfil ${v.name}` : "Novo perfil de cluster"),
-    h("label", { class: "check-row" }, isDefault, " Computador de cálculo padrão (o botão Calcular usa este perfil quando não há programas aqui)"),
+    h("label", { class: "check-row" }, isDefault, " Computador de cálculo padrão (o botão Calcular usa este perfil, mesmo que este computador tenha os programas)"),
     h("p", { class: "form-subhead", style: { borderTop: "0", paddingTop: "0", marginTop: "0" } }, "Acesso SSH"),
     h("div", { class: "field-row" }, f("name", "Nome do perfil", { required: true, readonly: !!existing }), f("host", "Host", { required: true, placeholder: "cluster.universidade.br" }),
       f("port", "Porta", { type: "number" }), f("username", "Usuário", { required: true })),

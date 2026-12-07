@@ -1466,8 +1466,20 @@ def _remote_status(conn, remote_dir: str, dirs: dict, config: dict) -> tuple[str
 
 
 def refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> dict:
-    """Consulta o cluster; quando o pacote termina, baixa e importa os resultados. ``conn``: conexão já aberta (vigia)."""
+    """Consulta o cluster; quando o pacote termina, baixa e importa os resultados. ``conn``: conexão já aberta (vigia).
 
+    Falha de conexão ou de leitura vira ``RemoteError`` em português, sem usuário, host nem IP (a tela mostra o texto;
+    o original fica no log local)."""
+    try:
+        return _refresh_remote(db, settings, uid, conn)
+    except (env.RemoteError, subprocess.TimeoutExpired, OSError) as exc:
+        with db.session() as s:
+            name = get_pipeline(s, uid).profile_name or "o computador de cálculo"
+        logging.getLogger("polycalc.pipeline").warning("consulta do andamento de %s falhou: %s", uid, exc)
+        raise env.RemoteError(env.status_error_message(exc, name)) from exc
+
+
+def _refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> dict:
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         if pipe.mode != "remote" or not pipe.remote_dir:
