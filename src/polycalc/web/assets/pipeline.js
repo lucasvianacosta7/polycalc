@@ -367,9 +367,9 @@ export async function viewPipeline(app, ctx) {
       return;
     }
     if (pv.kind === "wildcard_smiles") {
-      mount(viewer, moleculeViewer(pv.depiction, { selection: { tail: pv.repeat_unit?.tail_atom_idx, head: pv.repeat_unit?.head_atom_idx } }));
+      mount(viewer, moleculeViewer(pv.depiction, { selection: { tail: pv.repeat_unit?.tail_atom_idx, head: pv.repeat_unit?.head_atom_idx }, maxHeight: MOL_MAX_H }));
     } else {
-      mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true }));
+      mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true, maxHeight: MOL_MAX_H }));
     }
     const step = pv.kind === "wildcard_smiles" ? "✓ Encontramos as duas pontas de ligação."
       : state.tail === null ? "Clique na ponta de ENTRADA — cauda [*:1]"
@@ -532,6 +532,10 @@ export async function viewPipeline(app, ctx) {
     drawFlow(errors.length === 0);
     mount(checkHost,
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
+      // Onde o resultado fica: o estudo escolhido ou o seu estudo com o nome da molécula (o de outra pessoa não é usado).
+      !errors.length && state.name.trim() ? h("p", { class: "small muted" }, state.project
+        ? `Resultado no estudo ${projects.find((p) => p.uid === state.project)?.name || state.project}.`
+        : `Resultado no seu estudo "${state.name.trim()}" (criado agora se ainda não existir).`) : null,
       res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
     chargeHost.hidden = !res.formal_charge;
   }, 350);
@@ -783,6 +787,14 @@ function keepFocus(host, render) {
 // UX v2, lote 2: lista "Execuções" com um laço só de atualização. O temporizador vai para ctx.pollers, que a troca de
 // rota limpa (app.js: stopPollers); cada nova leitura cancela a anterior, e nada volta a ler com a lista fora da tela.
 // Antes, cada visita e cada envio somavam um laço setTimeout(drawRuns, 2500) que nunca era cancelado.
+// Altura do desenho no passo 1 (CSS #sec-estrutura .svg-host svg): as plaquetas [*:n] crescem para caber nela.
+const MOL_MAX_H = 280;
+
+// Pacote gerado e ainda não rodado: "falta calcular" (o estado "ready" seria lido como concluído). Mesma regra na barra
+// de execuções e na janela do pipeline.
+const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
+const runCount = (n) => `${n} ${n === 1 ? "execução registrada" : "execuções registradas"} no projeto`;
+
 export function recentRuns(ctx = {}) {
   const host = h("div", { class: "runs" });
   const pollers = ctx.pollers || new Set();
@@ -800,10 +812,11 @@ export function recentRuns(ctx = {}) {
       drawnSig = sig;
       keepFocus(host, () => mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
         h("button", { class: "run-item", "data-focus": `run:${r.uid}`, onclick: () => showPipeline(r.uid) },
-          h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
+          h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }),
+            isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
-        hasResults(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+        hasResults(r) && !isPackageReady(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
           "aria-label": resultsLabel(r) }, "Ver resultados") : null))
         : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
     }
@@ -820,7 +833,10 @@ function stageDots(r) {
   if (!mols.length) return null;
   return h("div", { class: "dots" }, mols.map(([mol, stages]) => h("div", { class: "dot-row", title: mol },
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
-    Object.entries(stages).map(([sid, st]) => h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${stateLabel(st)}`, "aria-label": `${sid}: ${stateLabel(st)}` })))));
+    Object.entries(stages).map(([sid, st]) => {
+      const label = isPackageReady(r) && st === "pending" ? "falta calcular" : stateLabel(st);
+      return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
+    }))));
 }
 
 // ---------------------------------------------------------------------------
@@ -843,7 +859,7 @@ export async function showPipeline(uid) {
   const packageHost = h("div");
   const filesHost = h("div");
   let drawnPackage = null;
-  const packageReady = () => p.mode === "package" && p.status === "ready";
+  const packageReady = () => isPackageReady(p);
   const importDone = (r) => { toast(`${r.imported.length} resultados importados.`); showPipeline(uid); };
   // UX v2, lote 2: só esta parte muda sozinha a cada 3 s. A janela não é reaberta: rolagem, arquivo aberto e o que foi
   // digitado em "Importar" ficam como estão.
@@ -873,13 +889,13 @@ export async function showPipeline(uid) {
       drawnPackage = pkg;
       drawPackage();
     }
-    const links = `${p.project_uid}|${p.run_uids.length}`;
+    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
       drawnLinks = links;
-      keepFocus(linksHost, () => mount(linksHost,
+      keepFocus(linksHost, () => mount(linksHost, packageReady() ? null : [
         hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
           "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
-        p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas no projeto`) : null));
+        p.run_uids.length ? h("span", { class: "small muted" }, runCount(p.run_uids.length)) : null]));
     }
   }
   function zipImport() {
@@ -904,7 +920,7 @@ export async function showPipeline(uid) {
           h("li", {}, "Num computador com os programas (xTB, sTDA…), descompacte e rode ", h("code", {}, "bash run.sh"), " dentro da pasta."),
           h("li", {}, "Traga de volta: compacte a pasta de novo em .zip e escolha o arquivo aqui.", zipImport())))
       : download ? h("div", { class: "row", style: { marginTop: "12px" } }, download,
-        p.mode === "package" ? h("span", { class: "small muted" }, "Rodou de novo? Traga o .zip:") : null,
+        p.mode === "package" ? h("span", { class: "small muted" }, "Tem resultados novos? Escolha o .zip:") : null,
         p.mode === "package" ? zipImport() : null) : null);
     const tree = p.package_dir ? await api.get(`/api/pipeline/${uid}/tree`).catch(() => []) : [];
     mount(filesHost, tree.length ? h("details", { class: "files" }, h("summary", {}, `Arquivos do pacote (${tree.length})`),

@@ -21,7 +21,7 @@ from .. import __version__, platform
 from ..files import atomic_write_text, is_within
 from ..chem import rdkit_version
 from ..config import Settings
-from ..db import Database, MonomerUnit, Oligomer, PipelineRun, Project
+from ..db import Database, MonomerUnit, Oligomer, PipelineRun, Project, User
 from ..db.models import utcnow
 from ..parsers.common import ParseResult
 from ..parsers.geometry import compare_formula, elements_from_orca_echo, elements_from_xyz
@@ -321,11 +321,20 @@ def _has_formal_charge(payload: dict) -> bool:
 
 
 def _study_for_new_calculation(s: Any, name: str, owner_uid: str | None) -> Project:
-    """Estudo com o nome da molécula (sprint leigo R1, item 6): reaproveita um do laboratório ou do próprio
-    pesquisador com esse nome; senão cria, com o pesquisador como dono."""
-    for project in s.scalars(select(Project).where(Project.name == name).order_by(Project.id)):
-        if project.visibility == "lab" or (owner_uid and project.owner and project.owner.uid == owner_uid):
+    """Estudo com o nome da molécula (sprint leigo R1, item 6): reaproveita só o do próprio pesquisador com esse nome
+    (sem login, o estudo sem dono). Estudo de outra pessoa com o mesmo nome, mesmo do laboratório, não recebe o
+    cálculo: cria-se "<nome> (<pesquisador>)", com o pesquisador como dono."""
+    same = list(s.scalars(select(Project).where(Project.name == name).order_by(Project.id)))
+    for project in same:
+        mine = project.owner.uid == owner_uid if (owner_uid and project.owner) else (not owner_uid and project.owner is None)
+        if mine:
             return project
+    if same and owner_uid:
+        user = s.scalar(select(User).where(User.uid == owner_uid))
+        name = f"{name} ({user.name})" if user else name
+        for project in s.scalars(select(Project).where(Project.name == name).order_by(Project.id)):
+            if project.owner and project.owner.uid == owner_uid:
+                return project
     return S.create_project(s, {"name": name, "purpose": "Criado pelo Novo cálculo"}, owner_uid=owner_uid)
 
 
@@ -953,37 +962,47 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
     ``upload`` é um arquivo binário aberto. O .zip fica em ``pipelines/retornos/<uid>_<hora>/`` e é apagado depois de
     extraído; a pasta extraída fica (é a origem dos arquivos copiados para o banco, como na importação por caminho).
     """
+    import zipfile
+
     from ..files import UnsafeArchive, safe_extract_zip
 
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         mol_dirs = list((pipe.molecule_dirs or {}).keys())
+        dirs, config = dict(pipe.molecule_dirs or {}), pipe.config
     target = settings.home / "pipelines" / "retornos" / f"{uid}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
-    target.mkdir(parents=True, exist_ok=True)
     archive = target / "envio.zip"
-    size = 0
-    with archive.open("wb") as out:
-        while chunk := upload.read(1 << 20):
-            size += len(chunk)
-            if size > ZIP_MAX_UPLOAD:
-                out.close()
-                shutil.rmtree(target, ignore_errors=True)
-                raise ServiceError(f"O .zip passa de {ZIP_MAX_UPLOAD // 2**30} GB.")
-            out.write(chunk)
-    import zipfile
-
-    try:
-        safe_extract_zip(archive, target / "conteudo", max_bytes=ZIP_MAX_UNPACKED, max_files=ZIP_MAX_FILES)
-    except (UnsafeArchive, zipfile.BadZipFile) as exc:
+    try:  # qualquer falha (inclusive de disco ou de arquivo e pasta com o mesmo nome) apaga a pasta de retorno
+        target.mkdir(parents=True, exist_ok=True)
+        size = 0
+        with archive.open("wb") as out:
+            while chunk := upload.read(1 << 20):
+                size += len(chunk)
+                if size > ZIP_MAX_UPLOAD:
+                    raise ServiceError(f"O .zip passa de {ZIP_MAX_UPLOAD // 2**30} GB.")
+                out.write(chunk)
+        try:
+            safe_extract_zip(archive, target / "conteudo", max_bytes=ZIP_MAX_UNPACKED, max_files=ZIP_MAX_FILES)
+        except zipfile.BadZipFile as exc:
+            raise ServiceError("Este arquivo não é um .zip válido.") from exc
+        except UnsafeArchive as exc:
+            raise ServiceError(str(exc)) from exc
+        finally:
+            archive.unlink(missing_ok=True)
+        root = _package_root(target / "conteudo", mol_dirs)
+        if root is None:
+            raise ServiceError("Este .zip não tem as pastas deste cálculo (ex.: " + ", ".join(mol_dirs[:2])
+                               + "). Escolha o .zip do pacote deste cálculo, depois de rodar o run.sh.")
+        status = read_stage_status(root, dirs, config)
+        if not any(st != "pending" for per_mol in status.values() for sid, st in per_mol.items() if sid != "ff"):
+            # o pacote voltou como saiu (a geometria inicial já vem pronta): não marcar o cálculo como concluído
+            raise ServiceError("Este .zip ainda não tem resultados. Rode `bash run.sh` dentro da pasta e compacte de novo.")
+    except Exception as exc:
         shutil.rmtree(target, ignore_errors=True)
-        raise ServiceError(f"Não deu para abrir o .zip: {exc}" if isinstance(exc, zipfile.BadZipFile) else str(exc)) from exc
-    finally:
-        archive.unlink(missing_ok=True)
-    root = _package_root(target / "conteudo", mol_dirs)
-    if root is None:
-        shutil.rmtree(target, ignore_errors=True)
-        raise ServiceError("Este .zip não tem as pastas deste cálculo (ex.: " + ", ".join(mol_dirs[:2])
-                           + "). Escolha o .zip do pacote deste cálculo, depois de rodar o run.sh.")
+        if isinstance(exc, OSError):
+            raise ServiceError("Não deu para guardar o .zip neste computador (disco cheio ou nomes repetidos dentro "
+                               "do .zip). Nada foi importado.") from exc
+        raise
     return import_results(db, settings, uid, root)
 
 
@@ -1099,9 +1118,16 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         pipe.run_uids = [*already, *new_runs]
         if series_bond_alerts:
             pipe.warnings = [*(pipe.warnings or []), *(f"{a['stage']}: {a['message']}" for a in series_bond_alerts)]
-        pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
-        pipe.finished_at = utcnow()
+        # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
+        # o passo de trazer resultados); só vira concluído quando nada falta.
+        missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
+        if mode == "package" and missing:
+            pipe.status = "ready"
+        else:
+            pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
+            pipe.finished_at = utcnow()
         result: dict[str, Any] = {
+            "missing": missing,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
             "neighbor_bond_deltas": series_bond_alerts,
         }

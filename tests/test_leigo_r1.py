@@ -58,3 +58,35 @@ def test_private_study_of_someone_else_is_not_reused(tmp_path):
     with db.session() as s:
         mine = s.query(Project).filter_by(uid=res["project_uid"]).one()
         assert mine.visibility == "lab" and mine.owner is None and s.query(Project).filter_by(name="Tiofeno").count() == 2
+
+
+def test_study_of_another_person_with_the_same_name_is_not_used(tmp_path):
+    """Nem o estudo do laboratório de outra pessoa recebe o cálculo: vira "Tiofeno (Pesquisador)", reaproveitado depois."""
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    with db.session() as s:
+        other = User(name="Outra Pessoa", name_key="outra pessoa", password_hash="x")
+        me = User(name="Pesquisador", name_key="pesquisador", password_hash="x")
+        s.add_all([other, me])
+        s.flush()
+        S.create_project(s, {"name": "Tiofeno", "visibility": "lab"}, owner_uid=other.uid)
+        mine = me.uid
+    payload = {"name": "Tiofeno", "smiles": THIOPHENE, "mode": "package", "config": CFG, "project_name": "Tiofeno"}
+    first = P.start_pipeline(db, settings, InlineRunner(db), dict(payload), owner_uid=mine)
+    second = P.start_pipeline(db, settings, InlineRunner(db), {**payload, "name": "Tiofeno-2"}, owner_uid=mine)
+    with db.session() as s:
+        study = s.query(Project).filter_by(uid=first["project_uid"]).one()
+        assert study.name == "Tiofeno (Pesquisador)" and study.owner.uid == mine
+        assert second["project_uid"] == first["project_uid"]
+
+
+def test_package_brought_back_with_stages_still_to_run_stays_ready(tmp_path):
+    """Importar a pasta do pacote sem as etapas rodadas não marca o cálculo como concluído (antes: "Concluído")."""
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    res = P.start_pipeline(db, settings, InlineRunner(db), {"name": "Tiofeno", "smiles": THIOPHENE, "mode": "package",
+                                                            "config": CFG, "project_name": "Tiofeno"})
+    out = P.import_results(db, settings, res["uid"], announce=False)
+    assert out["status"] == "ready" and out["imported"] == [] and any(m.endswith("xtb") for m in out["missing"])

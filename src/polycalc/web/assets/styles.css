@@ -329,6 +329,7 @@ td.smiles { font-family: var(--sans); font-variant-numeric: tabular-nums; font-s
 .modal[hidden] { display: none; }
 .modal-card { position: relative; background: var(--surface); border-radius: var(--radius); padding: var(--space-5); width: min(1100px, 100%); box-shadow: var(--shadow); outline: none; }
 .modal-close { position: absolute; top: 10px; right: 10px; }
+#modal-body > .row:first-child { padding-right: 36px; }  /* o ✕ não encosta no selo do cabeçalho */
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: var(--radius); z-index: 60; font-size: 13px; max-width: 90vw; }
 .toast.error { background: var(--fail); color: var(--on-accent); }
 
@@ -916,3 +917,5 @@ details.more[open] > summary { margin-bottom: 8px; }
 .wz-lead { margin: -4px 0 var(--space-3); }
 .signin-purpose { margin: -8px 0 var(--space-4); }
 #sec-estrutura .mol-viewer .svg-host svg { max-height: 280px; width: auto; }
+/* Sprint leigo R1: "Continuar" sempre à vista no passo 1, mesmo com o desenho e os avisos. */
+#sec-estrutura .wz-footer { position: sticky; bottom: 0; z-index: 2; background: var(--surface); padding-bottom: 12px; }

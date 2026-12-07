@@ -19,14 +19,20 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - Novo cálculo, sprint do primeiro uso (itens 4, 6 e 7 da rodada 1):
   - **Pacote de volta por .zip**: na janela do pacote, "Pacote pronto: falta calcular" com três passos (baixar, rodar
     o `run.sh` onde há os programas, trazer de volta escolhendo o .zip). A extração recusa caminho fora da pasta, link
-    simbólico e arquivos grandes demais; o caminho de pasta continua em "Importar de uma pasta deste computador".
+    simbólico e arquivos grandes demais; qualquer falha (inclusive de disco) apaga a pasta de retorno e vira mensagem.
+    O .zip que volta sem nada rodado é recusado ("Este .zip ainda não tem resultados…"), e o pacote trazido com
+    etapas ainda por rodar continua "Pacote pronto: falta calcular", não "Concluído". O caminho de pasta continua em
+    "Importar de uma pasta deste computador".
   - O botão de baixar e a lista de arquivos aparecem sozinhos quando o pacote fica pronto (antes, só reabrindo a janela);
-    etapas do pacote que ainda não rodaram aparecem como "falta calcular", não "Na fila".
-  - O cálculo vai para um **estudo com o nome da molécula** (reaproveita o do laboratório com esse nome); o projeto
+    etapas do pacote que ainda não rodaram aparecem como "falta calcular", não "Na fila", também na barra Execuções
+    (selo "Falta calcular", sem "Ver resultados").
+  - O cálculo vai para um **estudo com o nome da molécula** (reaproveita só o do próprio pesquisador; se outra pessoa
+    já tem um estudo com esse nome, cria "<nome> (<pesquisador>)"); o projeto
     "Pipeline" continua para a API sem nome. Estudo sem dono não mostra mais "criado por —".
   - Rascunho anterior: o Novo cálculo pergunta "Continuar o rascunho de …?" com "Começar do zero".
   - Passo 1 diz para que serve o PolyCalc (também na tela de entrada); desenho com altura máxima, sem índices de átomo
-    quando as pontas vêm no SMILES, e "✓ Encontramos as duas pontas de ligação".
+    quando as pontas vêm no SMILES (rótulos [*:n] na mesma escala de leitura), "✓ Encontramos as duas pontas de
+    ligação" e "Continuar" sempre à vista.
 - **Fontes de luz** (novo item do menu): carregue espectros de LEDs (CSV/TXT, nm e intensidade; cada coluna vira uma
   fonte) e compare as curvas lado a lado com o **AM1.5G de referência** (ASTM G173-03, irradiância global em plano
   inclinado a 37°, tabela pública do NREL embutida; a integral de 280 a 4000 nm confere ≈ 1000 W m⁻²), que se liga e

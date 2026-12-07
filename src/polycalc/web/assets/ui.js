@@ -263,7 +263,7 @@ function segHitsRect([[ax, ay], [bx, by]], r) {
 
 // Escolhe, entre 8 direções × 2 distâncias, a posição da plaqueta com menos colisões
 // (átomos, ligações, números, outra plaqueta, borda) e a mais "para fora" da molécula.
-function placeTag(atom, atoms, geometry, placed, bounds, centroid) {
+function placeTag(atom, atoms, geometry, placed, bounds, centroid, TAG_W, TAG_H) {
   const outward = Math.atan2(atom.y - centroid.y, atom.x - centroid.x);
   const ownBonds = geometry.segments.filter(([p, q]) =>
     Math.hypot(p[0] - atom.x, p[1] - atom.y) < 1.5 || Math.hypot(q[0] - atom.x, q[1] - atom.y) < 1.5);
@@ -298,9 +298,13 @@ function placeTag(atom, atoms, geometry, placed, bounds, centroid) {
   return best;
 }
 
-export function moleculeViewer(depiction, { selectable = [], selection = {}, onPick = null, interactive = false } = {}) {
+export function moleculeViewer(depiction, { selectable = [], selection = {}, onPick = null, interactive = false, maxHeight = null } = {}) {
   const svgHost = h("div", { class: "svg-host", html: depiction.svg });
   const W = depiction.width, H = depiction.height;
+  // Desenho reduzido na tela (maxHeight em px, como no passo 1): plaqueta e texto crescem na mesma proporção, para o
+  // rótulo [*:n] continuar com ~11 px na tela.
+  const k = maxHeight ? Math.max(1, (H + 2 * MOL_PAD) / maxHeight) : 1;
+  const tagW = TAG_W * k, tagH = TAG_H * k;
   const expanded = `${-MOL_PAD} ${-MOL_PAD} ${W + 2 * MOL_PAD} ${H + 2 * MOL_PAD}`;
   const rdkitSvg = svgHost.querySelector("svg");
   if (rdkitSvg) {
@@ -336,13 +340,14 @@ export function moleculeViewer(depiction, { selectable = [], selection = {}, onP
     }
     overlay.append(circle);
     if (marked) {
-      const spot = placeTag(atom, atoms, geometry, placed, bounds, centroid);
+      const spot = placeTag(atom, atoms, geometry, placed, bounds, centroid, tagW, tagH);
       placed.push(spot.rect);
       const label = cls === "tail" ? "[*:1]" : "[*:2]";
       tags.push(s("g", { class: `tag ${cls}` },
         s("line", { x1: atom.x + Math.cos(spot.theta) * RING_R, y1: atom.y + Math.sin(spot.theta) * RING_R, x2: spot.cx, y2: spot.cy }),
-        s("rect", { x: spot.rect.x0, y: spot.rect.y0, width: TAG_W, height: TAG_H, rx: 4 }),
-        s("text", { x: spot.cx, y: spot.cy, "text-anchor": "middle", "dominant-baseline": "central", class: cls }, label)));
+        s("rect", { x: spot.rect.x0, y: spot.rect.y0, width: tagW, height: tagH, rx: 4 * k }),
+        s("text", { x: spot.cx, y: spot.cy, "text-anchor": "middle", "dominant-baseline": "central", class: cls,
+          style: k > 1 ? `font-size:${(11 * k).toFixed(1)}px` : null }, label)));
     }
   }
   overlay.append(...tags);  // plaquetas por último: nunca ficam sob um anel

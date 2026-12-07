@@ -13,6 +13,7 @@ import pytest
 
 from polycalc.files import UnsafeArchive, safe_extract_zip
 from polycalc.pipeline import service as P
+from polycalc.pipeline.schema import default_config
 from polycalc.services.errors import ServiceError
 
 
@@ -59,14 +60,15 @@ def fake_pipeline(tmp_path, monkeypatch):
     def session():
         yield None
 
-    monkeypatch.setattr(P, "get_pipeline", lambda s, uid: SimpleNamespace(molecule_dirs={"Poli_N1": "OLI-1"}))
+    monkeypatch.setattr(P, "get_pipeline", lambda s, uid: SimpleNamespace(molecule_dirs={"Poli_N1": "OLI-1"}, config=default_config()))
     seen: dict = {}
     monkeypatch.setattr(P, "import_results", lambda db, settings, uid, root: seen.setdefault("root", root) and {"imported": []})
     return SimpleNamespace(db=SimpleNamespace(session=session), settings=SimpleNamespace(home=tmp_path / "home"), seen=seen)
 
 
 def test_zip_from_download_finds_the_package_folder(fake_pipeline, tmp_path):
-    data = _zip(tmp_path / "r.zip", {"polycalc_PIPE-X/Poli_N1/01_xtb/xtb.out": b"ok"}).read_bytes()
+    data = _zip(tmp_path / "r.zip", {"polycalc_PIPE-X/Poli_N1/01_xtb/xtb.out": b"ok",
+                                        "polycalc_PIPE-X/Poli_N1/01_xtb/.polycalc_status": b"completed\n"}).read_bytes()
     P.import_results_zip(fake_pipeline.db, fake_pipeline.settings, "PIPE-X", io.BytesIO(data))
     root = fake_pipeline.seen["root"]
     assert root.name == "polycalc_PIPE-X" and (root / "Poli_N1").is_dir()
@@ -77,9 +79,30 @@ def test_zip_of_another_calculation_or_broken_is_refused(fake_pipeline, tmp_path
     other = _zip(tmp_path / "o.zip", {"pac/Outro_N1/x.out": b"ok"}).read_bytes()
     with pytest.raises(ServiceError, match="não tem as pastas deste cálculo"):
         P.import_results_zip(fake_pipeline.db, fake_pipeline.settings, "PIPE-X", io.BytesIO(other))
-    with pytest.raises(ServiceError, match="abrir o .zip"):
+    with pytest.raises(ServiceError, match="não é um .zip válido"):
         P.import_results_zip(fake_pipeline.db, fake_pipeline.settings, "PIPE-X", io.BytesIO(b"isto nao e zip"))
     assert not any((fake_pipeline.settings.home / "pipelines" / "retornos").iterdir())    # nada sobra das recusas
+
+
+def test_zip_without_results_is_refused_and_status_kept(fake_pipeline, tmp_path):
+    """O pacote que volta sem ter rodado (só a geometria inicial pronta) não vira "Concluído"."""
+    data = _zip(tmp_path / "v.zip", {"pac/Poli_N1/00_ff/.polycalc_status": b"completed\n",
+                                     "pac/Poli_N1/01_xtb/xtb.inp": b"x"}).read_bytes()
+    with pytest.raises(ServiceError, match="ainda não tem resultados"):
+        P.import_results_zip(fake_pipeline.db, fake_pipeline.settings, "PIPE-X", io.BytesIO(data))
+    assert "root" not in fake_pipeline.seen
+    assert not any((fake_pipeline.settings.home / "pipelines" / "retornos").iterdir())
+
+
+def test_disk_errors_become_a_message_and_clean_up(fake_pipeline, tmp_path, monkeypatch):
+    """Erro do sistema de arquivos (aqui: arquivo e pasta com o mesmo nome no .zip) vira mensagem e não deixa sobra."""
+    conflict = tmp_path / "c.zip"
+    with zipfile.ZipFile(conflict, "w") as zf:
+        zf.writestr("pac/Poli_N1", b"arquivo")
+        zf.writestr("pac/Poli_N1/01_xtb/xtb.out", b"ok")
+    with pytest.raises(ServiceError, match="Nada foi importado"):
+        P.import_results_zip(fake_pipeline.db, fake_pipeline.settings, "PIPE-X", io.BytesIO(conflict.read_bytes()))
+    assert not any((fake_pipeline.settings.home / "pipelines" / "retornos").iterdir())
 
 
 def test_route_receives_the_zip_as_a_file(settings, monkeypatch, tmp_path):
