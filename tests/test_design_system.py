@@ -108,7 +108,7 @@ def test_u5_shell_structure():
     assert adv and not re.search(r'\bopen\b', f"{adv.group(1)} {adv.group(2)}")
     assert re.search(r"<summary>\s*Avançado\s*</summary>", adv.group(3))
     top_links = re.findall(r'data-nav="(\w+)"', body[:adv.start()])
-    assert top_links == ["studies"]
+    assert top_links == ["studies", "light"]
     adv_links = re.findall(r'data-nav="(\w+)"', adv.group(3))
     assert adv_links == ["bench", "env", "install", "manuals", "diagnosis", "ai", "updates"]
     toggle = re.search(r'<button[^>]*id="menu-toggle"[^>]*>', HTML)

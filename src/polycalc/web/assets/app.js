@@ -3,8 +3,9 @@ import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
 import { tabAnalysis, viewBenchmark } from "./analysis.js";
 import { diagnosisSection } from "./diagnosis.js";
-import { progressBar, tabTracking } from "./tracking.js";
+import { tabTracking } from "./tracking.js";
 import { updatesCard } from "./updates.js";
+import { viewLight } from "./light.js";
 import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
   logViewer,
@@ -74,6 +75,7 @@ const ADVANCED_SECTIONS = new Set(["bench", "env", "install", "manuals", "diagno
 const DIAG_STATUSES = ["failed", "completed_with_warnings"];
 
 export function navSectionFor(hash) {
+  if (hash.startsWith("#/light")) return "light";
   if (hash.startsWith("#/benchmark")) return "bench";
   if (hash.startsWith("#/env")) return "env";
   if (hash.startsWith("#/install")) return "install";
@@ -90,6 +92,7 @@ const routes = [
   [/^#\/env$/, async () => { crumbs({ label: "Avançado" }, { label: "Ambiente" }); await viewEnvironment(app); app.append(updatesCard()); }],
   [/^#\/install$/, () => { crumbs({ label: "Avançado" }, { label: "Instalação" }); return viewInstall(app); }],
   [/^#\/benchmark$/, () => { crumbs({ label: "Avançado" }, { label: "Benchmark" }); return viewBenchmark(app); }],
+  [/^#\/light$/, () => { crumbs({ label: "Fontes de luz" }); return viewLight(app); }],
   [/^#\/manuals$/, viewManuals],
   [/^#\/diagnosis$/, viewDiagnosis],
   [/^#\/ai$/, viewAiConsult],
@@ -411,12 +414,24 @@ function projectNotFound() {
 // Projeto (abas)
 // ---------------------------------------------------------------------------
 
+// UX v3: o estudo tem 5 abas, na ordem do trabalho. Os endereços das 7 abas antigas continuam abrindo a aba nova certa
+// (units/oligomers → Estrutura; tracking → Cálculos; analysis → Resultados; datasets → Dados).
 const TABS = [
-  ["overview", "Visão geral"], ["units", "Unidades"], ["oligomers", "Oligômeros"],
-  ["calculations", "Cálculos"], ["tracking", "Acompanhamento"], ["analysis", "Análises"], ["datasets", "Datasets"],
+  ["overview", "Visão geral"], ["structure", "Estrutura"], ["calculations", "Cálculos"], ["results", "Resultados"], ["data", "Dados"],
 ];
+const TAB_OF = { units: "structure", oligomers: "structure", tracking: "calculations", analysis: "results", datasets: "data" };
+// Aba com duas partes: [id do endereço, rótulo]; a 1ª é a que abre por padrão.
+const SUBS = {
+  structure: [["units", "Unidades"], ["oligomers", "Oligômeros"]],
+  calculations: [["calculations", "Cálculos"], ["tracking", "Acompanhamento"]],
+};
+export function resolveTab(id) {
+  const tab = TABS.some(([t]) => t === id) ? id : TAB_OF[id] || "overview";
+  const sub = SUBS[tab] ? (SUBS[tab].some(([t]) => t === id) ? id : SUBS[tab][0][0]) : null;
+  return { tab, sub };
+}
 
-async function viewProject(uid, tab = "overview") {
+async function viewProject(uid, id = "overview") {
   let project;
   try {
     project = await api.get(`/api/projects/${uid}`);
@@ -424,64 +439,75 @@ async function viewProject(uid, tab = "overview") {
     if (err.status === 404) { projectNotFound(); return; }
     throw err;
   }
+  const { tab, sub } = resolveTab(id);
   const canChange = !project.owner || (session.user && project.owner.uid === session.user.uid);
   crumbs({ label: "Estudos", href: "#/projects" }, { label: project.name });
-  const counts = { units: project.n_monomers, oligomers: project.n_oligomers, datasets: project.n_datasets };
+  const counts = { structure: project.n_monomers, data: project.n_datasets };
+  const subCounts = { units: project.n_monomers, oligomers: project.n_oligomers };
   const body = h("div");
+  const description = project.purpose || project.description;
   mount(app,
     h("div", { class: "page-head" },
       h("div", {}, h("h1", {}, project.name),
-        h("p", { class: "muted" }, project.purpose || project.description || "", " ", h("span", { class: "mono small" }, project.uid)),
+        description ? h("p", { class: "muted" }, description) : null,
         h("div", { class: "row small muted" }, visibilityBadge(project), `criado por ${ownerLabel(project)}`,
           canChange ? h("button", { type: "button", class: "link", onclick: () => changeVisibility(project) }, "Alterar visibilidade") : null)),
       h("div", { class: "row" },
-        h("a", { class: "button", href: `#/p/${uid}/new-unit` }, "+ Nova unidade monomérica"))),
-    h("nav", { class: "tabs" }, TABS.map(([id, label]) => h("a", { href: `#/p/${uid}/${id}`, class: id === tab ? "active" : "" },
-      label, counts[id] !== undefined ? h("span", { class: "count" }, counts[id]) : null))),
+        h("a", { class: "button secondary", href: "#/" }, "+ Novo cálculo"))),
+    h("nav", { class: "tabs", "aria-label": "Seções do estudo" }, TABS.map(([tid, label]) => h("a", { href: `#/p/${uid}/${tid}`, class: tid === tab ? "active" : "",
+      "aria-current": tid === tab ? "page" : null }, label, counts[tid] !== undefined ? h("span", { class: "count" }, counts[tid]) : null))),
+    SUBS[tab] ? h("div", { class: "subnav row" },
+      h("nav", { class: "seg small", "aria-label": `Partes de ${TABS.find(([t]) => t === tab)[1]}` }, SUBS[tab].map(([sid, label]) => h("a", { href: `#/p/${uid}/${sid}`,
+        class: sid === sub ? "on" : "", "aria-current": sid === sub ? "page" : null }, label,
+      subCounts[sid] !== undefined ? h("span", { class: "count" }, subCounts[sid]) : null))),
+      tab === "structure" && sub === "units" ? [h("span", { class: "spacer" }), h("a", { class: "button secondary", href: `#/p/${uid}/new-unit` }, "+ Nova unidade")] : null) : null,
     body);
   const views = { overview: tabOverview, units: tabUnits, oligomers: tabOligomers, calculations: tabCalculations,
     tracking: (p, b) => tabTracking(p, b, { showRun, poll: (fn, ms) => state.pollers.add(setInterval(fn, ms)) }),
-    analysis: tabAnalysis, datasets: tabDatasets };
-  await (views[tab] || tabOverview)(project, body);
+    results: tabAnalysis, data: tabDatasets };
+  await (views[sub || tab] || tabOverview)(project, body);
+}
+
+// UX v3: visão geral enxuta: um próximo passo (com botão grande), a trilha do estudo e as tarefas recentes.
+const ACTIVE_JOB = ["queued", "preparing", "running", "collecting"];
+const DONE_RUN = ["completed", "completed_with_warnings", "ok", "ok_with_warnings"];
+
+// O próximo passo vem do que o estudo já tem: sem unidade → criar; sem oligômero → gerar; sem cálculo → calcular;
+// tarefa rodando → acompanhar; com resultado → ver os resultados.
+export function nextStepFor(project, runs, jobs) {
+  const uid = project.uid;
+  const done = runs.filter((r) => DONE_RUN.includes(r.status)).length;
+  const failed = runs.filter((r) => r.status === "failed").length;
+  const running = jobs.filter((j) => ACTIVE_JOB.includes(j.status)).length;
+  const base = { done, failed, running, total: runs.length };
+  if (!project.n_monomers) return { ...base, title: "Adicionar a primeira unidade", button: "Nova unidade →", href: `#/p/${uid}/new-unit`, note: "Comece pela unidade repetitiva do polímero." };
+  if (!project.n_oligomers) return { ...base, title: "Gerar os oligômeros", button: "Abrir Estrutura →", href: `#/p/${uid}/oligomers`, note: `${project.n_monomers} unidade(s) cadastrada(s).` };
+  if (!runs.length && !running) return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/", note: `${project.n_oligomers} oligômero(s) prontos.` };
+  if (running) return { ...base, title: "Acompanhar os cálculos", button: "Ver andamento →", href: `#/p/${uid}/tracking`, note: `${running} tarefa(s) em andamento.` };
+  if (done) return { ...base, title: "Ver os resultados", button: "Abrir gráficos →", href: `#/p/${uid}/results`,
+    note: `${done} de ${runs.length} cálculos concluídos${failed ? ` · ${failed} com falha` : ""}.` };
+  return { ...base, title: "Conferir os cálculos", button: "Abrir Cálculos →", href: `#/p/${uid}/calculations`, note: failed ? `${failed} com falha.` : "Nenhum cálculo concluído ainda." };
 }
 
 async function tabOverview(project, body) {
   const [runs, jobs] = await Promise.all([api.get(`/api/projects/${project.uid}/runs`), api.get(`/api/projects/${project.uid}/jobs`)]);
-  // Próximo passo sugerido: o plano de trabalho mais atrasado, com a barra de progresso (revisão de UX 2026-11-18).
-  const nextStepHost = h("div");
-  api.get(`/api/projects/${project.uid}/plans`).then((plans) => {
-    const open = plans.filter((p) => p.summary.progress < 1).sort((a, b) => a.summary.progress - b.summary.progress)[0];
-    mount(nextStepHost, h("a", { class: "action-card", href: `#/p/${project.uid}/tracking` },
-      h("div", { class: "eyebrow" }, "Próximo passo sugerido"),
-      open ? [h("strong", {}, `Continuar o plano "${open.name}"`), progressBar(open.summary),
-        h("span", { class: "small muted" }, `${Math.round(100 * open.summary.progress)}% · ${open.summary.failed} falha(s) · ${open.summary.not_started} não iniciado(s)`)]
-        : [h("strong", {}, plans.length ? "Todos os planos concluídos" : "Montar um plano de trabalho"),
-          h("span", { class: "small muted" }, "Liste o que quer calcular e acompanhe o que terminou, roda ou falhou.")]));
-  }).catch(() => {});
-  const byModule = {};
-  for (const r of runs) byModule[r.module] = (byModule[r.module] || 0) + 1;
-  const step = (title, value, text, href) => h("a", { class: "step", href, style: { color: "inherit", textDecoration: "none" } },
-    h("strong", {}, title), h("div", { class: "big" }, value), h("div", { class: "small muted" }, text));
+  const next = nextStepFor(project, runs, jobs);
+  const pill = (value, label, state) => h("li", { class: state || "" }, h("span", { class: "v" }, value), label);
+  const arrow = () => h("li", { class: "arr", "aria-hidden": "true" }, "→");
   mount(body,
-    h("div", { class: "flow" },
-      step("Unidades monoméricas", project.n_monomers, "SMILES + pontos de conexão", `#/p/${project.uid}/units`),
-      step("Oligômeros", project.n_oligomers, "N unidades, InChIKey", `#/p/${project.uid}/oligomers`),
-      step("Descritores", (byModule.rdkit || 0) + (byModule.mordred || 0), "execuções RDKit/Mordred", `#/p/${project.uid}/oligomers`),
-      step("Cálculos quânticos", (byModule.xtb || 0) + (byModule.stda || 0) + (byModule.dft || 0) + (byModule.tddft || 0),
-        "xTB · sTDA · DFT · TD-DFT", `#/p/${project.uid}/calculations`),
-      step("Datasets", project.n_datasets, "CSV / XLSX com proveniência", `#/p/${project.uid}/datasets`)),
-    h("div", { class: "grid two", style: { marginTop: "18px" } },
-      h("div", { class: "card stack" },
-        h("div", { class: "eyebrow" }, "Comece por aqui"),
-        h("div", { class: "action-cards" },
-          h("a", { class: "action-card primary", href: "#/" }, h("strong", {}, "Novo cálculo"), h("span", { class: "small" }, "Do SMILES aos resultados, num polímero ou numa lista.")),
-          h("a", { class: "action-card", href: `#/p/${project.uid}/calculations` }, h("strong", {}, "Importar resultados"), h("span", { class: "small muted" }, "Saídas de xTB, sTDA, DFT e TD-DFT já calculadas.")),
-          h("a", { class: "action-card", href: `#/p/${project.uid}/analysis` }, h("strong", {}, "Ver gráficos"), h("span", { class: "small muted" }, "Níveis, espectros, convergência, transições.")),
-          h("a", { class: "action-card", href: `#/p/${project.uid}/datasets` }, h("strong", {}, "Montar tabela"), h("span", { class: "small muted" }, "Escolha as colunas e exporte CSV/XLSX."))),
-        nextStepHost),
-      h("div", { class: "card" },
-        h("h2", {}, "Tarefas recentes"),
-        jobsTable(jobs.slice(0, 6)))));
+    h("section", { class: "next-card", "aria-label": "Próximo passo" },
+      h("div", { class: "t" }, h("p", { class: "eyebrow" }, "Próximo passo"), h("strong", {}, next.title), h("div", { class: "small muted" }, next.note)),
+      h("a", { class: "button primary big", href: next.href }, next.button)),
+    h("ol", { class: "trail", "aria-label": "Andamento do estudo" },
+      pill(project.n_monomers, "unidades", project.n_monomers ? "done" : "now"), arrow(),
+      pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
+      pill(next.total ? `${next.done}/${next.total}` : "—", "cálculos", next.done && next.done === next.total ? "done" : project.n_oligomers ? "now" : ""), arrow(),
+      pill(next.done ? "✓" : "—", "resultados", next.done ? "done" : "")),
+    h("div", { class: "card" },
+      h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Tarefas recentes"), h("span", { class: "spacer" }),
+        h("a", { class: "small", href: `#/p/${project.uid}/data` }, "Montar tabela de dados"),
+        h("a", { class: "small", href: `#/p/${project.uid}/calculations` }, "Importar resultados")),
+      h("div", { style: { marginTop: "10px" } }, jobsTable(jobs.slice(0, 6)))));
 }
 
 function jobsTable(jobs) {
