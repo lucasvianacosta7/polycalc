@@ -209,8 +209,8 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
         try:
             conn = env.connect(env.get_profile(settings, name))
         except Exception as exc:  # noqa: BLE001 - perfil bloqueado, rede, chave
-            for uid in group:
-                _report_error(db, settings, uid, f"{type(exc).__name__}: {exc}", errors)
+            for uid in group:  # aviso em português e sem host, como na janela (o texto do ssh pode citar usuário@host)
+                _report_error(db, settings, uid, env.status_error_message(exc, name), errors)
             continue
         for uid in group:
             checked += 1
@@ -218,7 +218,8 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
                 service.refresh_remote(db, settings, uid, conn=conn)
                 _LAST_ERROR.pop(uid, None)
             except Exception as exc:  # noqa: BLE001 - parsing, cluster: o vigia continua com os outros
-                _report_error(db, settings, uid, f"{type(exc).__name__}: {exc}", errors)
+                text = str(exc) if isinstance(exc, env.RemoteError) else f"{type(exc).__name__}: {exc}"  # já traduzido
+                _report_error(db, settings, uid, text, errors)
     return {"checked": checked, "errors": errors}
 
 
