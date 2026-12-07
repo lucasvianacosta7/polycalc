@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from ..db import Project
+from .study_keys import study_keys
 
 FILE_NAME = "grandezas_externas.csv"
 COLUMNS = ("estudo", "polimero", "variante", "n", "metodo", "grandeza", "valor", "unidade", "fonte", "sha256", "nota")
@@ -55,12 +56,15 @@ def _read(home: Path | None) -> tuple[list[dict], list[tuple[str | None, str]]]:
         return [], [(None, f"{FILE_NAME}: faltam as colunas {', '.join(absent)}")]
     rows: list[dict] = []
     errors: list[tuple[str | None, str]] = []
-    for line, raw in enumerate(reader, start=2):
-        row, error = _parse_row(raw, line)
-        if error:
-            errors.append(((raw.get("estudo") or "").strip(), error))
-        elif row:
-            rows.append(row)
+    try:
+        for line, raw in enumerate(reader, start=2):
+            row, error = _parse_row(raw, line)
+            if error:
+                errors.append(((raw.get("estudo") or "").strip(), error))
+            elif row:
+                rows.append(row)
+    except csv.Error as exc:  # campo grande demais, aspas quebradas: o resto do arquivo não é lido, a tela avisa
+        errors.append((None, f"{FILE_NAME}: não deu para ler a partir da linha {reader.line_num} ({exc})"))
     return rows, errors
 
 
@@ -71,13 +75,24 @@ def read(home: Path | None) -> tuple[list[dict], list[str]]:
 
 
 def for_project(home: Path | None, project: Project) -> dict:
-    """Linhas do estudo (pelo código ou pelo uid), ordenadas por grandeza, método e N."""
+    """Linhas do estudo (pelo uid, ou pelo código quando só este estudo o usa), ordenadas por grandeza, método e N."""
     rows, errors = _read(home)
-    keys = {k for k in (project.code, project.uid) if k}
+    keys, ambiguous = study_keys(project)
     mine = [r for r in rows if r["study"] in keys]
     mine.sort(key=lambda r: (r["quantity"], r["method"], r["polymer"], r["n_units"]))
     # Recusas: só as linhas deste estudo e as do arquivo inteiro (colunas faltando); as de outros estudos ficam de fora.
-    return {"rows": mine, "errors": [msg for study, msg in errors if study is None or study in keys]}
+    out_errors = [msg for study, msg in errors if study is None or study in keys]
+    if ambiguous and (any(r["study"] == project.code for r in rows) or any(st == project.code for st, _m in errors)):
+        out_errors.append(ambiguous)
+    return {"rows": mine, "errors": out_errors}
+
+
+def _rows_or_stop(reader: csv.DictReader, errors: list[str]):
+    """Linhas do CSV numeradas; um ``csv.Error`` (campo grande demais, aspas quebradas) para a leitura com aviso."""
+    try:
+        yield from enumerate(reader, start=2)
+    except csv.Error as exc:
+        errors.append(f"{CURVES_FILE}: não deu para ler a partir da linha {reader.line_num} ({exc})")
 
 
 CURVES_FILE = "curvas_experimentais.csv"
@@ -97,11 +112,13 @@ def curves_for_project(home: Path | None, project: Project) -> dict:
     absent = [c for c in CURVE_COLUMNS[:6] if c not in (reader.fieldnames or [])]
     if absent:
         return {"curves": [], "errors": [f"{CURVES_FILE}: faltam as colunas {', '.join(absent)}"]}
-    keys = {k for k in (project.code, project.uid) if k}
+    keys, ambiguous = study_keys(project)
     curves: dict[tuple[str, str], dict] = {}
     errors: list[str] = []
-    for line, raw in enumerate(reader, start=2):
+    for line, raw in _rows_or_stop(reader, errors):
         row = {k: (raw.get(k) or "").strip() for k in CURVE_COLUMNS}
+        if ambiguous and row["estudo"] == project.code and ambiguous not in errors:
+            errors.append(ambiguous)
         if row["estudo"] not in keys:
             continue
         try:

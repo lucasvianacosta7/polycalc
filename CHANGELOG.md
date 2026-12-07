@@ -22,7 +22,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   nota de que oligômeros curtos absorvem mais no UV que o polímero.
 - `series_ocultas.json` aceita também `{"ocultar": [...], "renomear": {rótulo: nome}}` para dar a uma série um nome
   que diga de onde ela veio (só na tela; renomear para um rótulo que já existe é recusado e a aba avisa). Níveis de
-  energia avisa quais protocolos xTB do N não têm HOMO/LUMO (ex.: sem IP/EA).
+  energia avisa quais protocolos xTB do N não têm HOMO/LUMO (ex.: sem IP/EA). "ocultar" usa o rótulo original.
+- Nos três arquivos locais (`grandezas_externas.csv`, `curvas_experimentais.csv`, `series_ocultas.json`) o estudo é
+  achado pelo identificador (uid); o código só vale quando nenhum outro estudo do banco usa o mesmo código. Com código
+  repetido, as linhas marcadas com ele não aparecem em nenhum estudo e a aba avisa para usar o uid. CSV quebrado
+  (campo grande demais, aspas) vira aviso em vez de erro; recusas de `curvas_experimentais.csv` aparecem em Espectros.
 - Convergência com N: coluna **Faixa N → ∞**, entre a reta em 1/N com todos os pontos e a reta sem o menor N, com uma
   linha explicando que o valor extrapolado depende da forma.
 - Sprint do primeiro uso (itens 1, 3 e 5 da rodada 1):

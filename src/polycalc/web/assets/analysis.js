@@ -398,6 +398,7 @@ export async function tabAnalysis(project, body) {
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.normalize, onchange: (e) => { st.normalize = e.target.checked; draw(); } }), "normalizar cada curva"),
         expCurves.curves.length ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExpCurves, onchange: (e) => { st.showExpCurves = e.target.checked; draw(); } }), "mostrar curvas experimentais") : null),
       top ? h("div", { class: "callout warn small", role: "note" }, top) : null,
+      expCurves.errors?.length ? h("div", { class: "callout warn small", role: "note" }, `Linhas recusadas em curvas_experimentais.csv: ${expCurves.errors.join("; ")}`) : null,
       !complete ? h("p", { class: "small muted" }, "Mostrando os 6 primeiros polímeros com espectro. Escolha outros em “Polímeros no gráfico”.") : null,
       nDrawable > 6 ? h("p", { class: "small muted" }, `Mostrando 6 de ${nDrawable} curvas. Escolha um nível de cálculo.`) : null,
       drawn.length ? legend(series) : null,

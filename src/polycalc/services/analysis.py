@@ -27,6 +27,7 @@ from ..parsers.spectra import DEFAULT_SETTINGS, gaussian_broaden
 from ..parsers.timing import classify_keywords
 from .errors import ServiceError
 from .series_consistency import check_inverse_n_trend
+from .study_keys import study_keys
 
 VALID = ("completed", "completed_with_warnings")
 # UX v2 (1B): só estes módulos têm grandeza ou espectro para os gráficos. ff, rdkit, mordred, scan, md e dftb ficam de
@@ -136,14 +137,19 @@ def _series_config(project: Project) -> dict:
         data = json.loads((_hidden_home / HIDDEN_SERIES_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    entry = (data.get(project.code or "") or data.get(project.uid)) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return {}
+    keys, _ambiguous = study_keys(project)  # uid; o código só quando nenhum outro estudo o usa
+    entry = next((data[k] for k in (project.uid, project.code) if k in keys and k in data), None)
     if isinstance(entry, list):  # formato curto: só a lista de rótulos a esconder
         return {"ocultar": entry}
     return entry if isinstance(entry, dict) else {}
 
 
 def hidden_labels(project: Project) -> set[str]:
-    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar)."""
+    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar).
+
+    Vale o rótulo **original** da série, não o nome dado em "renomear" (que só muda a exibição)."""
     labels = _series_config(project).get("ocultar") or []
     return {str(x) for x in labels} if isinstance(labels, list) else set()
 

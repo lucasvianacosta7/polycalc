@@ -79,3 +79,13 @@ def test_curves_grouped_sorted_and_filtered(tmp_path):
 
 def test_curves_without_file(tmp_path):
     assert external.curves_for_project(tmp_path, SimpleNamespace(code="A", uid="B")) == {"curves": [], "errors": []}
+
+
+def test_broken_csv_is_a_refusal_not_a_crash(tmp_path):
+    """Campo acima do limite do módulo csv: a leitura para com aviso (antes a rota respondia 500)."""
+    big = "x" * 200_000
+    _write(tmp_path, f"EST-A,Poli,,1,M,IP,1.0,eV,f.csv,,{big}\n")
+    out = external.for_project(tmp_path, SimpleNamespace(code="EST-A", uid="PRJ-1"))
+    assert out["rows"] == [] and any("não deu para ler" in e for e in out["errors"])
+    (tmp_path / external.CURVES_FILE).write_text(CURVE_HEADER + f"EST-A,Poli,Filme,400,1,c.csv,,{big}\n", encoding="utf-8")
+    assert any("não deu para ler" in e for e in external.curves_for_project(tmp_path, SimpleNamespace(code="EST-A", uid="P"))["errors"])
