@@ -58,7 +58,8 @@ def get_experimental(uid: str, s: Session = Depends(get_session)):
 def overview(uid: str, s: Session = Depends(get_session)):
     project, records, exp = _context(s, uid)
     out = analysis.overview(records, exp, analysis.project_status(s, project))
-    out["hidden"] = sorted(analysis.hidden_labels(project))  # a tela avisa quantas séries estão ocultas
+    # A tela avisa quais séries estão ocultas: só os rótulos que existem neste estudo (o código não é único).
+    out["hidden"] = sorted(analysis.hidden_labels(project) & analysis.project_labels(s, project))
     return out
 
 

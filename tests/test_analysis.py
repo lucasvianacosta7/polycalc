@@ -79,6 +79,15 @@ def test_u4_short_protocol_labels(module, signature, geometry, expected):
     assert analysis.short_label(module, signature, geometry) == expected
 
 
+def test_solvent_label_is_linear_on_long_input_echo():
+    """O eco do input vem da saída importada, sem limite de tamanho: a leitura do %cpcm não pode ser quadrática."""
+    import time
+
+    start = time.perf_counter()
+    label = analysis.short_label("dft", "ORCA 6.1.1 | ! B3LYP def2-SVP | " + "%cpcm " * 20000, None)
+    assert time.perf_counter() - start < 1.0 and label == "DFT B3LYP/def2-SVP"
+
+
 # ---------------------------------------------------------------- gráficos (funções puras)
 
 
@@ -427,7 +436,8 @@ def test_hidden_series_only_leave_the_screen(client, lab_1b, settings):
     from polycalc.db import Project
 
     labels = {lb["module"]: lb["label"] for lb in client.get(f"/api/projects/{lab_1b}/analysis/overview").json()["labels"]}
-    (settings.home / analysis.HIDDEN_SERIES_FILE).write_text(json.dumps({lab_1b: [labels["tddft"]]}), encoding="utf-8")
+    (settings.home / analysis.HIDDEN_SERIES_FILE).write_text(json.dumps({lab_1b: [labels["tddft"], "de outro estudo"]}),
+                                                             encoding="utf-8")
     ov = client.get(f"/api/projects/{lab_1b}/analysis/overview").json()
     assert ov["hidden"] == [labels["tddft"]] and labels["tddft"] not in {lb["label"] for lb in ov["labels"]}
     sp = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1").json()

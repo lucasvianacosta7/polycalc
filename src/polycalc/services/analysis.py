@@ -104,7 +104,11 @@ def _solvent_label(keywords: str, blocks: str) -> str:
     pipeline escreve); nos dois casos o rótulo é SMD, para não colidir com o CPCM do mesmo solvente.
     """
     found = re.search(r"\b(CPCMC|CPCM|SMD)\b(?:\(([^)]*)\))?", keywords, re.IGNORECASE)
-    smd_block = re.search(r"%cpcm\b(?:(?!\bend\b).)*?\bsmd\s+true\b", blocks, re.IGNORECASE)
+    # Bloco a bloco (corte em "%" e no primeiro "end"): linear no tamanho do eco do input, que vem da saída importada.
+    smd_block = any(re.match(r"%cpcm\b", chunk, re.IGNORECASE)
+                    and re.search(r"\bsmd\s+true\b", re.split(r"\bend\b", chunk, maxsplit=1, flags=re.IGNORECASE)[0],
+                                  re.IGNORECASE)
+                    for chunk in re.split(r"(?=%)", blocks))
     if not found and not smd_block:
         return ""
     model = "SMD" if smd_block else found.group(1).upper() if found else "CPCM"
@@ -135,6 +139,17 @@ def hidden_labels(project: Project) -> set[str]:
         return set()
     labels = (data.get(project.code or "") or data.get(project.uid) or []) if isinstance(data, dict) else []
     return {str(x) for x in labels} if isinstance(labels, list) else set()
+
+
+def project_labels(s: Session, project: Project) -> set[str]:
+    """Rótulos originais das execuções válidas do estudo, sem ler resultados (para cruzar com series_ocultas.json)."""
+    stmt = (select(CalculationRun.module, CalculationRun.protocol_signature, CalculationRun.parameters)
+            .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+            .where(MonomerUnit.project_id == project.id, CalculationRun.status.in_(VALID),
+                   CalculationRun.superseded.is_(False), CalculationRun.module.in_(CHART_MODULES)))
+    return {short_label(module, sig, (params or {}).get("geometry")) for module, sig, params in s.execute(stmt)}
 
 
 def collect(s: Session, project: Project) -> list[dict]:
