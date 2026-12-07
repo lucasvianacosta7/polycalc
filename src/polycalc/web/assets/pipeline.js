@@ -222,7 +222,7 @@ export function suggestName(projects) {
   }
 }
 
-export const draftName = (name, autoName) => (name.trim() === autoName ? "" : name);
+export const nameForDraft = (name, autoName) => (name.trim() === autoName ? "" : name);
 
 export async function viewPipeline(app, ctx) {
   const [schema, projects] = await Promise.all([api.get("/api/pipeline/schema"), api.get("/api/projects")]);
@@ -250,7 +250,7 @@ export async function viewPipeline(app, ctx) {
   const nameOf = () => state.name.trim() || autoName;
   // O nome automático não vai para o rascunho: na próxima molécula ele é sugerido de novo ("Polímero 2"), em vez de
   // voltar "Polímero 1" e bater no estudo que já existe (Censor, #44 r1).
-  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, name: draftName(state.name, autoName), v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
+  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, name: nameForDraft(state.name, autoName), v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
   // Carga formal no SMILES: o pacote só sai com a confirmação explícita de carga e multiplicidade (não volta do rascunho).
   delete config.charge_declared;
   // O que o pesquisador confirma: carga e multiplicidade das etapas quânticas ligadas.
@@ -788,9 +788,10 @@ export async function viewPipeline(app, ctx) {
   side.hidden = true;
   const title = (n, text) => (titles[n] = h("h2", { class: "wz-title", tabindex: "-1", id: `wz-t${n}` }, text));
   // Sprint leigo R1, item 6: o Novo cálculo não abre em silêncio com o anterior; pergunta se continua o rascunho.
-  const draftName = draft?.smiles ? (draft.name || "").trim() || "sem nome" : null;
-  const draftAsk = draftName ? h("div", { class: "callout", role: "status", style: { marginBottom: "12px" } },
-    h("span", {}, `Continuar o rascunho de ${draftName}?`), " ",
+  // O nome automático não vai para o rascunho (#44): sem nome digitado, a pergunta não fala de "sem nome".
+  const draftLabel = draft?.smiles ? (draft.name || "").trim() : null;
+  const draftAsk = draftLabel !== null ? h("div", { class: "callout", role: "status", style: { marginBottom: "12px" } },
+    h("span", {}, draftLabel ? `Continuar o rascunho de ${draftLabel}?` : "Continuar o rascunho anterior?"), " ",
     h("button", { type: "button", class: "secondary small", onclick: () => draftAsk.remove() }, "Continuar"), " ",
     h("button", { type: "button", class: "ghost small", onclick: () => { saveDraft(null); location.reload(); } }, "Começar do zero")) : null;
   panes[1] = h("section", { class: "panel wz-pane", id: "sec-estrutura", "aria-labelledby": "wz-t1" },

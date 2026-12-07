@@ -614,7 +614,7 @@ _NAME_SCRIPT = """
 globalThis.document = { addEventListener() {}, querySelector: () => null, getElementById: () => null };
 globalThis.window = { addEventListener() {}, dispatchEvent() {} };
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-const { suggestName, draftName } = await import(process.argv[1]);
+const { suggestName, nameForDraft: draftName } = await import(process.argv[1]);
 console.log(JSON.stringify([suggestName([]), suggestName([{ name: "Polímero 1" }, { name: "polímero 2 (Ana)" },
   { name: "Outro" }]), suggestName(null), draftName("Polímero 1", "Polímero 1"), draftName("P3HT", "Polímero 1"),
   suggestName([{ name: draftName("Polímero 1", "Polímero 1") || "Polímero 1" }])]));
@@ -637,7 +637,7 @@ def test_leigo_r2_item1_name_never_blocks():
                          check=True, timeout=60)
     # Censor (#44 r1): o nome automático não vai para o rascunho; com o estudo "Polímero 1" criado, sugere "Polímero 2".
     assert json.loads(out.stdout) == ["Polímero 1", "Polímero 3", "Polímero 1", "", "P3HT", "Polímero 2"]
-    assert "name: draftName(state.name, autoName)" in src_persist(js)
+    assert "name: nameForDraft(state.name, autoName)" in src_persist(js)
     src = js.read_text(encoding="utf-8")
     body = src[src.index("function payload()"):src.index("function payload()") + 600]
     assert "name: nameOf()" in body and "project_name: state.project ? null : nameOf()" in body
@@ -649,3 +649,23 @@ def test_leigo_r2_item2_refresh_button_follows_the_job(ux2_pipeline):
     dois chegam juntos pela leitura de 3 s (antes a frase mandava clicar num botão que só reabrindo a janela aparecia)."""
     late = ux2_pipeline["remote"]["lateJob"]
     assert late == {"before": 0, "phraseBefore": False, "after": 1, "phraseAfter": True}
+
+
+def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
+    """Venustas (#44 r2): a tela Novo cálculo aberta de verdade (viewPipeline, DOM mínimo, schema real). Digitar no Nome
+    não quebra a tela (antes, uma constante local encobria a função do rascunho: TypeError), o nome digitado vai para o
+    rascunho e o automático não; com rascunho sem nome, a pergunta é "Continuar o rascunho anterior?"."""
+    from polycalc.pipeline.schema import default_config, schema
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado")
+    schema_file = tmp_path / "schema.json"
+    schema_file.write_text(json.dumps({**schema(), "default_config": default_config()}), encoding="utf-8")
+    harness = Path(__file__).resolve().parent / "js" / "leigo_wizard.mjs"
+    out = json.loads(subprocess.run([node, str(harness), str(WEB / "assets"), str(schema_file)], capture_output=True,
+                                    text=True, check=True, timeout=60).stdout)
+    assert out["errors"] == []
+    assert out["fresh"]["value"] == "Polímero 2"                     # "Polímero 1" já é um estudo visível
+    assert out["typed"]["draft"] == "Meu material" and out["auto"]["draft"] == ""
+    assert out["reopen"] == {"value": "Polímero 2", "banner": True, "semNome": False}
