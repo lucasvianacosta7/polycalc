@@ -433,6 +433,14 @@ def test_ux2_pipeline_links_to_the_charts(ux2_pipeline):
     assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
 
 
+def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):
+    """Job no computador de cálculo: consulta a cada 30 s com a janela aberta; chave recusada para na primeira falha
+    (repetir pode fazer a máquina bloquear o servidor) e "fora do ar" para depois de 3 seguidas, com o motivo na tela."""
+    refused, offline = ux2_pipeline["remote"]["refused"], ux2_pipeline["remote"]["offline"]
+    assert refused["delays"] == [30000] and refused["refreshes"] == 1 and refused["timersLeft"] == 0 and refused["stopped"]
+    assert offline["refreshes"] == 3 and offline["timersLeft"] == 0 and offline["stopped"] and offline["button"] == 1
+
+
 def test_leigo_r1_item4_package_ready_shows_download_without_reopening(ux2_pipeline):
     """Sprint leigo R1, item 4: o pacote fica pronto com a janela aberta; baixar, passos e arquivos chegam pela leitura de 3 s."""
     pkg = ux2_pipeline["pkg"]

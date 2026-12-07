@@ -74,8 +74,10 @@ const calls = [];
 let pipeStatus = "running";
 let pipeMode = "local";
 let pkgDir = null;
+let jobId = null;
+let refreshError = null;       // mensagem do 502 de /refresh (cenário do computador de cálculo)
 const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: pipeMode, status: pipeStatus, project_uid: "PRJ-TESTE",
-  errors: [], warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: null,
+  errors: [], warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: jobId,
   created_at: "2026-11-30T12:00:00Z", enabled_stages: ["xtb", "stda", "scan"],
   stage_status: { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
 function route(url) {
@@ -84,9 +86,15 @@ function route(url) {
   if (url === "/api/pipeline/PIPE-TESTE") return PIPE();
   if (url === "/api/pipeline/PIPE-TESTE/tree") return pkgDir ? ["P3HT_truncated_N1/xtb/coord.xyz", "run.sh"] : [];
   if (url.startsWith("/api/pipeline/PIPE-TESTE/diagnosis")) return { diagnoses: [] };
+  if (url === "/api/pipeline/PIPE-TESTE/refresh") return refreshError ? { __error: refreshError } : { overall: "running" };
   throw new Error(`rota não prevista no teste: ${url}`);
 }
-globalThis.fetch = async (url) => { const b = JSON.stringify(route(url)); return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) }; };
+globalThis.fetch = async (url) => {
+  const data = route(url);
+  const failed = data && data.__error;
+  const b = JSON.stringify(failed ? { error: { message: data.__error } } : data);
+  return { status: failed ? 502 : 200, ok: !failed, text: async () => b, json: async () => JSON.parse(b) };
+};
 
 const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
 const find = (root, pred) => walk(root).filter(pred);
@@ -193,5 +201,27 @@ out.pkg.after = {
   missing: find(modalBody, (e) => e.tagName === "td" && e.textContent === "falta calcular").length,
   files: find(modalBody, (e) => e.tagName === "summary").map((e) => e.textContent),
   zipInput: find(modalBody, (e) => e.tagName === "input" && e.getAttribute("type") === "file").length,
+};
+// Sprint leigo R1, PR B r2: job no computador de cálculo. A janela consulta a cada 30 s; para no primeiro erro que não
+// é "fora do ar" (chave recusada) e depois de 3 "fora do ar" seguidos, e diz o motivo.
+const remoteRun = async (error) => {
+  timers.clear();
+  pipeMode = "remote"; pipeStatus = "submitted"; pkgDir = null; jobId = "4242"; refreshError = error;
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  const res = { delays: [...timers.values()].map((t) => t.ms), refreshes: 0 };
+  for (let i = 0; i < 5 && timers.size; i += 1) {
+    const before = calls.filter((c) => c.endsWith("/refresh")).length;
+    await fireAll();
+    res.refreshes += calls.filter((c) => c.endsWith("/refresh")).length - before;
+  }
+  res.timersLeft = timers.size;
+  res.stopped = modalBody.textContent.includes("Parei de consultar o computador de cálculo");
+  res.button = find(modalBody, (e) => e.tagName === "button" && e.textContent.includes("Atualizar andamento")).length;
+  return res;
+};
+out.remote = {
+  refused: await remoteRun("Permission denied (publickey)"),
+  offline: await remoteRun("Computador de cálculo fora do ar: não consegui falar com calc."),
 };
 console.log(JSON.stringify(out));

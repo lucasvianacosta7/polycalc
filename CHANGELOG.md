@@ -28,7 +28,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
     que cada um quer dizer (no xTB, −IP e −EA, dito na tela), chips de tamanho de cadeia, o espectro, "Baixar figura
     (PNG)" e "Baixar tabela (CSV)". Sem resultados: "Ainda não há resultados: falta calcular." com "Calcular agora".
   - Envio ao computador de cálculo: com o job ainda não terminado, a janela aberta consulta a máquina a cada 30 s e
-    diz isso ("↻ Atualizar andamento" no lugar de "consultar cluster"). Envio que falhou sem job: sem andamento em
+    diz isso ("↻ Atualizar andamento" no lugar de "consultar cluster"); para no primeiro erro que não é "fora do ar"
+    (ex.: chave recusada, que repetida pode fazer a máquina bloquear o servidor) e depois de 3 "fora do ar" seguidos,
+    dizendo o motivo. Envio que falhou sem job: sem andamento em
     frases, sem "Ver resultados" e pontos "não enviado" na barra Execuções. O texto do perfil padrão diz que ele vale
     mesmo com os programas neste computador.
   - "Baixar figura (PNG)" funciona com a política de segurança da página (imagem por `data:`); CSV com texto que

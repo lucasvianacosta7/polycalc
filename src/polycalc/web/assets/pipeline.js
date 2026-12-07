@@ -991,6 +991,10 @@ export async function showPipeline(uid) {
   const linksHost = h("span", { class: "row" });
   let drawnStatus = null;
   let drawnLinks = null;
+  // Consulta automática ao computador de cálculo: para no primeiro erro que não seja "fora do ar" (ex.: chave
+  // recusada — repetir a cada 30 s pode fazer a máquina bloquear este servidor) e depois de 3 "fora do ar" seguidos.
+  let remoteFails = 0;
+  let remoteStopped = null;
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
@@ -1001,7 +1005,9 @@ export async function showPipeline(uid) {
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
-      isRemoteWaiting(p) ? h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.") : null,
+      isRemoteWaiting(p) ? (remoteStopped
+        ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
+        : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.")) : null,
       packageReady() || notSent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
       h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
         h("summary", {}, "Detalhes técnicos (etapas)"),
@@ -1067,11 +1073,20 @@ export async function showPipeline(uid) {
     // Job no computador de cálculo: a janela aberta consulta a máquina a cada 30 s (o vigia automático pode estar
     // desligado); o resto, como antes, relê o banco a cada 3 s.
     const remote = isRemoteWaiting(p);
+    if (remote && remoteStopped) return;
     if (!LIVE.includes(p.status) && !remote) return;
     pipelineTimer = setTimeout(async () => {
       pipelineTimer = null;
       if (modal.hidden || !liveHost.isConnected) return;  // janela fechada ou trocada por outra
-      if (remote) await api.post(`/api/pipeline/${uid}/refresh`).catch(() => null);  // sem rede: tenta na próxima
+      if (remote) {
+        try {
+          await api.post(`/api/pipeline/${uid}/refresh`);
+          remoteFails = 0;
+        } catch (err) {
+          remoteFails += 1;
+          if (!/fora do ar/i.test(err.message) || remoteFails >= 3) remoteStopped = err.message;
+        }
+      }
       if (modal.hidden || !liveHost.isConnected) return;
       try { p = await api.get(`/api/pipeline/${uid}`); } catch { return; }
       if (modal.hidden || !liveHost.isConnected) return;
