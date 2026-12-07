@@ -919,3 +919,5 @@ details.more[open] > summary { margin-bottom: 8px; }
 #sec-estrutura .mol-viewer .svg-host svg { max-height: 280px; width: auto; }
 /* Sprint leigo R1: "Continuar" sempre à vista no passo 1, mesmo com o desenho e os avisos. */
 #sec-estrutura .wz-footer { position: sticky; bottom: 0; z-index: 2; background: var(--surface); padding-bottom: 12px; }
+/* Sprint leigo R1, item 2: uma linha diz onde o Calcular vai rodar; as outras formas ficam recolhidas. */
+.where-line { font-weight: 600; margin: 0 0 8px; }

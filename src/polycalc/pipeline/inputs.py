@@ -593,7 +593,11 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
     echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
     echo "completed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: concluída"
   else
+    local rc=$?
     echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
+    if [ "$rc" = 75 ]; then  # EX_TEMPFAIL: o programa esperou a vez no computador de cálculo e saiu sem rodar
+      echo "POLYCALC_BUSY: computador de cálculo ocupado (código 75); esta etapa não rodou." > "$ROOT/$mol/$dir/polycalc_busy.log"
+    fi
     echo "failed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: FALHOU"
   fi
 }}

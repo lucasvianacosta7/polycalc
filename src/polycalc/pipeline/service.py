@@ -47,6 +47,19 @@ TOOLS_BY_STAGE = {"xtb": ["XTB"], "stda": ["XTB4STDA", "STDA"], "dftb": ["DFTBPL
 FINAL = ("completed", "completed_with_warnings", "failed")
 
 
+def where_to_run(settings: Settings) -> dict:
+    """Onde o botão Calcular roda o caminho padrão (espectro e orbitais: xTB + sTDA), sem o pesquisador escolher.
+
+    ``local`` se os programas estão neste computador; senão ``remote`` no computador de cálculo padrão (perfil marcado
+    ou o primeiro com os programas); senão ``none`` (a tela avisa já no passo 1 e oferece o pacote)."""
+    tools = env.load_tools(settings)
+    needed = sorted({t for sid in ("xtb", "stda") for t in TOOLS_BY_STAGE[sid]})
+    missing = [tools[t]["label"] for t in needed if not tools[t]["found"]]
+    profile = env.default_profile(settings)
+    choice = "local" if not missing else "remote" if profile else "none"
+    return {"choice": choice, "profile": profile["name"] if profile else None, "missing_local": missing}
+
+
 # --------------------------------------------------------------------------- #
 # Serialização
 # --------------------------------------------------------------------------- #
@@ -1383,7 +1396,12 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     conn = conn or env.connect(profile)
     scheduler = profile.get("scheduler") or "slurm"
     _preflight_remote(settings, root, scheduler, profile, conn, log)
-    conn.put_dir(root, remote_parent)
+    try:
+        conn.put_dir(root, remote_parent)
+    except (env.RemoteError, subprocess.TimeoutExpired) as exc:  # máquina sem resposta: mensagem clara, sem host
+        if isinstance(exc, subprocess.TimeoutExpired) or env.is_offline(str(exc)):
+            raise env.RemoteError(env.offline_message(cast(str, profile_name))) from exc
+        raise
     log(f"Pacote enviado para {remote_dir}")
     q = shlex.quote(remote_dir)
     if scheduler == "slurm":
@@ -1393,7 +1411,10 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
         code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && qsub submit_pbs.sh")
         job_id = out.strip() if code == 0 else None
     else:
-        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items())
+        # Sem fila: os programas e as variáveis do perfil (env_exports, ex.: POLYCALC_OMP_STACKSIZE) vão na linha do nohup.
+        # Como no submit_slurm/pbs: env_exports entre aspas duplas (validado ao gravar; pode citar $HOME).
+        exports = " ".join([*(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items()),
+                            *(f'{k}="{v}"' for k, v in inputs.parse_env_exports(profile.get("env_exports")))])
         code, out, err = conn.run(f"cd {q} && {exports} nohup bash run.sh > run.log 2>&1 & echo $!")
         job_id = out.strip() if code == 0 else None
     if code != 0:

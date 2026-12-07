@@ -33,6 +33,16 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - Passo 1 diz para que serve o PolyCalc (também na tela de entrada); desenho com altura máxima, sem índices de átomo
     quando as pontas vêm no SMILES (rótulos [*:n] na mesma escala de leitura), "✓ Encontramos as duas pontas de
     ligação" e "Continuar" sempre à vista.
+- Novo cálculo, sprint do primeiro uso (itens 2 e 3 da rodada 1): **botão único "Calcular"**. O PolyCalc escolhe
+  onde rodar o caminho padrão (xTB + sTDA): neste computador, se os programas estão aqui; senão no **computador de
+  cálculo padrão** (perfil marcado como padrão, ou o primeiro com xTB, xtb4stda e sTDA apontados); senão gera o pacote.
+  Pacote, execução local e cluster ficam em "Outras formas de executar". Sem programas e sem computador de cálculo,
+  o passo 1 já avisa. Rota `GET /api/environment/where-to-run`; campo `default` no perfil (um só por vez).
+- Computador de cálculo ocupado: etapa que sai com o código 75 (o programa esperou a vez e não rodou) deixa
+  `polycalc_busy.log`; o diagnóstico mostra "Computador de cálculo ocupado" e o botão "Tentar de novo" reenvia sem
+  mudar nada (o que terminou não roda de novo).
+- Máquina sem resposta no envio (rede, VPN, máquina desligada): "Computador de cálculo fora do ar", sem host na
+  mensagem, com a dica de escolher outro perfil.
 - **Fontes de luz** (novo item do menu): carregue espectros de LEDs (CSV/TXT, nm e intensidade; cada coluna vira uma
   fonte) e compare as curvas lado a lado com o **AM1.5G de referência** (ASTM G173-03, irradiância global em plano
   inclinado a 37°, tabela pública do NREL embutida; a integral de 280 a 4000 nm confere ≈ 1000 W m⁻²), que se liga e
@@ -69,6 +79,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - xTB: a grandeza "gap" vem de IP − EA verticais; o rótulo passa a dizer isso ("Gap (DFT: HOMO–LUMO; xTB: IP−EA)", e
   "Gap fundamental (IP−EA)" no eixo da convergência de séries xTB), e a nota dos níveis explica que LUMO acima de zero
   é EA negativa (ânion não ligado naquele nível).
+- Envio sem fila (nohup): as variáveis do perfil (`env_exports`, ex.: `POLYCALC_OMP_STACKSIZE`) não iam para a linha
+  de execução; só os caminhos dos programas iam.
 - xTB com `--gxtb`: a flag deixava de constar na assinatura do protocolo (era lida como nome do
   executável), e o cálculo g-xTB aparecia nos gráficos como "xTB GFN2", tomando o lugar da série GFN2 do mesmo
   oligômero. Agora a assinatura guarda a flag e o rótulo é "g-xTB". Saídas já importadas mantêm a assinatura
