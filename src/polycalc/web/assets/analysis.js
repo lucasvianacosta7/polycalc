@@ -96,6 +96,8 @@ export function strongestState(sticks) {
 }
 const units = (n) => `${n} unidade${n > 1 ? "s" : ""}`;
 
+// Texto que começa com = + - @ vira fórmula na planilha: prefixo ' (números ficam como estão).
+const csvSafe = (c) => (typeof c === "string" && /^[=+\-@]/.test(c) ? `'${c}` : String(c));
 export const ANSWER = { show: true };  // o teste da aba desliga para ler só os gráficos de baixo
 
 export function answerCard({ base, ov, variant }) {
@@ -121,7 +123,7 @@ export function answerCard({ base, ov, variant }) {
       ["LUMO", levels?.lumo, "eV", levels?.label], ["Gap", levels?.gap, "eV", levels?.label]];
     const csv = () => downloadBlob(new Blob(["\ufeff" + ["polimero,n_unidades,grandeza,valor,unidade,metodo",
       ...rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => [a.polymer, a.n, r[0], r[1], r[2], r[3] || ""]
-        .map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
+        .map((c) => `"${csvSafe(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
     `${a.polymer}_N${a.n}_resultados.csv`.replace(/[^\w.-]+/g, "_"));
     const png = () => chart && downloadSvgAsPng(chart, `${a.polymer}_N${a.n}_espectro.png`.replace(/[^\w.-]+/g, "_")).catch(() => toast("Não deu para gerar a imagem.", "error"));
     const nChips = h("div", { class: "seg small", role: "group", "aria-label": "Tamanho da cadeia" },
@@ -133,12 +135,16 @@ export function answerCard({ base, ov, variant }) {
     mount(host,
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${a.polymer} · resultados`), pick, h("span", { class: "spacer" }), nChips),
       h("div", { class: "answer-grid" },
-        line("Absorve mais em λmax", peak?.wavelength_nm, "nm", peak ? `cor de luz que o material mais absorve (transição mais forte, ${spec.label})` : `sem espectro com ${units(a.n)}`),
+        line("Absorve mais em λmax", peak?.wavelength_nm, "nm", peak
+          ? `onde esta cadeia de ${units(a.n)} mais absorve (transição mais forte, ${spec.label})${peak.wavelength_nm < 400 ? "; ultravioleta, fora do visível" : ""}`
+          : `sem espectro com ${units(a.n)}`),
         line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
         line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
-        line("Gap", levels?.gap, "eV", "energia mínima para separar os dois")),
+        line("Gap", levels?.gap, "eV", "diferença de energia entre os dois")),
+      peak ? h("p", { class: "small muted", style: { margin: "6px 0 0" } },
+        "A cadeia longa (o polímero) absorve em λ maior que estes pedaços curtos; veja a tendência em Convergência com N.") : null,
       levels ? h("p", { class: "small muted", style: { margin: "6px 0 0" } }, xtbLevels
-        ? `Níveis do ${levels.label}: no xTB, HOMO e LUMO são −IP e −EA verticais (energia para tirar e para pôr um elétron) e o gap é IP − EA; não são orbitais de DFT.`
+        ? `Níveis do ${levels.label}: no xTB, HOMO e LUMO são −IP e −EA verticais (energia para tirar e para pôr um elétron) e o gap é IP − EA (gap fundamental, maior que o gap óptico do espectro); não são orbitais de DFT.`
         : `Níveis do ${levels.label} (orbitais).`)
         : h("p", { class: "small muted", style: { margin: "6px 0 0" } }, `Sem HOMO/LUMO com ${units(a.n)}.`),
       h("div", { class: "row", style: { marginTop: "10px" } },

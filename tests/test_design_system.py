@@ -520,6 +520,23 @@ def test_leigo_r1_item5_answer_card(ux2_screen):
     assert ans["p3ht"][0].startswith("Absorve mais em λmax300 nm") and "transição mais forte" in ans["p3ht"][0]
     assert ans["p3ht"][1].startswith("HOMO-5,5 eV") and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
     assert ans["chart"] == 1
+    assert "ultravioleta" in ans["p3ht"][0] and "esta cadeia de" in ans["p3ht"][0]   # 300 nm: fora do visível
+
+
+def test_leigo_r1_png_uses_data_url_allowed_by_the_csp():
+    """A CSP da página (img-src 'self' data:) bloqueia imagem de blob:; a figura PNG passa por data:."""
+    from pathlib import Path
+
+    src = (Path(__file__).parents[1] / "src" / "polycalc" / "web" / "assets" / "ui.js").read_text(encoding="utf-8")
+    body = src[src.index("export async function downloadSvgAsPng"):src.index("export function downloadBlob")]
+    assert "data:image/svg+xml" in body and "createObjectURL" not in body
+
+
+def test_leigo_r1_item3_plain_progress(ux2_nav):
+    """Falha parcial diz o que ficou pronto; o tempo típico só aparece nas etapas rápidas do primeiro uso."""
+    pr = ux2_nav["progress"]
+    assert "orbitais prontos; espectro não terminou" in pr["parcial"]
+    assert "Costuma levar" in pr["rapido"] and "Costuma levar" not in pr["comDft"]
 
 
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):

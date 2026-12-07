@@ -295,6 +295,14 @@ for (const hash of testHashes) {
   };
 }
 
+// Sprint leigo R1, item 3: andamento em frases (falha parcial diz o que ficou pronto; tempo típico só no caminho rápido).
+const { plainProgress } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
+const progress = {
+  parcial: plainProgress({ name: "P", stage_status: { P_N1: { ff: "completed", xtb: "completed", stda: "failed" } } }, ["ff", "xtb", "stda"]).textContent,
+  rapido: plainProgress({ name: "P", stage_status: { P_N1: { ff: "completed", xtb: "running", stda: "pending" } } }, ["ff", "xtb", "stda"]).textContent,
+  comDft: plainProgress({ name: "P", stage_status: { P_N1: { ff: "completed", xtb: "completed", dft: "running" } } }, ["ff", "xtb", "dft"]).textContent,
+};
+
 const tabMap = Object.fromEntries(["overview", "structure", "units", "oligomers", "calculations", "tracking", "results", "analysis", "data", "datasets", "xyz"].map((id) => [id, resolveTab(id)]));
 const P0 = { uid: "P", n_monomers: 0, n_oligomers: 0 };
 const nextSteps = {
@@ -307,7 +315,7 @@ const nextSteps = {
   soPacote: nextStepFor({ ...P0, n_monomers: 1, n_oligomers: 3 }, [{ status: "completed", module: "ff" }, { status: "completed", module: "rdkit" }], []).href,
 };
 console.log(JSON.stringify({
-  tabMap, nextSteps,
+  tabMap, nextSteps, progress,
   initialAdvancedOpen,
   results,
   aiAutoCalled: apiCalls.some((c) => c.includes("/ask-ai")),

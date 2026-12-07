@@ -696,6 +696,7 @@ export async function viewPipeline(app, ctx) {
 
   // Sprint leigo R1, item 1: o passo 2 pergunta o que a pessoa quer saber; as etapas e os métodos ficam para o especialista.
   const goalsHost = h("div", { class: "goals" });
+  const toExec = h("button", { type: "button", class: "primary big", onclick: () => go(3) }, "Continuar: Executar →");
   const nOf = () => config.stages.oligomer?.params.n_units || [];
   function drawGoals() {
     const xtb = config.stages.xtb, stda = config.stages.stda;
@@ -709,10 +710,14 @@ export async function viewPipeline(app, ctx) {
     const nEdit = h("span", { hidden: true }, " ", nInput);
     const sizes = nOf().length ? `${nOf().slice(0, -1).join(", ")}${nOf().length > 1 ? " e " : ""}${nOf().at(-1)} unidade${nOf().length > 1 || nOf()[0] > 1 ? "s" : ""}` : "nenhum";
     const fast = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).every((sg) => FIRST_USE_STAGES.includes(sg.id));
+    // Nada a calcular (as duas metas desmarcadas e nenhuma etapa de especialista): não deixa seguir para gerar um pacote vazio.
+    const expertOnly = schema.stages.some((sg) => config.stages[sg.id]?.enabled && !sg.always_on && !FIRST_USE_STAGES.includes(sg.id));
+    const nothing = !spectrum && !orbitals && !expertOnly;
+    toExec.disabled = nothing;
     mount(goalsHost,
-      goal(spectrum, "Espectro de absorção", "em que cor de luz, λ, o material absorve", (v) => { stda.enabled = v; if (v) xtb.enabled = true; }),
+      goal(spectrum, "Espectro de absorção", "em que comprimento de onda, λ, a molécula calculada absorve", (v) => { stda.enabled = v; if (v) xtb.enabled = true; }),
       goal(orbitals, "Orbitais de fronteira", "HOMO, LUMO e a diferença entre eles, o gap", (v) => { xtb.params.vipea = v; if (v) xtb.enabled = true; }),
-      !spectrum && !orbitals ? h("p", { class: "small", role: "alert" }, "Marque ao menos um: o espectro ou os orbitais.") : null,
+      nothing ? h("p", { class: "small", role: "alert" }, "Marque ao menos um: o espectro ou os orbitais.") : null,
       h("p", { style: { margin: "12px 0 2px" } }, h("strong", {}, "Tamanhos da cadeia: "), sizes, " ",
         h("button", { type: "button", class: "link", onclick: () => { nEdit.hidden = false; nInput.focus(); } }, "mudar"), nEdit),
       h("p", { class: "small muted", style: { margin: "0 0 8px" } }, "Calculamos pedaços curtos do polímero para ver a tendência quando a cadeia cresce."),
@@ -795,7 +800,7 @@ export async function viewPipeline(app, ctx) {
       h("p", { class: "small muted" }, "Ligue ou desligue cada etapa; clique no nome para ver os parâmetros. Os avançados ficam recolhidos dentro de cada etapa."),
       stagesHost),
     h("div", { class: "wz-footer" }, h("button", { type: "button", class: "secondary", onclick: () => go(1) }, "← Estrutura"),
-      h("span", { class: "spacer" }), h("button", { type: "button", class: "primary big", onclick: () => go(3) }, "Continuar: Executar →")));
+      h("span", { class: "spacer" }), toExec));
   panes[3] = h("section", { class: "panel wz-pane", id: "sec-execucao", "aria-labelledby": "wz-t3", hidden: true },
     title(3, "Confira e execute"),
     summaryHost,
@@ -920,6 +925,17 @@ const STAGE_PLAIN = { ff: "montando a molécula", xtb: "achando a forma da molé
 const STAGE_DONE = ["completed", "completed_with_warnings", "done", "ok"];
 const STAGE_BAD = ["failed", "skipped"];
 const unitsText = (n) => (n ? `${n} unidade${n > 1 ? "s" : ""}` : "oligômero");
+// O que cada etapa entrega, para dizer o que ficou pronto e o que não terminou numa falha parcial.
+const STAGE_RESULT = { xtb: "orbitais", stda: "espectro", dft: "orbitais (DFT)", tddft: "espectro (TD-DFT)",
+  dftb: "DFTB+", md: "simulação", scan: "varredura" };
+const andJoin = (list) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} e ${list.at(-1)}` : list[0] || "");
+function failedText(st, stages) {
+  const done = stages.filter((sid) => STAGE_RESULT[sid] && STAGE_DONE.includes(st[sid])).map((sid) => STAGE_RESULT[sid]);
+  const bad = stages.filter((sid) => STAGE_RESULT[sid] && STAGE_BAD.includes(st[sid])).map((sid) => STAGE_RESULT[sid]);
+  if (!bad.length) return ": não terminou";
+  const plural = (list) => list.length > 1 || /s$/.test(list[0].split(" ")[0]);  // "orbitais prontos", "espectro pronto"
+  return `: ${done.length ? `${andJoin(done)} pronto${plural(done) ? "s" : ""}; ` : ""}${andJoin(bad)} não ${plural(bad) ? "terminaram" : "terminou"}`;
+}
 export function plainProgress(p, stages) {
   const mols = Object.entries(p.stage_status || {}).map(([mol, st]) => ({ n: Number(/_N(\d+)$/.exec(mol)?.[1]) || null, st }))
     .sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
@@ -942,8 +958,9 @@ export function plainProgress(p, stages) {
   return h("div", { class: "plain-progress", role: "status" },
     h("strong", {}, head),
     h("div", { class: "row small" }, items.map((x) => h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n)}`,
-      x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? ": não terminou" : ""))),
-    running ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);
+      x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? failedText(x.st, stages) : ""))),
+    // O tempo típico só vale para as etapas rápidas do primeiro uso (sem DFT, TD-DFT, MD nem varredura).
+    running && stages.every((sid) => sid === "ff" || FIRST_USE_STAGES.includes(sid)) ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);
 }
 
 export async function showPipeline(uid) {
