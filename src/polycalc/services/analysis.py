@@ -12,9 +12,11 @@ conferidos à mão. Valor ausente continua ausente: nunca vira zero e nunca entr
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 from sqlalchemy import select
@@ -42,7 +44,7 @@ MIN_POINTS = 3
 QUANTITIES = {
     "homo": {"label": "HOMO", "unit": "eV"},
     "lumo": {"label": "LUMO", "unit": "eV"},
-    "gap": {"label": "Gap HOMO–LUMO", "unit": "eV"},
+    "gap": {"label": "Gap (DFT: HOMO–LUMO; xTB: IP−EA)", "unit": "eV"},
     "e_opt": {"label": "1ª excitação permitida", "unit": "eV"},
 }
 # Grandeza calculada → propriedade experimental usada no diagrama de níveis.
@@ -88,10 +90,34 @@ def short_label(module: str, signature: str | None, geometry: str | None) -> str
         keywords = [p for p in parts if p.strip().startswith("!")]
         method, basis, _ = classify_keywords(keywords, has_tddft_block=module == "tddft")
         level = "/".join(x for x in (method, basis) if x) or "?"
+        solvent = re.search(r"\b(CPCM|SMD)\(([^)]+)\)", " ".join(keywords), re.IGNORECASE)
+        level += f" · {solvent.group(1).upper()}({solvent.group(2)})" if solvent else ""
         return ("TD-DFT " if module == "tddft" else "DFT ") + level + suffix
     if module == "stda":
         return ("sTD-DFT-xTB" if "-rpa" in signature else "sTDA") + suffix
     return module + suffix
+
+
+HIDDEN_SERIES_FILE = "series_ocultas.json"
+_hidden_home: Path | None = None
+
+
+def configure_hidden_series(home: Path | None) -> None:
+    """Pasta onde fica ``series_ocultas.json`` ({código ou uid do estudo: [rótulos]}). Arquivo local, fora do banco."""
+    global _hidden_home
+    _hidden_home = Path(home) if home else None
+
+
+def hidden_labels(project: Project) -> set[str]:
+    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar)."""
+    if _hidden_home is None:
+        return set()
+    try:
+        data = json.loads((_hidden_home / HIDDEN_SERIES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    labels = (data.get(project.code or "") or data.get(project.uid) or []) if isinstance(data, dict) else []
+    return {str(x) for x in labels} if isinstance(labels, list) else set()
 
 
 def collect(s: Session, project: Project) -> list[dict]:
@@ -117,7 +143,9 @@ def collect(s: Session, project: Project) -> list[dict]:
             "oligomer_uid": oligomer.uid, "status": run.status, "n_states": len(run.states),
             "quantities": quantities_of(run.module, values),
         }
-    return sorted(latest.values(), key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
+    hidden = hidden_labels(project)
+    return sorted((r for r in latest.values() if r["label"] not in hidden),
+                  key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
 
 
 def _select(records: list[dict], *, n_units: int | None = None, variant: str | None = None, label: str | None = None) -> list[dict]:
@@ -324,8 +352,11 @@ def convergence(records: list[dict], quantity: str, label: str, *, variant: str 
     for (polymer, var), points in sorted(by_polymer.items()):
         points.sort(key=lambda p: p["n"])
         fit = fit_inverse_n(points)
+        alt = fit_inverse_n(points[1:]) if fit else None
+        extrapolated = [f["intercept"] for f in (fit, alt) if f]
         trend = check_inverse_n_trend(points)
-        polymers.append({"polymer": polymer, "variant": var, "points": points, "fit": fit,
+        polymers.append({"polymer": polymer, "variant": var, "points": points, "fit": fit, "fit_without_first": alt,
+                         "range": [min(extrapolated), max(extrapolated)] if len(extrapolated) > 1 else None,
                          "outliers": trend["outliers"],
                          "reason": None if fit else f"São precisos {MIN_POINTS} pontos para a reta em 1/N; há {len(points)}."})
     return {"quantity": quantity, "label": label, "polymers": polymers}
@@ -449,7 +480,7 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
                                             "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
-            "series": [latest[k] for k in sorted(latest)],
+            "series": [latest[k] for k in sorted(latest) if k[1] not in hidden_labels(project)],
             "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
 
 

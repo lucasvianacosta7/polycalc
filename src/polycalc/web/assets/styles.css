@@ -908,3 +908,6 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* ===== fim do PR2 ===== */
 .chart .line.absorb { stroke: var(--muted); stroke-width: 2.5; stroke-dasharray: 2 4; stroke-linecap: round; }
 .swatch.absorb { border-color: var(--muted); border-top-style: dotted; }
+
+/* Modo apresentação (ui.js presentationMode): esconde o que é de operação. */
+.apresentacao #nav-advanced, .apresentacao .sidenav-sep, .apresentacao .ops { display: none !important; }

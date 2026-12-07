@@ -24,6 +24,7 @@ from ..logs import configure_logging
 from ..pipeline import environment as env
 from ..runners import LocalRunner, Runner
 from ..services import access
+from ..services import analysis as analysis_service
 from ..services.errors import ServiceError
 from ..services.sessions import COOKIE, LoginThrottle, SessionStore
 from .routes import analysis, auth, calculations, datasets, manuals, meta, pipeline, plans, structures, timing, updates, watch
@@ -145,6 +146,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None,
         description="Suíte de Modelagem Computacional de Polímeros.",
     )
     app.state.settings = settings
+    analysis_service.configure_hidden_series(settings.home)
     app.state.db = db
     app.state.runner = runner
     app.state.mailbox = None  # caixa de e-mail do vigia: só na memória (ADR-006)

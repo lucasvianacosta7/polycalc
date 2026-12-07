@@ -8,7 +8,7 @@ import { updatesCard } from "./updates.js";
 import { viewLight } from "./light.js";
 import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
-  logViewer,
+  logViewer, presentationMode,
   badge, closeModal, debounce, fmt, fmtDate, h, helpTip, legend, moleculeViewer, mount, openModal, parseNList,
   spectrumChart, table, toast,
 } from "./ui.js";
@@ -16,6 +16,8 @@ import {
 const app = document.getElementById("app");
 const OS_LABEL = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const state = { health: null, modules: [], pollers: new Set() };
+const PRESENTATION = presentationMode();
+if (PRESENTATION) document.documentElement.classList.add("apresentacao");
 
 // ---------------------------------------------------------------------------
 // Tema, cabeçalho e roteamento
@@ -87,7 +89,7 @@ export function navSectionFor(hash) {
 }
 
 const routes = [
-  [/^#?\/?$/, () => { crumbs({ label: "Estudos", href: "#/projects" }, { label: "Novo cálculo" }); return viewPipeline(app, state); }],
+  [/^#?\/?$/, () => { if (PRESENTATION) { location.hash = "#/projects"; return; } crumbs({ label: "Estudos", href: "#/projects" }, { label: "Novo cálculo" }); return viewPipeline(app, state); }],
   [/^#\/(?:projects|studies)$/, viewProjects],
   [/^#\/env$/, async () => { crumbs({ label: "Avançado" }, { label: "Ambiente" }); await viewEnvironment(app); app.append(updatesCard()); }],
   [/^#\/install$/, () => { crumbs({ label: "Avançado" }, { label: "Instalação" }); return viewInstall(app); }],
@@ -453,7 +455,7 @@ async function viewProject(uid, id = "overview") {
         h("div", { class: "row small muted" }, visibilityBadge(project), `criado por ${ownerLabel(project)}`,
           canChange ? h("button", { type: "button", class: "link", onclick: () => changeVisibility(project) }, "Alterar visibilidade") : null)),
       h("div", { class: "row" },
-        h("a", { class: "button secondary", href: "#/" }, "+ Novo cálculo"))),
+        h("a", { class: "button secondary ops", href: "#/" }, "+ Novo cálculo"))),
     h("nav", { class: "tabs", "aria-label": "Seções do estudo" }, TABS.map(([tid, label]) => h("a", { href: `#/p/${uid}/${tid}`, class: tid === tab ? "active" : "",
       "aria-current": tid === tab ? "page" : null }, label, counts[tid] !== undefined ? h("span", { class: "count" }, counts[tid]) : null))),
     SUBS[tab] ? h("div", { class: "subnav row" },
@@ -503,7 +505,7 @@ async function tabOverview(project, body) {
       pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
       pill(next.total ? `${next.done}/${next.total}` : "—", "cálculos", next.done && next.done === next.total ? "done" : project.n_oligomers ? "now" : ""), arrow(),
       pill(next.done ? "✓" : "—", "resultados", next.done ? "done" : "")),
-    h("div", { class: "card" },
+    h("div", { class: "card ops" },
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Tarefas recentes"), h("span", { class: "spacer" }),
         h("a", { class: "small", href: `#/p/${project.uid}/data` }, "Montar tabela de dados"),
         h("a", { class: "small", href: `#/p/${project.uid}/calculations` }, "Importar resultados")),
@@ -829,7 +831,7 @@ async function tabOligomers(project, body) {
         h("button", { class: "ghost", onclick: () => { visible().filter((o) => o.smiles).forEach((o) => selected.add(o.uid)); draw(); } }, "selecionar visíveis"),
         h("button", { class: "ghost", onclick: () => { selected.clear(); draw(); } }, "limpar seleção"),
         h("span", { class: "spacer" }),
-        h("label", { class: "check" }, rdk, "RDKit (≈217)"), h("label", { class: "check" }, mord, "Mordred 2D (≈1613)"), runBtn),
+        h("span", { class: "row ops" }, h("label", { class: "check" }, rdk, "RDKit (≈217)"), h("label", { class: "check" }, mord, "Mordred 2D (≈1613)"), runBtn)),
       h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Os descritores são calculados sobre o SMILES de cada oligômero selecionado e ficam ligados à execução (versão do RDKit/Mordred). O Mordred pode levar alguns minutos para N ≥ 3."),
       jobHost),
     h("div", { style: { marginTop: "14px" } }, tableHost));
