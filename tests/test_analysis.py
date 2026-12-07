@@ -445,3 +445,93 @@ def test_hidden_series_only_leave_the_screen(client, lab_1b, settings):
     with client.app.state.db.session() as s:
         project = s.query(Project).filter_by(uid=lab_1b).one()
         assert labels["tddft"] in {r["label"] for r in analysis.collect(s, project)}
+
+
+def test_series_config_hides_and_renames(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from polycalc.services import analysis as an
+
+    (tmp_path / an.HIDDEN_SERIES_FILE).write_text(json.dumps({
+        "EST-A": {"ocultar": ["velha"], "renomear": {"sTDA · xtb": "sTDA · g-xTB", "vazio": " "}},
+        "EST-B": ["outra"]}), encoding="utf-8")
+    an.configure_hidden_series(tmp_path)
+    try:
+        a, b = SimpleNamespace(code="EST-A", uid="PRJ-A"), SimpleNamespace(code=None, uid="EST-B")
+        assert an.hidden_labels(a) == {"velha"} and an.label_aliases(a) == {"sTDA · xtb": "sTDA · g-xTB"}
+        assert an.hidden_labels(b) == {"outra"} and an.label_aliases(b) == {}
+    finally:
+        an.configure_hidden_series(None)
+
+
+def test_rename_that_collides_is_refused():
+    """Renomear para um rótulo que já existe (ou dar o mesmo nome a duas séries) juntaria séries: fica recusado."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / analysis.HIDDEN_SERIES_FILE).write_text(json.dumps({"EST-A": {"renomear": {
+            "xTB GFN2": "g-xTB", "sTDA · a": "Novo", "sTDA · b": "Novo", "sTDA · c": "Outro"}}}), encoding="utf-8")
+        analysis.configure_hidden_series(Path(tmp))
+        try:
+            valid, refused = analysis.display_names(SimpleNamespace(code="EST-A", uid="X"),
+                                                     {"xTB GFN2", "g-xTB", "sTDA · a", "sTDA · b", "sTDA · c"})
+        finally:
+            analysis.configure_hidden_series(None)
+    assert valid == {"sTDA · a": "Novo", "sTDA · c": "Outro"}
+    assert len(refused) == 2 and any("g-xTB" in r and "já existe" in r for r in refused) and any("sTDA · b" in r for r in refused)
+
+
+def test_rename_applies_on_screen_routes_only(client, lab_1b, settings):
+    """O nome novo aparece no overview e nos espectros; o collect (exportação, estágio 7) guarda o rótulo original."""
+    import json
+
+    from polycalc.db import Project
+
+    labels = {lb["module"]: lb["label"] for lb in client.get(f"/api/projects/{lab_1b}/analysis/overview").json()["labels"]}
+    (settings.home / analysis.HIDDEN_SERIES_FILE).write_text(json.dumps({lab_1b: {"renomear": {
+        labels["tddft"]: "TD-DFT (nome de exibição)", labels["xtb"]: labels["tddft"]}}}), encoding="utf-8")
+    ov = client.get(f"/api/projects/{lab_1b}/analysis/overview").json()
+    assert {lb["label"] for lb in ov["labels"]} == {"TD-DFT (nome de exibição)", labels["xtb"]}   # colisão recusada
+    assert len(ov["renames_refused"]) == 1
+    sp = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1").json()
+    assert [x["label"] for x in sp["series"]] == ["TD-DFT (nome de exibição)"]
+    with client.app.state.db.session() as s:
+        project = s.query(Project).filter_by(uid=lab_1b).one()
+        assert labels["tddft"] in {r["label"] for r in analysis.collect(s, project)}
+
+
+def test_study_files_match_by_uid_and_unique_code_only(client, settings):
+    """Dois estudos com o mesmo código: as linhas marcadas com o código não aparecem em nenhum (só pelo uid), com aviso;
+    renomeações e séries ocultas marcadas com o código também não valem (o código não é único)."""
+    import json
+
+    from polycalc.services import external
+    from polycalc.services import structures as S
+
+    with client.app.state.db.session() as s:
+        first = S.create_project(s, {"name": "Original", "code": "COD-1"}).uid
+        second = S.create_project(s, {"name": "Copia", "code": "COD-1"}).uid
+        alone = S.create_project(s, {"name": "Unico", "code": "COD-2"}).uid
+    (settings.home / external.FILE_NAME).write_text(
+        "estudo,polimero,variante,n,metodo,grandeza,valor,unidade,fonte,sha256,nota\n"
+        "COD-1,Poli,,1,M,IP,1.0,eV,privado.csv,,nota privada\n"
+        f"{first},Poli,,1,M,EA,2.0,eV,meu.csv,,\n"
+        "COD-2,Poli,,1,M,IP,3.0,eV,unico.csv,,\n", encoding="utf-8")
+    (settings.home / external.CURVES_FILE).write_text(
+        "estudo,polimero,curva,comprimento_nm,intensidade,fonte,sha256,nota\nCOD-1,Poli,Filme,400,1,c.csv,,\n",
+        encoding="utf-8")
+    (settings.home / analysis.HIDDEN_SERIES_FILE).write_text(
+        json.dumps({"COD-1": {"renomear": {"a": "z", "b": "z"}}, "COD-2": {"renomear": {"a": "z", "b": "z"}}}), encoding="utf-8")
+    ext = client.get(f"/api/projects/{second}/analysis/external").json()
+    assert ext["rows"] == [] and any("mais de um estudo" in e for e in ext["errors"])
+    mine = client.get(f"/api/projects/{first}/analysis/external").json()
+    assert [r["quantity"] for r in mine["rows"]] == ["EA"]                       # pelo uid, sim; pelo código, não
+    curves = client.get(f"/api/projects/{second}/analysis/experimental-curves").json()
+    assert curves["curves"] == [] and any("mais de um estudo" in e for e in curves["errors"])
+    assert client.get(f"/api/projects/{second}/analysis/overview").json()["renames_refused"] == []
+    assert [r["quantity"] for r in client.get(f"/api/projects/{alone}/analysis/external").json()["rows"]] == ["IP"]
+    assert len(client.get(f"/api/projects/{alone}/analysis/overview").json()["renames_refused"]) == 1   # código único vale

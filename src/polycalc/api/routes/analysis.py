@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ...services import analysis, experimental
+from ...services import analysis, experimental, external
 from ...services import structures as svc
 from ...services.errors import ServiceError
 from ..deps import get_session
@@ -22,7 +22,9 @@ def _context(s: Session, uid: str, polymers: str | None = None):
     """
     project = svc.get_project(s, uid)
     hidden = analysis.hidden_labels(project)
-    records = [r for r in analysis.collect(s, project) if r["label"] not in hidden]
+    every = analysis.collect(s, project)
+    aliases, _refused = analysis.display_names(project, {r["label"] for r in every})
+    records = [{**r, "label": aliases.get(r["label"], r["label"])} for r in every if r["label"] not in hidden]
     if polymers:
         chosen = {p.strip() for p in polymers.split(",") if p.strip()}
         records = [r for r in records if r["polymer"] in chosen]
@@ -54,12 +56,26 @@ def get_experimental(uid: str, s: Session = Depends(get_session)):
     return {"polymers": summary, "keys": experimental.keys_of(summary), "labels": experimental.LABELS}
 
 
+@router.get("/projects/{uid}/analysis/external")
+def external_quantities(uid: str, request: Request, s: Session = Depends(get_session)):
+    """Grandezas calculadas fora do PolyCalc, lidas do CSV local da home (services/external.py)."""
+    return external.for_project(request.app.state.settings.home, svc.get_project(s, uid))
+
+
+@router.get("/projects/{uid}/analysis/experimental-curves")
+def experimental_curves(uid: str, request: Request, s: Session = Depends(get_session)):
+    """Curvas experimentais (λ × intensidade) do CSV local da home, para sobrepor aos espectros calculados."""
+    return external.curves_for_project(request.app.state.settings.home, svc.get_project(s, uid))
+
+
 @router.get("/projects/{uid}/analysis/overview")
 def overview(uid: str, s: Session = Depends(get_session)):
     project, records, exp = _context(s, uid)
     out = analysis.overview(records, exp, analysis.project_status(s, project))
     # A tela avisa quais séries estão ocultas: só os rótulos que existem neste estudo (o código não é único).
-    out["hidden"] = sorted(analysis.hidden_labels(project) & analysis.project_labels(s, project))
+    labels = analysis.project_labels(s, project)
+    out["hidden"] = sorted(analysis.hidden_labels(project) & labels)
+    out["renames_refused"] = analysis.display_names(project, labels)[1]
     return out
 
 
@@ -112,5 +128,6 @@ def spectra(uid: str, polymer: str, n_units: int, variant: str | None = None, fw
             raise ServiceError(f"A janela do gráfico deve ter início e fim entre {lo:.0f} e {hi:.0f} nm.")
         window = (float(window_min_nm), float(window_max_nm))
     project = svc.get_project(s, uid)
+    aliases, _refused = analysis.display_names(project, analysis.project_labels(s, project))
     return analysis.spectra(s, project, polymer, n_units, variant=variant, fwhm_nm=fwhm_nm, window_nm=window,
-                            hidden=analysis.hidden_labels(project))
+                            hidden=analysis.hidden_labels(project), aliases=aliases)

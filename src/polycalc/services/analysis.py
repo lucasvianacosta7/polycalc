@@ -27,6 +27,7 @@ from ..parsers.spectra import DEFAULT_SETTINGS, gaussian_broaden
 from ..parsers.timing import classify_keywords
 from .errors import ServiceError
 from .series_consistency import check_inverse_n_trend
+from .study_keys import study_keys
 
 VALID = ("completed", "completed_with_warnings")
 # UX v2 (1B): só estes módulos têm grandeza ou espectro para os gráficos. ff, rdkit, mordred, scan, md e dftb ficam de
@@ -129,20 +130,54 @@ def configure_hidden_series(home: Path | None) -> None:
     _hidden_home = Path(home) if home else None
 
 
-def hidden_labels(project: Project) -> set[str]:
-    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar)."""
+def _series_config(project: Project) -> dict:
     if _hidden_home is None:
-        return set()
+        return {}
     try:
         data = json.loads((_hidden_home / HIDDEN_SERIES_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return set()
-    labels = (data.get(project.code or "") or data.get(project.uid) or []) if isinstance(data, dict) else []
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    keys, _ambiguous = study_keys(project)  # uid; o código só quando nenhum outro estudo o usa
+    entry = next((data[k] for k in (project.uid, project.code) if k in keys and k in data), None)
+    if isinstance(entry, list):  # formato curto: só a lista de rótulos a esconder
+        return {"ocultar": entry}
+    return entry if isinstance(entry, dict) else {}
+
+
+def hidden_labels(project: Project) -> set[str]:
+    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar).
+
+    Vale o rótulo **original** da série, não o nome dado em "renomear" (que só muda a exibição)."""
+    labels = _series_config(project).get("ocultar") or []
     return {str(x) for x in labels} if isinstance(labels, list) else set()
 
 
+def display_names(project: Project, labels: set[str]) -> tuple[dict[str, str], list[str]]:
+    """Renomeações que valem na tela e as recusadas (com o motivo).
+
+    ``labels`` são os rótulos originais do estudo. Um nome novo que já é rótulo de outra série, ou que duas séries
+    receberiam, juntaria séries diferentes num gráfico só: essa renomeação é recusada e a série fica com o rótulo original.
+    """
+    valid: dict[str, str] = {}
+    refused: list[str] = []
+    used: set[str] = set()
+    for old, new in sorted(label_aliases(project).items()):
+        if new == old:
+            continue
+        if new in labels:
+            refused.append(f"“{old}” → “{new}”: já existe uma série com esse nome")
+        elif new in used:
+            refused.append(f"“{old}” → “{new}”: outra série já recebeu esse nome")
+        else:
+            valid[old] = new
+            used.add(new)
+    return valid, refused
+
+
 def project_labels(s: Session, project: Project) -> set[str]:
-    """Rótulos originais das execuções válidas do estudo, sem ler resultados (para cruzar com series_ocultas.json)."""
+    """Rótulos originais das execuções válidas do estudo, sem ler resultados (séries ocultas e renomeações)."""
     stmt = (select(CalculationRun.module, CalculationRun.protocol_signature, CalculationRun.parameters)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
@@ -150,6 +185,12 @@ def project_labels(s: Session, project: Project) -> set[str]:
             .where(MonomerUnit.project_id == project.id, CalculationRun.status.in_(VALID),
                    CalculationRun.superseded.is_(False), CalculationRun.module.in_(CHART_MODULES)))
     return {short_label(module, sig, (params or {}).get("geometry")) for module, sig, params in s.execute(stmt)}
+
+
+def label_aliases(project: Project) -> dict[str, str]:
+    """Nome de exibição de um rótulo neste estudo ({"renomear": {rótulo: nome}}), ex.: dizer de que geometria veio."""
+    names = _series_config(project).get("renomear") or {}
+    return {str(k): str(v) for k, v in names.items() if str(v).strip()} if isinstance(names, dict) else {}
 
 
 def collect(s: Session, project: Project) -> list[dict]:
@@ -488,9 +529,13 @@ def display_spectrum(states: list[dict], fwhm_nm: float = DEFAULT_SETTINGS.gauss
 
 
 def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
-            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None, hidden: set[str] | None = None) -> dict:
-    """``hidden``: rótulos que a tela não mostra (``series_ocultas.json``, aplicado pela rota); voltam em ``hidden``."""
+            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None, hidden: set[str] | None = None,
+            aliases: dict[str, str] | None = None) -> dict:
+    """``hidden``: rótulos que a tela não mostra; ``aliases``: nome de exibição por rótulo (``series_ocultas.json``,
+    aplicados pela rota). As séries ocultas voltam em ``hidden``, pelo rótulo original."""
     hidden = hidden or set()
+    aliases = aliases or {}
+    gone: set[str] = set()
     stmt = (select(CalculationRun, MonomerUnit)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
@@ -509,11 +554,14 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         if not states:
             continue
         label = short_label(run.module, run.protocol_signature, (run.parameters or {}).get("geometry"))
+        if label in hidden:
+            gone.add(label)
+            continue
+        label = aliases.get(label, label)
         latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
                                             "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
-            "series": [latest[k] for k in sorted(latest) if k[1] not in hidden],
-            "hidden": sorted({k[1] for k in latest if k[1] in hidden}),
+            "series": [latest[k] for k in sorted(latest)], "hidden": sorted(gone),
             "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
 
 
