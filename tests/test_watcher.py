@@ -664,15 +664,17 @@ def test_refresh_errors_are_plain_portuguese_without_host(world, stderr, expecte
      "Pode ser um servidor falso", "cluster.exemplo"),
     (env.RemoteError("A chave do servidor cluster.exemplo ainda não é conhecida neste computador (a senha não foi "
                      "enviada). Confirme uma vez pelo terminal: ssh -p 22 pesquisador@cluster.exemplo"),
-     "ainda não é conhecida", "pesquisador@"),
+     "impressão digital", "pesquisador@"),
     (env.RemoteError("Autenticação por senha requer o pacote 'paramiko' (pip install paramiko)."), "paramiko", None),
-    (env.RemoteError("Host key verification failed."), "ainda não é conhecida", None),
+    (env.RemoteError("Host key verification failed."), "só então responda 'yes'", None),
+    (ValueError("Perfil de cluster 'pbs1' não encontrado."), "Recrie o perfil", None),
 ])
 def test_actionable_warnings_keep_their_own_sentence_without_host(world, error, expected, absent):
     """Censor e Venustas (#41 r4): perfil bloqueado, chave do servidor mudada ou desconhecida e falta do paramiko pedem
     uma ação: cada um tem a sua frase (sem host), em vez de "tente de novo em alguns minutos". Vale também no vigia."""
     msg = env.status_error_message(error, "pbs1")
     assert expected in msg and "alguns minutos" not in msg and (absent is None or absent not in msg)
+    assert msg.endswith(("O cálculo continua lá.", "para acompanhar.")), "o leigo sabe que o job não se perdeu"
 
 
 def test_watcher_connection_errors_are_reported_without_host(world, monkeypatch):
@@ -686,3 +688,5 @@ def test_watcher_connection_errors_are_reported_without_host(world, monkeypatch)
     monkeypatch.setattr(env, "connect", refuse)
     out = watcher.check(world["db"], world["settings"], [uid])
     assert out["errors"] and all("cluster.exemplo" not in e["error"] and "fora do ar" in e["error"] for e in out["errors"])
+    texts = [n["message"] for n in notify._read(world["settings"]) if n.get("pipeline_uid") == uid]
+    assert texts and all(".." not in t for t in texts), "aviso do vigia sem ponto duplo"

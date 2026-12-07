@@ -192,7 +192,7 @@ def _report_error(db: Database, settings: Settings, uid: str, message: str, erro
         p = s.query(PipelineRun).filter_by(uid=uid).one()
         name, project_uid = p.name, s.get(Project, p.project_id).uid
     notify.add(settings, "watch_error", f"{name}: não consegui consultar o cluster",
-               f"{message}. Tento de novo na próxima consulta.", project_uid=project_uid, pipeline_uid=uid,
+               f"{message.rstrip('.')}. Tento de novo na próxima consulta.", project_uid=project_uid, pipeline_uid=uid,
                link=f"#/p/{project_uid}")
 
 
@@ -209,6 +209,7 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
         try:
             conn = env.connect(env.get_profile(settings, name))
         except Exception as exc:  # noqa: BLE001 - perfil bloqueado, rede, chave
+            log.warning("vigia: conexão com o perfil %s falhou: %s", name, exc)  # original só no log local
             for uid in group:  # aviso em português e sem host, como na janela (o texto do ssh pode citar usuário@host)
                 _report_error(db, settings, uid, env.status_error_message(exc, name), errors)
             continue

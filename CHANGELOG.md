@@ -101,7 +101,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ### Corrigido
 - Andamento de um job remoto: perfil bloqueado (sem senha nesta sessão), falta do `paramiko` e chave do servidor
   mudada ou ainda desconhecida têm cada um a sua frase, sem usuário nem host, em vez de "tente de novo em alguns
-  minutos". O vigia grava o mesmo aviso quando nem a conexão abre.
+  minutos", e lembram que o cálculo continua lá. Chave desconhecida: pede para conferir a impressão digital com a
+  administração da máquina antes de responder "yes". O vigia grava o mesmo aviso quando nem a conexão abre.
 - DFT e TD-DFT: o solvente implícito (`CPCM(...)`, `CPCMC(...)`, `SMD(...)`, `CPCM` sem nome e o SMD escrito pelo
   pipeline como `CPCM(x)` + bloco `%cpcm smd true`) entra no rótulo do protocolo; antes, o cálculo em solvente e o em
   gás do mesmo oligômero tinham o mesmo rótulo e um escondia o outro nos gráficos.
