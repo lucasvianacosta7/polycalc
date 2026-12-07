@@ -294,7 +294,7 @@ export async function tabAnalysis(project, body) {
         : missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
       partialNote,
       h("div", { class: "chart-scroll" }, levelDiagram(data, chosen, { showExperimental: hasExp && st.showExp })),
-      noLevels.length ? h("p", { class: "small muted", role: "note" }, `${andList(noLevels)}: sem HOMO/LUMO neste gráfico (o PolyCalc não lê IP/EA deste método); os resultados dele estão em Espectros e Convergência com N.`) : null,
+      noLevels.length ? h("p", { class: "small muted", role: "note" }, `${andList(noLevels)}: sem HOMO/LUMO neste gráfico (o PolyCalc não lê IP/EA deste método). A geometria dele é usada nos espectros sTDA, em Espectros e em Convergência com N.`) : null,
       h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais (LUMO acima de zero = EA negativa: ânion não ligado neste nível); no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
       dataTable([{ label: "Polímero", key: "polymer" }, { label: "Origem", key: "source" }, { label: "HOMO (eV)", class: "num", render: (r) => eV(r.homo) },
         { label: "LUMO (eV)", class: "num", render: (r) => eV(r.lumo) }, { label: "Gap (eV)", class: "num", render: (r) => eV(r.gap) }, { label: "Como foi obtido", key: "note" }], rows),
