@@ -36,6 +36,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- xTB com `--gxtb`: a flag deixava de constar na assinatura do protocolo (era lida como nome do
+  executável), e o cálculo g-xTB aparecia nos gráficos como "xTB GFN2", tomando o lugar da série GFN2 do mesmo
+  oligômero. Agora a assinatura guarda a flag e o rótulo é "g-xTB". Saídas já importadas mantêm a assinatura
+  antiga; reimportar corrige.
 - Checagens de série e de geometria: o salto de energia por unidade e a variação de ligação intra-anel entre
   vizinhos são calculados a partir dos valores completos, e não dos já arredondados (diferença só nas últimas
   casas). O comprimento das ligações no relatório de geometria passa a vir completo.

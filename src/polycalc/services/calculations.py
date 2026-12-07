@@ -28,7 +28,8 @@ from .structures import get_oligomer, get_project
 # Assinatura de protocolo — impede misturar configurações diferentes sem aviso
 # --------------------------------------------------------------------------- #
 
-_XTB_PATH_TOKEN = re.compile(r"^\S*(xtb|\.xyz|\.coord|\.mol|\.sdf)$", re.IGNORECASE)
+# Executável ou arquivo de entrada; flags (começam com "-", como --gxtb) nunca são caminhos.
+_XTB_PATH_TOKEN = re.compile(r"^(?!-)\S*(xtb|\.xyz|\.coord|\.mol|\.sdf)$", re.IGNORECASE)
 
 
 def _xtb_flags(program_call: str | None) -> str:

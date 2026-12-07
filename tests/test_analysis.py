@@ -59,6 +59,8 @@ def test_u3_quantities_from_each_module():
 
 @pytest.mark.parametrize(("module", "signature", "geometry", "expected"), [
     ("xtb", "xtb 6.7.1 | opt: --gfn 2 --opt --chrg 0", None, "xTB GFN2"),
+    ("xtb", "xtb 6.7.1 | opt: --gxtb --opt tight --chrg 0", None, "g-xTB"),
+    ("xtb", "xtb 6.7.1 | opt: --opt tight --chrg 0 | props: --gfn 2 --vipea", None, "xTB GFN2"),
     ("tddft", "ORCA 6.1.1 | ! CAM-B3LYP def2-TZVP RIJCOSX TightSCF | %tddft nroots 10 end | geometria: dftopt", "dftopt",
      "TD-DFT CAM-B3LYP/def2-TZVP · dftopt"),
     ("dft", "ORCA 6.1.0 | ! wB97M-V def2-TZVP RIJCOSX OPT", None, "DFT wB97M-V/def2-TZVP"),
@@ -364,3 +366,18 @@ def test_ux2_run_spectrum_rejects_bad_fwhm(client, lab_1b, fwhm):
     bad = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1&fwhm_nm={fwhm}")
     assert bad.status_code == 400
     assert client.get(f"/api/runs/{run}/spectrum?fwhm_nm=200").status_code == 200
+
+
+def test_gxtb_flag_survives_in_signature_and_label():
+    """--gxtb termina em "xtb" mas é flag, não executável: precisa ficar na assinatura e separar o rótulo do GFN2."""
+    from polycalc.services.calculations import protocol_signature
+
+    def sig(call):
+        return protocol_signature("xtb", {}, {"xtb_version": "6.7.1", "program_call": call}, {})
+
+    gxtb = sig("/opt/exemplo/bin/xtb input.xyz --gxtb --opt tight --chrg 0")
+    gfn2 = sig("/opt/exemplo/bin/xtb input.xyz --opt tight --chrg 0")
+    assert gxtb == "xtb 6.7.1 | opt: --gxtb --opt tight --chrg 0"
+    assert gfn2 == "xtb 6.7.1 | opt: --opt tight --chrg 0"
+    assert analysis.short_label("xtb", gxtb, None) == "g-xTB"
+    assert analysis.short_label("xtb", gfn2, None) == "xTB GFN2"
