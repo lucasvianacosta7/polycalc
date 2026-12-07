@@ -148,8 +148,30 @@ def hidden_labels(project: Project) -> set[str]:
     return {str(x) for x in labels} if isinstance(labels, list) else set()
 
 
+def display_names(project: Project, labels: set[str]) -> tuple[dict[str, str], list[str]]:
+    """Renomeações que valem na tela e as recusadas (com o motivo).
+
+    ``labels`` são os rótulos originais do estudo. Um nome novo que já é rótulo de outra série, ou que duas séries
+    receberiam, juntaria séries diferentes num gráfico só: essa renomeação é recusada e a série fica com o rótulo original.
+    """
+    valid: dict[str, str] = {}
+    refused: list[str] = []
+    used: set[str] = set()
+    for old, new in sorted(label_aliases(project).items()):
+        if new == old:
+            continue
+        if new in labels:
+            refused.append(f"“{old}” → “{new}”: já existe uma série com esse nome")
+        elif new in used:
+            refused.append(f"“{old}” → “{new}”: outra série já recebeu esse nome")
+        else:
+            valid[old] = new
+            used.add(new)
+    return valid, refused
+
+
 def project_labels(s: Session, project: Project) -> set[str]:
-    """Rótulos originais das execuções válidas do estudo, sem ler resultados (para cruzar com series_ocultas.json)."""
+    """Rótulos originais das execuções válidas do estudo, sem ler resultados (séries ocultas e renomeações)."""
     stmt = (select(CalculationRun.module, CalculationRun.protocol_signature, CalculationRun.parameters)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
@@ -176,11 +198,9 @@ def collect(s: Session, project: Project) -> list[dict]:
             .options(selectinload(CalculationRun.results), selectinload(CalculationRun.states))
             .order_by(CalculationRun.created_at))
     latest: dict[tuple, dict] = {}
-    aliases = label_aliases(project)
     for run, oligomer, monomer in s.execute(stmt):
         geometry = (run.parameters or {}).get("geometry")
         label = short_label(run.module, run.protocol_signature, geometry)
-        label = aliases.get(label, label)
         values = {r.key: r.value for r in run.results}
         check = (run.run_metadata or {}).get("structure_check") or {}
         latest[(oligomer.id, label)] = {
@@ -503,9 +523,13 @@ def display_spectrum(states: list[dict], fwhm_nm: float = DEFAULT_SETTINGS.gauss
 
 
 def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
-            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None, hidden: set[str] | None = None) -> dict:
-    """``hidden``: rótulos que a tela não mostra (``series_ocultas.json``, aplicado pela rota); voltam em ``hidden``."""
+            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None, hidden: set[str] | None = None,
+            aliases: dict[str, str] | None = None) -> dict:
+    """``hidden``: rótulos que a tela não mostra; ``aliases``: nome de exibição por rótulo (``series_ocultas.json``,
+    aplicados pela rota). As séries ocultas voltam em ``hidden``, pelo rótulo original."""
     hidden = hidden or set()
+    aliases = aliases or {}
+    gone: set[str] = set()
     stmt = (select(CalculationRun, MonomerUnit)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
@@ -524,12 +548,14 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         if not states:
             continue
         label = short_label(run.module, run.protocol_signature, (run.parameters or {}).get("geometry"))
-        label = label_aliases(project).get(label, label)
+        if label in hidden:
+            gone.add(label)
+            continue
+        label = aliases.get(label, label)
         latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
                                             "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
-            "series": [latest[k] for k in sorted(latest) if k[1] not in hidden],
-            "hidden": sorted({k[1] for k in latest if k[1] in hidden}),
+            "series": [latest[k] for k in sorted(latest)], "hidden": sorted(gone),
             "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
 
 

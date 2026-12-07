@@ -365,7 +365,8 @@ def test_ux2_spectra_read_only_polymers_with_spectrum_and_share_one_axis(ux2_scr
     first = [c for c in ux2_screen["calls"] if c.startswith("spectra") and "&w=" not in c]
     common = [c for c in ux2_screen["calls"] if "&w=" in c]
     assert len(first) == 2 and common == ["spectra?n=1&w=250-390"] * 2
-    assert ux2_screen["calls"].count("levels?n=1") == 1 and ux2_screen["calls"][:2] == ["overview", "levels?n=1"]
+    assert ux2_screen["calls"].count("levels?n=1") == 1 and ux2_screen["calls"][:4] == [
+        "overview", "external", "experimental-curves", "levels?n=1"]  # CSVs locais em paralelo com o overview
 
 
 def test_ux2_package_ready_is_not_running(ux2_screen):

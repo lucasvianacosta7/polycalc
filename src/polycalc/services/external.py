@@ -40,8 +40,8 @@ def _parse_row(raw: dict[str, str], line: int) -> tuple[dict | None, str | None]
             "source": row["fonte"], "sha256": sha or None, "note": row["nota"] or None}, None
 
 
-def read(home: Path | None) -> tuple[list[dict], list[str]]:
-    """Todas as linhas válidas do arquivo e a lista de linhas recusadas (com o motivo). Sem arquivo: nada."""
+def _read(home: Path | None) -> tuple[list[dict], list[tuple[str | None, str]]]:
+    """Linhas válidas e recusas como (estudo da linha, motivo); ``None`` no estudo = problema do arquivo inteiro."""
     if home is None:
         return [], []
     path = Path(home) / FILE_NAME
@@ -52,25 +52,32 @@ def read(home: Path | None) -> tuple[list[dict], list[str]]:
     reader = csv.DictReader(text.splitlines())
     absent = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
     if absent:
-        return [], [f"{FILE_NAME}: faltam as colunas {', '.join(absent)}"]
+        return [], [(None, f"{FILE_NAME}: faltam as colunas {', '.join(absent)}")]
     rows: list[dict] = []
-    errors: list[str] = []
+    errors: list[tuple[str | None, str]] = []
     for line, raw in enumerate(reader, start=2):
         row, error = _parse_row(raw, line)
         if error:
-            errors.append(error)
+            errors.append(((raw.get("estudo") or "").strip(), error))
         elif row:
             rows.append(row)
     return rows, errors
 
 
+def read(home: Path | None) -> tuple[list[dict], list[str]]:
+    """Todas as linhas válidas do arquivo e a lista de linhas recusadas (com o motivo). Sem arquivo: nada."""
+    rows, errors = _read(home)
+    return rows, [msg for _study, msg in errors]
+
+
 def for_project(home: Path | None, project: Project) -> dict:
     """Linhas do estudo (pelo código ou pelo uid), ordenadas por grandeza, método e N."""
-    rows, errors = read(home)
+    rows, errors = _read(home)
     keys = {k for k in (project.code, project.uid) if k}
     mine = [r for r in rows if r["study"] in keys]
     mine.sort(key=lambda r: (r["quantity"], r["method"], r["polymer"], r["n_units"]))
-    return {"rows": mine, "errors": errors}
+    # Recusas: só as linhas deste estudo e as do arquivo inteiro (colunas faltando); as de outros estudos ficam de fora.
+    return {"rows": mine, "errors": [msg for study, msg in errors if study is None or study in keys]}
 
 
 CURVES_FILE = "curvas_experimentais.csv"

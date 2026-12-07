@@ -160,7 +160,13 @@ export function answerCard({ base, ov, variant }) {
 
 export async function tabAnalysis(project, body) {
   const base = `/api/projects/${project.uid}`;
-  const ov = await api.get(`${base}/analysis/overview`);
+  // Grandezas calculadas fora do PolyCalc e curvas experimentais (CSVs locais da home) vêm junto com o overview, em
+  // paralelo: não atrasam o primeiro gráfico. A sub-aba Outras grandezas só aparece quando há linhas ou recusas.
+  const [ov, ext, expCurves] = await Promise.all([
+    api.get(`${base}/analysis/overview`),
+    api.get(`${base}/analysis/external`).catch(() => ({ rows: [], errors: [] })),
+    api.get(`${base}/analysis/experimental-curves`).catch(() => ({ curves: [], errors: [] })),
+  ]);
   if (!ov.labels.length) {
     mount(body, h("div", { class: "empty" },
       h("p", {}, h("strong", {}, "Ainda não há resultados: falta calcular.")),
@@ -178,10 +184,6 @@ export async function tabAnalysis(project, body) {
     specAll: true, specLabel: null,  // UX v2: espectro abre com todos os polímeros que têm espectro, um protocolo por vez
     specMethod: null, levelMethod: null,  // toggle de nível por gráfico: null = escolha padrão; "" = sobrepor níveis
   };
-  // Grandezas calculadas fora do PolyCalc (CSV local da home); a sub-aba só aparece quando há linhas.
-  const ext = await api.get(`${base}/analysis/external`).catch(() => ({ rows: [], errors: [] }));
-  // Curvas experimentais (λ × intensidade) do CSV local da home; aparecem tracejadas nos espectros do mesmo polímero.
-  const expCurves = await api.get(`${base}/analysis/experimental-curves`).catch(() => ({ curves: [], errors: [] }));
   const moduleOf = (label) => ov.labels.find((l) => l.label === label)?.module || "";
   const chartHead = (title, toggle) => h("div", { class: "chart-head" }, h("h2", {}, title), toggle);
   const polyParam = () => (st.polymers ? st.polymers.join(",") : null);
@@ -294,7 +296,7 @@ export async function tabAnalysis(project, body) {
         : missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
       partialNote,
       h("div", { class: "chart-scroll" }, levelDiagram(data, chosen, { showExperimental: hasExp && st.showExp })),
-      noLevels.length ? h("p", { class: "small muted", role: "note" }, `${andList(noLevels)}: sem HOMO/LUMO neste gráfico (o PolyCalc não lê IP/EA deste método). A geometria dele é usada nos espectros sTDA, em Espectros e em Convergência com N.`) : null,
+      noLevels.length ? h("p", { class: "small muted", role: "note" }, `${andList(noLevels)}: sem HOMO/LUMO neste gráfico: a saída não traz IP/EA (no xTB eles vêm da opção --vipea; o g-xTB não os calcula). A geometria dele é usada nos espectros sTDA, em Espectros e em Convergência com N.`) : null,
       h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais (LUMO acima de zero = EA negativa: ânion não ligado neste nível); no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
       dataTable([{ label: "Polímero", key: "polymer" }, { label: "Origem", key: "source" }, { label: "HOMO (eV)", class: "num", render: (r) => eV(r.homo) },
         { label: "LUMO (eV)", class: "num", render: (r) => eV(r.lumo) }, { label: "Gap (eV)", class: "num", render: (r) => eV(r.gap) }, { label: "Como foi obtido", key: "note" }], rows),
@@ -348,6 +350,9 @@ export async function tabAnalysis(project, body) {
     const nDrawable = curves.length - blind.length;
     const shownPolymers = new Set(drawn.map((sr) => sr.polymer));
     const expShown = st.showExpCurves && drawn.length ? expCurves.curves.filter((c) => shownPolymers.has(c.polymer)) : [];
+    // A curva experimental tem unidade arbitrária: com "normalizar", pico = 1 como as calculadas; sem, o pico dela fica na
+    // altura da maior curva calculada (a nota diz isso).
+    const expScale = st.normalize ? 1 : Math.max(1e-12, ...drawn.flatMap((sr) => sr.intensity));
     const spans = [...drawn.map((sr) => sr.window_nm).filter(Boolean), ...expShown.map((c) => [c.wavelength_nm[0], c.wavelength_nm[c.wavelength_nm.length - 1]])];
     const xDomain = drawn.length && drawn[0].window_nm ? [Math.min(...spans.map((w) => w[0])), Math.max(...spans.map((w) => w[1]))] : undefined;
     const series = drawn.map((sr, i) => {
@@ -358,7 +363,7 @@ export async function tabAnalysis(project, body) {
     }).concat(expShown.map((c, j) => {
       const top = Math.max(1e-12, ...c.intensity);
       return { label: `Experimental · ${multi ? `${c.polymer} · ` : ""}${c.label}`, cls: seriesClass(drawn.length + j), line: true, markers: false, dashed: true,
-        points: c.wavelength_nm.map((x, k) => ({ x, y: c.intensity[k] / top })) };
+        points: c.wavelength_nm.map((x, k) => ({ x, y: (c.intensity[k] / top) * expScale })) };
     }));
     const who = (sr) => (!multi ? sr.label : label ? sr.polymer : `${sr.polymer} · ${sr.label}`);
     const outside = (sr) => (sr.n_below ?? 0) + (sr.n_above ?? 0);
@@ -402,7 +407,7 @@ export async function tabAnalysis(project, body) {
         : h("div", { class: "empty" }, blind.length ? blindText : `Nenhum espectro (sTDA ou TD-DFT)${where} com N = ${st.n}.`),
       out.length || cut.length ? h("div", { class: "callout warn small", role: "note" },
         [out.length ? `Fora do eixo (só a cauda aparece): ${out.join("; ")}.` : "", cut.length ? `Curva cortada na borda: ${andList(cut)}.` : ""].filter(Boolean).join(" ")) : null,
-      expShown.length ? h("p", { class: "origin-note" }, `Tracejadas: curvas experimentais do polímero (normalizadas; ${expShown.map((c) => `${c.label}${c.note ? ` — ${c.note}` : ""}`).join("; ")}). O oligômero calculado com N = ${st.n} é uma cadeia curta: quanto menor N, mais para o UV ele absorve; o polímero real, de cadeia longa, absorve no visível. Compare a tendência com N, não o pico de um N só.`) : null,
+      expShown.length ? h("p", { class: "origin-note" }, `Tracejadas: curvas experimentais do polímero (${st.normalize ? "normalizadas" : "pico na altura da maior curva calculada; unidade arbitrária"}; ${expShown.map((c) => `${c.label}${c.note ? ` — ${c.note}` : ""}`).join("; ")}). O oligômero calculado com N = ${st.n} é uma cadeia curta: quanto menor N, mais para o UV ele absorve; o polímero real, de cadeia longa, absorve no visível. Compare a tendência com N, não o pico de um N só.`) : null,
       h("p", { class: "origin-note" }, `Gaussiana, FWHM ${fmtNumber(st.fwhm, 0)} nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão experimental. Descritores e CSV usam a janela de 250–1200 nm.`),
       rows.length ? dataTable([{ label: "Polímero", key: "polymer" }, { label: "Protocolo", key: "label" }, { label: "Estado", key: "state" }, { label: "λ (nm)", class: "num", render: (r) => fmtNumber(r.wavelength_nm, 1) },
         { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) }, { label: "f", class: "num", render: (r) => fmtNumber(r.oscillator_strength, 4) }], rows, "Estados excitados") : null,
@@ -611,7 +616,8 @@ export async function tabAnalysis(project, body) {
       chartHead("Outras grandezas", null),
       h("p", { class: "origin-note" }, "Valores calculados fora do PolyCalc e importados como estão, com o arquivo de origem e o SHA-256 de cada um. O PolyCalc não recalcula nem converte estes números."),
       table([{ label: "Grandeza", key: "quantity" }, { label: "Método", key: "method" }, { label: "Polímero", key: "polymer" },
-        { label: "N", class: "num", key: "n_units" }, { label: "Valor", class: "num", render: (r) => fmtNumber(r.value, 3) },
+        { label: "Variante", render: (r) => r.variant || "—" }, { label: "N", class: "num", key: "n_units" },
+        { label: "Valor", class: "num", render: (r) => fmtNumber(r.value, r.value !== 0 && Math.abs(r.value) < 0.1 ? 4 : 3) },
         { label: "Unidade", key: "unit" }, { label: "Nota", render: (r) => r.note || "" },
         { label: "Origem", render: (r) => h("span", { class: "small mono", title: r.sha256 || "" }, r.source, r.sha256 ? ` · ${r.sha256.slice(0, 8)}…` : "") }],
       rows, { empty: "Sem valores para os polímeros escolhidos." }),
@@ -622,7 +628,7 @@ export async function tabAnalysis(project, body) {
   const drawers = { external: drawExternal, levels: drawLevels, spectra: drawSpectra, parity: drawParity, experimental: drawExperimental, convergence: drawConvergence, cost: drawCost, transitions: drawTransitions };
   async function draw() {
     // No modo apresentação somem as análises que pedem vários valores experimentais ou tempos (ficam quase vazias).
-    const subviews = SUBVIEWS.filter(([id]) => (id !== "external" || ext.rows.length)
+    const subviews = SUBVIEWS.filter(([id]) => (id !== "external" || ext.rows.length || ext.errors.length)
       && !(presentationMode() && ["parity", "experimental", "cost"].includes(id)));
     mount(nav, subviews.map(([id, label]) => h("button", { type: "button", class: id === st.sub ? "on" : "", "aria-pressed": String(id === st.sub),
       onclick: () => { st.sub = id; draw(); } }, label)));
@@ -644,7 +650,10 @@ export async function tabAnalysis(project, body) {
       `${ov.hidden.length} série(s) oculta(s) neste estudo pelo arquivo series_ocultas.json: ${ov.hidden.join("; ")}. `,
       "As execuções continuam no banco e na exportação.")
     : null;
-  mount(body, h("div", { class: "stack" }, ANSWER.show ? answerCard({ base, ov, variant: st.variant }) : null, coverageStrip(ov), mismatch, hiddenNote, nav, host));
+  const refusedNote = ov.renames_refused?.length
+    ? h("div", { class: "callout warn ops", role: "note" }, `Renomeação recusada em series_ocultas.json (a série fica com o nome original): ${ov.renames_refused.join("; ")}.`)
+    : null;
+  mount(body, h("div", { class: "stack" }, ANSWER.show ? answerCard({ base, ov, variant: st.variant }) : null, coverageStrip(ov), mismatch, hiddenNote, refusedNote, nav, host));
   await draw();
 }
 

@@ -44,6 +44,15 @@ def test_bad_rows_are_reported_not_shown(tmp_path):
     assert len(errors) == 4 and errors[0].startswith("linha 2")
 
 
+def test_refusals_only_of_this_study(tmp_path):
+    """Recusa de outro estudo não aparece; a sub-aba recebe as recusas do estudo mesmo sem nenhuma linha válida."""
+    _write(tmp_path, "\n".join(["EST-A,Poli,,x,M,IP,1.0,eV,f.csv,,", "EST-B,Outro,,x,M,IP,1.0,eV,f.csv,,"]) + "\n")
+    out = external.for_project(tmp_path, SimpleNamespace(code="EST-A", uid="PRJ-1"))
+    assert out["rows"] == [] and len(out["errors"]) == 1 and out["errors"][0].startswith("linha 2")
+    (tmp_path / external.FILE_NAME).write_text("estudo,valor\nA,1\n", encoding="utf-8")
+    assert "faltam as colunas" in external.for_project(tmp_path, SimpleNamespace(code="Z", uid="Y"))["errors"][0]
+
+
 def test_missing_columns(tmp_path):
     (tmp_path / external.FILE_NAME).write_text("estudo,valor\nA,1\n", encoding="utf-8")
     rows, errors = external.read(tmp_path)
