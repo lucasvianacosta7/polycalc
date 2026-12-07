@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 @contextmanager
@@ -33,6 +35,44 @@ def atomic_write_text(path: Path, text: str) -> None:
 def is_within(root: Path | str, path: Path | str) -> bool:
     """``path`` (seguindo links simbólicos) fica dentro de ``root``?"""
     return Path(path).resolve().is_relative_to(Path(root).resolve())
+
+
+class UnsafeArchive(ValueError):
+    """O .zip tem caminho fora da pasta, link simbólico ou passa dos limites de tamanho."""
+
+
+def safe_extract_zip(archive: Path, dest: Path, *, max_bytes: int, max_files: int) -> int:
+    """Extrai ``archive`` em ``dest`` sem sair da pasta: recusa caminho absoluto, ``..``, letra de unidade e link
+    simbólico, e conta os bytes de fato escritos (não confia no tamanho declarado). Devolve o número de arquivos."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    written = 0
+    count = 0
+    with zipfile.ZipFile(archive) as zf:
+        members = zf.infolist()
+        if len(members) > max_files:
+            raise UnsafeArchive(f"O .zip tem {len(members)} itens; o limite é {max_files}.")
+        for info in members:
+            name = info.filename.replace("\\", "/")
+            parts = PurePosixPath(name).parts
+            if (not name or name.startswith("/") or ".." in parts or (parts and ":" in parts[0])
+                    or stat.S_ISLNK(info.external_attr >> 16)):
+                raise UnsafeArchive(f"Item recusado no .zip: {info.filename!r} (caminho fora da pasta ou link).")
+            target = dest.joinpath(*parts)
+            if not is_within(dest, target):
+                raise UnsafeArchive(f"Item recusado no .zip: {info.filename!r} (caminho fora da pasta).")
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, target.open("wb") as out:
+                while chunk := src.read(1 << 20):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise UnsafeArchive(f"O .zip descompactado passa de {max_bytes // 2**20} MB.")
+                    out.write(chunk)
+            count += 1
+    return count
 
 
 def write_error_message(path: Path, exc: OSError) -> str:

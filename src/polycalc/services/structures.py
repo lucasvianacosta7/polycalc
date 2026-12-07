@@ -154,7 +154,9 @@ def preview_structure(smiles: str, tail_idx: int | None = None, head_idx: int | 
             unit = repeat_unit_from_wildcard_smiles(smiles)
             out["kind"] = "wildcard_smiles"
             monomer = parse_smiles(unit.monomer_smiles)
-            out["depiction"] = depict(monomer, highlight={"tail": unit.tail_atom_idx, "head": unit.head_atom_idx})
+            # Pontas já vêm no SMILES: ninguém precisa clicar em átomo, então o desenho sai sem os índices.
+            out["depiction"] = depict(monomer, highlight={"tail": unit.tail_atom_idx, "head": unit.head_atom_idx},
+                                      show_indices=False)
             out["repeat_unit"] = asdict(unit)
         else:
             out["kind"] = "monomer_smiles"

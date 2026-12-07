@@ -4,7 +4,7 @@ import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
 import { draftKey } from "./session.js";
-import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, toast } from "./ui.js";
+import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, PURPOSE, toast } from "./ui.js";
 
 const FETCH_OPTIONS = [
   ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no cluster; é o que menos pesa no PC."],
@@ -367,14 +367,17 @@ export async function viewPipeline(app, ctx) {
       return;
     }
     if (pv.kind === "wildcard_smiles") {
-      mount(viewer, moleculeViewer(pv.depiction, { selection: { tail: pv.repeat_unit?.tail_atom_idx, head: pv.repeat_unit?.head_atom_idx } }));
+      mount(viewer, moleculeViewer(pv.depiction, { selection: { tail: pv.repeat_unit?.tail_atom_idx, head: pv.repeat_unit?.head_atom_idx }, maxHeight: MOL_MAX_H }));
     } else {
-      mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true }));
+      mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true, maxHeight: MOL_MAX_H }));
     }
-    const step = pv.kind === "wildcard_smiles" ? "Pontas lidas do SMILES ([*:1] e [*:2])."
+    const step = pv.kind === "wildcard_smiles" ? "✓ Encontramos as duas pontas de ligação."
       : state.tail === null ? "Clique na ponta de ENTRADA — cauda [*:1]"
         : state.head === null ? "Agora a ponta de SAÍDA — cabeça [*:2]" : "Pontas definidas.";
     mount(unitInfo,
+      pv.kind === "wildcard_smiles"
+        ? h("p", { class: "small muted", style: { margin: "0 0 6px" } }, "Os pontos azul e vermelho mostram onde uma unidade se liga à próxima.")
+        : legend(),
       h("div", { class: "row" }, h("strong", { class: "step-hint" }, step), h("span", { class: "spacer" }),
         state.tail !== null ? badge("tail", `[*:1] átomo ${state.tail}`) : null,
         state.head !== null ? badge("head", `[*:2] átomo ${state.head}`) : null,
@@ -501,7 +504,8 @@ export async function viewPipeline(app, ctx) {
     return {
       name: state.name.trim(), variant: state.variant, smiles: state.smiles.trim(),
       tail_idx: pv?.kind === "monomer_smiles" ? state.tail : null, head_idx: pv?.kind === "monomer_smiles" ? state.head : null,
-      project_uid: state.project || null, mode: state.mode, profile: state.profile || null, config,
+      project_uid: state.project || null, project_name: state.project ? null : state.name.trim() || null,
+      mode: state.mode, profile: state.profile || null, config,
     };
   }
 
@@ -528,6 +532,10 @@ export async function viewPipeline(app, ctx) {
     drawFlow(errors.length === 0);
     mount(checkHost,
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
+      // Onde o resultado fica: o estudo escolhido ou o seu estudo com o nome da molécula (o de outra pessoa não é usado).
+      !errors.length && state.name.trim() ? h("p", { class: "small muted" }, state.project
+        ? `Resultado no estudo ${projects.find((p) => p.uid === state.project)?.name || state.project}.`
+        : `Resultado no seu estudo "${state.name.trim()}" (criado agora se ainda não existir).`) : null,
       res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
     chargeHost.hidden = !res.formal_charge;
   }, 350);
@@ -600,7 +608,7 @@ export async function viewPipeline(app, ctx) {
   }
 
   const projectSel = h("select", { onchange: (e) => { state.project = e.target.value; persist(); recheck(); } },
-    h("option", { value: "" }, "projeto: Pipeline (padrão)"),
+    h("option", { value: "" }, "estudo: novo, com o nome da molécula (padrão)"),
     projects.map((p) => h("option", { value: p.uid, selected: p.uid === state.project }, `projeto: ${p.name}`)));
 
   // Novo cálculo em 3 passos (maquetes de UX aprovadas, 07/12/2026): Estrutura → Etapas → Executar.
@@ -695,11 +703,19 @@ export async function viewPipeline(app, ctx) {
     h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")));
   side.hidden = true;
   const title = (n, text) => (titles[n] = h("h2", { class: "wz-title", tabindex: "-1", id: `wz-t${n}` }, text));
+  // Sprint leigo R1, item 6: o Novo cálculo não abre em silêncio com o anterior; pergunta se continua o rascunho.
+  const draftName = draft?.smiles ? (draft.name || "").trim() || "sem nome" : null;
+  const draftAsk = draftName ? h("div", { class: "callout", role: "status", style: { marginBottom: "12px" } },
+    h("span", {}, `Continuar o rascunho de ${draftName}?`), " ",
+    h("button", { type: "button", class: "secondary small", onclick: () => draftAsk.remove() }, "Continuar"), " ",
+    h("button", { type: "button", class: "ghost small", onclick: () => { saveDraft(null); location.reload(); } }, "Começar do zero")) : null;
   panes[1] = h("section", { class: "panel wz-pane", id: "sec-estrutura", "aria-labelledby": "wz-t1" },
     title(1, "Qual é a unidade repetitiva?"),
+    h("p", { class: "muted wz-lead" }, PURPOSE),
+    draftAsk,
     h("label", { class: "fld-label", for: "pc-smiles" }, "SMILES da unidade (com [*:1] e [*:2] nas pontas, ou clique nas pontas)"),
     h("div", { class: "struct-row" }, smilesIn),
-    viewer, unitInfo, legend(),
+    viewer, unitInfo,
     h("label", { class: "fld-label", for: "pc-name" }, "Nome"),
     h("div", { class: "struct-row" }, nameIn),
     h("details", { class: "more" }, h("summary", {}, "Mais opções"),
@@ -771,6 +787,14 @@ function keepFocus(host, render) {
 // UX v2, lote 2: lista "Execuções" com um laço só de atualização. O temporizador vai para ctx.pollers, que a troca de
 // rota limpa (app.js: stopPollers); cada nova leitura cancela a anterior, e nada volta a ler com a lista fora da tela.
 // Antes, cada visita e cada envio somavam um laço setTimeout(drawRuns, 2500) que nunca era cancelado.
+// Altura do desenho no passo 1 (CSS #sec-estrutura .svg-host svg): as plaquetas [*:n] crescem para caber nela.
+const MOL_MAX_H = 280;
+
+// Pacote gerado e ainda não rodado: "falta calcular" (o estado "ready" seria lido como concluído). Mesma regra na barra
+// de execuções e na janela do pipeline.
+const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
+const runCount = (n) => `${n} ${n === 1 ? "execução registrada" : "execuções registradas"} no projeto`;
+
 export function recentRuns(ctx = {}) {
   const host = h("div", { class: "runs" });
   const pollers = ctx.pollers || new Set();
@@ -788,10 +812,11 @@ export function recentRuns(ctx = {}) {
       drawnSig = sig;
       keepFocus(host, () => mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
         h("button", { class: "run-item", "data-focus": `run:${r.uid}`, onclick: () => showPipeline(r.uid) },
-          h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }), badge(r.status)),
+          h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }),
+            isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
-        hasResults(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+        hasResults(r) && !isPackageReady(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
           "aria-label": resultsLabel(r) }, "Ver resultados") : null))
         : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
     }
@@ -808,7 +833,10 @@ function stageDots(r) {
   if (!mols.length) return null;
   return h("div", { class: "dots" }, mols.map(([mol, stages]) => h("div", { class: "dot-row", title: mol },
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
-    Object.entries(stages).map(([sid, st]) => h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${stateLabel(st)}`, "aria-label": `${sid}: ${stateLabel(st)}` })))));
+    Object.entries(stages).map(([sid, st]) => {
+      const label = isPackageReady(r) && st === "pending" ? "falta calcular" : stateLabel(st);
+      return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
+    }))));
 }
 
 // ---------------------------------------------------------------------------
@@ -825,8 +853,14 @@ export async function showPipeline(uid) {
   pipelineTimer = null;
   let p = await api.get(`/api/pipeline/${uid}`);
   const viewerHost = h("div");
-  const tree = await api.get(`/api/pipeline/${uid}/tree`).catch(() => []);
-  const importPath = h("input", { placeholder: p.package_dir || "/caminho/do/pacote/executado" });
+  const importPath = h("input", { placeholder: p.package_dir || "/caminho/do/pacote/executado", "aria-label": "Pasta do pacote executado" });
+  // Sprint leigo R1, item 4: baixar, o que fazer depois e a lista de arquivos ficam na parte que se atualiza; antes eram
+  // montados uma vez, antes de o pacote existir, e só apareciam reabrindo a janela.
+  const packageHost = h("div");
+  const filesHost = h("div");
+  let drawnPackage = null;
+  const packageReady = () => isPackageReady(p);
+  const importDone = (r) => { toast(`${r.imported.length} resultados importados.`); showPipeline(uid); };
   // UX v2, lote 2: só esta parte muda sozinha a cada 3 s. A janela não é reaberta: rolagem, arquivo aberto e o que foi
   // digitado em "Importar" ficam como estão.
   const statusHost = h("span");
@@ -837,25 +871,65 @@ export async function showPipeline(uid) {
   let drawnLinks = null;
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
-    mount(statusHost, badge(p.status));
+    mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
       h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
         h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
-          stages.map((s) => h("td", {}, st[s] ? badge(st[s]) : "—"))))))));
+          // Pacote pronto: as etapas não estão "na fila" de ninguém; faltam rodar fora do PolyCalc.
+          stages.map((s) => h("td", {}, !st[s] ? "—" : packageReady() && st[s] === "pending"
+            ? h("span", { class: "badge" }, "falta calcular") : badge(st[s])))))))));
     if (drawnStatus !== p.status) {  // o diagnóstico tem campos próprios: só redesenha quando o estado muda
       drawnStatus = p.status;
       mount(diagHost, diagnosisSection(p, () => showPipeline(uid)));
     }
-    const links = `${p.project_uid}|${p.run_uids.length}`;
+    const pkg = `${p.status}|${p.package_dir || ""}|${p.run_uids.length}`;
+    if (drawnPackage !== pkg) {  // pacote apareceu, ficou pronto ou recebeu resultados: redesenha baixar e arquivos
+      drawnPackage = pkg;
+      drawPackage();
+    }
+    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
       drawnLinks = links;
-      keepFocus(linksHost, () => mount(linksHost,
+      keepFocus(linksHost, () => mount(linksHost, packageReady() ? null : [
         hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
           "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
-        p.run_uids.length ? h("span", { class: "small muted" }, `${p.run_uids.length} execuções registradas no projeto`) : null));
+        p.run_uids.length ? h("span", { class: "small muted" }, runCount(p.run_uids.length)) : null]));
     }
+  }
+  function zipImport() {
+    const file = h("input", { type: "file", accept: ".zip,application/zip", "aria-label": "Arquivo .zip com os resultados" });
+    const send = h("button", { type: "button", onclick: async () => {
+      if (!file.files?.length) return toast("Escolha o arquivo .zip com os resultados.", "error");
+      send.disabled = true;
+      const form = new FormData();
+      form.append("file", file.files[0]);
+      try { importDone(await api.form(`/api/pipeline/${uid}/import-zip`, form)); } catch (err) { toast(err.message, "error"); }
+      send.disabled = false;
+    } }, "Trazer resultados");
+    return h("div", { class: "row", style: { marginTop: "6px" } }, file, send);
+  }
+  async function drawPackage() {
+    const download = p.package_dir ? h("a", { class: "button secondary", href: `/api/pipeline/${uid}/download` }, "⬇ Baixar pacote (.zip)") : null;
+    mount(packageHost, packageReady()
+      ? h("div", { class: "callout", role: "note", style: { marginTop: "12px" } },
+        h("strong", {}, "Pacote pronto: falta calcular."),
+        h("ol", { class: "small", style: { margin: "6px 0 0", paddingLeft: "20px" } },
+          h("li", {}, "Baixe o pacote. ", download),
+          h("li", {}, "Num computador com os programas (xTB, sTDA…), descompacte e rode ", h("code", {}, "bash run.sh"), " dentro da pasta."),
+          h("li", {}, "Traga de volta: compacte a pasta de novo em .zip e escolha o arquivo aqui.", zipImport())))
+      : download ? h("div", { class: "row", style: { marginTop: "12px" } }, download,
+        p.mode === "package" ? h("span", { class: "small muted" }, "Tem resultados novos? Escolha o .zip:") : null,
+        p.mode === "package" ? zipImport() : null) : null);
+    const tree = p.package_dir ? await api.get(`/api/pipeline/${uid}/tree`).catch(() => []) : [];
+    mount(filesHost, tree.length ? h("details", { class: "files" }, h("summary", {}, `Arquivos do pacote (${tree.length})`),
+      h("div", { class: "file-browser" },
+        h("div", { class: "file-list" }, tree.map((f) => h("button", { class: "file", onclick: async () => {
+          const text = await fetch(`/api/pipeline/${uid}/file?path=${encodeURIComponent(f)}`).then((r) => r.text());
+          mount(viewerHost, h("div", { class: "small muted mono" }, f), h("pre", { class: "code" }, text));
+        } }, f))),
+        viewerHost)) : null);
   }
   const modal = document.getElementById("modal");
   function schedule() {
@@ -875,31 +949,24 @@ export async function showPipeline(uid) {
     h("p", { class: "small muted" }, `${MODES.find((m) => m[0] === p.mode)?.[1]}${p.remote_job_id ? ` · job ${p.remote_job_id}` : ""} · criado ${fmtDate(p.created_at)}`),
     liveHost,
     diagHost,
+    packageHost,
     h("div", { class: "row", style: { marginTop: "12px" } },
-      p.package_dir ? h("a", { class: "button secondary", href: `/api/pipeline/${uid}/download` }, "⬇ baixar pacote (.zip)") : null,
       p.mode === "remote" ? h("button", { class: "secondary", onclick: async (e) => {
         e.target.disabled = true;
         try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
       } }, "↻ consultar cluster") : null,
       linksHost),
-    p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar resultados de um pacote já executado"),
-      h("div", { class: "row", style: { marginTop: "8px" } }, h("div", { style: { flex: 1 } }, importPath),
-        h("button", { onclick: async (e) => {
+    p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar de uma pasta deste computador"),
+      h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Se a pasta do pacote já executado está neste computador, informe o caminho:"),
+      h("div", { class: "row", style: { marginTop: "4px" } }, h("div", { style: { flex: 1 } }, importPath),
+        h("button", { class: "secondary", onclick: async (e) => {
           e.target.disabled = true;
-          try { const r = await api.post(`/api/pipeline/${uid}/import`, { path: importPath.value || null }); toast(`${r.imported.length} resultados importados.`); showPipeline(uid); }
+          try { importDone(await api.post(`/api/pipeline/${uid}/import`, { path: importPath.value || null })); }
           catch (err) { toast(err.message, "error"); }
           e.target.disabled = false;
-        } }, "Importar"))) : null,
-    tree.length ? h("div", { class: "files" }, h("h3", { style: { marginTop: "14px" } }, "Arquivos do pacote"),
-      h("div", { class: "file-browser" },
-        h("div", { class: "file-list" }, tree.map((f) => h("button", { class: "file", onclick: async () => {
-          const text = await fetch(`/api/pipeline/${uid}/file?path=${encodeURIComponent(f)}`).then((r) => r.text());
-          mount(viewerHost, h("div", { class: "small muted mono" }, f), h("pre", { class: "code" }, text));
-        } }, f))),
-        viewerHost)) : null);
-  const first = tree.find((f) => f === "run.sh");
-  if (first) mount(viewerHost, h("div", { class: "small muted mono" }, first), h("pre", { class: "code" }, await fetch(`/api/pipeline/${uid}/file?path=run.sh`).then((r) => r.text())));
+        } }, "Importar da pasta"))) : null,
+    filesHost);
   schedule();
 }
 

@@ -2,7 +2,7 @@
 // A sessão vive num cookie HttpOnly no servidor; aqui só guardamos quem está usando, para a UI.
 
 import { api } from "./api.js";
-import { h, blueprintSchematicBg, mount, s, toast } from "./ui.js";
+import { h, blueprintSchematicBg, mount, PURPOSE, s, toast } from "./ui.js";
 
 export const session = { user: null };
 
@@ -98,7 +98,7 @@ export async function renderSignIn(host, { expired = false, onSignedIn }) {
     } },
     h("div", { class: "field" }, h("label", { for: "e11-s01-user" }, "Pesquisador"), select),
     pwd.node, submit);
-    mount(card, h("h1", {}, "Quem está usando o PolyCalc?"), banner, form,
+    mount(card, h("h1", {}, "Quem está usando o PolyCalc?"), h("p", { class: "muted signin-purpose" }, PURPOSE), banner, form,
       h("div", { class: "signin-links" },
         h("button", { type: "button", class: "link", onclick: () => mount(card, registerForm()) }, "Cadastrar novo pesquisador"),
         h("button", { type: "button", class: "link", "aria-expanded": "false", onclick: (ev) => {
@@ -139,7 +139,7 @@ export async function renderSignIn(host, { expired = false, onSignedIn }) {
     h("div", { class: "row" }, submit,
       users.length ? h("button", { type: "button", class: "tertiary", onclick: () => signInForm() }, "Voltar") : null));
     queueMicrotask(() => name.focus());
-    return [h("h1", {}, "Cadastrar novo pesquisador"),
+    return [h("h1", {}, "Cadastrar novo pesquisador"), h("p", { class: "muted signin-purpose" }, PURPOSE),
       users.length ? null : h("p", { class: "muted" }, "Nenhum pesquisador cadastrado neste computador ainda."),
       form, shared()];
   }

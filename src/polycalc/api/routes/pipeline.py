@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -27,6 +28,7 @@ class PipelineIn(BaseModel):
     head_idx: int | None = None
     description: str | None = None
     project_uid: str | None = None
+    project_name: str | None = None  # sem project_uid: estudo com este nome (a tela manda o nome da molécula)
     mode: str = "package"
     profile: str | None = None
     config: dict = Field(default_factory=dict)
@@ -63,7 +65,8 @@ def start(body: PipelineIn, request: Request):
     if body.project_uid:  # E11-S02: projeto no corpo também passa pela regra de acesso
         with app.state.db.session() as s:
             access.get_project_for(s, user.user_uid if user else None, body.project_uid)
-    return P.start_pipeline(app.state.db, app.state.settings, app.state.runner, body.model_dump())
+    return P.start_pipeline(app.state.db, app.state.settings, app.state.runner, body.model_dump(),
+                            owner_uid=user.user_uid if user else None)
 
 
 @router.post("/pipeline/batch", status_code=202)
@@ -136,6 +139,13 @@ def retry(uid: str, request: Request):
 def import_results(uid: str, body: ImportIn, request: Request):
     path = Path(body.path).expanduser() if body.path else None
     return P.import_results(request.app.state.db, request.app.state.settings, uid, path)
+
+
+@router.post("/pipeline/{uid}/import-zip")
+async def import_zip(uid: str, request: Request, file: UploadFile = File(...)):
+    """O pesquisador escolhe o .zip do pacote já executado na tela (em vez de digitar o caminho de uma pasta)."""
+    app = request.app
+    return await run_in_threadpool(P.import_results_zip, app.state.db, app.state.settings, uid, file.file)
 
 
 @router.get("/pipeline/{uid}/download")
