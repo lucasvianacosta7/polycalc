@@ -912,3 +912,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* Modo apresentação (ui.js presentationMode): esconde o que é de operação. */
 .apresentacao #nav-advanced, .apresentacao .sidenav-sep, .apresentacao .ops { display: none !important; }
 .presentation-flag { font-size: 12px; color: var(--muted); white-space: nowrap; }
+/* Sprint leigo R1, item 7: passo 1 compacto. O desenho tem altura máxima e o "Continuar" fica à vista sem rolar. */
+.wz-lead { margin: -4px 0 var(--space-3); }
+.signin-purpose { margin: -8px 0 var(--space-4); }
+#sec-estrutura .mol-viewer .svg-host svg { max-height: 280px; width: auto; }

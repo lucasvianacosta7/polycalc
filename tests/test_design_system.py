@@ -433,6 +433,16 @@ def test_ux2_pipeline_links_to_the_charts(ux2_pipeline):
     assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
 
 
+def test_leigo_r1_item4_package_ready_shows_download_without_reopening(ux2_pipeline):
+    """Sprint leigo R1, item 4: o pacote fica pronto com a janela aberta; baixar, passos e arquivos chegam pela leitura de 3 s."""
+    pkg = ux2_pipeline["pkg"]
+    assert pkg["before"] == {"downloads": [], "text": False}
+    after = pkg["after"]
+    assert not after["reopened"] and after["ready"] and after["downloads"] == ["⬇ Baixar pacote (.zip)"]
+    assert after["missing"] == 1 and after["zipInput"] == 1                  # "scan" pendente vira "falta calcular"
+    assert "Arquivos do pacote (2)" in after["files"]
+
+
 def test_ux2_periodic_reading_keeps_keyboard_focus(ux2_pipeline):
     """IRIS (lote 2): a leitura de 2,5–3 s não recria o link focado; se a lista mudou, o foco volta ao link equivalente."""
     lst = ux2_pipeline["focus"]["list"]

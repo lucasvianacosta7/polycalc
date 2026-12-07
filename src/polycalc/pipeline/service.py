@@ -320,8 +320,21 @@ def _has_formal_charge(payload: dict) -> bool:
         return False
 
 
-def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: dict, *, cap: bool = True) -> dict:
-    """``cap=False``: o SMILES já chega na variante pedida (o lote capeia ou recebe a capeada do pesquisador)."""
+def _study_for_new_calculation(s: Any, name: str, owner_uid: str | None) -> Project:
+    """Estudo com o nome da molécula (sprint leigo R1, item 6): reaproveita um do laboratório ou do próprio
+    pesquisador com esse nome; senão cria, com o pesquisador como dono."""
+    for project in s.scalars(select(Project).where(Project.name == name).order_by(Project.id)):
+        if project.visibility == "lab" or (owner_uid and project.owner and project.owner.uid == owner_uid):
+            return project
+    return S.create_project(s, {"name": name, "purpose": "Criado pelo Novo cálculo"}, owner_uid=owner_uid)
+
+
+def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: dict, *, cap: bool = True,
+                   owner_uid: str | None = None) -> dict:
+    """``cap=False``: o SMILES já chega na variante pedida (o lote capeia ou recebe a capeada do pesquisador).
+
+    Sem ``project_uid``: com ``project_name``, o cálculo vai para o estudo com esse nome (o da molécula, na tela);
+    sem os dois, para o projeto "Pipeline" do laboratório, como antes (API e scripts)."""
     check = preflight(settings, payload)
     if check["errors"]:
         raise ServiceError("Corrija a configuração antes de executar.", code="INVALID_PIPELINE",
@@ -330,9 +343,11 @@ def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: di
     with db.session() as s:
         if payload.get("project_uid"):
             project = S.get_project(s, payload["project_uid"])
+        elif (payload.get("project_name") or "").strip():
+            project = _study_for_new_calculation(s, payload["project_name"].strip(), owner_uid)
         else:
             project = access.default_pipeline_project(s) or S.create_project(
-                s, {"name": "Pipeline", "purpose": "Estruturas criadas pela tela do pipeline"})
+                s, {"name": "Pipeline", "purpose": "Estruturas criadas pela tela do pipeline"}, owner_uid=owner_uid)
         variant = payload.get("variant") or "full"
         if variant in S.CAP_BY_VARIANT and cap:  # "remover cadeias laterais" corta de verdade (antes só mudava o rótulo)
             payload = _capped_payload(payload, S.CAP_BY_VARIANT[variant])
@@ -916,6 +931,60 @@ def _check_stage_geometry(
     ring_bonds = report.pop("ring_bonds", [])
     report["n_ring_bonds"] = len(ring_bonds)
     return report, ring_bonds
+
+
+ZIP_MAX_UPLOAD = 2 * 2**30      # .zip enviado pela tela
+ZIP_MAX_UNPACKED = 8 * 2**30    # depois de descompactado (bytes de fato escritos)
+ZIP_MAX_FILES = 50_000
+
+
+def _package_root(base: Path, mol_dirs: list[str]) -> Path | None:
+    """Pasta do pacote dentro do .zip: a que tem as pastas dos oligômeros (o zip de download traz uma pasta por cima)."""
+    candidates = [base, *sorted(p for p in base.iterdir() if p.is_dir())]
+    for folder in candidates:
+        if any((folder / m).is_dir() for m in mol_dirs):
+            return folder
+    return None
+
+
+def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) -> dict:
+    """Recebe o .zip do pacote já executado (enviado pela tela), extrai com segurança e importa como ``import_results``.
+
+    ``upload`` é um arquivo binário aberto. O .zip fica em ``pipelines/retornos/<uid>_<hora>/`` e é apagado depois de
+    extraído; a pasta extraída fica (é a origem dos arquivos copiados para o banco, como na importação por caminho).
+    """
+    from ..files import UnsafeArchive, safe_extract_zip
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        mol_dirs = list((pipe.molecule_dirs or {}).keys())
+    target = settings.home / "pipelines" / "retornos" / f"{uid}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
+    target.mkdir(parents=True, exist_ok=True)
+    archive = target / "envio.zip"
+    size = 0
+    with archive.open("wb") as out:
+        while chunk := upload.read(1 << 20):
+            size += len(chunk)
+            if size > ZIP_MAX_UPLOAD:
+                out.close()
+                shutil.rmtree(target, ignore_errors=True)
+                raise ServiceError(f"O .zip passa de {ZIP_MAX_UPLOAD // 2**30} GB.")
+            out.write(chunk)
+    import zipfile
+
+    try:
+        safe_extract_zip(archive, target / "conteudo", max_bytes=ZIP_MAX_UNPACKED, max_files=ZIP_MAX_FILES)
+    except (UnsafeArchive, zipfile.BadZipFile) as exc:
+        shutil.rmtree(target, ignore_errors=True)
+        raise ServiceError(f"Não deu para abrir o .zip: {exc}" if isinstance(exc, zipfile.BadZipFile) else str(exc)) from exc
+    finally:
+        archive.unlink(missing_ok=True)
+    root = _package_root(target / "conteudo", mol_dirs)
+    if root is None:
+        shutil.rmtree(target, ignore_errors=True)
+        raise ServiceError("Este .zip não tem as pastas deste cálculo (ex.: " + ", ".join(mol_dirs[:2])
+                           + "). Escolha o .zip do pacote deste cálculo, depois de rodar o run.sh.")
+    return import_results(db, settings, uid, root)
 
 
 def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,

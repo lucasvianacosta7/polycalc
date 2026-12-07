@@ -16,6 +16,17 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   exibição (a exportação e o estágio 7 continuam com tudo), e a aba Análise diz quantas e quais séries estão ocultas.
 - Convergência com N: coluna **Faixa N → ∞**, entre a reta em 1/N com todos os pontos e a reta sem o menor N, com uma
   linha explicando que o valor extrapolado depende da forma.
+- Novo cálculo, sprint do primeiro uso (itens 4, 6 e 7 da rodada 1):
+  - **Pacote de volta por .zip**: na janela do pacote, "Pacote pronto: falta calcular" com três passos (baixar, rodar
+    o `run.sh` onde há os programas, trazer de volta escolhendo o .zip). A extração recusa caminho fora da pasta, link
+    simbólico e arquivos grandes demais; o caminho de pasta continua em "Importar de uma pasta deste computador".
+  - O botão de baixar e a lista de arquivos aparecem sozinhos quando o pacote fica pronto (antes, só reabrindo a janela);
+    etapas do pacote que ainda não rodaram aparecem como "falta calcular", não "Na fila".
+  - O cálculo vai para um **estudo com o nome da molécula** (reaproveita o do laboratório com esse nome); o projeto
+    "Pipeline" continua para a API sem nome. Estudo sem dono não mostra mais "criado por —".
+  - Rascunho anterior: o Novo cálculo pergunta "Continuar o rascunho de …?" com "Começar do zero".
+  - Passo 1 diz para que serve o PolyCalc (também na tela de entrada); desenho com altura máxima, sem índices de átomo
+    quando as pontas vêm no SMILES, e "✓ Encontramos as duas pontas de ligação".
 - **Fontes de luz** (novo item do menu): carregue espectros de LEDs (CSV/TXT, nm e intensidade; cada coluna vira uma
   fonte) e compare as curvas lado a lado com o **AM1.5G de referência** (ASTM G173-03, irradiância global em plano
   inclinado a 37°, tabela pública do NREL embutida; a integral de 280 a 4000 nm confere ≈ 1000 W m⁻²), que se liga e

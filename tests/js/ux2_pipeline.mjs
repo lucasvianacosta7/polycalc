@@ -72,15 +72,17 @@ async function fireAll() { const due = [...timers]; timers.clear(); for (const [
 // ---- API falsa ----
 const calls = [];
 let pipeStatus = "running";
-const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: "local", status: pipeStatus, project_uid: "PRJ-TESTE",
-  errors: [], warnings: [], run_uids: pipeStatus === "running" ? [] : ["RUN-1", "RUN-2"], package_dir: null, remote_job_id: null,
+let pipeMode = "local";
+let pkgDir = null;
+const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: pipeMode, status: pipeStatus, project_uid: "PRJ-TESTE",
+  errors: [], warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: null,
   created_at: "2026-11-30T12:00:00Z", enabled_stages: ["xtb", "stda", "scan"],
   stage_status: { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
 function route(url) {
   calls.push(url);
   if (url.startsWith("/api/pipeline?limit=")) return [PIPE(), { ...PIPE(), uid: "PIPE-VELHO", status: "completed", run_uids: ["RUN-0"] }];
   if (url === "/api/pipeline/PIPE-TESTE") return PIPE();
-  if (url === "/api/pipeline/PIPE-TESTE/tree") return [];
+  if (url === "/api/pipeline/PIPE-TESTE/tree") return pkgDir ? ["P3HT_truncated_N1/xtb/coord.xyz", "run.sh"] : [];
   if (url.startsWith("/api/pipeline/PIPE-TESTE/diagnosis")) return { diagnoses: [] };
   throw new Error(`rota não prevista no teste: ${url}`);
 }
@@ -173,4 +175,23 @@ modal.hidden = true;
 const b2 = calls.length;
 await fireAll();
 out.modal.readsAfterClose = calls.length - b2;
+// Sprint leigo R1, item 4: modo pacote. O pacote fica pronto enquanto a janela está aberta: o botão de baixar, os
+// passos e a lista de arquivos aparecem pela leitura de 3 s, sem reabrir a janela.
+modal.hidden = false;
+timers.clear();
+pipeMode = "package"; pipeStatus = "preparing"; pkgDir = null;
+await showPipeline("PIPE-TESTE");
+await settle();
+const downloads = () => find(modalBody, (e) => e.tagName === "a" && (e.getAttribute("href") || "").endsWith("/download")).map((a) => a.textContent);
+const mountsBefore = modalMounts;
+out.pkg = { before: { downloads: downloads(), text: modalBody.textContent.includes("Pacote pronto") } };
+pipeStatus = "ready"; pkgDir = "/pacotes/PIPE-TESTE";
+await fireAll();
+out.pkg.after = {
+  reopened: modalMounts !== mountsBefore, downloads: downloads(),
+  ready: modalBody.textContent.includes("Pacote pronto: falta calcular"),
+  missing: find(modalBody, (e) => e.tagName === "td" && e.textContent === "falta calcular").length,
+  files: find(modalBody, (e) => e.tagName === "summary").map((e) => e.textContent),
+  zipInput: find(modalBody, (e) => e.tagName === "input" && e.getAttribute("type") === "file").length,
+};
 console.log(JSON.stringify(out));

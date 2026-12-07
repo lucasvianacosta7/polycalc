@@ -360,7 +360,7 @@ async function viewProjects() {
           h("span", { class: "spacer" }), h("span", { class: "muted small mono" }, p.uid)),
         p.purpose ? h("p", { class: "muted small", style: { margin: "4px 0 0" } }, p.purpose) : null,
         h("div", { class: "row small muted", style: { marginTop: "6px" } },
-          `${p.n_monomers} unidades · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets · criado por ${ownerLabel(p)} · ${fmtDate(p.created_at)}`))))
+          `${p.n_monomers} unidades · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
       : h("div", { class: "empty" }, filter === "mine" ? "Você não tem estudos privados."
         : filter === "lab" ? "Nenhum estudo do laboratório." : "Nenhum estudo ainda. Crie o primeiro ao lado."));
   }
@@ -457,7 +457,7 @@ async function viewProject(uid, id = "overview") {
     h("div", { class: "page-head" },
       h("div", {}, h("h1", {}, project.name),
         description ? h("p", { class: "muted" }, description) : null,
-        h("div", { class: "row small muted" }, visibilityBadge(project), `criado por ${ownerLabel(project)}`,
+        h("div", { class: "row small muted" }, visibilityBadge(project), project.owner ? `criado por ${ownerLabel(project)}` : null,
           canChange ? h("button", { type: "button", class: "link", onclick: () => changeVisibility(project) }, "Alterar visibilidade") : null)),
       h("div", { class: "row" },
         h("a", { class: "button secondary ops", href: "#/" }, "+ Novo cálculo"))),

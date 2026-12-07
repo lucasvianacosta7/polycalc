@@ -350,12 +350,15 @@ export function moleculeViewer(depiction, { selectable = [], selection = {}, onP
   return h("div", { class: "mol-viewer" }, instrumentRuler("2D · RDKit", `${real.length} átomos`), stage);
 }
 
-export function legend() {
+export function legend({ indices = true } = {}) {
   return h("div", { class: "legend" },
     h("span", {}, h("i", { style: { background: "var(--tail)" } }), "Cauda [*:1] — liga-se à unidade anterior"),
     h("span", {}, h("i", { style: { background: "var(--head)" } }), "Cabeça [*:2] — liga-se à próxima unidade"),
-    h("span", {}, "Os números no desenho são os índices dos átomos no SMILES."));
+    indices ? h("span", {}, "Os números no desenho são os índices dos átomos no SMILES.") : null);
 }
+
+// Sprint leigo R1, item 7: para que serve o PolyCalc, numa frase (tela de entrada e passo 1 do Novo cálculo).
+export const PURPOSE = "Cole o SMILES de uma unidade do seu polímero e descubra o espectro de absorção e os orbitais HOMO e LUMO.";
 
 // ---------------------------------------------------------------------------
 // Gráfico de espectro (curva alargada + barras dos estados)
