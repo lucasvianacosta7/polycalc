@@ -112,6 +112,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Novo cálculo: o Nome vem preenchido com o primeiro "Polímero N" livre (editável) e nunca trava o Calcular; antes,
+  com o Nome vazio, o passo 1 dizia "Pronto" e o passo 3 travava. Janela do cálculo aberta antes de o job existir:
+  o botão "Atualizar andamento" aparece junto com a frase que manda clicar nele. Cartão de resultados com casas
+  fixas ("-8,00 eV", não "-8 eV").
 - Andamento de um job remoto: perfil bloqueado (sem senha nesta sessão), falta do `paramiko` e chave do servidor
   mudada ou ainda desconhecida têm cada um a sua frase, sem usuário nem host, em vez de "tente de novo em alguns
   minutos", e lembram que o cálculo continua lá. Chave desconhecida: pede para conferir a impressão digital com a

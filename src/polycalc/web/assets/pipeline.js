@@ -213,6 +213,17 @@ function stageSummary(stage, values) {
 // Tela
 // ---------------------------------------------------------------------------
 
+// Primeiro "Polímero N" que nenhum estudo visível usa (também "Polímero N (pessoa)", nome dado a estudos de outros).
+export function suggestName(projects) {
+  const used = (projects || []).map((p) => String(p.name || "").toLowerCase());
+  for (let i = 1; ; i += 1) {
+    const name = `Polímero ${i}`, low = name.toLowerCase();
+    if (!used.some((u) => u === low || u.startsWith(`${low} (`))) return name;
+  }
+}
+
+export const nameForDraft = (name, autoName) => (name.trim() === autoName ? "" : name);
+
 export async function viewPipeline(app, ctx) {
   const [schema, projects] = await Promise.all([api.get("/api/pipeline/schema"), api.get("/api/projects")]);
   const draft = loadDraft();
@@ -227,13 +238,19 @@ export async function viewPipeline(app, ctx) {
   } else {
     applyFirstUse(config);
   }
+  // Sprint leigo R2, item 1: o nome nunca trava. Vem preenchido com o primeiro "Polímero N" livre entre os estudos
+  // visíveis (editável); campo apagado usa o mesmo nome. Antes: "✓ Pronto" no passo 1 e Calcular travado no passo 3.
+  const autoName = suggestName(projects);
   const state = {
-    name: draft?.name || "", variant: draft?.variant || "full", smiles: draft?.smiles || "",
+    name: draft?.name || autoName, variant: draft?.variant || "full", smiles: draft?.smiles || "",
     tail: draft?.tail ?? null, head: draft?.head ?? null, mode: draft?.mode || "package", profile: draft?.profile || "",
     project: draft?.project || "", all: false, expanded: new Set(), help: new Set(), preview: null,
     modeChosen: !!draft?.modeChosen,  // sprint leigo, item 2: sem escolha explícita, o PolyCalc decide onde rodar
   };
-  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
+  const nameOf = () => state.name.trim() || autoName;
+  // O nome automático não vai para o rascunho: na próxima molécula ele é sugerido de novo ("Polímero 2"), em vez de
+  // voltar "Polímero 1" e bater no estudo que já existe (Censor, #44 r1).
+  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, name: nameForDraft(state.name, autoName), v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
   // Carga formal no SMILES: o pacote só sai com a confirmação explícita de carga e multiplicidade (não volta do rascunho).
   delete config.charge_declared;
   // O que o pesquisador confirma: carga e multiplicidade das etapas quânticas ligadas.
@@ -273,7 +290,7 @@ export async function viewPipeline(app, ctx) {
   const resetChargeConfirm = () => { chargeConfirm.reset(); applyCharge(config, chargeConfirm); };
 
   // ---------- estrutura ----------
-  const nameIn = h("input", { value: state.name, placeholder: "nome / código (ex.: Polimero1)", oninput: (e) => { state.name = e.target.value; persist(); recheck(); } });
+  const nameIn = h("input", { value: state.name, placeholder: autoName, "aria-describedby": "pc-name-help", oninput: (e) => { state.name = e.target.value; persist(); recheck(); } });
   // Cadeias laterais (E19): checkbox + janela com as duas versões; o pipeline corta de verdade quando marcado.
   state.capWith = state.variant === "truncated_h" ? "H" : (draft?.capWith || "CH3");
   const capBox = h("input", { type: "checkbox", checked: state.variant !== "full", onchange: () => setCapped(capBox.checked) });
@@ -321,8 +338,8 @@ export async function viewPipeline(app, ctx) {
       try {
         const template = d[capped ? capKey : "full"].template_smiles;
         const g = await api.post("/api/structures/geometry", { template_smiles: template, n_units: Number(nSel.value) });
-        const label = `${state.name || "unidade"} ${capped ? "sem cadeias laterais" : "com cadeias laterais"}, N = ${g.n_units}`;
-        mount(view3d, molecule3d(g, { title: label, filename: `${(state.name || "unidade").replace(/\W+/g, "_")}_${capped ? `capeada_${state.capWith}` : "completa"}_N${g.n_units}.xyz` }));
+        const label = `${nameOf()} ${capped ? "sem cadeias laterais" : "com cadeias laterais"}, N = ${g.n_units}`;
+        mount(view3d, molecule3d(g, { title: label, filename: `${nameOf().replace(/[^\p{L}\p{N}_-]+/gu, "_")}_${capped ? `capeada_${state.capWith}` : "completa"}_N${g.n_units}.xyz` }));
       } catch (err) { mount(view3d, h("div", { class: "callout warn" }, err.message)); }
       e.target.disabled = false;
     } }, "Ver em 3D");
@@ -539,9 +556,9 @@ export async function viewPipeline(app, ctx) {
   function payload() {
     const pv = state.preview;
     return {
-      name: state.name.trim(), variant: state.variant, smiles: state.smiles.trim(),
+      name: nameOf(), variant: state.variant, smiles: state.smiles.trim(),
       tail_idx: pv?.kind === "monomer_smiles" ? state.tail : null, head_idx: pv?.kind === "monomer_smiles" ? state.head : null,
-      project_uid: state.project || null, project_name: state.project ? null : state.name.trim() || null,
+      project_uid: state.project || null, project_name: state.project ? null : nameOf(),
       mode: state.mode, profile: state.profile || null, config,
     };
   }
@@ -570,9 +587,9 @@ export async function viewPipeline(app, ctx) {
     mount(checkHost,
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
       // Onde o resultado fica: o estudo escolhido ou o seu estudo com o nome da molécula (o de outra pessoa não é usado).
-      !errors.length && state.name.trim() ? h("p", { class: "small muted" }, state.project
+      !errors.length ? h("p", { class: "small muted" }, state.project
         ? `Resultado no estudo ${projects.find((p) => p.uid === state.project)?.name || state.project}.`
-        : `Resultado no seu estudo "${state.name.trim()}" (criado agora se ainda não existir).`) : null,
+        : `Resultado no seu estudo "${nameOf()}" (criado agora se ainda não existir).`) : null,
       res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
     chargeHost.hidden = !res.formal_charge;
   }, 350);
@@ -754,7 +771,7 @@ export async function viewPipeline(app, ctx) {
     const edit = (n) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); go(n); } }, "editar");
     mount(summaryHost,
       h("li", {}, h("b", {}, "Estrutura"), state.all ? h("span", {}, "todos os polímeros do projeto escolhido")
-        : h("span", {}, `${state.name.trim() || "(sem nome)"} · `, h("span", { class: "mono" }, state.smiles.trim() || "—"),
+        : h("span", {}, `${nameOf()} · `, h("span", { class: "mono" }, state.smiles.trim() || "—"),
           state.variant !== "full" ? ` · sem cadeias laterais (${state.capWith})` : ""), h("span", { class: "spacer" }), edit(1)),
       h("li", {}, h("b", {}, "Etapas"), h("span", {}, chain.length ? chain.join(" → ") : "nenhuma etapa ligada"), h("span", { class: "spacer" }), edit(2)));
   }
@@ -771,9 +788,10 @@ export async function viewPipeline(app, ctx) {
   side.hidden = true;
   const title = (n, text) => (titles[n] = h("h2", { class: "wz-title", tabindex: "-1", id: `wz-t${n}` }, text));
   // Sprint leigo R1, item 6: o Novo cálculo não abre em silêncio com o anterior; pergunta se continua o rascunho.
-  const draftName = draft?.smiles ? (draft.name || "").trim() || "sem nome" : null;
-  const draftAsk = draftName ? h("div", { class: "callout", role: "status", style: { marginBottom: "12px" } },
-    h("span", {}, `Continuar o rascunho de ${draftName}?`), " ",
+  // O nome automático não vai para o rascunho (#44): sem nome digitado, a pergunta não fala de "sem nome".
+  const draftLabel = draft?.smiles ? (draft.name || "").trim() : null;
+  const draftAsk = draftLabel !== null ? h("div", { class: "callout", role: "status", style: { marginBottom: "12px" } },
+    h("span", {}, draftLabel ? `Continuar o rascunho de ${draftLabel}?` : "Continuar o rascunho anterior?"), " ",
     h("button", { type: "button", class: "secondary small", onclick: () => draftAsk.remove() }, "Continuar"), " ",
     h("button", { type: "button", class: "ghost small", onclick: () => { saveDraft(null); location.reload(); } }, "Começar do zero")) : null;
   panes[1] = h("section", { class: "panel wz-pane", id: "sec-estrutura", "aria-labelledby": "wz-t1" },
@@ -786,6 +804,7 @@ export async function viewPipeline(app, ctx) {
     viewer, unitInfo,
     h("label", { class: "fld-label", for: "pc-name" }, "Nome"),
     h("div", { class: "struct-row" }, nameIn),
+    h("p", { class: "small muted", id: "pc-name-help", style: { margin: "2px 0 0" } }, "Pode trocar: é o nome que aparece nos resultados."),
     h("details", { class: "more" }, h("summary", {}, "Mais opções"),
       h("p", { class: "small muted" }, "Cadeias laterais, projeto onde o cálculo fica guardado e vários polímeros de uma vez."),
       h("div", { class: "struct-row two" }, variantIn, projectSel), sideHost, listPanel()),
@@ -991,6 +1010,10 @@ export async function showPipeline(uid) {
   const linksHost = h("span", { class: "row" });
   let drawnStatus = null;
   let drawnLinks = null;
+  // Sprint leigo R2, item 2: o botão fica na parte que se atualiza. Montado uma vez, faltava quando a janela abria
+  // antes de o job existir, e a frase de baixo mandava clicar num botão que não estava lá.
+  const refreshHost = h("span");
+  let drawnRefresh = null;
   // Consulta automática ao computador de cálculo: para no primeiro erro que não seja "fora do ar" (ex.: chave
   // recusada — repetir a cada 30 s pode fazer a máquina bloquear este servidor) e depois de 3 "fora do ar" seguidos.
   let remoteFails = 0;
@@ -1025,6 +1048,15 @@ export async function showPipeline(uid) {
     if (drawnPackage !== pkg) {  // pacote apareceu, ficou pronto ou recebeu resultados: redesenha baixar e arquivos
       drawnPackage = pkg;
       drawPackage();
+    }
+    const canRefresh = p.mode === "remote" && !!p.remote_job_id;
+    if (drawnRefresh !== canRefresh) {
+      drawnRefresh = canRefresh;
+      mount(refreshHost, canRefresh ? h("button", { class: "secondary", onclick: async (e) => {
+        e.target.disabled = true;
+        try { await api.post(`/api/pipeline/${uid}/refresh`); toast("Andamento atualizado."); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
+        e.target.disabled = false;
+      } }, "↻ Atualizar andamento") : null);
     }
     const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${isNotSent(p)}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
@@ -1104,11 +1136,7 @@ export async function showPipeline(uid) {
     diagHost,
     packageHost,
     h("div", { class: "row", style: { marginTop: "12px" } },
-      p.mode === "remote" && p.remote_job_id ? h("button", { class: "secondary", onclick: async (e) => {
-        e.target.disabled = true;
-        try { await api.post(`/api/pipeline/${uid}/refresh`); toast("Andamento atualizado."); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
-        e.target.disabled = false;
-      } }, "↻ Atualizar andamento") : null,
+      refreshHost,
       linksHost),
     p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar de uma pasta deste computador"),
       h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Se a pasta do pacote já executado está neste computador, informe o caminho:"),

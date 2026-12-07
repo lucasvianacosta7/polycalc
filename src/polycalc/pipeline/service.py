@@ -386,8 +386,8 @@ def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: di
                 monomer.input_kind == "wildcard_smiles"
                 or (t.input_tail_atom_idx == payload.get("tail_idx") and t.input_head_atom_idx == payload.get("head_idx")))
             if not same:
-                raise ServiceError(f"Já existe '{payload['name']}' ({variant}) com outra estrutura ou outros pontos de "
-                                   "conexão. Use outro nome ou variante.")
+                raise ServiceError(f"Já existe '{payload['name']}' neste estudo com outra estrutura ou outros pontos "
+                                   "de conexão. Dê outro nome a este material.")
         else:
             monomer = S.create_monomer(s, project, name=payload["name"], smiles=payload["smiles"],
                                        tail_idx=payload.get("tail_idx"), head_idx=payload.get("head_idx"),

@@ -114,7 +114,8 @@ export function answerCard({ base, ov, variant }) {
     const spec = pickSpectrum(sp?.series || []);
     const peak = spec ? strongestState(spec.sticks) : null;
     const chart = spec ? spectrumChart(spec) : null;
-    const value = (v, digits) => (v === null || v === undefined ? "—" : fmtNumber(v, digits));
+    // Casas fixas no cartão (R2, T11): "-8,00 eV" ao lado de "-5,43 eV", não "-8 eV".
+    const value = (v, digits) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(digits).replace(".", ","));
     const line = (name, v, unit, meaning) => h("div", { class: "answer-item" },
       h("span", { class: "k" }, name), h("span", { class: "v" }, value(v, unit === "nm" ? 0 : 2), v === null || v === undefined ? null : h("span", { class: "u" }, ` ${unit}`)),
       h("span", { class: "small muted" }, meaning));
