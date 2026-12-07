@@ -921,3 +921,4 @@ details.more[open] > summary { margin-bottom: 8px; }
 #sec-estrutura .wz-footer { position: sticky; bottom: 0; z-index: 2; background: var(--surface); padding-bottom: 12px; }
 /* Sprint leigo R1, item 2: uma linha diz onde o Calcular vai rodar; as outras formas ficam recolhidas. */
 .where-line { font-weight: 600; margin: 0 0 8px; }
+.where-line .back-auto { margin-left: 8px; font-weight: 400; }

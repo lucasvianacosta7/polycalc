@@ -43,7 +43,9 @@ def test_where_to_run(settings, monkeypatch):
     env.save_profile(settings, {**PROFILE, "name": "calc", "binaries": CALC_BINS})
     assert P.where_to_run(settings)["choice"] == "remote" and P.where_to_run(settings)["profile"] == "calc"
     tools["STDA"] = found
-    assert P.where_to_run(settings)["choice"] == "local"                       # programas aqui vêm primeiro
+    assert P.where_to_run(settings)["choice"] == "local"                       # sem marca, programas aqui vêm primeiro
+    env.save_profile(settings, {**PROFILE, "name": "marcado", "default": True})
+    assert P.where_to_run(settings) == {"choice": "remote", "profile": "marcado", "missing_local": []}  # a marca vence
 
 
 @requires_bash
@@ -67,6 +69,45 @@ def test_exit_75_is_busy_not_a_calculation_error(tmp_path):
     assert [d.rule for d in found] == ["busy"]
     plan = D.plan(config, found)
     assert plan.can_auto and plan.changes == [] and [d.rule for d in plan.fixed] == ["busy"]
+
+
+@requires_bash
+@pytest.mark.parametrize("method", ["gfn2", "gxtb"])
+def test_exit_75_inside_the_real_xtb_stage_is_busy(tmp_path, method):
+    """O 75 do programa chega ao run_stage mesmo nas chamadas que antes engoliam a falha ("|| true") e com o set -e
+    ignorado dentro do "if" do run_stage: a etapa deixa o aviso de ocupado, não "otimização sem convergir"."""
+    config = default_config()
+    prm = {**config["stages"]["xtb"]["params"], "method": method}
+    body = inputs.xtb_stage_script(prm)
+    fake = tmp_path / "ocupado.sh"
+    fake.write_text("#!/usr/bin/env bash\nexit 75\n")
+    fake.chmod(0o755)
+    script = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora") + (
+        "stage_xtb() {\n" + "\n".join("  " + line for line in body.splitlines()) + "\n}\n"
+        'run_stage P_N1 01_xtb "" stage_xtb\n')
+    stage = tmp_path / "P_N1" / "01_xtb"
+    stage.mkdir(parents=True)
+    (stage / "input.xyz").write_text("1\n\nH 0 0 0\n")
+    (tmp_path / "P_N1" / "00_ff").mkdir()
+    (tmp_path / "P_N1" / "00_ff" / "geom.xyz").write_text("1\n\nH 0 0 0\n")
+    (tmp_path / "run.sh").write_text(script)
+    run = subprocess.run(["bash", str(tmp_path / "run.sh")], capture_output=True, text=True,
+                         env={"PATH": "/usr/bin:/bin", "XTB": str(fake), "GXTB": str(fake)})
+    assert (stage / "polycalc_busy.log").is_file(), run.stdout + run.stderr
+    assert "sem convergir" not in run.stdout
+
+
+@pytest.mark.parametrize("program", ["XTB4STDA", "ORCA"])
+def test_every_program_call_passes_the_busy_code(program):
+    """Todas as chamadas de programa nos scripts das etapas repassam o 75 (nenhuma "|| true" sozinha)."""
+    import re
+
+    source = inputs.__file__
+    text = open(source, encoding="utf-8").read()
+    calls = [line for line in text.splitlines() if re.search(r'"\$(XTB|GXTB|XTB4STDA|STDA|DFTBPLUS|ORCA)"', line)
+             and "driver" not in line and not line.lstrip().startswith("#")]
+    assert calls and all("BUSY_OR_" in line for line in calls), [c for c in calls if "BUSY_OR_" not in c]
+    assert any(f'"${program}"' in c for c in calls)
 
 
 class _Conn:
@@ -129,3 +170,13 @@ def test_where_to_run_route(settings, monkeypatch):
         login(c)
         assert c.get("/api/environment/where-to-run").json()["choice"] == "none"
 
+
+
+def test_machine_off_during_password_connection_is_offline(settings, package, monkeypatch):
+    """Na conexão por senha (paramiko) a máquina desligada levanta OSError já no connect: mesma mensagem, sem host."""
+    def refuse(_profile):
+        raise OSError("[Errno 60] Operation timed out connecting to maquina.exemplo")
+    monkeypatch.setattr(env, "connect", refuse)
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
+    assert str(caught.value).startswith("Computador de cálculo fora do ar") and "maquina.exemplo" not in str(caught.value)

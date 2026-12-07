@@ -34,15 +34,19 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
     quando as pontas vêm no SMILES (rótulos [*:n] na mesma escala de leitura), "✓ Encontramos as duas pontas de
     ligação" e "Continuar" sempre à vista.
 - Novo cálculo, sprint do primeiro uso (itens 2 e 3 da rodada 1): **botão único "Calcular"**. O PolyCalc escolhe
-  onde rodar o caminho padrão (xTB + sTDA): neste computador, se os programas estão aqui; senão no **computador de
-  cálculo padrão** (perfil marcado como padrão, ou o primeiro com xTB, xtb4stda e sTDA apontados); senão gera o pacote.
-  Pacote, execução local e cluster ficam em "Outras formas de executar". Sem programas e sem computador de cálculo,
+  onde rodar o caminho padrão (xTB + sTDA): no perfil marcado como padrão, se houver (a marca vence os programas
+  deste computador); senão neste computador, se os programas estão aqui; senão no primeiro perfil com xTB, xtb4stda e
+  sTDA apontados; senão gera o pacote. Pacote, execução local e cluster ficam em "Outras formas de executar" (escolher
+  ali, inclusive outro perfil, fica valendo até "voltar ao automático"). Sem programas e sem computador de cálculo,
   o passo 1 já avisa. Rota `GET /api/environment/where-to-run`; campo `default` no perfil (um só por vez).
 - Computador de cálculo ocupado: etapa que sai com o código 75 (o programa esperou a vez e não rodou) deixa
   `polycalc_busy.log`; o diagnóstico mostra "Computador de cálculo ocupado" e o botão "Tentar de novo" reenvia sem
-  mudar nada (o que terminou não roda de novo).
+  mudar nada (o que terminou não roda de novo). Cada chamada de programa nos scripts das etapas repassa o 75 com
+  `exit` explícito (o `set -e` não vale dentro do `if` do `run_stage`), inclusive as que antes seguiam com `|| true`.
 - Máquina sem resposta no envio (rede, VPN, máquina desligada): "Computador de cálculo fora do ar", sem host na
-  mensagem, com a dica de escolher outro perfil.
+  mensagem, com a dica de escolher outro perfil; vale também para a conexão por senha. A janela do pipeline mostra
+  as etapas como "não enviado", sem "consultar cluster", e diz como tentar de novo; a mensagem sai sem o nome da
+  classe do erro.
 - **Fontes de luz** (novo item do menu): carregue espectros de LEDs (CSV/TXT, nm e intensidade; cada coluna vira uma
   fonte) e compare as curvas lado a lado com o **AM1.5G de referência** (ASTM G173-03, irradiância global em plano
   inclinado a 37°, tabela pública do NREL embutida; a integral de 280 a 4000 nm confere ≈ 1000 W m⁻²), que se liga e

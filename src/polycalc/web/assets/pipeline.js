@@ -493,16 +493,16 @@ export async function viewPipeline(app, ctx) {
       drawProfSummary();
       const cur = profiles.find((p) => p.name === state.profile);
       extra = h("div", {}, h("div", { class: "row" },
-        h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; persist(); drawMode(); recheck(); } },
+        h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; state.modeChosen = true; persist(); drawMode(); recheck(); } },
           h("option", { value: "" }, profiles.length ? "— perfil de acesso —" : "nenhum perfil cadastrado"),
           profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} · ${p.username}@${p.host} (${p.scheduler})`))),
         cur ? badge(cur.unlocked ? "completed" : "queued", cur.unlocked ? "Desbloqueado" : "Bloqueado") : null,
         cur ? h("button", { type: "button", class: "ghost", onclick: () => unlockDialog(cur, loadEnv) }, cur.unlocked ? "trocar senha" : "desbloquear") : null,
-        h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { await loadEnv(); state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
+        h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { state.modeChosen = true; await loadEnv(); state.mode = "remote"; state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
         h("a", { href: "#/env" }, "gerenciar")),
         profSummary,
         h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "small" }, "Ao terminar, trazer para este PC"),
-          h("select", { onchange: (e) => { config.fetch = e.target.value; persist(); drawMode(); } },
+          h("select", { onchange: (e) => { config.fetch = e.target.value; state.modeChosen = true; persist(); drawMode(); } },
             FETCH_OPTIONS.map(([v, l]) => h("option", { value: v, selected: v === (config.fetch || "summary") }, l)))),
         h("p", { class: "small muted" }, FETCH_OPTIONS.find(([v]) => v === (config.fetch || "summary"))[2]));
     }
@@ -517,7 +517,7 @@ export async function viewPipeline(app, ctx) {
         }));
     const others = h("details", { class: "more", open: state.modeChosen || null }, h("summary", {}, "Outras formas de executar"), cards, extra);
     mount(modeHost, h("p", { class: "where-line", role: "status" }, whereLine(),
-      state.modeChosen && where ? h("button", { type: "button", class: "link", onclick: () => { state.modeChosen = false; persist(); loadEnv().then(recheck); } }, " voltar ao automático") : null),
+      state.modeChosen && where ? h("button", { type: "button", class: "link back-auto", onclick: () => { state.modeChosen = false; persist(); loadEnv().then(recheck); } }, "voltar ao automático") : null),
     others);
     runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
   }
@@ -895,15 +895,20 @@ export async function showPipeline(uid) {
   let drawnLinks = null;
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
+    // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
+    const notSent = p.mode === "remote" && p.status === "failed" && !p.remote_job_id;
+    const cell = (st) => notSent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "não enviado") : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+      notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
+        h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
       h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
         h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
           // Pacote pronto: as etapas não estão "na fila" de ninguém; faltam rodar fora do PolyCalc.
           stages.map((s) => h("td", {}, !st[s] ? "—" : packageReady() && st[s] === "pending"
-            ? h("span", { class: "badge" }, "falta calcular") : badge(st[s])))))))));
+            ? h("span", { class: "badge" }, "falta calcular") : cell(st[s])))))))));
     if (drawnStatus !== p.status) {  // o diagnóstico tem campos próprios: só redesenha quando o estado muda
       drawnStatus = p.status;
       mount(diagHost, diagnosisSection(p, () => showPipeline(uid)));
@@ -975,7 +980,7 @@ export async function showPipeline(uid) {
     diagHost,
     packageHost,
     h("div", { class: "row", style: { marginTop: "12px" } },
-      p.mode === "remote" ? h("button", { class: "secondary", onclick: async (e) => {
+      p.mode === "remote" && p.remote_job_id ? h("button", { class: "secondary", onclick: async (e) => {
         e.target.disabled = true;
         try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
