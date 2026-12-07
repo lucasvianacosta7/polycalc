@@ -275,6 +275,22 @@ def status_error_message(exc: BaseException, profile_name: str) -> str:
     """Falha ao consultar o andamento de um job já enviado, em português e sem usuário, host ou IP (o texto do ssh vai
     só para o log local). O cálculo continua na máquina: não sugere trocar de perfil."""
     text = str(exc)
+    # Avisos próprios do PolyCalc que pedem uma ação: frase própria, sem host (a original pode citar usuário@host).
+    still = " O cálculo continua lá."
+    if text.startswith("Informe a senha") or text.startswith("Autenticação por senha requer o pacote 'paramiko'"):
+        return text + still  # sem host: desbloquear em Ambiente / instalar o paramiko
+    if text.startswith("Perfil de cluster") and "não encontrado" in text:
+        return text + still + " Recrie o perfil com o mesmo nome em Ambiente para acompanhar."
+    if re.search(r"mudou desde a última conexão|REMOTE HOST IDENTIFICATION HAS CHANGED", text, re.IGNORECASE):
+        return (f"A chave do computador de cálculo {profile_name} mudou desde a última conexão. Pode ser um servidor "
+                "falso: não conectei e nenhuma senha foi enviada. Confirme com a administração da máquina antes de "
+                "corrigir o known_hosts." + still)
+    if re.search(r"ainda não é conhecida|not found in known_hosts|host key verification failed", text, re.IGNORECASE):
+        # Sem a conferência da impressão digital, "confirme pelo terminal" vira um "yes" às cegas (servidor falso).
+        return (f"A chave do computador de cálculo {profile_name} ainda não é conhecida neste computador (nenhuma "
+                "senha foi enviada). Antes de aceitar, peça à administração da máquina a impressão digital "
+                "(fingerprint) da chave, conecte uma vez pelo terminal (ssh), confira se é a mesma e só então "
+                "responda 'yes'; depois tente de novo." + still)
     if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError, ConnectionError, socket.gaierror)) or is_offline(text):
         return (f"Computador de cálculo fora do ar: não consegui falar com {profile_name} para ver o andamento. "
                 "Confira a conexão de rede (e a VPN, se ela for necessária); o cálculo continua lá.")
