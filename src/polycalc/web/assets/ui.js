@@ -400,9 +400,17 @@ export function spectrumChart(spectrum, { width = 760, height = 260 } = {}) {
 }
 
 // Sprint leigo R1, item 5: baixar a figura como PNG. O SVG da tela usa classes e variáveis de CSS; a cópia leva os
-// estilos calculados em cada elemento, para a imagem sair igual fora da página (fundo branco, 2× a resolução).
+// estilos calculados em cada elemento, para a imagem sair igual fora da página (fundo do cartão ou da página, 2× a resolução).
 const SVG_STYLE = ["fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity", "fill-opacity", "opacity",
   "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline", "visibility", "display"];
+// Primeira cor de fundo não transparente acima do gráfico (o cartão, a página); branco se não houver nenhuma.
+export function backgroundBehind(el) {
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    const bg = getComputedStyle(node).backgroundColor;
+    if (bg && bg !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(bg)) return bg;
+  }
+  return "white";
+}
 export async function downloadSvgAsPng(svg, filename, { scale = 2 } = {}) {
   const box = svg.viewBox?.baseVal;
   const width = box?.width || svg.clientWidth || 760, height = box?.height || svg.clientHeight || 260;
@@ -422,7 +430,7 @@ export async function downloadSvgAsPng(svg, filename, { scale = 2 } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = width * scale; canvas.height = height * scale;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "white";
+  ctx.fillStyle = backgroundBehind(svg);  // fundo do tema: no escuro, rótulos claros sobre fundo branco sumiam
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));

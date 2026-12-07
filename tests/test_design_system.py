@@ -543,6 +543,38 @@ def test_leigo_r1_png_uses_data_url_allowed_by_the_csp():
     assert "data:image/svg+xml" in body and "createObjectURL" not in body
 
 
+_BG_SCRIPT = """
+const bgs = new Map();
+globalThis.document = { addEventListener() {} };
+globalThis.getComputedStyle = (n) => ({ backgroundColor: bgs.get(n) });
+const { backgroundBehind } = await import(process.argv[1]);
+const page = { nodeType: 1, parentElement: null }, card = { nodeType: 1, parentElement: page };
+const svg = { nodeType: 1, parentElement: card };
+bgs.set(svg, "rgba(0, 0, 0, 0)"); bgs.set(card, "rgb(30, 34, 40)"); bgs.set(page, "rgb(0, 0, 0)");
+const dark = backgroundBehind(svg);
+bgs.set(card, "transparent"); const page_ = backgroundBehind(svg);
+bgs.set(page, "rgba(0, 0, 0, 0)"); const none = backgroundBehind(svg);
+console.log(JSON.stringify([dark, page_, none]));
+"""
+
+
+def test_png_background_follows_the_theme_and_refresh_toast_is_plain():
+    """Venustas (#41 r2, para depois): no tema escuro o PNG saía com rótulos claros sobre fundo branco; agora o fundo é
+    o do cartão (ou da página). O aviso de "Atualizar andamento" diz "Andamento atualizado." (antes "Cluster: <status>")."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado")
+    ui = (WEB / "assets" / "ui.js").resolve().as_uri()
+    out = subprocess.run([node, "--input-type=module", "-e", _BG_SCRIPT, ui], capture_output=True, text=True,
+                         check=True, timeout=60)
+    assert json.loads(out.stdout) == ["rgb(30, 34, 40)", "rgb(0, 0, 0)", "white"]
+    src = (WEB / "assets" / "ui.js").read_text(encoding="utf-8")
+    body = src[src.index("export async function downloadSvgAsPng"):src.index("export function downloadBlob")]
+    assert "backgroundBehind(svg)" in body and '"white"' not in body
+    pipeline = (WEB / "assets" / "pipeline.js").read_text(encoding="utf-8")
+    assert "Cluster: ${" not in pipeline and 'toast("Andamento atualizado.")' in pipeline
+
+
 def test_leigo_r1_item3_plain_progress(ux2_nav):
     """Falha parcial diz o que ficou pronto; o tempo típico só aparece nas etapas rápidas do primeiro uso."""
     pr = ux2_nav["progress"]
