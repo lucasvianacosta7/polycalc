@@ -108,6 +108,11 @@ RULES: tuple[Rule, ...] = (
          r"DUE TO NODE FAILURE|DUE TO PREEMPTION",
          "O nó caiu ou o job foi preemptado; o cálculo em si não errou.",
          "Reenvia sem mudar nada.", True, (), states=("NODE_FAIL", "PREEMPTED", "BOOT_FAIL")),
+    Rule("busy", "Computador de cálculo ocupado", "fila",
+         r"POLYCALC_BUSY",
+         "O computador de cálculo continuou ocupado e este cálculo não rodou (o programa esperou a vez e saiu com o "
+         "código 75). O cálculo em si não errou.",
+         "Tenta de novo sem mudar nada; o que já terminou não roda de novo.", True, None),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",
          "O executável (ou uma biblioteca dele) não está no PATH do nó.",
@@ -334,7 +339,7 @@ def plan(config: dict, diagnoses: list[Diagnosis], profile: dict | None = None) 
         if not d.auto:
             manual.append(d)
             continue
-        if d.rule == "node_failure":
+        if d.rule in ("node_failure", "busy"):  # nada a corrigir: só reenviar
             fixed.append(d)
             continue
         if d.rule == "walltime":

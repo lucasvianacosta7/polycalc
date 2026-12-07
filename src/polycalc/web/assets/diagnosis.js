@@ -52,7 +52,9 @@ export function diagnosisSection(p, reopen, { empty = null } = {}) {
       e.target.disabled = true;
       try { await api.post(`/api/pipeline/${p.uid}/retry`); toast("Reenviado: só as etapas que falharam rodam de novo."); reopen(); }
       catch (err) { toast(err.message, "error"); e.target.disabled = false; }
-    } }, plan.manual.length ? "Corrigir o que dá e reenviar" : "Corrigir e reenviar") : null;
+    } }, plan.manual.length ? "Corrigir o que dá e reenviar"
+      // Computador ocupado (código 75) e nada mais: não há o que corrigir, só tentar de novo.
+      : plan.fixed.every((x) => x.rule === "busy") ? "Tentar de novo" : "Corrigir e reenviar") : null;
     const ask = h("button", { class: "secondary", onclick: async (e) => {
       e.target.disabled = true;
       mount(aiHost, h("p", { class: "small muted" }, "Consultando a IA…"));

@@ -218,6 +218,7 @@ export async function viewPipeline(app, ctx) {
     name: draft?.name || "", variant: draft?.variant || "full", smiles: draft?.smiles || "",
     tail: draft?.tail ?? null, head: draft?.head ?? null, mode: draft?.mode || "package", profile: draft?.profile || "",
     project: draft?.project || "", all: false, expanded: new Set(), help: new Set(), preview: null,
+    modeChosen: !!draft?.modeChosen,  // sprint leigo, item 2: sem escolha explícita, o PolyCalc decide onde rodar
   };
   const persist = () => { syncChargeConfirms(); saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
   // Carga formal no SMILES: o pacote só sai com a confirmação explícita de carga e multiplicidade (não volta do rascunho).
@@ -453,10 +454,30 @@ export async function viewPipeline(app, ctx) {
   const runBtn = h("button", { class: "primary big" }, "Gerar pacote");
   let tools = null;
   let profiles = [];
+  let where = null;
+  const envWarnHost = h("div");
 
   async function loadEnv() {
-    [tools, { profiles }] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles")]);
+    [tools, { profiles }, where] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles"),
+      api.get("/api/environment/where-to-run").catch(() => null)]);
+    if (where && !state.modeChosen) {  // botão único "Calcular": aqui, no computador de cálculo padrão ou o pacote
+      state.mode = where.choice === "local" ? "local" : where.choice === "remote" ? "remote" : "package";
+      if (where.choice === "remote") state.profile = where.profile;
+    }
+    // Sem programas aqui e sem computador de cálculo: dizer já no passo 1, não só ao executar.
+    mount(envWarnHost, where?.choice === "none" ? h("div", { class: "callout warn", role: "note", style: { marginBottom: "12px" } },
+      h("strong", {}, "Este computador ainda não consegue calcular espectro nem orbitais. "),
+      "Você pode desenhar a molécula agora. Para calcular, peça a quem instalou o PolyCalc para ligar os programas ou um computador de cálculo. ",
+      h("a", { href: "#/env" }, "Ver o que falta")) : null);
     drawMode();
+  }
+
+  function whereLine() {
+    if (state.mode === "local") return "Vai rodar neste computador.";
+    if (state.mode === "remote") return state.profile ? `Vai rodar no computador de cálculo ${state.profile}.` : "Escolha um computador de cálculo em Outras formas de executar.";
+    return where?.choice === "none" && !state.modeChosen
+      ? "Nenhum computador pode calcular agora: o PolyCalc gera um pacote para você rodar onde houver os programas."
+      : "O PolyCalc gera um pacote para você rodar onde houver os programas e trazer de volta.";
   }
 
   function drawMode() {
@@ -472,31 +493,33 @@ export async function viewPipeline(app, ctx) {
       drawProfSummary();
       const cur = profiles.find((p) => p.name === state.profile);
       extra = h("div", {}, h("div", { class: "row" },
-        h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; persist(); drawMode(); recheck(); } },
+        h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; state.modeChosen = true; persist(); drawMode(); recheck(); } },
           h("option", { value: "" }, profiles.length ? "— perfil de acesso —" : "nenhum perfil cadastrado"),
           profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} · ${p.username}@${p.host} (${p.scheduler})`))),
         cur ? badge(cur.unlocked ? "completed" : "queued", cur.unlocked ? "Desbloqueado" : "Bloqueado") : null,
         cur ? h("button", { type: "button", class: "ghost", onclick: () => unlockDialog(cur, loadEnv) }, cur.unlocked ? "trocar senha" : "desbloquear") : null,
-        h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { await loadEnv(); state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
+        h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { state.modeChosen = true; await loadEnv(); state.mode = "remote"; state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
         h("a", { href: "#/env" }, "gerenciar")),
         profSummary,
         h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "small" }, "Ao terminar, trazer para este PC"),
-          h("select", { onchange: (e) => { config.fetch = e.target.value; persist(); drawMode(); } },
+          h("select", { onchange: (e) => { config.fetch = e.target.value; state.modeChosen = true; persist(); drawMode(); } },
             FETCH_OPTIONS.map(([v, l]) => h("option", { value: v, selected: v === (config.fetch || "summary") }, l)))),
         h("p", { class: "small muted" }, FETCH_OPTIONS.find(([v]) => v === (config.fetch || "summary"))[2]));
     }
-    mount(modeHost,
-      h("div", { class: "mode-cards", role: "group", "aria-label": "Modo de execução" },
+    const cards = h("div", { class: "mode-cards", role: "group", "aria-label": "Modo de execução" },
         MODES.map(([id, label, summary, tag], index) => {
           const active = id === state.mode;
           return h("button", { type: "button", class: `mode-card ${active ? "on" : ""}`, "aria-pressed": String(active),
-            onclick: () => { state.mode = id; mount(submitErrHost); persist(); drawMode(); recheck(); } },
+            onclick: () => { state.mode = id; state.modeChosen = true; mount(submitErrHost); persist(); drawMode(); recheck(); } },
             h("div", { class: "mode-card-head" }, h("strong", {}, label), h("span", { class: "mode-pill" }, tag)),
             h("span", { class: "mode-card-desc" }, summary),
             h("span", { class: "mode-code", "aria-hidden": "true" }, `M-${String(index + 1).padStart(2, "0")}`));
-        })),
-      extra);
-    runBtn.textContent = { package: "Gerar pacote", local: "Executar", remote: "Enviar ao cluster" }[state.mode];
+        }));
+    const others = h("details", { class: "more", open: state.modeChosen || null }, h("summary", {}, "Outras formas de executar"), cards, extra);
+    mount(modeHost, h("p", { class: "where-line", role: "status" }, whereLine(),
+      state.modeChosen && where ? h("button", { type: "button", class: "link back-auto", onclick: () => { state.modeChosen = false; persist(); loadEnv().then(recheck); } }, "voltar ao automático") : null),
+    others);
+    runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
   }
 
   function payload() {
@@ -712,6 +735,7 @@ export async function viewPipeline(app, ctx) {
   panes[1] = h("section", { class: "panel wz-pane", id: "sec-estrutura", "aria-labelledby": "wz-t1" },
     title(1, "Qual é a unidade repetitiva?"),
     h("p", { class: "muted wz-lead" }, PURPOSE),
+    envWarnHost,  // ordem pedida pela Venustas: propósito, aviso de que não dá para calcular, rascunho
     draftAsk,
     h("label", { class: "fld-label", for: "pc-smiles" }, "SMILES da unidade (com [*:1] e [*:2] nas pontas, ou clique nas pontas)"),
     h("div", { class: "struct-row" }, smilesIn),
@@ -871,15 +895,20 @@ export async function showPipeline(uid) {
   let drawnLinks = null;
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
+    // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
+    const notSent = p.mode === "remote" && p.status === "failed" && !p.remote_job_id;
+    const cell = (st) => notSent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "não enviado") : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+      notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
+        h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
       h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Oligômero"), stages.map((s) => h("th", {}, s)))),
         h("tbody", {}, Object.entries(p.stage_status || {}).map(([mol, st]) => h("tr", {}, h("td", {}, mol),
           // Pacote pronto: as etapas não estão "na fila" de ninguém; faltam rodar fora do PolyCalc.
           stages.map((s) => h("td", {}, !st[s] ? "—" : packageReady() && st[s] === "pending"
-            ? h("span", { class: "badge" }, "falta calcular") : badge(st[s])))))))));
+            ? h("span", { class: "badge" }, "falta calcular") : cell(st[s])))))))));
     if (drawnStatus !== p.status) {  // o diagnóstico tem campos próprios: só redesenha quando o estado muda
       drawnStatus = p.status;
       mount(diagHost, diagnosisSection(p, () => showPipeline(uid)));
@@ -951,7 +980,7 @@ export async function showPipeline(uid) {
     diagHost,
     packageHost,
     h("div", { class: "row", style: { marginTop: "12px" } },
-      p.mode === "remote" ? h("button", { class: "secondary", onclick: async (e) => {
+      p.mode === "remote" && p.remote_job_id ? h("button", { class: "secondary", onclick: async (e) => {
         e.target.disabled = true;
         try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
@@ -999,8 +1028,10 @@ function profileForm(existing, onSaved) {
   // aparece como dica e é mantido se o campo ficar vazio, para salvar a tela não apagar a memória.
   const memGb = /^(\d+)gb$/.exec(v.mem || "")?.[1] ?? "";
   const memOther = v.mem && !memGb ? v.mem : "";
+  const isDefault = h("input", { type: "checkbox", checked: !!v.default });
   const form = h("form", { class: "stack", autocomplete: "off" },
     h("h2", {}, existing ? `Perfil ${v.name}` : "Novo perfil de cluster"),
+    h("label", { class: "check-row" }, isDefault, " Computador de cálculo padrão (o botão Calcular usa este perfil quando não há programas aqui)"),
     h("p", { class: "form-subhead", style: { borderTop: "0", paddingTop: "0", marginTop: "0" } }, "Acesso SSH"),
     h("div", { class: "field-row" }, f("name", "Nome do perfil", { required: true, readonly: !!existing }), f("host", "Host", { required: true, placeholder: "cluster.universidade.br" }),
       f("port", "Porta", { type: "number" }), f("username", "Usuário", { required: true })),
@@ -1030,6 +1061,7 @@ function profileForm(existing, onSaved) {
     for (const b of binNames) { if (data[`bin_${b}`]) binaries[b] = data[`bin_${b}`]; delete data[`bin_${b}`]; }
     data.binaries = binaries;
     data.mem = data.mem ? `${data.mem}gb` : memOther;
+    data.default = isDefault.checked;
     if (!data.password) delete data.password;
     try {
       const saved = await api.post("/api/environment/profiles", data);

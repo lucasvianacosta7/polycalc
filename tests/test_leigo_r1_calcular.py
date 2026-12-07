@@ -1,0 +1,201 @@
+"""Sprint leigo R1, itens 2 e 3: botão Calcular (onde rodar), computador ocupado (código 75) e fora do ar.
+
+Tudo com perfis e programas sintéticos: nenhum host, usuário ou cálculo real.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from polycalc.pipeline import diagnose as D
+from polycalc.pipeline import environment as env
+from polycalc.pipeline import inputs
+from polycalc.pipeline import service as P
+from polycalc.pipeline.schema import default_config
+
+from .conftest import requires_bash
+
+PROFILE = {"host": "maquina.exemplo", "username": "usuario", "auth": "key", "scheduler": "none", "remote_dir": "/trabalho"}
+CALC_BINS = {"XTB": "/opt/bin/xtb", "XTB4STDA": "/opt/bin/xtb4stda", "STDA": "/opt/bin/stda"}
+
+
+def test_default_profile_is_the_marked_one_or_the_first_with_programs(settings):
+    assert env.default_profile(settings) is None
+    env.save_profile(settings, {**PROFILE, "name": "B-sem-programas"})
+    assert env.default_profile(settings) is None                       # sem marca e sem programas: nenhum
+    env.save_profile(settings, {**PROFILE, "name": "C-com-programas", "binaries": CALC_BINS})
+    assert env.default_profile(settings)["name"] == "C-com-programas"
+    env.save_profile(settings, {**PROFILE, "name": "A-marcado", "default": True})
+    env.save_profile(settings, {**PROFILE, "name": "D-marcado", "default": True})   # marcar outro tira a marca do anterior
+    assert [p["name"] for p in env.list_profiles(settings) if p["default"]] == ["D-marcado"]
+    env.save_profile(settings, {**PROFILE, "name": "D-marcado"})                      # cliente sem o campo: a marca fica
+    assert env.default_profile(settings)["name"] == "D-marcado"
+
+
+def test_where_to_run(settings, monkeypatch):
+    found = {"found": True, "label": "x"}
+    absent = {"found": False, "label": "sTDA"}
+    tools = {"XTB": found, "XTB4STDA": found, "STDA": absent}
+    monkeypatch.setattr(env, "load_tools", lambda _s: tools)
+    assert P.where_to_run(settings) == {"choice": "none", "profile": None, "missing_local": ["sTDA"]}
+    env.save_profile(settings, {**PROFILE, "name": "calc", "binaries": CALC_BINS})
+    assert P.where_to_run(settings)["choice"] == "remote" and P.where_to_run(settings)["profile"] == "calc"
+    tools["STDA"] = found
+    assert P.where_to_run(settings)["choice"] == "local"                       # sem marca, programas aqui vêm primeiro
+    env.save_profile(settings, {**PROFILE, "name": "marcado", "default": True})
+    assert P.where_to_run(settings) == {"choice": "remote", "profile": "marcado", "missing_local": []}  # a marca vence
+
+
+@requires_bash
+def test_exit_75_is_busy_not_a_calculation_error(tmp_path):
+    """O wrapper do computador de cálculo sai com 75 quando a máquina fica ocupada: o run.sh deixa o aviso, o
+    diagnóstico reconhece "Computador de cálculo ocupado" e o plano é só tentar de novo (sem mudar parâmetro)."""
+    script = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora") + (
+        "stage_ocupado() {\n  exit 75\n}\n"
+        "stage_falha() {\n  exit 1\n}\n"
+        'run_stage P_N1 01_xtb "" stage_ocupado\n'
+        'run_stage P_N2 01_xtb "" stage_falha\n')
+    for mol in ("P_N1", "P_N2"):
+        (tmp_path / mol / "01_xtb").mkdir(parents=True)
+    (tmp_path / "run.sh").write_text(script)
+    subprocess.run(["bash", str(tmp_path / "run.sh")], check=True, capture_output=True)
+    busy, failed = tmp_path / "P_N1" / "01_xtb", tmp_path / "P_N2" / "01_xtb"
+    assert (busy / ".polycalc_status").read_text().strip() == "failed" and (busy / "polycalc_busy.log").is_file()
+    assert not (failed / "polycalc_busy.log").exists()
+    config = default_config()
+    found = [d for d in D.diagnose(tmp_path, config) if d.mol_dir == "P_N1"]
+    assert [d.rule for d in found] == ["busy"]
+    plan = D.plan(config, found)
+    assert plan.can_auto and plan.changes == [] and [d.rule for d in plan.fixed] == ["busy"]
+
+
+@requires_bash
+@pytest.mark.parametrize("method", ["gfn2", "gxtb"])
+def test_exit_75_inside_the_real_xtb_stage_is_busy(tmp_path, method):
+    """O 75 do programa chega ao run_stage mesmo nas chamadas que antes engoliam a falha ("|| true") e com o set -e
+    ignorado dentro do "if" do run_stage: a etapa deixa o aviso de ocupado, não "otimização sem convergir"."""
+    config = default_config()
+    prm = {**config["stages"]["xtb"]["params"], "method": method}
+    body = inputs.xtb_stage_script(prm)
+    fake = tmp_path / "ocupado.sh"
+    fake.write_text("#!/usr/bin/env bash\nexit 75\n")
+    fake.chmod(0o755)
+    script = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora") + (
+        "stage_xtb() {\n" + "\n".join("  " + line for line in body.splitlines()) + "\n}\n"
+        'run_stage P_N1 01_xtb "" stage_xtb\n')
+    stage = tmp_path / "P_N1" / "01_xtb"
+    stage.mkdir(parents=True)
+    (stage / "input.xyz").write_text("1\n\nH 0 0 0\n")
+    (tmp_path / "P_N1" / "00_ff").mkdir()
+    (tmp_path / "P_N1" / "00_ff" / "geom.xyz").write_text("1\n\nH 0 0 0\n")
+    (tmp_path / "run.sh").write_text(script)
+    run = subprocess.run(["bash", str(tmp_path / "run.sh")], capture_output=True, text=True,
+                         env={"PATH": "/usr/bin:/bin", "XTB": str(fake), "GXTB": str(fake)})
+    assert (stage / "polycalc_busy.log").is_file(), run.stdout + run.stderr
+    assert "sem convergir" not in run.stdout
+
+
+@pytest.mark.parametrize("program", ["XTB4STDA", "ORCA"])
+def test_every_program_call_passes_the_busy_code(program):
+    """Todas as chamadas de programa nos scripts das etapas repassam o 75 (nenhuma "|| true" sozinha)."""
+    import re
+
+    source = inputs.__file__
+    text = open(source, encoding="utf-8").read()
+    calls = [line for line in text.splitlines() if re.search(r'"\$(XTB|GXTB|XTB4STDA|STDA|DFTBPLUS|ORCA)"', line)
+             and "driver" not in line and not line.lstrip().startswith("#")]
+    assert calls and all("BUSY_OR_" in line for line in calls), [c for c in calls if "BUSY_OR_" not in c]
+    assert any(f'"${program}"' in c for c in calls)
+
+
+class _Conn:
+    def __init__(self, fail: str | None = None):
+        self.fail, self.commands = fail, []
+
+    def run(self, command, timeout=120):
+        self.commands.append(command)
+        return 0, "4242\n", ""
+
+    def put_dir(self, local, remote_parent):
+        if self.fail:
+            raise env.RemoteError(self.fail)
+
+
+@pytest.fixture()
+def package(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "_preflight_remote", lambda *a, **k: None)
+    monkeypatch.setattr(P, "_set", lambda *a, **k: None)
+    env.save_profile(settings, {**PROFILE, "name": "calc", "binaries": CALC_BINS,
+                                "env_exports": "POLYCALC_OMP_STACKSIZE=1G"})
+    root = tmp_path / "polycalc_PIPE-X"
+    root.mkdir()
+    return root
+
+
+def test_no_queue_submission_carries_the_profile_variables(settings, package):
+    conn = _Conn()
+    P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=conn)
+    line = conn.commands[-1]
+    assert "XTB=/opt/bin/xtb" in line and 'POLYCALC_OMP_STACKSIZE="1G"' in line and "nohup bash run.sh" in line
+
+
+@pytest.mark.parametrize("stderr", ["ssh: connect to host maquina.exemplo port 22: Operation timed out",
+                                    "ssh: Could not resolve hostname maquina.exemplo: nodename nor servname provided"])
+def test_unreachable_machine_is_offline_without_host(settings, package, stderr):
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_Conn(fail=f"Não foi possível criar /x: {stderr}"))
+    message = str(caught.value)
+    assert message.startswith("Computador de cálculo fora do ar") and "calc" in message and "maquina.exemplo" not in message
+
+
+def test_other_remote_errors_pass_through(settings, package):
+    with pytest.raises(env.RemoteError, match="Permission denied"):
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_Conn(fail="scp: /trabalho: Permission denied"))
+
+
+def test_where_to_run_route(settings, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from polycalc.api import create_app
+    from polycalc.db import Database
+    from polycalc.runners import InlineRunner
+
+    from .conftest import login
+
+    monkeypatch.setattr(P, "where_to_run", lambda _s: {"choice": "none", "profile": None, "missing_local": []})
+    app = create_app(settings, runner=InlineRunner(Database(settings.db_url)), hosts={"testserver"})
+    with TestClient(app) as c:
+        login(c)
+        assert c.get("/api/environment/where-to-run").json()["choice"] == "none"
+
+
+
+def test_machine_off_during_password_connection_is_offline(settings, package, monkeypatch):
+    """Na conexão por senha (paramiko) a máquina desligada levanta OSError já no connect: mesma mensagem, sem host."""
+    def refuse(_profile):
+        raise TimeoutError("[Errno 60] Operation timed out connecting to maquina.exemplo")
+    monkeypatch.setattr(env, "connect", refuse)
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
+    assert str(caught.value).startswith("Computador de cálculo fora do ar") and "maquina.exemplo" not in str(caught.value)
+
+
+def test_missing_key_file_is_not_offline(settings, package, monkeypatch):
+    """Erro local (arquivo da chave ausente) não vira "fora do ar": a mensagem original passa."""
+    def no_key(_profile):
+        raise FileNotFoundError("chave ausente")
+    monkeypatch.setattr(env, "connect", no_key)
+    with pytest.raises(FileNotFoundError):
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
+
+
+def test_paramiko_unable_to_connect_is_offline(settings, package, monkeypatch):
+    """O paramiko recusa com um OSError comum ("Unable to connect to port 22 on …"): é rede, vira "fora do ar"."""
+    def refused(_profile):
+        raise OSError(None, "Unable to connect to port 22 on maquina.exemplo")
+    monkeypatch.setattr(env, "connect", refused)
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
+    assert str(caught.value).startswith("Computador de cálculo fora do ar") and "maquina.exemplo" not in str(caught.value)

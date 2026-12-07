@@ -7,6 +7,7 @@ import logging
 import math
 import shlex
 import shutil
+import socket
 import subprocess
 import time
 from collections import Counter
@@ -45,6 +46,23 @@ CHARGE_STAGES: dict[str, tuple[str, str]] = {
 TOOLS_BY_STAGE = {"xtb": ["XTB"], "stda": ["XTB4STDA", "STDA"], "dftb": ["DFTBPLUS"], "dft": ["ORCA"], "tddft": ["ORCA"],
                   "md": ["XTB"], "scan": ["XTB"]}
 FINAL = ("completed", "completed_with_warnings", "failed")
+
+
+def where_to_run(settings: Settings) -> dict:
+    """Onde o botão Calcular roda o caminho padrão (espectro e orbitais: xTB + sTDA), sem o pesquisador escolher.
+
+    Perfil marcado como padrão vence: quem instalou escolheu o computador de cálculo (e este pode não ser lugar de
+    calcular). Sem marca: ``local`` se os programas estão neste computador; senão ``remote`` no primeiro perfil com os
+    programas; senão ``none`` (a tela avisa já no passo 1 e oferece o pacote)."""
+    tools = env.load_tools(settings)
+    needed = sorted({t for sid in ("xtb", "stda") for t in TOOLS_BY_STAGE[sid]})
+    missing = [tools[t]["label"] for t in needed if not tools[t]["found"]]
+    profile = env.default_profile(settings)
+    if profile and profile.get("default"):
+        choice = "remote"
+    else:
+        choice = "local" if not missing else "remote" if profile else "none"
+    return {"choice": choice, "profile": profile["name"] if profile else None, "missing_local": missing}
 
 
 # --------------------------------------------------------------------------- #
@@ -1323,7 +1341,9 @@ def task_pipeline(db: Database, settings: Settings):
                 return _submit_remote(db, settings, uid, root, profile_name, ctx)
             raise ServiceError(f"Modo desconhecido: {mode}")
         except Exception as exc:
-            _set(db, uid, status="failed", errors=[f"{type(exc).__name__}: {exc}"], finished_at=utcnow())
+            # Mensagens já escritas para a pessoa (serviço, envio) vão sem o nome da classe; erro inesperado mantém.
+            text = str(exc) if isinstance(exc, (ServiceError, env.RemoteError)) else f"{type(exc).__name__}: {exc}"
+            _set(db, uid, status="failed", errors=[text], finished_at=utcnow())
             raise
 
     return run
@@ -1380,10 +1400,29 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     remote_parent = profile["remote_dir"].rstrip("/")
     remote_dir = f"{remote_parent}/{root.name}"
     log(f"Conectando a {profile['username']}@{profile['host']}…")
-    conn = conn or env.connect(profile)
+    # Rede: tempo esgotado, conexão recusada ou caída, nome que não resolve (socket do paramiko, na conexão por senha).
+    # Outro OSError (ex.: arquivo da chave ausente) só é "fora do ar" se a mensagem for de rede (o "Unable to connect"
+    # do paramiko é um OSError comum); senão passa como está.
+    offline = (env.RemoteError, subprocess.TimeoutExpired, OSError)
+    network = (subprocess.TimeoutExpired, TimeoutError, ConnectionError, socket.gaierror)
+
+    def _offline(exc: BaseException) -> bool:
+        return isinstance(exc, network) or env.is_offline(str(exc))
+
+    try:
+        conn = conn or env.connect(profile)
+    except offline as exc:  # máquina desligada também na conexão por senha: mesma mensagem, sem host
+        if _offline(exc):
+            raise env.RemoteError(env.offline_message(cast(str, profile_name))) from exc
+        raise
     scheduler = profile.get("scheduler") or "slurm"
     _preflight_remote(settings, root, scheduler, profile, conn, log)
-    conn.put_dir(root, remote_parent)
+    try:
+        conn.put_dir(root, remote_parent)
+    except offline as exc:  # máquina sem resposta: mensagem clara, sem host
+        if _offline(exc):
+            raise env.RemoteError(env.offline_message(cast(str, profile_name))) from exc
+        raise
     log(f"Pacote enviado para {remote_dir}")
     q = shlex.quote(remote_dir)
     if scheduler == "slurm":
@@ -1393,7 +1432,10 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
         code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && qsub submit_pbs.sh")
         job_id = out.strip() if code == 0 else None
     else:
-        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items())
+        # Sem fila: os programas e as variáveis do perfil (env_exports, ex.: POLYCALC_OMP_STACKSIZE) vão na linha do nohup.
+        # Como no submit_slurm/pbs: env_exports entre aspas duplas (validado ao gravar; pode citar $HOME).
+        exports = " ".join([*(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items()),
+                            *(f'{k}="{v}"' for k, v in inputs.parse_env_exports(profile.get("env_exports")))])
         code, out, err = conn.run(f"cd {q} && {exports} nohup bash run.sh > run.log 2>&1 & echo $!")
         job_id = out.strip() if code == 0 else None
     if code != 0:

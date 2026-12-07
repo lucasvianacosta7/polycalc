@@ -198,6 +198,12 @@ def get_tools(request: Request):
     return env.load_tools(request.app.state.settings)
 
 
+@router.get("/environment/where-to-run")
+def where_to_run(request: Request):
+    """Botão Calcular: roda aqui, no computador de cálculo padrão ou em lugar nenhum (a tela avisa no passo 1)."""
+    return P.where_to_run(request.app.state.settings)
+
+
 @router.get("/environment/install-guide")
 def get_install_guide(request: Request):
     return env.install_guide(request.app.state.settings, platform.os_name())

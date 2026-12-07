@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -125,7 +126,8 @@ def tool_env(settings: Settings) -> dict:
 # --------------------------------------------------------------------------- #
 
 PROFILE_FIELDS = ("name", "host", "port", "username", "auth", "key_path", "scheduler", "partition", "account",
-                  "ntasks", "walltime", "mem", "remote_dir", "modules", "binaries", "notify_email", "env_exports")
+                  "ntasks", "walltime", "mem", "remote_dir", "modules", "binaries", "notify_email", "env_exports",
+                  "default")
 _SESSION_SECRETS: dict[str, str] = {}  # o único lugar onde uma credencial existe: memória deste processo
 _LOCK = threading.Lock()
 
@@ -218,6 +220,12 @@ def save_profile(settings: Settings, data: dict) -> dict:
     parse_env_exports(profile["env_exports"])  # recusa já ao gravar (ValueError vira mensagem na tela)
     with _LOCK:
         profiles = _read_profiles(settings)
+        # "default": computador de cálculo do botão Calcular. Cliente que não manda o campo não muda a marca gravada;
+        # marcar um perfil tira a marca dos outros (no máximo um padrão).
+        profile["default"] = bool(data["default"]) if "default" in data else bool((profiles.get(name) or {}).get("default"))
+        if profile["default"]:
+            for other in profiles.values():
+                other["default"] = False
         profiles[name] = profile
         _write_profiles(settings, profiles)
     if data.get("password"):  # digitada agora: vale só nesta sessão
@@ -231,6 +239,38 @@ def delete_profile(settings: Settings, name: str) -> None:
         profiles.pop(name, None)
         _write_profiles(settings, profiles)
     lock(name)
+
+
+CALC_BINARIES = ("XTB", "XTB4STDA", "STDA")  # o caminho padrão (espectro e orbitais): xTB + sTDA
+
+
+def default_profile(settings: Settings) -> dict | None:
+    """Computador de cálculo do botão Calcular: o perfil marcado como padrão; sem marca, o primeiro (por nome) com os
+    programas do caminho padrão (xTB, xtb4stda e sTDA) apontados."""
+    profiles = sorted(_read_profiles(settings).values(), key=lambda p: str(p.get("name")))
+    marked = [p for p in profiles if p.get("default")]
+    if marked:
+        return marked[0]
+    for p in profiles:
+        if all((p.get("binaries") or {}).get(b) for b in CALC_BINARIES):
+            return p
+    return None
+
+
+# Saída do ssh/scp quando a máquina não responde (rede, VPN, máquina desligada): vira "fora do ar", sem host na tela.
+_OFFLINE = re.compile(r"could not resolve hostname|connection timed out|operation timed out|no route to host|"
+                      r"connection refused|network is unreachable|connection closed by|kex_exchange_identification|"
+                      r"host is down|unable to connect to port", re.IGNORECASE)
+
+
+def is_offline(text: str) -> bool:
+    return bool(_OFFLINE.search(text or ""))
+
+
+def offline_message(profile_name: str) -> str:
+    return (f"Computador de cálculo fora do ar: não consegui falar com {profile_name}. Confira a conexão de rede "
+            "(e a VPN, se ela for necessária) e tente de novo. Para usar outro computador, escolha outro perfil em "
+            "Outras formas de executar.")
 
 
 def get_profile(settings: Settings, name: str) -> dict:
