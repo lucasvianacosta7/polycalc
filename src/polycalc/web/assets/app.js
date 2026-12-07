@@ -481,8 +481,13 @@ const DONE_RUN = ["completed", "completed_with_warnings", "ok", "ok_with_warning
 
 // O próximo passo vem do que o estudo já tem: sem unidade → criar; sem oligômero → gerar; sem cálculo → calcular;
 // tarefa rodando → acompanhar; com resultado → ver os resultados.
-export function nextStepFor(project, runs, jobs) {
+// Geometria inicial e descritores rodam ao gerar o pacote: não são resultado (espectro, orbitais...). Sem este filtro,
+// um estudo só com o pacote dizia "Ver os resultados · 2 de 2 cálculos concluídos" e Resultados estava vazio.
+const SETUP_MODULES = ["ff", "rdkit", "mordred"];
+
+export function nextStepFor(project, allRuns, jobs) {
   const uid = project.uid;
+  const runs = allRuns.filter((r) => !SETUP_MODULES.includes(r.module));
   const done = runs.filter((r) => DONE_RUN.includes(r.status)).length;
   const failed = runs.filter((r) => r.status === "failed").length;
   const running = jobs.filter((j) => ACTIVE_JOB.includes(j.status)).length;
@@ -491,7 +496,8 @@ export function nextStepFor(project, runs, jobs) {
   if (!project.n_oligomers) return { ...base, title: "Gerar os oligômeros", button: "Abrir Estrutura →", href: `#/p/${uid}/oligomers`, note: `${project.n_monomers} unidade(s) cadastrada(s).` };
   if (!runs.length && !running) {
     if (presentationMode()) return { ...base, title: "Trazer os resultados", button: "Importar resultados →", href: `#/p/${uid}/calculations`, note: `${project.n_oligomers} oligômero(s) prontos.` };
-    return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/", note: `${project.n_oligomers} oligômero(s) prontos.` };
+    return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/",
+      note: allRuns.length ? "Ainda não há resultados: falta calcular (ou importar o pacote executado)." : `${project.n_oligomers} oligômero(s) prontos.` };
   }
   if (running) return { ...base, title: "Acompanhar os cálculos", button: "Ver andamento →", href: `#/p/${uid}/tracking`, note: `${running} tarefa(s) em andamento.` };
   if (done) return { ...base, title: "Ver os resultados", button: "Abrir gráficos →", href: `#/p/${uid}/results`,

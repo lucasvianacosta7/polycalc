@@ -285,6 +285,10 @@ for (const hash of testHashes) {
     presets: find(appEl, (e) => e.getAttribute("aria-label") === "Atalhos de etapas")
       .flatMap((g) => find(g, (e) => e.tagName === "button").map((bt) => `${bt.textContent}${bt.getAttribute("aria-pressed") === "true" ? " *" : ""}`)),
     errorText: find(appEl, (e) => e.className.includes("callout fail")).map((e) => e.textContent),
+    // Sprint leigo R1, item 1: o passo 2 pergunta o objetivo (caixas marcadas) e diz os tamanhos da cadeia.
+    goals: find(appEl, (e) => e.tagName === "label" && String(e.className).includes("goal"))
+      .map((lb) => `${find(lb, (e) => e.tagName === "strong")[0]?.textContent}${find(lb, (e) => e.tagName === "input")[0]?.getAttribute("checked") !== null ? " *" : ""}`),
+    goalText: find(appEl, (e) => String(e.className).includes("goals")).map((e) => e.textContent),
     tabs: find(appEl, (e) => e.tagName === "a" && e.parentNode && String(e.parentNode.className).includes("tabs")).map((e) => [e.textContent, e.attributes.href, e.className]),
     subs: find(appEl, (e) => e.tagName === "a" && e.parentNode && String(e.parentNode.className).includes("seg")).map((e) => [e.attributes.href, e.className]),
     nextCard: find(appEl, (e) => String(e.className).includes("next-card")).map((e) => e.textContent),
@@ -299,6 +303,8 @@ const nextSteps = {
   semCalculo: nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [], []).href,
   rodando: nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "running" }], [{ status: "running" }]).href,
   comResultado: nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed" }, { status: "failed" }], []).href,
+  // só o pacote gerado (geometria e descritores concluídos): ainda falta calcular
+  soPacote: nextStepFor({ ...P0, n_monomers: 1, n_oligomers: 3 }, [{ status: "completed", module: "ff" }, { status: "completed", module: "rdkit" }], []).href,
 };
 console.log(JSON.stringify({
   tabMap, nextSteps,

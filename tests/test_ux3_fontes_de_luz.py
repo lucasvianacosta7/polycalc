@@ -126,4 +126,5 @@ def test_light_route_and_overview_next_step(nav):
     assert res["#/light"]["hasErrorCallout"] is False and res["#/light"]["advancedOpen"] is False
     assert len(res["#/p/PRJ-SINT1"]["nextCard"]) == 1 and "Próximo passo" in res["#/p/PRJ-SINT1"]["nextCard"][0]
     assert nav["nextSteps"] == {"semUnidade": "#/p/P/new-unit", "semOligomero": "#/p/P/oligomers", "semCalculo": "#/",
-                                "rodando": "#/p/P/tracking", "comResultado": "#/p/P/results"}
+                                "rodando": "#/p/P/tracking", "comResultado": "#/p/P/results",
+                                "soPacote": "#/"}  # sprint leigo: geometria e descritores não contam como resultado

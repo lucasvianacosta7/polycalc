@@ -511,14 +511,28 @@ def test_ux2_lote3_advanced_group_starts_collapsed_and_follows_active_route(ux2_
         assert res[h_route]["hasErrorCallout"] is False, h_route
 
 
+def test_leigo_r1_item5_answer_card(ux2_screen):
+    """Sprint leigo R1, item 5: a resposta primeiro. λmax da transição mais forte; níveis de TD-DFT/DFT antes do xTB;
+    sem espectro, o λmax diz por quê e a figura não baixa."""
+    ans = ux2_screen["answer"]
+    assert ans["first"][0] == "Absorve mais em λmax—sem espectro com 1 unidade"
+    assert ans["buttons"] == ["Baixar figura (PNG) (desligado)", "Baixar tabela (CSV)"]
+    assert ans["p3ht"][0].startswith("Absorve mais em λmax300 nm") and "transição mais forte" in ans["p3ht"][0]
+    assert ans["p3ht"][1].startswith("HOMO-5,5 eV") and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
+    assert ans["chart"] == 1
+
+
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
     """Maquete 01 aprovada (07/12): três passos, só o primeiro visível, e os três atalhos de etapas."""
     home = ux2_nav["results"]["#/"]
     assert home["steps"] == ["1Estrutura *", "2Etapas", "3Executar"]
     assert home["panesShown"] == ["sec-estrutura"]
     assert [p.removesuffix(" *") for p in home["presets"]] == ["Rápido", "Padrão", "Completo"]
-    # O padrão do schema liga descritores, campo de força, xTB, DFT, sTDA e TD-DFT = o atalho "Completo".
-    assert home["presets"] == ["Rápido", "Padrão", "Completo *"]
+    # Sprint leigo R1, item 1: sem rascunho, abre no caminho rápido (atalho "Padrão": sem DFT, nada pede funcional ou
+    # base), com as duas perguntas marcadas e N = 1, 2 e 3. Os atalhos ficam em "Opções para especialista".
+    assert home["presets"] == ["Rápido", "Padrão *", "Completo"]
+    assert home["goals"] == ["Espectro de absorção *", "Orbitais de fronteira *"]
+    assert "1, 2 e 3 unidades" in home["goalText"][0] and "Método rápido (aproximado), já escolhido." in home["goalText"][0]
 
 
 def test_ux2_lote3_legacy_routes_keep_opening_their_screens(ux2_nav):

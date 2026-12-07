@@ -16,6 +16,19 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   exibição (a exportação e o estágio 7 continuam com tudo), e a aba Análise diz quantas e quais séries estão ocultas.
 - Convergência com N: coluna **Faixa N → ∞**, entre a reta em 1/N com todos os pontos e a reta sem o menor N, com uma
   linha explicando que o valor extrapolado depende da forma.
+- Sprint do primeiro uso (itens 1, 3 e 5 da rodada 1):
+  - **Passo 2 "O que você quer descobrir?"**: duas caixas, "Espectro de absorção" (sTDA) e "Orbitais de fronteira"
+    (xTB com IP/EA verticais), os tamanhos de cadeia com [mudar] e "Método rápido (aproximado), já escolhido". Atalhos
+    e etapas ficam em "Opções para especialista". Sem rascunho, o primeiro uso abre com campo de força, xTB (com
+    IP/EA) e sTDA para 1, 2 e 3 unidades: escolhas de fluxo, não de funcional ou base (padrões científicos continuam
+    no `presets.json` local).
+  - **Andamento em linguagem simples** na janela do pipeline ("P3HT: calculando N unidades (i de n)", uma linha por
+    etapa e quanto costuma levar); a tabela técnica fica em "Detalhes técnicos (etapas)".
+  - **Cartão de resposta** no topo de Análise: comprimento de onda da transição mais forte, HOMO, LUMO e gap com o
+    que cada um quer dizer (no xTB, −IP e −EA, dito na tela), chips de tamanho de cadeia, o espectro, "Baixar figura
+    (PNG)" e "Baixar tabela (CSV)". Sem resultados: "Ainda não há resultados: falta calcular." com "Calcular agora".
+  - Visão geral do estudo: geometria inicial e descritores (feitos ao gerar o pacote) não contam mais como
+    resultado; antes, um estudo só com o pacote dizia "Ver os resultados · 2 de 2 cálculos concluídos".
 - Novo cálculo, sprint do primeiro uso (itens 4, 6 e 7 da rodada 1):
   - **Pacote de volta por .zip**: na janela do pacote, "Pacote pronto: falta calcular" com três passos (baixar, rodar
     o `run.sh` onde há os programas, trazer de volta escolhendo o .zip). A extração recusa caminho fora da pasta, link

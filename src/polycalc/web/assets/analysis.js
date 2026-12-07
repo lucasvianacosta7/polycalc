@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { TIME_TICKS, fmtDuration, fmtNumber, legend, levelDiagram, seriesClass, xyChart } from "./charts.js";
-import { h, helpTip, mount, presentationMode, table, toast } from "./ui.js";
+import { downloadBlob, downloadSvgAsPng, h, helpTip, mount, presentationMode, spectrumChart, table, toast } from "./ui.js";
 
 const SUBVIEWS = [
   ["levels", "Níveis de energia"], ["spectra", "Espectros"], ["parity", "Método × método"],
@@ -77,13 +77,89 @@ export function levelToggle(chart, methods, current, onPick) {
       methods.length > 1 ? btn("", "Sobrepor níveis", null, "Sobrepor níveis: todos os métodos juntos") : null));
 }
 
+// ---------------------------------------------------------------------------
+// Sprint leigo R1, item 5: a resposta primeiro (λmax, HOMO, LUMO e gap, com unidade e o que cada um quer dizer)
+// ---------------------------------------------------------------------------
+
+const LEVEL_PREFERENCE = ["dft", "tddft", "xtb"];      // orbitais de DFT quando há; senão −IP/−EA do xTB
+const SPECTRUM_PREFERENCE = ["tddft", "stda"];
+const rank = (order, module) => { const i = order.indexOf(module); return i < 0 ? 99 : i; };
+export function pickLevels(series) {
+  return [...series].sort((a, b) => rank(LEVEL_PREFERENCE, a.module) - rank(LEVEL_PREFERENCE, b.module))[0] || null;
+}
+export function pickSpectrum(series) {
+  return [...series].filter((x) => (x.sticks || []).length)
+    .sort((a, b) => rank(SPECTRUM_PREFERENCE, a.module) - rank(SPECTRUM_PREFERENCE, b.module))[0] || null;
+}
+export function strongestState(sticks) {
+  return (sticks || []).reduce((best, x) => ((x.oscillator_strength || 0) > (best?.oscillator_strength || 0) ? x : best), null);
+}
+const units = (n) => `${n} unidade${n > 1 ? "s" : ""}`;
+
+export const ANSWER = { show: true };  // o teste da aba desliga para ler só os gráficos de baixo
+
+export function answerCard({ base, ov, variant }) {
+  const polymers = ov.polymers || [];
+  if (!polymers.length || !(ov.n_units || []).length) return null;
+  const host = h("section", { class: "card answer", "aria-label": "Resultados em resumo" });
+  const a = { polymer: polymers[0], n: ov.default_n ?? ov.n_units[0] };
+  async function draw() {
+    const q = (extra) => query({ n_units: a.n, variant, ...extra });
+    const [lv, sp] = await Promise.all([
+      api.get(`${base}/analysis/levels?${q({ polymers: a.polymer })}`).catch(() => null),
+      api.get(`${base}/analysis/spectra?${q({ polymer: a.polymer })}`).catch(() => null)]);
+    const levels = pickLevels(lv?.polymers?.find((p) => p.polymer === a.polymer)?.series || []);
+    const spec = pickSpectrum(sp?.series || []);
+    const peak = spec ? strongestState(spec.sticks) : null;
+    const chart = spec ? spectrumChart(spec) : null;
+    const value = (v, digits) => (v === null || v === undefined ? "—" : fmtNumber(v, digits));
+    const line = (name, v, unit, meaning) => h("div", { class: "answer-item" },
+      h("span", { class: "k" }, name), h("span", { class: "v" }, value(v, unit === "nm" ? 0 : 2), v === null || v === undefined ? null : h("span", { class: "u" }, ` ${unit}`)),
+      h("span", { class: "small muted" }, meaning));
+    const rows = [
+      ["λmax", peak?.wavelength_nm, "nm", spec?.label], ["HOMO", levels?.homo, "eV", levels?.label],
+      ["LUMO", levels?.lumo, "eV", levels?.label], ["Gap", levels?.gap, "eV", levels?.label]];
+    const csv = () => downloadBlob(new Blob(["\ufeff" + ["polimero,n_unidades,grandeza,valor,unidade,metodo",
+      ...rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => [a.polymer, a.n, r[0], r[1], r[2], r[3] || ""]
+        .map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
+    `${a.polymer}_N${a.n}_resultados.csv`.replace(/[^\w.-]+/g, "_"));
+    const png = () => chart && downloadSvgAsPng(chart, `${a.polymer}_N${a.n}_espectro.png`.replace(/[^\w.-]+/g, "_")).catch(() => toast("Não deu para gerar a imagem.", "error"));
+    const nChips = h("div", { class: "seg small", role: "group", "aria-label": "Tamanho da cadeia" },
+      ov.n_units.map((n) => h("button", { type: "button", class: n === a.n ? "on" : "", "aria-pressed": String(n === a.n),
+        onclick: () => { a.n = n; draw(); } }, units(n))));
+    const pick = polymers.length > 1 ? h("select", { "aria-label": "Polímero", style: { width: "auto" },
+      onchange: (e) => { a.polymer = e.target.value; draw(); } }, polymers.map((p) => h("option", { value: p, selected: p === a.polymer }, p))) : null;
+    const xtbLevels = levels?.module === "xtb";
+    mount(host,
+      h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${a.polymer} · resultados`), pick, h("span", { class: "spacer" }), nChips),
+      h("div", { class: "answer-grid" },
+        line("Absorve mais em λmax", peak?.wavelength_nm, "nm", peak ? `cor de luz que o material mais absorve (transição mais forte, ${spec.label})` : `sem espectro com ${units(a.n)}`),
+        line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
+        line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
+        line("Gap", levels?.gap, "eV", "energia mínima para separar os dois")),
+      levels ? h("p", { class: "small muted", style: { margin: "6px 0 0" } }, xtbLevels
+        ? `Níveis do ${levels.label}: no xTB, HOMO e LUMO são −IP e −EA verticais (energia para tirar e para pôr um elétron) e o gap é IP − EA; não são orbitais de DFT.`
+        : `Níveis do ${levels.label} (orbitais).`)
+        : h("p", { class: "small muted", style: { margin: "6px 0 0" } }, `Sem HOMO/LUMO com ${units(a.n)}.`),
+      h("div", { class: "row", style: { marginTop: "10px" } },
+        h("button", { type: "button", class: "secondary small", disabled: !chart, onclick: png }, "Baixar figura (PNG)"),
+        h("button", { type: "button", class: "secondary small", onclick: csv }, "Baixar tabela (CSV)")),
+      chart ? h("div", { class: "answer-chart" }, chart,
+        h("p", { class: "small muted" }, "Curva alargada só para visualização; as barras são as transições calculadas.")) : null);
+  }
+  mount(host, h("p", { class: "small muted" }, "Lendo os resultados…"));
+  draw();
+  return host;
+}
+
 export async function tabAnalysis(project, body) {
   const base = `/api/projects/${project.uid}`;
   const ov = await api.get(`${base}/analysis/overview`);
   if (!ov.labels.length) {
     mount(body, h("div", { class: "empty" },
-      h("p", {}, "Ainda não há resultados neste projeto para analisar."),
-      h("p", { class: "small" }, "Importe saídas de xTB, sTDA, DFT ou TD-DFT na aba Cálculos; os gráficos aparecem aqui.")));
+      h("p", {}, h("strong", {}, "Ainda não há resultados: falta calcular.")),
+      h("p", {}, h("a", { class: "button ops", href: "#/" }, "Calcular agora")),
+      h("p", { class: "small" }, "Já calculou em outro lugar? Importe as saídas de xTB, sTDA, DFT ou TD-DFT na aba Cálculos.")));
     return;
   }
   const st = {
@@ -530,7 +606,7 @@ export async function tabAnalysis(project, body) {
       `${ov.hidden.length} série(s) oculta(s) neste estudo pelo arquivo series_ocultas.json: ${ov.hidden.join("; ")}. `,
       "As execuções continuam no banco e na exportação.")
     : null;
-  mount(body, h("div", { class: "stack" }, coverageStrip(ov), mismatch, hiddenNote, nav, host));
+  mount(body, h("div", { class: "stack" }, ANSWER.show ? answerCard({ base, ov, variant: st.variant }) : null, coverageStrip(ov), mismatch, hiddenNote, nav, host));
   await draw();
 }
 
