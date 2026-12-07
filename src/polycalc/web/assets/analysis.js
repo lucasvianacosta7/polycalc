@@ -8,7 +8,7 @@ import { downloadBlob, downloadSvgAsPng, h, helpTip, mount, presentationMode, sp
 const SUBVIEWS = [
   ["levels", "Níveis de energia"], ["spectra", "Espectros"], ["parity", "Método × método"],
   ["experimental", "Cálculo × experimento"], ["convergence", "Convergência com N"], ["cost", "Custo × precisão"],
-  ["transitions", "Transições"],
+  ["transitions", "Transições"], ["external", "Outras grandezas"],
 ];
 // E23: categorias de par orbital nas barras de contribuição (o resto vai em "outros")
 const PAIRS = ["HOMO→LUMO", "HOMO−1→LUMO", "HOMO→LUMO+1", "HOMO−1→LUMO+1"];
@@ -177,6 +177,8 @@ export async function tabAnalysis(project, body) {
     specAll: true, specLabel: null,  // UX v2: espectro abre com todos os polímeros que têm espectro, um protocolo por vez
     specMethod: null, levelMethod: null,  // toggle de nível por gráfico: null = escolha padrão; "" = sobrepor níveis
   };
+  // Grandezas calculadas fora do PolyCalc (CSV local da home); a sub-aba só aparece quando há linhas.
+  const ext = await api.get(`${base}/analysis/external`).catch(() => ({ rows: [], errors: [] }));
   const moduleOf = (label) => ov.labels.find((l) => l.label === label)?.module || "";
   const chartHead = (title, toggle) => h("div", { class: "chart-head" }, h("h2", {}, title), toggle);
   const polyParam = () => (st.polymers ? st.polymers.join(",") : null);
@@ -588,10 +590,25 @@ export async function tabAnalysis(project, body) {
     ];
   }
 
-  const drawers = { levels: drawLevels, spectra: drawSpectra, parity: drawParity, experimental: drawExperimental, convergence: drawConvergence, cost: drawCost, transitions: drawTransitions };
+  function drawExternal() {
+    const rows = ext.rows.filter((r) => !st.polymers || st.polymers.includes(r.polymer));
+    return [
+      chartHead("Outras grandezas", null),
+      h("p", { class: "origin-note" }, "Valores calculados fora do PolyCalc e importados como estão, com o arquivo de origem e o SHA-256 de cada um. O PolyCalc não recalcula nem converte estes números."),
+      table([{ label: "Grandeza", key: "quantity" }, { label: "Método", key: "method" }, { label: "Polímero", key: "polymer" },
+        { label: "N", class: "num", key: "n_units" }, { label: "Valor", class: "num", render: (r) => fmtNumber(r.value, 3) },
+        { label: "Unidade", key: "unit" }, { label: "Nota", render: (r) => r.note || "" },
+        { label: "Origem", render: (r) => h("span", { class: "small mono", title: r.sha256 || "" }, r.source, r.sha256 ? ` · ${r.sha256.slice(0, 8)}…` : "") }],
+      rows, { empty: "Sem valores para os polímeros escolhidos." }),
+      ext.errors.length ? h("div", { class: "callout warn" }, `Linhas recusadas no arquivo: ${ext.errors.join("; ")}`) : null,
+    ];
+  }
+
+  const drawers = { external: drawExternal, levels: drawLevels, spectra: drawSpectra, parity: drawParity, experimental: drawExperimental, convergence: drawConvergence, cost: drawCost, transitions: drawTransitions };
   async function draw() {
     // No modo apresentação somem as análises que pedem vários valores experimentais ou tempos (ficam quase vazias).
-    const subviews = presentationMode() ? SUBVIEWS.filter(([id]) => !["parity", "experimental", "cost"].includes(id)) : SUBVIEWS;
+    const subviews = SUBVIEWS.filter(([id]) => (id !== "external" || ext.rows.length)
+      && !(presentationMode() && ["parity", "experimental", "cost"].includes(id)));
     mount(nav, subviews.map(([id, label]) => h("button", { type: "button", class: id === st.sub ? "on" : "", "aria-pressed": String(id === st.sub),
       onclick: () => { st.sub = id; draw(); } }, label)));
     try {

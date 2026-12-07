@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ...services import analysis, experimental
+from ...services import analysis, experimental, external
 from ...services import structures as svc
 from ...services.errors import ServiceError
 from ..deps import get_session
@@ -52,6 +52,12 @@ def import_experimental(uid: str, body: ExperimentalIn, request: Request, s: Ses
 def get_experimental(uid: str, s: Session = Depends(get_session)):
     summary = experimental.summary(s, svc.get_project(s, uid))
     return {"polymers": summary, "keys": experimental.keys_of(summary), "labels": experimental.LABELS}
+
+
+@router.get("/projects/{uid}/analysis/external")
+def external_quantities(uid: str, request: Request, s: Session = Depends(get_session)):
+    """Grandezas calculadas fora do PolyCalc, lidas do CSV local da home (services/external.py)."""
+    return external.for_project(request.app.state.settings.home, svc.get_project(s, uid))
 
 
 @router.get("/projects/{uid}/analysis/overview")
