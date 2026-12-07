@@ -31,11 +31,12 @@ export function parseSpectra(text, fileName = "fonte") {
   for (const r of rows) {
     const vals = r.map(num);
     const numeric = vals.filter((v) => Number.isFinite(v)).length;
-    if (numeric >= 2 && numeric >= r.filter((t) => t !== "").length) body.push(vals.filter((_, i) => r[i] !== "" || i < 2));
+    // Célula vazia fica como NaN NA POSIÇÃO (não some): as colunas seguintes não se deslocam.
+    if (numeric >= 2 && numeric >= r.filter((t) => t !== "").length) body.push(vals);
     else if (!body.length && !header) header = r;
   }
   if (body.length < 10) return { sources: [], error: "Preciso de ao menos 10 linhas numéricas com duas colunas: comprimento de onda (nm) e intensidade." };
-  const ncol = Math.min(...body.map((r) => r.length));
+  const ncol = Math.max(header ? header.length : 0, ...body.map((r) => r.length));
   if (ncol < 2) return { sources: [], error: "Cada linha precisa de comprimento de onda e intensidade." };
   const base = String(fileName).replace(/\.[^.]+$/, "") || "fonte";
   const sources = [];

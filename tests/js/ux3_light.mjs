@@ -42,6 +42,11 @@ const parsing = {
   bom: parse("﻿nm,I\n" + csv(rows((x) => x / 1000))),
   comentarios: parse("# fonte sintética\n" + csv(rows((x) => x / 1000))),
   negativos: parse(csv(rows((x) => (x < 420 ? -0.1 : 0.5)))),
+  celulaVazia: (() => {
+    const lines = ["nm,A,B,C"]; for (let x = 400; x < 600; x += 10) lines.push(x === 500 ? `${x},0.1,,0.3` : `${x},0.1,0.2,0.3`);
+    const r = M.parseSpectra(lines.join("\n"), "m.csv");
+    return { n: r.sources.length, names: r.sources.map((s) => s.name), lens: r.sources.map((s) => s.pts.length), c500: r.sources[2].pts.find((p) => p[0] === 500)[1], b500: r.sources[1].pts.find((p) => p[0] === 500) || null };
+  })(),
   vazio: parse(""),
   curto: parse("1,2\n3,4"),
   micrometros: parse(csv(rows((x) => 1, 0.38, 0.78, 0.01).map(([x, y]) => [x, y]))),
@@ -66,6 +71,9 @@ const bad = lightModel();
 lightState.cuts = [500, 580]; lightState.win = [200, 780];
 const bad2 = lightModel();
 lightState.win = [380, 780];
+lightState.win = [280, 4000]; lightState.cuts = [500, 580];
+const t0 = Date.now(); const wide = lightModel(); const modelMs = Date.now() - t0;
+lightState.win = [380, 780];
 const settings = { badOrder: bad.problem, outOfAm: bad2.problem, ok: M.checkSettings([380, 780], [500, 580]) };
 
-console.log(JSON.stringify({ am, amWin, metrics, parsing, modelOut, settings, bands: M.bandsOf([380, 780], [500, 580]) }));
+console.log(JSON.stringify({ wideRows: wide.rows.length, modelMs, am, amWin, metrics, parsing, modelOut, settings, bands: M.bandsOf([380, 780], [500, 580]) }));

@@ -55,9 +55,16 @@ def test_csv_reader_accepts_common_formats_and_explains_errors(light):
         assert p[key]["n"] == 1 and p[key]["len"] == 201 and p[key]["first"] == [380, 0.38], key
     assert p["tabVariasColunas"]["names"] == ["A", "B"]               # cada coluna vira uma fonte
     assert p["negativos"]["first"][1] == 0 and "negativo" in p["negativos"]["warnings"][0]
+    cv = p["celulaVazia"]                                            # célula vazia: a coluna seguinte não se desloca
+    assert cv["n"] == 3 and cv["names"] == ["A", "B", "C"] and cv["lens"] == [20, 19, 20]
+    assert cv["c500"] == pytest.approx(0.3) and cv["b500"] is None
     assert "vazio" in p["vazio"]["error"]
     assert "10 linhas" in p["curto"]["error"] and "10 linhas" in p["texto"]["error"]
     assert "nanômetros" in p["micrometros"]["error"]
+
+
+def test_wide_window_model_is_fast_enough(light):
+    assert light["wideRows"] == 4 and light["modelMs"] < 3000          # janela 280–4000 nm: antes o desenho passava de 1 s
 
 
 def test_screen_model_puts_am15g_first_and_validates_the_bands(light):

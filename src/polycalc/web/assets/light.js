@@ -100,11 +100,18 @@ export function viewLight(app) {
       mount(legendHost); mount(noteHost);
       return;
     }
-    const series = rows.map((r, i) => ({ label: r.name, cls: r.isAm ? "experimental" : cls(r.colorIdx), line: true, markers: false, dashed: r.isAm,
-      points: grid.map((x, k) => ({ x, y: scaleForPlot(grid, r.y, lightState.norm)[k] })) }));
+    // Cada série é escalada uma vez só (antes, a cada ponto: redesenho quadrático, ~1 s na janela 280–4000 nm).
+    const series = rows.map((r) => {
+      const ys = scaleForPlot(grid, r.y, lightState.norm);
+      return { label: r.name, cls: r.isAm ? "experimental" : cls(r.colorIdx), line: true, markers: false, dashed: r.isAm,
+        points: grid.map((x, k) => ({ x, y: ys[k] })) };
+    });
     if (lightState.abs && model.absY) {
+      const absTop = Math.max(...model.absY) || 1;
+      let top = 1;
+      if (lightState.norm === "raw") { top = 0; for (const sr of series) for (const p of sr.points) if (p.y > top) top = p.y; }
       series.push({ label: `Absorção: ${lightState.abs.name}`, cls: "absorb", line: true, markers: false, dashed: false,
-        points: grid.map((x, k) => ({ x, y: (model.absY[k] / (Math.max(...model.absY) || 1)) * (lightState.norm === "raw" ? Math.max(...series.flatMap((s) => s.points.map((p) => p.y))) : 1) })) });
+        points: grid.map((x, k) => ({ x, y: (model.absY[k] / absTop) * top })) });
     }
     const yLabel = lightState.norm === "peak" ? "Intensidade (pico = 1)" : lightState.norm === "area" ? "Intensidade (área = 1)" : "Intensidade (unidade do arquivo)";
     mount(chartHost, xyChart({ series, width: 960, xLabel: "Comprimento de onda (nm)", yLabel, xDomain: [grid[0], grid.at(-1)],
