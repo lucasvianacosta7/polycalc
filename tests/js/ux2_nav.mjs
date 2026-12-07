@@ -204,6 +204,11 @@ function respond(url, method = "GET") {
   if (url === "/api/projects/PRJ-SINT1/monomers") return [MONOMER];
   if (url === "/api/projects/PRJ-SINT1/analysis/overview") return { labels: [], polymers: [], n_values: [], variants: [], coverage: {}, default_n: 1, pending: [] };
   if (url === "/api/monomers/MON-SINT1") return MONOMER;
+  if (url === "/api/projects/PRJ-SINT1/oligomers") return MONOMER.oligomers.map((o) => ({ ...o, polymer: MONOMER.name, variant: "full", warnings: [], inchikey_status: "ok" }));
+  if (url === "/api/import-patterns") return Object.fromEntries(["", "xtb", "stda", "dft", "tddft"].map((m) => [m, { pattern: "*/*.out", expected_files: ["saida.out"] }]));
+  if (url === "/api/projects/PRJ-SINT1/datasets") return [];
+  if (url === "/api/projects/PRJ-SINT1/protocols") return {};
+  if (url.startsWith("/api/projects/PRJ-SINT1/tracking") || url === "/api/projects/PRJ-SINT1/plans/summary") return [];
   if (url === "/api/structures/preview") return { valid: false, error: { message: "preview sintético" } };
   if (url === "/api/pipeline/schema") return SCHEMA;
   if (url.startsWith("/api/pipeline/preflight")) return { ok: true, errors: [], warnings: [], stage_tools: {} };
@@ -229,7 +234,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -240,6 +245,13 @@ const testHashes = [
   "#/p/PRJ-SINT1/units",
   "#/p/PRJ-SINT1/analysis",
   "#/m/MON-SINT1",
+  "#/light",
+  "#/p/PRJ-SINT1/structure",
+  "#/p/PRJ-SINT1/oligomers",
+  "#/p/PRJ-SINT1/tracking",
+  "#/p/PRJ-SINT1/results",
+  "#/p/PRJ-SINT1/datasets",
+  "#/p/PRJ-SINT1/data",
   "#/env",
   "#/install",
   "#/benchmark",
@@ -272,10 +284,24 @@ for (const hash of testHashes) {
     panesShown: find(appEl, (e) => e.className.includes("wz-pane") && !e.hidden && e.getAttribute("hidden") === null).map((e) => e.getAttribute("id")),
     presets: find(appEl, (e) => e.getAttribute("aria-label") === "Atalhos de etapas")
       .flatMap((g) => find(g, (e) => e.tagName === "button").map((bt) => `${bt.textContent}${bt.getAttribute("aria-pressed") === "true" ? " *" : ""}`)),
+    errorText: find(appEl, (e) => e.className.includes("callout fail")).map((e) => e.textContent),
+    tabs: find(appEl, (e) => e.tagName === "a" && e.parentNode && String(e.parentNode.className).includes("tabs")).map((e) => [e.textContent, e.attributes.href, e.className]),
+    subs: find(appEl, (e) => e.tagName === "a" && e.parentNode && String(e.parentNode.className).includes("seg")).map((e) => [e.attributes.href, e.className]),
+    nextCard: find(appEl, (e) => String(e.className).includes("next-card")).map((e) => e.textContent),
   };
 }
 
+const tabMap = Object.fromEntries(["overview", "structure", "units", "oligomers", "calculations", "tracking", "results", "analysis", "data", "datasets", "xyz"].map((id) => [id, resolveTab(id)]));
+const P0 = { uid: "P", n_monomers: 0, n_oligomers: 0 };
+const nextSteps = {
+  semUnidade: nextStepFor(P0, [], []).href,
+  semOligomero: nextStepFor({ ...P0, n_monomers: 2 }, [], []).href,
+  semCalculo: nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [], []).href,
+  rodando: nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "running" }], [{ status: "running" }]).href,
+  comResultado: nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed" }, { status: "failed" }], []).href,
+};
 console.log(JSON.stringify({
+  tabMap, nextSteps,
   initialAdvancedOpen,
   results,
   aiAutoCalled: apiCalls.some((c) => c.includes("/ask-ai")),

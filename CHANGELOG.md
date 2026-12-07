@@ -6,6 +6,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Fontes de luz** (novo item do menu): carregue espectros de LEDs (CSV/TXT, nm e intensidade; cada coluna vira uma
+  fonte) e compare as curvas lado a lado com o **AM1.5G de referência** (ASTM G173-03, irradiância global em plano
+  inclinado a 37°, tabela pública do NREL embutida; a integral de 280 a 4000 nm confere ≈ 1000 W m⁻²), que se liga e
+  desliga. A tabela traz uma coluna por fonte: pico, largura a meia altura, centroide, energia por faixa (azul, verde e
+  vermelho, com janela e cortes ajustáveis) e, se quiser, a sobreposição com a absorção calculada de um polímero de um
+  estudo. Escala "Pico = 1", "Área = 1" ou "Como no arquivo"; exportação das métricas em CSV. Tudo no navegador: os
+  espectros não são enviados ao servidor.
 - xTB: opção **Quadrupolo na geometria centrada** (`xtb.quad_centered`, desligada por padrão; GFN2-xTB e g-xTB via
   xtb). Depois da otimização, copia a geometria final com o centro de massa na origem e os eixos principais de inércia
   nos eixos (sinal fixo pelo terceiro momento de massa) e calcula dipolo e quadrupolo num ponto único em `quad/`
@@ -21,6 +28,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   polycalc[manuais]`).
 - Perfil de cluster: **variáveis de ambiente** (uma por linha, `NOME=valor`, podendo citar `$HOME` e outras
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
+
+### Alterado
+- **Estudo com 5 abas** (Visão geral, Estrutura, Cálculos, Resultados, Dados): Unidades e Oligômeros ficam em Estrutura;
+  Cálculos e Acompanhamento em Cálculos; Análises vira Resultados e Datasets vira Dados. Os endereços das abas antigas
+  continuam abrindo a aba nova. A visão geral mostra um único próximo passo (com botão grande), a trilha do estudo e as
+  tarefas recentes.
 
 ### Corrigido
 - Checagens de série e de geometria: o salto de energia por unidade e a variação de ligação intra-anel entre

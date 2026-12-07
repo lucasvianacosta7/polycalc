@@ -1,0 +1,129 @@
+"""UX v3: Fontes de luz (comparar LEDs com o AM1.5G) e estudo com 5 abas.
+
+Só dados SINTÉTICOS (curvas gaussianas geradas em tests/js/ux3_light.mjs) e a tabela pública ASTM G173-03 embutida no programa.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+WEB = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web"
+ASSETS = WEB / "assets"
+
+
+@pytest.fixture(scope="module")
+def light() -> dict:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado: a tela de fontes de luz é verificada onde houver node")
+    out = subprocess.run([node, str(Path(__file__).parent / "js" / "ux3_light.mjs"), str(WEB)],
+                         capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(out.stdout)
+
+
+def test_am15g_table_is_the_public_astm_g173_and_integrates_to_1000(light):
+    am = light["am"]
+    assert am["n"] == 2002 and am["first"] == 280 and am["last"] == 4000
+    assert am["integral"] == pytest.approx(1000.4, abs=1.0)          # valor de referência da norma, W m⁻²
+    assert am["peakAt"] == 495 and 1.6 < am["peak"] < 1.7           # pico da tabela global inclinada (alta resolução)
+    assert "ASTM G173-03" in am["cite"]
+    head = (ASSETS / "am15g.js").read_text(encoding="utf-8")[:1200]
+    assert "ASTM G173-03" in head and "NREL" in head and "Não vem de nenhum dado de pesquisa" in head
+
+
+def test_metrics_match_closed_forms_on_synthetic_gaussian(light):
+    m = light["metrics"]
+    assert m["peak"] == 450
+    assert m["fwhm"] == pytest.approx(2.3548 * 10, abs=0.3)          # FWHM = 2,3548 σ
+    assert m["centroid"] == pytest.approx(450, abs=0.01)
+    assert m["bandSum"] == pytest.approx(100, abs=1e-9)
+    assert m["bands"][0] > 99.9
+    assert 90 < m["overlapSame"] <= 100                              # emissão estreita dentro da absorção larga
+    assert m["overlapFar"] < 1e-3                                    # LED a 625 nm quase fora da absorção a 450 nm
+    assert m["empty"] is True and m["flatFwhm"] is None
+
+
+def test_csv_reader_accepts_common_formats_and_explains_errors(light):
+    p = light["parsing"]
+    for key in ("virgula", "pontoVirgulaDecimalVirgula", "espacos", "bom", "comentarios"):
+        assert p[key]["n"] == 1 and p[key]["len"] == 201 and p[key]["first"] == [380, 0.38], key
+    assert p["tabVariasColunas"]["names"] == ["A", "B"]               # cada coluna vira uma fonte
+    assert p["negativos"]["first"][1] == 0 and "negativo" in p["negativos"]["warnings"][0]
+    cv = p["celulaVazia"]                                            # célula vazia: a coluna seguinte não se desloca
+    assert cv["n"] == 3 and cv["names"] == ["A", "B", "C"] and cv["lens"] == [20, 19, 20]
+    assert cv["c500"] == pytest.approx(0.3) and cv["b500"] is None
+    assert "vazio" in p["vazio"]["error"]
+    assert "10 linhas" in p["curto"]["error"] and "10 linhas" in p["texto"]["error"]
+    assert "nanômetros" in p["micrometros"]["error"]
+
+
+def test_wide_window_model_is_fast_enough(light):
+    assert light["wideRows"] == 4 and light["modelMs"] < 3000          # janela 280–4000 nm: antes o desenho passava de 1 s
+
+
+def test_screen_model_puts_am15g_first_and_validates_the_bands(light):
+    mo = light["modelOut"]
+    assert mo["amFirst"] and mo["names"][0].startswith("AM1.5G") and len(mo["names"]) == 4
+    assert mo["peaks"][1:] == [450, 625, 520]
+    assert all(abs(x - 100) < 1e-6 for x in mo["bandSums"])
+    assert mo["amWindowIrradiance"] == pytest.approx(mo["amWindowRef"])
+    assert mo["rowsWithoutAmOrOff"] == 2                              # AM1.5G desligado e uma fonte desmarcada
+    assert light["bands"] == [[380, 500], [500, 580], [580, 780]]
+    s = light["settings"]
+    assert s["ok"] is None and "ordem" in s["badOrder"] and "280" in s["outOfAm"]
+
+
+def test_menu_has_light_sources_and_no_private_data_in_the_screen_code():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'<a href="#/light" data-nav="light">Fontes de luz</a>', html)
+    for name in ("light.js", "lightmath.js", "am15g.js"):
+        text = (ASSETS / name).read_text(encoding="utf-8")
+        assert "/Users/" not in text and "Desktop" not in text, name   # nenhum caminho local
+        assert "fetch(" not in text or name == "light.js"            # só a absorção opcional fala com o servidor
+    assert "XMLHttpRequest" not in (ASSETS / "light.js").read_text(encoding="utf-8")
+    # os espectros do usuário nunca são enviados: só leituras GET de estudo (opcionais) existem em light.js
+    assert "api.post" not in (ASSETS / "light.js").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def nav() -> dict:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado")
+    out = subprocess.run([node, str(Path(__file__).parent / "js" / "ux2_nav.mjs"), str(WEB)],
+                         capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(out.stdout)
+
+
+def test_study_has_five_tabs_and_old_addresses_open_the_new_tab(nav):
+    res = nav["results"]
+    five = ["Visão geral", "Estrutura1", "Cálculos", "Resultados", "Dados0"]
+    for hashed in ("#/p/PRJ-SINT1", "#/p/PRJ-SINT1/structure", "#/p/PRJ-SINT1/units", "#/p/PRJ-SINT1/analysis", "#/p/PRJ-SINT1/results",
+                   "#/p/PRJ-SINT1/datasets", "#/p/PRJ-SINT1/data", "#/p/PRJ-SINT1/tracking", "#/p/PRJ-SINT1/oligomers"):
+        assert [t[0] for t in res[hashed]["tabs"]] == five, hashed
+        assert res[hashed]["hasErrorCallout"] is False, hashed
+    assert nav["tabMap"]["units"] == {"tab": "structure", "sub": "units"}
+    assert nav["tabMap"]["oligomers"] == {"tab": "structure", "sub": "oligomers"}
+    assert nav["tabMap"]["tracking"] == {"tab": "calculations", "sub": "tracking"}
+    assert nav["tabMap"]["analysis"] == {"tab": "results", "sub": None}
+    assert nav["tabMap"]["datasets"] == {"tab": "data", "sub": None}
+    assert nav["tabMap"]["xyz"] == {"tab": "overview", "sub": None}   # endereço desconhecido cai na visão geral
+    active = {t[0]: t[2] for t in res["#/p/PRJ-SINT1/analysis"]["tabs"]}
+    assert active["Resultados"] == "active" and active["Visão geral"] == ""
+    assert [s[0] for s in res["#/p/PRJ-SINT1/oligomers"]["subs"]] == ["#/p/PRJ-SINT1/units", "#/p/PRJ-SINT1/oligomers"]
+    assert [s[1] for s in res["#/p/PRJ-SINT1/oligomers"]["subs"]] == ["", "on"]
+
+
+def test_light_route_and_overview_next_step(nav):
+    res = nav["results"]
+    assert res["#/light"]["h1"] == ["Fontes de luz"] and res["#/light"]["active"] == ["light"]
+    assert res["#/light"]["hasErrorCallout"] is False and res["#/light"]["advancedOpen"] is False
+    assert len(res["#/p/PRJ-SINT1"]["nextCard"]) == 1 and "Próximo passo" in res["#/p/PRJ-SINT1"]["nextCard"][0]
+    assert nav["nextSteps"] == {"semUnidade": "#/p/P/new-unit", "semOligomero": "#/p/P/oligomers", "semCalculo": "#/",
+                                "rodando": "#/p/P/tracking", "comResultado": "#/p/P/results"}
