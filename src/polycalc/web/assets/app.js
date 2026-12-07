@@ -8,7 +8,7 @@ import { updatesCard } from "./updates.js";
 import { viewLight } from "./light.js";
 import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
-  logViewer,
+  logViewer, presentationMode,
   badge, closeModal, debounce, fmt, fmtDate, h, helpTip, legend, moleculeViewer, mount, openModal, parseNList,
   spectrumChart, table, toast,
 } from "./ui.js";
@@ -16,6 +16,13 @@ import {
 const app = document.getElementById("app");
 const OS_LABEL = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const state = { health: null, modules: [], pollers: new Set() };
+const PRESENTATION = presentationMode();
+if (PRESENTATION) {
+  document.documentElement.classList.add("apresentacao");
+  // Indicador fixo: o modo fica guardado no navegador, então a saída precisa estar sempre à vista.
+  const exit = h("a", { href: `${location.pathname}?apresentacao=0${location.hash}` }, "Sair");
+  document.querySelector(".topbar-right")?.prepend(h("span", { class: "presentation-flag", role: "status" }, "Modo apresentação · ", exit));
+}
 
 // ---------------------------------------------------------------------------
 // Tema, cabeçalho e roteamento
@@ -87,7 +94,7 @@ export function navSectionFor(hash) {
 }
 
 const routes = [
-  [/^#?\/?$/, () => { crumbs({ label: "Estudos", href: "#/projects" }, { label: "Novo cálculo" }); return viewPipeline(app, state); }],
+  [/^#?\/?$/, () => { if (PRESENTATION) { location.hash = "#/projects"; return; } crumbs({ label: "Estudos", href: "#/projects" }, { label: "Novo cálculo" }); return viewPipeline(app, state); }],
   [/^#\/(?:projects|studies)$/, viewProjects],
   [/^#\/env$/, async () => { crumbs({ label: "Avançado" }, { label: "Ambiente" }); await viewEnvironment(app); app.append(updatesCard()); }],
   [/^#\/install$/, () => { crumbs({ label: "Avançado" }, { label: "Instalação" }); return viewInstall(app); }],
@@ -379,7 +386,7 @@ async function viewProjects() {
     h("div", { class: "page-head" },
       h("div", {}, h("p", { class: "eyebrow" }, "Estudos e resultados"), h("h1", {}, "Estudos"),
         h("p", { class: "muted" }, "Cada estudo reúne unidades monoméricas, oligômeros, cálculos e datasets com rastreabilidade completa.")),
-      h("a", { class: "button secondary", href: "#/" }, "Novo cálculo")),
+      h("a", { class: "button secondary ops", href: "#/" }, "Novo cálculo")),
     h("div", { class: "grid two" },
       h("div", { class: "stack" }, h("div", { class: "row" }, h("span", { class: "small muted" }, "Mostrar:"), seg), listHost),
       form));
@@ -453,7 +460,7 @@ async function viewProject(uid, id = "overview") {
         h("div", { class: "row small muted" }, visibilityBadge(project), `criado por ${ownerLabel(project)}`,
           canChange ? h("button", { type: "button", class: "link", onclick: () => changeVisibility(project) }, "Alterar visibilidade") : null)),
       h("div", { class: "row" },
-        h("a", { class: "button secondary", href: "#/" }, "+ Novo cálculo"))),
+        h("a", { class: "button secondary ops", href: "#/" }, "+ Novo cálculo"))),
     h("nav", { class: "tabs", "aria-label": "Seções do estudo" }, TABS.map(([tid, label]) => h("a", { href: `#/p/${uid}/${tid}`, class: tid === tab ? "active" : "",
       "aria-current": tid === tab ? "page" : null }, label, counts[tid] !== undefined ? h("span", { class: "count" }, counts[tid]) : null))),
     SUBS[tab] ? h("div", { class: "subnav row" },
@@ -482,7 +489,10 @@ export function nextStepFor(project, runs, jobs) {
   const base = { done, failed, running, total: runs.length };
   if (!project.n_monomers) return { ...base, title: "Adicionar a primeira unidade", button: "Nova unidade →", href: `#/p/${uid}/new-unit`, note: "Comece pela unidade repetitiva do polímero." };
   if (!project.n_oligomers) return { ...base, title: "Gerar os oligômeros", button: "Abrir Estrutura →", href: `#/p/${uid}/oligomers`, note: `${project.n_monomers} unidade(s) cadastrada(s).` };
-  if (!runs.length && !running) return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/", note: `${project.n_oligomers} oligômero(s) prontos.` };
+  if (!runs.length && !running) {
+    if (presentationMode()) return { ...base, title: "Trazer os resultados", button: "Importar resultados →", href: `#/p/${uid}/calculations`, note: `${project.n_oligomers} oligômero(s) prontos.` };
+    return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/", note: `${project.n_oligomers} oligômero(s) prontos.` };
+  }
   if (running) return { ...base, title: "Acompanhar os cálculos", button: "Ver andamento →", href: `#/p/${uid}/tracking`, note: `${running} tarefa(s) em andamento.` };
   if (done) return { ...base, title: "Ver os resultados", button: "Abrir gráficos →", href: `#/p/${uid}/results`,
     note: `${done} de ${runs.length} cálculos concluídos${failed ? ` · ${failed} com falha` : ""}.` };
@@ -503,7 +513,7 @@ async function tabOverview(project, body) {
       pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
       pill(next.total ? `${next.done}/${next.total}` : "—", "cálculos", next.done && next.done === next.total ? "done" : project.n_oligomers ? "now" : ""), arrow(),
       pill(next.done ? "✓" : "—", "resultados", next.done ? "done" : "")),
-    h("div", { class: "card" },
+    h("div", { class: "card ops" },
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Tarefas recentes"), h("span", { class: "spacer" }),
         h("a", { class: "small", href: `#/p/${project.uid}/data` }, "Montar tabela de dados"),
         h("a", { class: "small", href: `#/p/${project.uid}/calculations` }, "Importar resultados")),
@@ -829,8 +839,8 @@ async function tabOligomers(project, body) {
         h("button", { class: "ghost", onclick: () => { visible().filter((o) => o.smiles).forEach((o) => selected.add(o.uid)); draw(); } }, "selecionar visíveis"),
         h("button", { class: "ghost", onclick: () => { selected.clear(); draw(); } }, "limpar seleção"),
         h("span", { class: "spacer" }),
-        h("label", { class: "check" }, rdk, "RDKit (≈217)"), h("label", { class: "check" }, mord, "Mordred 2D (≈1613)"), runBtn),
-      h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Os descritores são calculados sobre o SMILES de cada oligômero selecionado e ficam ligados à execução (versão do RDKit/Mordred). O Mordred pode levar alguns minutos para N ≥ 3."),
+        h("span", { class: "row ops" }, h("label", { class: "check" }, rdk, "RDKit (≈217)"), h("label", { class: "check" }, mord, "Mordred 2D (≈1613)"), runBtn)),
+      h("p", { class: "small muted ops", style: { margin: "8px 0 0" } }, "Os descritores são calculados sobre o SMILES de cada oligômero selecionado e ficam ligados à execução (versão do RDKit/Mordred). O Mordred pode levar alguns minutos para N ≥ 3."),
       jobHost),
     h("div", { style: { marginTop: "14px" } }, tableHost));
   draw();
@@ -1006,6 +1016,9 @@ function missingResultLink(m, project) {
     return a;
   };
   if (["rdkit", "mordred"].includes(m.id)) return link(`#/p/${project.uid}/oligomers`, "Calcular na aba Oligômeros");
+  if (presentationMode()) {  // modo apresentação: sem Novo cálculo; só o caminho de importar, quando existe
+    return m.mode === "compute" ? h("span", { class: "small muted" }, "—") : link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos");
+  }
   if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
 }

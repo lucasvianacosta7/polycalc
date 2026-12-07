@@ -4,6 +4,18 @@ import { stateLabel, stateOf } from "./states.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// Modo apresentação: ?apresentacao=1 liga (fica guardado no navegador), ?apresentacao=0 desliga.
+// Esconde da tela o que é de operação (instalação, ambiente, filas, novo cálculo) e as análises que pedem dado experimental.
+export function presentationMode() {
+  try {
+    const q = new URLSearchParams(location.search).get("apresentacao");
+    if (q !== null) localStorage.setItem("polycalc.apresentacao", q === "0" ? "0" : "1");
+    return localStorage.getItem("polycalc.apresentacao") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {

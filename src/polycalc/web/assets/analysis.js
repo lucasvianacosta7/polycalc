@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { TIME_TICKS, fmtDuration, fmtNumber, legend, levelDiagram, seriesClass, xyChart } from "./charts.js";
-import { h, helpTip, mount, table, toast } from "./ui.js";
+import { h, helpTip, mount, presentationMode, table, toast } from "./ui.js";
 
 const SUBVIEWS = [
   ["levels", "Níveis de energia"], ["spectra", "Espectros"], ["parity", "Método × método"],
@@ -205,7 +205,7 @@ export async function tabAnalysis(project, body) {
         : missingNote(shown().filter((p) => !data.polymers.some((x) => x.polymer === p && x.series.length)), "Sem HOMO/LUMO"),
       partialNote,
       h("div", { class: "chart-scroll" }, levelDiagram(data, chosen, { showExperimental: hasExp && st.showExp })),
-      h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais; no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
+      h("p", { class: "origin-note" }, "Cada polímero tem uma coluna por protocolo: traço de baixo = HOMO, traço de cima = LUMO. No xTB os níveis são −IP e −EA verticais (LUMO acima de zero = EA negativa: ânion não ligado neste nível); no DFT e no TD-DFT, os orbitais do estado fundamental. Níveis experimentais aparecem tracejados e nunca entram na série calculada. Valor ausente fica sem traço."),
       dataTable([{ label: "Polímero", key: "polymer" }, { label: "Origem", key: "source" }, { label: "HOMO (eV)", class: "num", render: (r) => eV(r.homo) },
         { label: "LUMO (eV)", class: "num", render: (r) => eV(r.lumo) }, { label: "Gap (eV)", class: "num", render: (r) => eV(r.gap) }, { label: "Como foi obtido", key: "note" }], rows),
     ];
@@ -404,7 +404,7 @@ export async function tabAnalysis(project, body) {
       return { cls: seriesClass(shown.indexOf(p)), dashed: true, x1: 0, y1: p.fit.intercept, x2: xMax, y2: p.fit.intercept + p.fit.slope * xMax,
         title: `${p.polymer}: N → ∞ = ${fmtNumber(p.fit.intercept, 3)} eV (R² = ${fmtNumber(p.fit.r2, 3)}, ${p.fit.n} pontos)`, i };
     }) : [];
-    const q = ov.quantities[st.quantity];
+    const q = st.quantity === "gap" && /^(xTB|g-xTB)\b/.test(st.convLabel || "") ? { ...ov.quantities.gap, label: "Gap fundamental (IP−EA)" } : ov.quantities[st.quantity];
     return [
       h("div", { class: "analysis-controls" }, quantityPicker(allowed),
         picker("Protocolo", labels.map((l) => [l, l]), st.convLabel, (v) => { st.convLabel = v; draw(); }),
@@ -414,10 +414,11 @@ export async function tabAnalysis(project, body) {
       xyChart({ series, lines, xLabel: inv ? "1/N" : "Número de unidades (N)", yLabel: `${q.label} (eV)`,
         xDomain: inv ? [0, Math.max(1.02, ...series.flatMap((sr) => sr.points.map((p) => p.x)))] : undefined,
         ariaLabel: `${q.label} em função de ${inv ? "1/N" : "N"} — ${st.convLabel}, ${shown.length} polímeros` }),
-      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais pontos; o intercepto é a extrapolação para a cadeia longa (N → ∞). Com menos pontos a reta não é calculada.`),
+      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais pontos; o intercepto é a extrapolação para a cadeia longa (N → ∞). Com menos pontos a reta não é calculada. A faixa compara a reta com todos os pontos e a reta sem o menor N: o valor extrapolado depende da forma escolhida, por isso vale a faixa, não um número só.`),
       table([{ label: "Polímero", key: "polymer" }, { label: "Pontos", class: "num", render: (r) => r.points.length },
         { label: "N", render: (r) => r.points.map((p) => p.n).join(", ") },
         { label: "N → ∞ (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.intercept, 3) : "—") },
+        { label: "Faixa N → ∞ (eV)", class: "num", render: (r) => (r.range ? `${fmtNumber(r.range[0], 2)}–${fmtNumber(r.range[1], 2)}` : "—") },
         { label: "Inclinação (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.slope, 3) : "—") },
         { label: "R²", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.r2, 4) : "—") },
         { label: "Observação", render: (r) => r.reason || "" }], shown, { empty: "Sem pontos para este protocolo." }),
@@ -507,7 +508,9 @@ export async function tabAnalysis(project, body) {
 
   const drawers = { levels: drawLevels, spectra: drawSpectra, parity: drawParity, experimental: drawExperimental, convergence: drawConvergence, cost: drawCost, transitions: drawTransitions };
   async function draw() {
-    mount(nav, SUBVIEWS.map(([id, label]) => h("button", { type: "button", class: id === st.sub ? "on" : "", "aria-pressed": String(id === st.sub),
+    // No modo apresentação somem as análises que pedem vários valores experimentais ou tempos (ficam quase vazias).
+    const subviews = presentationMode() ? SUBVIEWS.filter(([id]) => !["parity", "experimental", "cost"].includes(id)) : SUBVIEWS;
+    mount(nav, subviews.map(([id, label]) => h("button", { type: "button", class: id === st.sub ? "on" : "", "aria-pressed": String(id === st.sub),
       onclick: () => { st.sub = id; draw(); } }, label)));
     try {
       mount(host, h("div", { class: "card stack" }, polymerFilter(), await drawers[st.sub]()));
@@ -521,7 +524,13 @@ export async function tabAnalysis(project, body) {
       "a geometria calculada não tem a mesma fórmula do oligômero cadastrado (por exemplo, faltam hidrogênios nas pontas da cadeia). ",
       "Os gráficos mostram esses resultados como estão. Antes de tirar conclusões, veja as ressalvas na aba Cálculos.")
     : null;
-  mount(body, h("div", { class: "stack" }, coverageStrip(ov), mismatch, nav, host));
+  // series_ocultas.json só tira séries da tela: o aviso diz quantas e quais (no modo apresentação fica escondido, classe ops).
+  const hiddenNote = ov.hidden?.length
+    ? h("p", { class: "small muted ops", role: "note" },
+      `${ov.hidden.length} série(s) oculta(s) neste estudo pelo arquivo series_ocultas.json: ${ov.hidden.join("; ")}. `,
+      "As execuções continuam no banco e na exportação.")
+    : null;
+  mount(body, h("div", { class: "stack" }, coverageStrip(ov), mismatch, hiddenNote, nav, host));
   await draw();
 }
 

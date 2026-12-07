@@ -12,9 +12,11 @@ conferidos à mão. Valor ausente continua ausente: nunca vira zero e nunca entr
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 from sqlalchemy import select
@@ -42,7 +44,7 @@ MIN_POINTS = 3
 QUANTITIES = {
     "homo": {"label": "HOMO", "unit": "eV"},
     "lumo": {"label": "LUMO", "unit": "eV"},
-    "gap": {"label": "Gap HOMO–LUMO", "unit": "eV"},
+    "gap": {"label": "Gap (DFT: HOMO–LUMO; xTB: IP−EA)", "unit": "eV"},
     "e_opt": {"label": "1ª excitação permitida", "unit": "eV"},
 }
 # Grandeza calculada → propriedade experimental usada no diagrama de níveis.
@@ -88,10 +90,66 @@ def short_label(module: str, signature: str | None, geometry: str | None) -> str
         keywords = [p for p in parts if p.strip().startswith("!")]
         method, basis, _ = classify_keywords(keywords, has_tddft_block=module == "tddft")
         level = "/".join(x for x in (method, basis) if x) or "?"
+        level += _solvent_label(" ".join(keywords), " ".join(p for p in parts if not p.strip().startswith("!")))
         return ("TD-DFT " if module == "tddft" else "DFT ") + level + suffix
     if module == "stda":
         return ("sTD-DFT-xTB" if "-rpa" in signature else "sTDA") + suffix
     return module + suffix
+
+
+def _solvent_label(keywords: str, blocks: str) -> str:
+    """Modelo de solvente do ORCA para o rótulo: ``CPCM(x)``, ``CPCMC(x)`` ou ``SMD(x)``; ``CPCM`` sem nome quando a linha ``!`` não traz o solvente.
+
+    O SMD pode vir como palavra-chave ``SMD(x)`` ou como ``CPCM(x)`` + bloco ``%cpcm smd true … end`` (o que o próprio
+    pipeline escreve); nos dois casos o rótulo é SMD, para não colidir com o CPCM do mesmo solvente.
+    """
+    found = re.search(r"\b(CPCMC|CPCM|SMD)\b(?:\(([^)]*)\))?", keywords, re.IGNORECASE)
+    # Bloco a bloco (corte em "%" e no primeiro "end"): linear no tamanho do eco do input, que vem da saída importada.
+    smd_block = any(re.match(r"%cpcm\b", chunk, re.IGNORECASE)
+                    and re.search(r"\bsmd\s+true\b", re.split(r"\bend\b", chunk, maxsplit=1, flags=re.IGNORECASE)[0],
+                                  re.IGNORECASE)
+                    for chunk in re.split(r"(?=%)", blocks))
+    if not found and not smd_block:
+        return ""
+    model = "SMD" if smd_block else found.group(1).upper() if found else "CPCM"
+    solvent = (found.group(2) or "").strip() if found else ""
+    if not solvent:
+        named = re.search(r"\bSMDsolvent\s+\"?([^\"\s]+)", blocks, re.IGNORECASE)
+        solvent = named.group(1) if named else ""
+    return f" · {model}({solvent})" if solvent else f" · {model}"
+
+
+HIDDEN_SERIES_FILE = "series_ocultas.json"
+_hidden_home: Path | None = None
+
+
+def configure_hidden_series(home: Path | None) -> None:
+    """Pasta onde fica ``series_ocultas.json`` ({código ou uid do estudo: [rótulos]}). Arquivo local, fora do banco."""
+    global _hidden_home
+    _hidden_home = Path(home) if home else None
+
+
+def hidden_labels(project: Project) -> set[str]:
+    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar)."""
+    if _hidden_home is None:
+        return set()
+    try:
+        data = json.loads((_hidden_home / HIDDEN_SERIES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    labels = (data.get(project.code or "") or data.get(project.uid) or []) if isinstance(data, dict) else []
+    return {str(x) for x in labels} if isinstance(labels, list) else set()
+
+
+def project_labels(s: Session, project: Project) -> set[str]:
+    """Rótulos originais das execuções válidas do estudo, sem ler resultados (para cruzar com series_ocultas.json)."""
+    stmt = (select(CalculationRun.module, CalculationRun.protocol_signature, CalculationRun.parameters)
+            .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+            .where(MonomerUnit.project_id == project.id, CalculationRun.status.in_(VALID),
+                   CalculationRun.superseded.is_(False), CalculationRun.module.in_(CHART_MODULES)))
+    return {short_label(module, sig, (params or {}).get("geometry")) for module, sig, params in s.execute(stmt)}
 
 
 def collect(s: Session, project: Project) -> list[dict]:
@@ -324,8 +382,11 @@ def convergence(records: list[dict], quantity: str, label: str, *, variant: str 
     for (polymer, var), points in sorted(by_polymer.items()):
         points.sort(key=lambda p: p["n"])
         fit = fit_inverse_n(points)
+        alt = fit_inverse_n(points[1:]) if fit else None
+        extrapolated = [f["intercept"] for f in (fit, alt) if f]
         trend = check_inverse_n_trend(points)
-        polymers.append({"polymer": polymer, "variant": var, "points": points, "fit": fit,
+        polymers.append({"polymer": polymer, "variant": var, "points": points, "fit": fit, "fit_without_first": alt,
+                         "range": [min(extrapolated), max(extrapolated)] if len(extrapolated) > 1 else None,
                          "outliers": trend["outliers"],
                          "reason": None if fit else f"São precisos {MIN_POINTS} pontos para a reta em 1/N; há {len(points)}."})
     return {"quantity": quantity, "label": label, "polymers": polymers}
@@ -427,7 +488,9 @@ def display_spectrum(states: list[dict], fwhm_nm: float = DEFAULT_SETTINGS.gauss
 
 
 def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
-            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None) -> dict:
+            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None, hidden: set[str] | None = None) -> dict:
+    """``hidden``: rótulos que a tela não mostra (``series_ocultas.json``, aplicado pela rota); voltam em ``hidden``."""
+    hidden = hidden or set()
     stmt = (select(CalculationRun, MonomerUnit)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
@@ -449,7 +512,8 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
                                             "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
-            "series": [latest[k] for k in sorted(latest)],
+            "series": [latest[k] for k in sorted(latest) if k[1] not in hidden],
+            "hidden": sorted({k[1] for k in latest if k[1] in hidden}),
             "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
 
 

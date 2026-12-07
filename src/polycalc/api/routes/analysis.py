@@ -15,9 +15,14 @@ router = APIRouter(tags=["análises"])
 
 
 def _context(s: Session, uid: str, polymers: str | None = None):
-    """``polymers``: nomes separados por vírgula (E22): o gráfico e a estatística usam só esses polímeros."""
+    """``polymers``: nomes separados por vírgula (E22): o gráfico e a estatística usam só esses polímeros.
+
+    As séries ocultas do estudo (``series_ocultas.json``) saem só aqui, na exibição: o ``collect`` continua completo
+    para quem usa o banco (exportação, estágio 7).
+    """
     project = svc.get_project(s, uid)
-    records = analysis.collect(s, project)
+    hidden = analysis.hidden_labels(project)
+    records = [r for r in analysis.collect(s, project) if r["label"] not in hidden]
     if polymers:
         chosen = {p.strip() for p in polymers.split(",") if p.strip()}
         records = [r for r in records if r["polymer"] in chosen]
@@ -52,7 +57,10 @@ def get_experimental(uid: str, s: Session = Depends(get_session)):
 @router.get("/projects/{uid}/analysis/overview")
 def overview(uid: str, s: Session = Depends(get_session)):
     project, records, exp = _context(s, uid)
-    return analysis.overview(records, exp, analysis.project_status(s, project))
+    out = analysis.overview(records, exp, analysis.project_status(s, project))
+    # A tela avisa quais séries estão ocultas: só os rótulos que existem neste estudo (o código não é único).
+    out["hidden"] = sorted(analysis.hidden_labels(project) & analysis.project_labels(s, project))
+    return out
 
 
 @router.get("/projects/{uid}/analysis/levels")
@@ -103,4 +111,6 @@ def spectra(uid: str, polymer: str, n_units: int, variant: str | None = None, fw
         if window_min_nm is None or window_max_nm is None or not lo <= window_min_nm < window_max_nm <= hi:
             raise ServiceError(f"A janela do gráfico deve ter início e fim entre {lo:.0f} e {hi:.0f} nm.")
         window = (float(window_min_nm), float(window_max_nm))
-    return analysis.spectra(s, svc.get_project(s, uid), polymer, n_units, variant=variant, fwhm_nm=fwhm_nm, window_nm=window)
+    project = svc.get_project(s, uid)
+    return analysis.spectra(s, project, polymer, n_units, variant=variant, fwhm_nm=fwhm_nm, window_nm=window,
+                            hidden=analysis.hidden_labels(project))
