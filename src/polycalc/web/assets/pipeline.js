@@ -222,6 +222,8 @@ export function suggestName(projects) {
   }
 }
 
+export const draftName = (name, autoName) => (name.trim() === autoName ? "" : name);
+
 export async function viewPipeline(app, ctx) {
   const [schema, projects] = await Promise.all([api.get("/api/pipeline/schema"), api.get("/api/projects")]);
   const draft = loadDraft();
@@ -246,7 +248,9 @@ export async function viewPipeline(app, ctx) {
     modeChosen: !!draft?.modeChosen,  // sprint leigo, item 2: sem escolha explícita, o PolyCalc decide onde rodar
   };
   const nameOf = () => state.name.trim() || autoName;
-  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
+  // O nome automático não vai para o rascunho: na próxima molécula ele é sugerido de novo ("Polímero 2"), em vez de
+  // voltar "Polímero 1" e bater no estudo que já existe (Censor, #44 r1).
+  const persist = () => { syncChargeConfirms(); saveDraft({ ...state, name: draftName(state.name, autoName), v: DRAFT_VERSION, all: undefined, expanded: undefined, help: undefined, preview: undefined, config }); };
   // Carga formal no SMILES: o pacote só sai com a confirmação explícita de carga e multiplicidade (não volta do rascunho).
   delete config.charge_declared;
   // O que o pesquisador confirma: carga e multiplicidade das etapas quânticas ligadas.
@@ -335,7 +339,7 @@ export async function viewPipeline(app, ctx) {
         const template = d[capped ? capKey : "full"].template_smiles;
         const g = await api.post("/api/structures/geometry", { template_smiles: template, n_units: Number(nSel.value) });
         const label = `${nameOf()} ${capped ? "sem cadeias laterais" : "com cadeias laterais"}, N = ${g.n_units}`;
-        mount(view3d, molecule3d(g, { title: label, filename: `${nameOf().replace(/\W+/g, "_")}_${capped ? `capeada_${state.capWith}` : "completa"}_N${g.n_units}.xyz` }));
+        mount(view3d, molecule3d(g, { title: label, filename: `${nameOf().replace(/[^\p{L}\p{N}_-]+/gu, "_")}_${capped ? `capeada_${state.capWith}` : "completa"}_N${g.n_units}.xyz` }));
       } catch (err) { mount(view3d, h("div", { class: "callout warn" }, err.message)); }
       e.target.disabled = false;
     } }, "Ver em 3D");

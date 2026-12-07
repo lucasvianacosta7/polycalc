@@ -529,7 +529,8 @@ def test_leigo_r1_item5_answer_card(ux2_screen):
     assert ans["first"][0] == "Absorve mais em λmax—sem espectro com 1 unidade"
     assert ans["buttons"] == ["Baixar figura (PNG) (desligado)", "Baixar tabela (CSV)"]
     assert ans["p3ht"][0].startswith("Absorve mais em λmax300 nm") and "transição mais forte" in ans["p3ht"][0]
-    assert ans["p3ht"][1].startswith("HOMO-5,50 eV")   # R2 (T11): casas fixas, não "-5,5" and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
+    # R2 (T11): casas fixas, não "-5,5"
+    assert ans["p3ht"][1].startswith("HOMO-5,50 eV") and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
     assert ans["chart"] == 1
     assert "ultravioleta" in ans["p3ht"][0] and "esta cadeia de" in ans["p3ht"][0]   # 300 nm: fora do visível
 
@@ -613,10 +614,16 @@ _NAME_SCRIPT = """
 globalThis.document = { addEventListener() {}, querySelector: () => null, getElementById: () => null };
 globalThis.window = { addEventListener() {}, dispatchEvent() {} };
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-const { suggestName } = await import(process.argv[1]);
+const { suggestName, draftName } = await import(process.argv[1]);
 console.log(JSON.stringify([suggestName([]), suggestName([{ name: "Polímero 1" }, { name: "polímero 2 (Ana)" },
-  { name: "Outro" }]), suggestName(null)]));
+  { name: "Outro" }]), suggestName(null), draftName("Polímero 1", "Polímero 1"), draftName("P3HT", "Polímero 1"),
+  suggestName([{ name: draftName("Polímero 1", "Polímero 1") || "Polímero 1" }])]));
 """
+
+
+def src_persist(js) -> str:
+    src = js.read_text(encoding="utf-8")
+    return src[src.index("const persist = () =>"):src.index("const persist = () =>") + 300]
 
 
 def test_leigo_r2_item1_name_never_blocks():
@@ -628,7 +635,9 @@ def test_leigo_r2_item1_name_never_blocks():
     js = (WEB / "assets" / "pipeline.js").resolve()
     out = subprocess.run([node, "--input-type=module", "-e", _NAME_SCRIPT, js.as_uri()], capture_output=True, text=True,
                          check=True, timeout=60)
-    assert json.loads(out.stdout) == ["Polímero 1", "Polímero 3", "Polímero 1"]
+    # Censor (#44 r1): o nome automático não vai para o rascunho; com o estudo "Polímero 1" criado, sugere "Polímero 2".
+    assert json.loads(out.stdout) == ["Polímero 1", "Polímero 3", "Polímero 1", "", "P3HT", "Polímero 2"]
+    assert "name: draftName(state.name, autoName)" in src_persist(js)
     src = js.read_text(encoding="utf-8")
     body = src[src.index("function payload()"):src.index("function payload()") + 600]
     assert "name: nameOf()" in body and "project_name: state.project ? null : nameOf()" in body
