@@ -863,6 +863,11 @@ const MOL_MAX_H = 280;
 // Pacote gerado e ainda não rodado: "falta calcular" (o estado "ready" seria lido como concluído). Mesma regra na barra
 // de execuções e na janela do pipeline.
 const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
+// Envio ao computador de cálculo que falhou antes de virar job: nada rodou nem está na fila.
+const isNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id;
+// Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
+const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
+const REMOTE_POLL_MS = 30000;
 const runCount = (n) => `${n} ${n === 1 ? "execução registrada" : "execuções registradas"} no projeto`;
 
 export function recentRuns(ctx = {}) {
@@ -886,7 +891,7 @@ export function recentRuns(ctx = {}) {
             isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
-        hasResults(r) && !isPackageReady(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+        hasResults(r) && !isPackageReady(r) && !isNotSent(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
           "aria-label": resultsLabel(r) }, "Ver resultados") : null))
         : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
     }
@@ -904,7 +909,8 @@ function stageDots(r) {
   return h("div", { class: "dots" }, mols.map(([mol, stages]) => h("div", { class: "dot-row", title: mol },
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
     Object.entries(stages).map(([sid, st]) => {
-      const label = isPackageReady(r) && st === "pending" ? "falta calcular" : stateLabel(st);
+      const label = isPackageReady(r) && st === "pending" ? "falta calcular"
+        : isNotSent(r) && ["pending", "queued", "submitted"].includes(st) ? "não enviado" : stateLabel(st);
       return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
     }))));
 }
@@ -988,13 +994,14 @@ export async function showPipeline(uid) {
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
-    const notSent = p.mode === "remote" && p.status === "failed" && !p.remote_job_id;
+    const notSent = isNotSent(p);
     const cell = (st) => notSent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "não enviado") : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
+      isRemoteWaiting(p) ? h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.") : null,
       packageReady() || notSent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
       h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
         h("summary", {}, "Detalhes técnicos (etapas)"),
@@ -1013,10 +1020,10 @@ export async function showPipeline(uid) {
       drawnPackage = pkg;
       drawPackage();
     }
-    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}`;
+    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${isNotSent(p)}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
       drawnLinks = links;
-      keepFocus(linksHost, () => mount(linksHost, packageReady() ? null : [
+      keepFocus(linksHost, () => mount(linksHost, packageReady() || isNotSent(p) ? null : [
         hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
           "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
         p.run_uids.length ? h("span", { class: "small muted" }, runCount(p.run_uids.length)) : null]));
@@ -1057,15 +1064,20 @@ export async function showPipeline(uid) {
   }
   const modal = document.getElementById("modal");
   function schedule() {
-    if (!LIVE.includes(p.status)) return;
+    // Job no computador de cálculo: a janela aberta consulta a máquina a cada 30 s (o vigia automático pode estar
+    // desligado); o resto, como antes, relê o banco a cada 3 s.
+    const remote = isRemoteWaiting(p);
+    if (!LIVE.includes(p.status) && !remote) return;
     pipelineTimer = setTimeout(async () => {
       pipelineTimer = null;
       if (modal.hidden || !liveHost.isConnected) return;  // janela fechada ou trocada por outra
+      if (remote) await api.post(`/api/pipeline/${uid}/refresh`).catch(() => null);  // sem rede: tenta na próxima
+      if (modal.hidden || !liveHost.isConnected) return;
       try { p = await api.get(`/api/pipeline/${uid}`); } catch { return; }
       if (modal.hidden || !liveHost.isConnected) return;
       drawLive();
       schedule();
-    }, 3000);
+    }, remote ? REMOTE_POLL_MS : 3000);
   }
   drawLive();
   openModal(
@@ -1079,7 +1091,7 @@ export async function showPipeline(uid) {
         e.target.disabled = true;
         try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
-      } }, "↻ consultar cluster") : null,
+      } }, "↻ Atualizar andamento") : null,
       linksHost),
     p.mode === "package" ? h("details", { class: "advanced" }, h("summary", {}, "Importar de uma pasta deste computador"),
       h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Se a pasta do pacote já executado está neste computador, informe o caminho:"),
@@ -1126,7 +1138,7 @@ function profileForm(existing, onSaved) {
   const isDefault = h("input", { type: "checkbox", checked: !!v.default });
   const form = h("form", { class: "stack", autocomplete: "off" },
     h("h2", {}, existing ? `Perfil ${v.name}` : "Novo perfil de cluster"),
-    h("label", { class: "check-row" }, isDefault, " Computador de cálculo padrão (o botão Calcular usa este perfil quando não há programas aqui)"),
+    h("label", { class: "check-row" }, isDefault, " Computador de cálculo padrão (o botão Calcular usa este perfil, mesmo que este computador tenha os programas)"),
     h("p", { class: "form-subhead", style: { borderTop: "0", paddingTop: "0", marginTop: "0" } }, "Acesso SSH"),
     h("div", { class: "field-row" }, f("name", "Nome do perfil", { required: true, readonly: !!existing }), f("host", "Host", { required: true, placeholder: "cluster.universidade.br" }),
       f("port", "Porta", { type: "number" }), f("username", "Usuário", { required: true })),

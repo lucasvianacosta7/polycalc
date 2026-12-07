@@ -27,6 +27,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - **Cartão de resposta** no topo de Análise: comprimento de onda da transição mais forte, HOMO, LUMO e gap com o
     que cada um quer dizer (no xTB, −IP e −EA, dito na tela), chips de tamanho de cadeia, o espectro, "Baixar figura
     (PNG)" e "Baixar tabela (CSV)". Sem resultados: "Ainda não há resultados: falta calcular." com "Calcular agora".
+  - Envio ao computador de cálculo: com o job ainda não terminado, a janela aberta consulta a máquina a cada 30 s e
+    diz isso ("↻ Atualizar andamento" no lugar de "consultar cluster"). Envio que falhou sem job: sem andamento em
+    frases, sem "Ver resultados" e pontos "não enviado" na barra Execuções. O texto do perfil padrão diz que ele vale
+    mesmo com os programas neste computador.
+  - "Baixar figura (PNG)" funciona com a política de segurança da página (imagem por `data:`); CSV com texto que
+    começa com `=`, `+`, `-` ou `@` ganha `'` na frente.
   - Visão geral do estudo: geometria inicial e descritores (feitos ao gerar o pacote) não contam mais como
     resultado; antes, um estudo só com o pacote dizia "Ver os resultados · 2 de 2 cálculos concluídos".
 - Novo cálculo, sprint do primeiro uso (itens 4, 6 e 7 da rodada 1):
