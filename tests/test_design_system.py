@@ -529,7 +529,7 @@ def test_leigo_r1_item5_answer_card(ux2_screen):
     assert ans["first"][0] == "Absorve mais em λmax—sem espectro com 1 unidade"
     assert ans["buttons"] == ["Baixar figura (PNG) (desligado)", "Baixar tabela (CSV)"]
     assert ans["p3ht"][0].startswith("Absorve mais em λmax300 nm") and "transição mais forte" in ans["p3ht"][0]
-    assert ans["p3ht"][1].startswith("HOMO-5,5 eV") and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
+    assert ans["p3ht"][1].startswith("HOMO-5,50 eV")   # R2 (T11): casas fixas, não "-5,5" and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
     assert ans["chart"] == 1
     assert "ultravioleta" in ans["p3ht"][0] and "esta cadeia de" in ans["p3ht"][0]   # 300 nm: fora do visível
 
@@ -607,3 +607,36 @@ def test_ux2_lote3_legacy_routes_keep_opening_their_screens(ux2_nav):
     assert res["#/p/PRJ-SINT1/units"]["h2"] == ["Importar unidades de CSV"]
     assert res["#/m/MON-SINT1"]["h2"] == ["Oligômeros"]
     assert ux2_nav["aiAutoCalled"] is False  # abrir Consulta à IA não dispara chamada externa sozinho
+
+
+_NAME_SCRIPT = """
+globalThis.document = { addEventListener() {}, querySelector: () => null, getElementById: () => null };
+globalThis.window = { addEventListener() {}, dispatchEvent() {} };
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+const { suggestName } = await import(process.argv[1]);
+console.log(JSON.stringify([suggestName([]), suggestName([{ name: "Polímero 1" }, { name: "polímero 2 (Ana)" },
+  { name: "Outro" }]), suggestName(null)]));
+"""
+
+
+def test_leigo_r2_item1_name_never_blocks():
+    """Sprint leigo R2, item 1: o Nome vem preenchido com o primeiro "Polímero N" livre e, apagado, o envio usa o mesmo
+    nome (antes: "✓ Pronto" no passo 1 e Calcular travado no passo 3 com "Dê um nome/código ao material")."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado")
+    js = (WEB / "assets" / "pipeline.js").resolve()
+    out = subprocess.run([node, "--input-type=module", "-e", _NAME_SCRIPT, js.as_uri()], capture_output=True, text=True,
+                         check=True, timeout=60)
+    assert json.loads(out.stdout) == ["Polímero 1", "Polímero 3", "Polímero 1"]
+    src = js.read_text(encoding="utf-8")
+    body = src[src.index("function payload()"):src.index("function payload()") + 600]
+    assert "name: nameOf()" in body and "project_name: state.project ? null : nameOf()" in body
+    assert "state.name.trim()" not in src.replace("state.name.trim() || autoName", "")
+
+
+def test_leigo_r2_item2_refresh_button_follows_the_job(ux2_pipeline):
+    """Sprint leigo R2, item 2: janela aberta antes de o job existir: sem botão e sem a frase; quando o job aparece, os
+    dois chegam juntos pela leitura de 3 s (antes a frase mandava clicar num botão que só reabrindo a janela aparecia)."""
+    late = ux2_pipeline["remote"]["lateJob"]
+    assert late == {"before": 0, "phraseBefore": False, "after": 1, "phraseAfter": True}

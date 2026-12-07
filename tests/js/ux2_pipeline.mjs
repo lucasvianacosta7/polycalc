@@ -227,4 +227,15 @@ out.remote = {
   noServer: await remoteRun("__sem_servidor"),
 };
 out.remote.noServerText = modalBody.textContent.includes("o PolyCalc não respondeu") && !modalBody.textContent.includes("Failed to fetch");
+// Sprint leigo R2, item 2: janela aberta antes de o job existir. O botão aparece junto com a frase que manda clicar nele.
+timers.clear();
+pipeMode = "remote"; pipeStatus = "preparing"; jobId = null; refreshError = null;   // ainda enviando: sem job
+await showPipeline("PIPE-TESTE");
+await settle();
+const refreshButtons = () => find(modalBody, (e) => e.tagName === "button" && e.textContent.includes("Atualizar andamento")).length;
+out.remote.lateJob = { before: refreshButtons(), phraseBefore: modalBody.textContent.includes("clique em Atualizar andamento") };
+pipeStatus = "submitted"; jobId = "4242";   // o serviço grava os dois juntos
+await fireAll();
+out.remote.lateJob.after = refreshButtons();
+out.remote.lateJob.phraseAfter = modalBody.textContent.includes("clique em Atualizar andamento");
 console.log(JSON.stringify(out));
