@@ -7,6 +7,7 @@ import logging
 import math
 import shlex
 import shutil
+import socket
 import subprocess
 import time
 from collections import Counter
@@ -1399,10 +1400,14 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     remote_parent = profile["remote_dir"].rstrip("/")
     remote_dir = f"{remote_parent}/{root.name}"
     log(f"Conectando a {profile['username']}@{profile['host']}…")
-    offline = (env.RemoteError, subprocess.TimeoutExpired, OSError)  # OSError: socket do paramiko (senha), tempo esgotado
+    # Rede: tempo esgotado, conexão recusada ou caída, nome que não resolve (socket do paramiko, na conexão por senha).
+    # Outro OSError (ex.: arquivo da chave ausente) só é "fora do ar" se a mensagem for de rede (o "Unable to connect"
+    # do paramiko é um OSError comum); senão passa como está.
+    offline = (env.RemoteError, subprocess.TimeoutExpired, OSError)
+    network = (subprocess.TimeoutExpired, TimeoutError, ConnectionError, socket.gaierror)
 
     def _offline(exc: BaseException) -> bool:
-        return not isinstance(exc, env.RemoteError) or env.is_offline(str(exc))
+        return isinstance(exc, network) or env.is_offline(str(exc))
 
     try:
         conn = conn or env.connect(profile)

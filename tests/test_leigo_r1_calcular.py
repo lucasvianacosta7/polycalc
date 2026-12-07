@@ -175,8 +175,27 @@ def test_where_to_run_route(settings, monkeypatch):
 def test_machine_off_during_password_connection_is_offline(settings, package, monkeypatch):
     """Na conexão por senha (paramiko) a máquina desligada levanta OSError já no connect: mesma mensagem, sem host."""
     def refuse(_profile):
-        raise OSError("[Errno 60] Operation timed out connecting to maquina.exemplo")
+        raise TimeoutError("[Errno 60] Operation timed out connecting to maquina.exemplo")
     monkeypatch.setattr(env, "connect", refuse)
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
+    assert str(caught.value).startswith("Computador de cálculo fora do ar") and "maquina.exemplo" not in str(caught.value)
+
+
+def test_missing_key_file_is_not_offline(settings, package, monkeypatch):
+    """Erro local (arquivo da chave ausente) não vira "fora do ar": a mensagem original passa."""
+    def no_key(_profile):
+        raise FileNotFoundError("chave ausente")
+    monkeypatch.setattr(env, "connect", no_key)
+    with pytest.raises(FileNotFoundError):
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
+
+
+def test_paramiko_unable_to_connect_is_offline(settings, package, monkeypatch):
+    """O paramiko recusa com um OSError comum ("Unable to connect to port 22 on …"): é rede, vira "fora do ar"."""
+    def refused(_profile):
+        raise OSError(None, "Unable to connect to port 22 on maquina.exemplo")
+    monkeypatch.setattr(env, "connect", refused)
     with pytest.raises(env.RemoteError) as caught:
         P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
     assert str(caught.value).startswith("Computador de cálculo fora do ar") and "maquina.exemplo" not in str(caught.value)

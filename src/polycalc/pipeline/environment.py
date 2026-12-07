@@ -260,7 +260,7 @@ def default_profile(settings: Settings) -> dict | None:
 # Saída do ssh/scp quando a máquina não responde (rede, VPN, máquina desligada): vira "fora do ar", sem host na tela.
 _OFFLINE = re.compile(r"could not resolve hostname|connection timed out|operation timed out|no route to host|"
                       r"connection refused|network is unreachable|connection closed by|kex_exchange_identification|"
-                      r"host is down", re.IGNORECASE)
+                      r"host is down|unable to connect to port", re.IGNORECASE)
 
 
 def is_offline(text: str) -> bool:
