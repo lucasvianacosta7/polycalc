@@ -911,3 +911,4 @@ details.more[open] > summary { margin-bottom: 8px; }
 
 /* Modo apresentação (ui.js presentationMode): esconde o que é de operação. */
 .apresentacao #nav-advanced, .apresentacao .sidenav-sep, .apresentacao .ops { display: none !important; }
+.presentation-flag { font-size: 12px; color: var(--muted); white-space: nowrap; }

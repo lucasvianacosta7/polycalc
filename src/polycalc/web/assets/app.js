@@ -17,7 +17,12 @@ const app = document.getElementById("app");
 const OS_LABEL = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const state = { health: null, modules: [], pollers: new Set() };
 const PRESENTATION = presentationMode();
-if (PRESENTATION) document.documentElement.classList.add("apresentacao");
+if (PRESENTATION) {
+  document.documentElement.classList.add("apresentacao");
+  // Indicador fixo: o modo fica guardado no navegador, então a saída precisa estar sempre à vista.
+  const exit = h("a", { href: `${location.pathname}?apresentacao=0${location.hash}` }, "Sair");
+  document.querySelector(".topbar-right")?.prepend(h("span", { class: "presentation-flag", role: "status" }, "Modo apresentação · ", exit));
+}
 
 // ---------------------------------------------------------------------------
 // Tema, cabeçalho e roteamento
@@ -381,7 +386,7 @@ async function viewProjects() {
     h("div", { class: "page-head" },
       h("div", {}, h("p", { class: "eyebrow" }, "Estudos e resultados"), h("h1", {}, "Estudos"),
         h("p", { class: "muted" }, "Cada estudo reúne unidades monoméricas, oligômeros, cálculos e datasets com rastreabilidade completa.")),
-      h("a", { class: "button secondary", href: "#/" }, "Novo cálculo")),
+      h("a", { class: "button secondary ops", href: "#/" }, "Novo cálculo")),
     h("div", { class: "grid two" },
       h("div", { class: "stack" }, h("div", { class: "row" }, h("span", { class: "small muted" }, "Mostrar:"), seg), listHost),
       form));
@@ -484,7 +489,10 @@ export function nextStepFor(project, runs, jobs) {
   const base = { done, failed, running, total: runs.length };
   if (!project.n_monomers) return { ...base, title: "Adicionar a primeira unidade", button: "Nova unidade →", href: `#/p/${uid}/new-unit`, note: "Comece pela unidade repetitiva do polímero." };
   if (!project.n_oligomers) return { ...base, title: "Gerar os oligômeros", button: "Abrir Estrutura →", href: `#/p/${uid}/oligomers`, note: `${project.n_monomers} unidade(s) cadastrada(s).` };
-  if (!runs.length && !running) return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/", note: `${project.n_oligomers} oligômero(s) prontos.` };
+  if (!runs.length && !running) {
+    if (presentationMode()) return { ...base, title: "Trazer os resultados", button: "Importar resultados →", href: `#/p/${uid}/calculations`, note: `${project.n_oligomers} oligômero(s) prontos.` };
+    return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/", note: `${project.n_oligomers} oligômero(s) prontos.` };
+  }
   if (running) return { ...base, title: "Acompanhar os cálculos", button: "Ver andamento →", href: `#/p/${uid}/tracking`, note: `${running} tarefa(s) em andamento.` };
   if (done) return { ...base, title: "Ver os resultados", button: "Abrir gráficos →", href: `#/p/${uid}/results`,
     note: `${done} de ${runs.length} cálculos concluídos${failed ? ` · ${failed} com falha` : ""}.` };
@@ -832,7 +840,7 @@ async function tabOligomers(project, body) {
         h("button", { class: "ghost", onclick: () => { selected.clear(); draw(); } }, "limpar seleção"),
         h("span", { class: "spacer" }),
         h("span", { class: "row ops" }, h("label", { class: "check" }, rdk, "RDKit (≈217)"), h("label", { class: "check" }, mord, "Mordred 2D (≈1613)"), runBtn)),
-      h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Os descritores são calculados sobre o SMILES de cada oligômero selecionado e ficam ligados à execução (versão do RDKit/Mordred). O Mordred pode levar alguns minutos para N ≥ 3."),
+      h("p", { class: "small muted ops", style: { margin: "8px 0 0" } }, "Os descritores são calculados sobre o SMILES de cada oligômero selecionado e ficam ligados à execução (versão do RDKit/Mordred). O Mordred pode levar alguns minutos para N ≥ 3."),
       jobHost),
     h("div", { style: { marginTop: "14px" } }, tableHost));
   draw();
@@ -1008,6 +1016,9 @@ function missingResultLink(m, project) {
     return a;
   };
   if (["rdkit", "mordred"].includes(m.id)) return link(`#/p/${project.uid}/oligomers`, "Calcular na aba Oligômeros");
+  if (presentationMode()) {  // modo apresentação: sem Novo cálculo; só o caminho de importar, quando existe
+    return m.mode === "compute" ? h("span", { class: "small muted" }, "—") : link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos");
+  }
   if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
 }

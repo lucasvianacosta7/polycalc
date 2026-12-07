@@ -524,7 +524,13 @@ export async function tabAnalysis(project, body) {
       "a geometria calculada não tem a mesma fórmula do oligômero cadastrado (por exemplo, faltam hidrogênios nas pontas da cadeia). ",
       "Os gráficos mostram esses resultados como estão. Antes de tirar conclusões, veja as ressalvas na aba Cálculos.")
     : null;
-  mount(body, h("div", { class: "stack" }, coverageStrip(ov), mismatch, nav, host));
+  // series_ocultas.json só tira séries da tela: o aviso diz quantas e quais (no modo apresentação fica escondido, classe ops).
+  const hiddenNote = ov.hidden?.length
+    ? h("p", { class: "small muted ops", role: "note" },
+      `${ov.hidden.length} série(s) oculta(s) neste estudo pelo arquivo series_ocultas.json: ${ov.hidden.join("; ")}. `,
+      "As execuções continuam no banco e na exportação.")
+    : null;
+  mount(body, h("div", { class: "stack" }, coverageStrip(ov), mismatch, hiddenNote, nav, host));
   await draw();
 }
 

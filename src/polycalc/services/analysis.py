@@ -90,12 +90,29 @@ def short_label(module: str, signature: str | None, geometry: str | None) -> str
         keywords = [p for p in parts if p.strip().startswith("!")]
         method, basis, _ = classify_keywords(keywords, has_tddft_block=module == "tddft")
         level = "/".join(x for x in (method, basis) if x) or "?"
-        solvent = re.search(r"\b(CPCM|SMD)\(([^)]+)\)", " ".join(keywords), re.IGNORECASE)
-        level += f" · {solvent.group(1).upper()}({solvent.group(2)})" if solvent else ""
+        level += _solvent_label(" ".join(keywords), " ".join(p for p in parts if not p.strip().startswith("!")))
         return ("TD-DFT " if module == "tddft" else "DFT ") + level + suffix
     if module == "stda":
         return ("sTD-DFT-xTB" if "-rpa" in signature else "sTDA") + suffix
     return module + suffix
+
+
+def _solvent_label(keywords: str, blocks: str) -> str:
+    """Modelo de solvente do ORCA para o rótulo: ``CPCM(x)``, ``CPCMC(x)`` ou ``SMD(x)``; ``CPCM`` sem nome quando a linha ``!`` não traz o solvente.
+
+    O SMD pode vir como palavra-chave ``SMD(x)`` ou como ``CPCM(x)`` + bloco ``%cpcm smd true … end`` (o que o próprio
+    pipeline escreve); nos dois casos o rótulo é SMD, para não colidir com o CPCM do mesmo solvente.
+    """
+    found = re.search(r"\b(CPCMC|CPCM|SMD)\b(?:\(([^)]*)\))?", keywords, re.IGNORECASE)
+    smd_block = re.search(r"%cpcm\b(?:(?!\bend\b).)*?\bsmd\s+true\b", blocks, re.IGNORECASE)
+    if not found and not smd_block:
+        return ""
+    model = "SMD" if smd_block else found.group(1).upper() if found else "CPCM"
+    solvent = (found.group(2) or "").strip() if found else ""
+    if not solvent:
+        named = re.search(r"\bSMDsolvent\s+\"?([^\"\s]+)", blocks, re.IGNORECASE)
+        solvent = named.group(1) if named else ""
+    return f" · {model}({solvent})" if solvent else f" · {model}"
 
 
 HIDDEN_SERIES_FILE = "series_ocultas.json"
@@ -143,9 +160,7 @@ def collect(s: Session, project: Project) -> list[dict]:
             "oligomer_uid": oligomer.uid, "status": run.status, "n_states": len(run.states),
             "quantities": quantities_of(run.module, values),
         }
-    hidden = hidden_labels(project)
-    return sorted((r for r in latest.values() if r["label"] not in hidden),
-                  key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
+    return sorted(latest.values(), key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
 
 
 def _select(records: list[dict], *, n_units: int | None = None, variant: str | None = None, label: str | None = None) -> list[dict]:
@@ -458,7 +473,9 @@ def display_spectrum(states: list[dict], fwhm_nm: float = DEFAULT_SETTINGS.gauss
 
 
 def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant: str | None = None,
-            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None) -> dict:
+            fwhm_nm: float = 25.0, window_nm: tuple[float, float] | None = None, hidden: set[str] | None = None) -> dict:
+    """``hidden``: rótulos que a tela não mostra (``series_ocultas.json``, aplicado pela rota); voltam em ``hidden``."""
+    hidden = hidden or set()
     stmt = (select(CalculationRun, MonomerUnit)
             .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
             .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
@@ -480,7 +497,8 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
                                             "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,
-            "series": [latest[k] for k in sorted(latest) if k[1] not in hidden_labels(project)],
+            "series": [latest[k] for k in sorted(latest) if k[1] not in hidden],
+            "hidden": sorted({k[1] for k in latest if k[1] in hidden}),
             "note": "Alargamento gaussiano apenas para visualização — não é previsão experimental calibrada."}
 
 

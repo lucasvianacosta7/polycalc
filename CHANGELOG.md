@@ -9,8 +9,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Modo apresentação** (`?apresentacao=1` no endereço; `?apresentacao=0` desliga; fica guardado no navegador):
   esconde da navegação o que é de operação (Avançado, Novo cálculo, Tarefas recentes, Calcular descritores) e as
   análises que pedem vários valores experimentais (Método × método, Cálculo × experimento, Custo × precisão).
+  O topo mostra "Modo apresentação · Sair"; os atalhos para Novo cálculo somem ou levam a Importar resultados.
+  É só visual: não é controle de acesso.
 - **Séries ocultas por estudo**: `series_ocultas.json` na pasta de dados (`{"código do estudo": ["rótulo", ...]}`)
-  tira rótulos dos gráficos sem apagar nenhuma execução; apagar a linha volta a mostrar.
+  tira rótulos dos gráficos sem apagar nenhuma execução; apagar a linha volta a mostrar. O filtro vale só nas rotas de
+  exibição (a exportação e o estágio 7 continuam com tudo), e a aba Análise diz quantas e quais séries estão ocultas.
 - Convergência com N: coluna **Faixa N → ∞**, entre a reta em 1/N com todos os pontos e a reta sem o menor N, com uma
   linha explicando que o valor extrapolado depende da forma.
 - **Fontes de luz** (novo item do menu): carregue espectros de LEDs (CSV/TXT, nm e intensidade; cada coluna vira uma
@@ -43,8 +46,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
-- DFT e TD-DFT: o solvente implícito (`CPCM(...)`, `SMD(...)`) entra no rótulo do protocolo; antes, o cálculo em
-  solvente e o em gás do mesmo oligômero tinham o mesmo rótulo e um escondia o outro nos gráficos.
+- DFT e TD-DFT: o solvente implícito (`CPCM(...)`, `CPCMC(...)`, `SMD(...)`, `CPCM` sem nome e o SMD escrito pelo
+  pipeline como `CPCM(x)` + bloco `%cpcm smd true`) entra no rótulo do protocolo; antes, o cálculo em solvente e o em
+  gás do mesmo oligômero tinham o mesmo rótulo e um escondia o outro nos gráficos.
 - xTB: a grandeza "gap" vem de IP − EA verticais; o rótulo passa a dizer isso ("Gap (DFT: HOMO–LUMO; xTB: IP−EA)", e
   "Gap fundamental (IP−EA)" no eixo da convergência de séries xTB), e a nota dos níveis explica que LUMO acima de zero
   é EA negativa (ânion não ligado naquele nível).

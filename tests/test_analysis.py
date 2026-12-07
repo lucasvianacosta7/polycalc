@@ -68,6 +68,12 @@ def test_u3_quantities_from_each_module():
     ("tddft", "ORCA 6.1.1 | ! CAM-B3LYP def2-TZVP RIJCOSX CPCM(Water) | %tddft nroots 10 end", "geo",
      "TD-DFT CAM-B3LYP/def2-TZVP · CPCM(Water) · geo"),
     ("dft", "ORCA 6.1.1 | ! B3LYP def2-SVP smd(toluene)", None, "DFT B3LYP/def2-SVP · SMD(toluene)"),
+    # SMD como o pipeline escreve: CPCM(x) na linha "!" + bloco %cpcm smd true (não pode virar o rótulo do CPCM)
+    ("dft", 'ORCA 6.1.1 | ! B3LYP def2-SVP CPCM(toluene) | %cpcm smd true SMDsolvent "toluene" end', None,
+     "DFT B3LYP/def2-SVP · SMD(toluene)"),
+    ("dft", 'ORCA 6.1.1 | ! B3LYP def2-SVP | %cpcm smd true SMDsolvent "toluene" end', None, "DFT B3LYP/def2-SVP · SMD(toluene)"),
+    ("dft", "ORCA 6.1.1 | ! B3LYP def2-SVP CPCM | %cpcm epsilon 4.8 end", None, "DFT B3LYP/def2-SVP · CPCM"),
+    ("dft", "ORCA 6.1.1 | ! B3LYP def2-SVP CPCMC(toluene)", None, "DFT B3LYP/def2-SVP · CPCMC(toluene)"),
 ])
 def test_u4_short_protocol_labels(module, signature, geometry, expected):
     assert analysis.short_label(module, signature, geometry) == expected
@@ -412,3 +418,20 @@ def test_hidden_series_file(tmp_path):
         assert analysis.hidden_labels(SimpleNamespace(code="EST-A", uid="X")) == set()
     finally:
         analysis.configure_hidden_series(None)
+
+
+def test_hidden_series_only_leave_the_screen(client, lab_1b, settings):
+    """series_ocultas.json tira a série das rotas de exibição e diz quais saíram; o collect (exportação, estágio 7) fica completo."""
+    import json
+
+    from polycalc.db import Project
+
+    labels = {lb["module"]: lb["label"] for lb in client.get(f"/api/projects/{lab_1b}/analysis/overview").json()["labels"]}
+    (settings.home / analysis.HIDDEN_SERIES_FILE).write_text(json.dumps({lab_1b: [labels["tddft"]]}), encoding="utf-8")
+    ov = client.get(f"/api/projects/{lab_1b}/analysis/overview").json()
+    assert ov["hidden"] == [labels["tddft"]] and labels["tddft"] not in {lb["label"] for lb in ov["labels"]}
+    sp = client.get(f"/api/projects/{lab_1b}/analysis/spectra?polymer=P3HT&n_units=1").json()
+    assert sp["series"] == [] and sp["hidden"] == [labels["tddft"]]
+    with client.app.state.db.session() as s:
+        project = s.query(Project).filter_by(uid=lab_1b).one()
+        assert labels["tddft"] in {r["label"] for r in analysis.collect(s, project)}
