@@ -65,6 +65,9 @@ def test_u3_quantities_from_each_module():
      "TD-DFT CAM-B3LYP/def2-TZVP · dftopt"),
     ("dft", "ORCA 6.1.0 | ! wB97M-V def2-TZVP RIJCOSX OPT", None, "DFT wB97M-V/def2-TZVP"),
     ("stda", "stda 1.6.2 | faixa: 7.0 eV | ax: ? | geometria: xtbopt", "xtbopt", "sTDA · xtbopt"),
+    ("tddft", "ORCA 6.1.1 | ! CAM-B3LYP def2-TZVP RIJCOSX CPCM(Water) | %tddft nroots 10 end", "geo",
+     "TD-DFT CAM-B3LYP/def2-TZVP · CPCM(Water) · geo"),
+    ("dft", "ORCA 6.1.1 | ! B3LYP def2-SVP smd(toluene)", None, "DFT B3LYP/def2-SVP · SMD(toluene)"),
 ])
 def test_u4_short_protocol_labels(module, signature, geometry, expected):
     assert analysis.short_label(module, signature, geometry) == expected
@@ -381,3 +384,31 @@ def test_gxtb_flag_survives_in_signature_and_label():
     assert gfn2 == "xtb 6.7.1 | opt: --opt tight --chrg 0"
     assert analysis.short_label("xtb", gxtb, None) == "g-xTB"
     assert analysis.short_label("xtb", gfn2, None) == "xTB GFN2"
+
+
+def test_convergence_range_with_and_without_smallest_n():
+    def rec(n, value):
+        return {"polymer": "A", "variant": "v", "n_units": n, "label": "L", "run_uid": f"R{n}", "module": "xtb",
+                "quantities": {"gap": {"value": value}}}
+    # gap(N) = 2 + 2/N exato nos N ≥ 2 e N = 1 fora da reta: as duas retas dão interceptos diferentes
+    out = analysis.convergence([rec(1, 5.0), rec(2, 3.0), rec(3, 2 + 2 / 3), rec(4, 2.5)], "gap", "L")
+    p = out["polymers"][0]
+    assert p["fit_without_first"]["intercept"] == pytest.approx(2.0, abs=1e-9)
+    assert p["range"][0] == pytest.approx(min(p["fit"]["intercept"], 2.0)) and p["range"][1] > p["range"][0]
+    three = analysis.convergence([rec(1, 5.0), rec(2, 3.0), rec(4, 2.5)], "gap", "L")["polymers"][0]
+    assert three["fit"] is not None and three["fit_without_first"] is None and three["range"] is None
+
+
+def test_hidden_series_file(tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    (tmp_path / analysis.HIDDEN_SERIES_FILE).write_text(json.dumps({"EST-A": ["velha"]}), encoding="utf-8")
+    analysis.configure_hidden_series(tmp_path)
+    try:
+        assert analysis.hidden_labels(SimpleNamespace(code="EST-A", uid="X")) == {"velha"}
+        assert analysis.hidden_labels(SimpleNamespace(code=None, uid="Y")) == set()
+        (tmp_path / analysis.HIDDEN_SERIES_FILE).write_text("{quebrado", encoding="utf-8")
+        assert analysis.hidden_labels(SimpleNamespace(code="EST-A", uid="X")) == set()
+    finally:
+        analysis.configure_hidden_series(None)
