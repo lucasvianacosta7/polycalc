@@ -435,6 +435,8 @@ export async function viewPipeline(app, ctx) {
       }
       return h("div", { class: `stage ${st.enabled ? "on" : ""}` }, head, body);
     }));
+    drawPresets();
+    drawFlow(lastReady);
   }
   const drawStagesSoon = debounce(drawStages, 600);
 
@@ -509,6 +511,7 @@ export async function viewPipeline(app, ctx) {
     if (state.all) {  // lote: o servidor confere cada polímero; aqui só precisa do projeto
       chargeHost.hidden = false;
       runBtn.disabled = !state.project;
+      drawFlow(!!state.project);
       mount(checkHost, state.project
         ? h("div", { class: "ok-line" }, "✓ Um pipeline por polímero do projeto, na variante escolhida.")
         : h("ul", { class: "issues" }, h("li", {}, "Escolha um projeto.")));
@@ -600,49 +603,137 @@ export async function viewPipeline(app, ctx) {
     h("option", { value: "" }, "projeto: Pipeline (padrão)"),
     projects.map((p) => h("option", { value: p.uid, selected: p.uid === state.project }, `projeto: ${p.name}`)));
 
-  // Indicador de etapas (revisão de UX 2026-11-18): onde o pesquisador está e o que falta, sem quebrar a página única.
-  const flowHost = h("nav", { class: "flow-steps", "aria-label": "Etapas do novo cálculo" });
-  function drawFlow(ready) {
+  // Novo cálculo em 3 passos (maquetes de UX aprovadas, 07/12/2026): Estrutura → Etapas → Executar.
+  // Um passo visível por vez, com "Continuar"; os blocos são os mesmos de antes (checagens, carga formal, lote).
+  state.step = 1;
+  let lastReady = false;
+  const unitReady = () => {
     const pv = state.preview;
-    const unitOk = !!pv?.valid && (pv.kind === "wildcard_smiles" || (state.tail !== null && state.head !== null));
-    const enabled = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).length;
-    const side = state.variant === "full" ? "mantidas" : `removidas (${state.capWith})`;
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const step = (n, label, done, target) => h("a", { href: `#${target}`, class: done ? "done" : "todo",
-      onclick: (e) => { e.preventDefault(); document.getElementById(target)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" }); } },
-    h("span", { class: "n" }, done ? "✓" : n), label);
-    mount(flowHost,
-      step(1, unitOk ? "Estrutura e pontas" : "Estrutura: falta definir", unitOk, "sec-estrutura"),
-      step(2, `Cadeias laterais ${side}`, unitOk, "sec-estrutura"),
-      step(3, `Etapas (${enabled} ligadas)`, enabled > 0, "sec-etapas"),
-      step(4, ready ? "Pronto para executar" : "Execução: veja o que falta", ready, "sec-execucao"));
+    return !!pv?.valid && (pv.kind === "wildcard_smiles" || (state.tail !== null && state.head !== null));
+  };
+  const unitMissing = () => {
+    if (!state.smiles.trim()) return "Cole o SMILES da unidade.";
+    const pv = state.preview;
+    if (pv && !pv.valid) return "O SMILES não é válido.";
+    if (pv?.kind === "monomer_smiles" && (state.tail === null || state.head === null)) return "Clique nas duas pontas na estrutura.";
+    return "Conferindo a estrutura…";
+  };
+  const STEPS = [[1, "Estrutura"], [2, "Etapas"], [3, "Executar"]];
+  const stepsHost = h("ol", { class: "wz-steps", "aria-label": "Passos do novo cálculo" });
+  const panes = {};
+  const titles = {};
+  function go(n) {
+    state.step = n;
+    for (const [k, pane] of Object.entries(panes)) pane.hidden = Number(k) !== n;
+    drawFlow(lastReady);
+    if (n === 3) drawSummary();
+    titles[n]?.focus({ preventScroll: true });
+    window.scrollTo?.({ top: 0 });
   }
+  const unitStatus = h("span", { class: "small", role: "status" });
+  const toStages = h("button", { type: "button", class: "primary big", onclick: () => go(2) }, "Continuar: Etapas →");
+  function drawFlow(ready) {
+    lastReady = ready;
+    const unitOk = unitReady() || state.all;
+    const enabled = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).length;
+    const done = { 1: unitOk, 2: unitOk && enabled > 0, 3: false };
+    mount(stepsHost, STEPS.map(([n, label]) => {
+      const cur = n === state.step;
+      return h("li", { class: cur ? "cur" : done[n] ? "done" : "" },
+        h("button", { type: "button", "aria-current": cur ? "step" : null, onclick: () => go(n) },
+          h("span", { class: "n", "aria-hidden": "true" }, done[n] && !cur ? "✓" : n), label,
+          done[n] && !cur ? h("span", { class: "visually-hidden" }, " (concluído)") : null));
+    }));
+    toStages.disabled = !unitOk;
+    unitStatus.className = unitOk ? "small ok" : "small muted";
+    unitStatus.textContent = unitOk ? "✓ Pronto para o próximo passo" : unitMissing();
+  }
+
+  // Atalhos de etapas: só ligam e desligam; parâmetros e etapas fora da lista ficam como estão no rascunho.
+  const PRESETS = [
+    ["rapido", "Rápido", ["desc", "ff", "xtb"]],
+    ["padrao", "Padrão", ["desc", "ff", "xtb", "stda"]],
+    ["completo", "Completo", ["desc", "ff", "xtb", "dft", "stda", "tddft"]],
+  ];
+  const toggleable = () => schema.stages.filter((sg) => !sg.always_on).map((sg) => sg.id);
+  const presetOn = (ids) => ids.every((sid) => config.stages[sid]) && toggleable().every((sid) => !!config.stages[sid]?.enabled === ids.includes(sid));
+  const presetsHost = h("div", { class: "seg small", role: "group", "aria-label": "Atalhos de etapas" });
+  function drawPresets() {
+    mount(presetsHost, PRESETS.map(([id, label, ids]) => {
+      const on = presetOn(ids);
+      const names = ids.map((sid) => schema.stages.find((sg) => sg.id === sid)?.program || sid).join(" → ");
+      return h("button", { type: "button", class: on ? "on" : "", "aria-pressed": String(on), title: names,
+        onclick: () => {
+          for (const sid of toggleable()) if (config.stages[sid]) config.stages[sid].enabled = ids.includes(sid);
+          persist(); drawStages(); recheck();
+        } }, label);
+    }));
+  }
+  const stageChain = () => schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on)
+    .map((sg) => sg.program ? `${sg.title} (${sg.program})` : sg.title);
+
+  // Passo 3: o que vai ser calculado, com atalho de volta a cada passo.
+  const summaryHost = h("ul", { class: "sumlist" });
+  function drawSummary() {
+    const chain = stageChain();
+    const edit = (n) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); go(n); } }, "editar");
+    mount(summaryHost,
+      h("li", {}, h("b", {}, "Estrutura"), state.all ? h("span", {}, "todos os polímeros do projeto escolhido")
+        : h("span", {}, `${state.name.trim() || "(sem nome)"} · `, h("span", { class: "mono" }, state.smiles.trim() || "—"),
+          state.variant !== "full" ? ` · sem cadeias laterais (${state.capWith})` : ""), h("span", { class: "spacer" }), edit(1)),
+      h("li", {}, h("b", {}, "Etapas"), h("span", {}, chain.length ? chain.join(" → ") : "nenhuma etapa ligada"), h("span", { class: "spacer" }), edit(2)));
+  }
+
+  const runsToggle = h("button", { type: "button", class: "secondary", "aria-expanded": "false", "aria-controls": "pipeline-side",
+    onclick: () => {
+      const open = side.hidden;
+      side.hidden = !open;
+      runsToggle.setAttribute("aria-expanded", String(open));
+      layout.classList[open ? "remove" : "add"]("no-side");
+    } }, "Execuções e avisos");
+  const side = h("aside", { class: "pipeline-side", id: "pipeline-side" }, h("h3", {}, "Execuções"), runsHost, h("h3", {}, "Avisos"), alertsHost,
+    h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")));
+  side.hidden = true;
+  const title = (n, text) => (titles[n] = h("h2", { class: "wz-title", tabindex: "-1", id: `wz-t${n}` }, text));
+  panes[1] = h("section", { class: "panel wz-pane", id: "sec-estrutura", "aria-labelledby": "wz-t1" },
+    title(1, "Qual é a unidade repetitiva?"),
+    h("label", { class: "fld-label", for: "pc-smiles" }, "SMILES da unidade (com [*:1] e [*:2] nas pontas, ou clique nas pontas)"),
+    h("div", { class: "struct-row" }, smilesIn),
+    viewer, unitInfo, legend(),
+    h("label", { class: "fld-label", for: "pc-name" }, "Nome"),
+    h("div", { class: "struct-row" }, nameIn),
+    h("details", { class: "more" }, h("summary", {}, "Mais opções"),
+      h("p", { class: "small muted" }, "Cadeias laterais, projeto onde o cálculo fica guardado e vários polímeros de uma vez."),
+      h("div", { class: "struct-row two" }, variantIn, projectSel), sideHost, listPanel()),
+    h("div", { class: "wz-footer" }, unitStatus, h("span", { class: "spacer" }), toStages));
+  panes[2] = h("section", { class: "panel wz-pane", id: "sec-etapas", "aria-labelledby": "wz-t2", hidden: true },
+    title(2, "O que calcular?"),
+    h("div", { class: "row", style: { marginBottom: "14px" } }, h("span", { class: "small muted" }, "Atalho:"), presetsHost,
+      h("span", { class: "spacer" }),
+      h("button", { class: "ghost small", onclick: () => { if (confirmReset()) { saveDraft(null); location.reload(); } } }, "restaurar padrões")),
+    h("p", { class: "small muted" }, "Ligue ou desligue cada etapa; clique no nome para ver os parâmetros. Os avançados ficam recolhidos dentro de cada etapa."),
+    stagesHost,
+    h("div", { class: "wz-footer" }, h("button", { type: "button", class: "secondary", onclick: () => go(1) }, "← Estrutura"),
+      h("span", { class: "spacer" }), h("button", { type: "button", class: "primary big", onclick: () => go(3) }, "Continuar: Executar →")));
+  panes[3] = h("section", { class: "panel wz-pane", id: "sec-execucao", "aria-labelledby": "wz-t3", hidden: true },
+    title(3, "Confira e execute"),
+    summaryHost,
+    h("h3", {}, "Onde executar"),
+    modeHost,
+    h("label", { class: "check-row" },
+      h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; syncChargeConfirms(); drawSummary(); recheck(); } }),
+      " Aplicar a todos os polímeros do projeto escolhido (na variante escolhida)"),
+    checkHost, chargeHost, submitErrHost,
+    h("div", { class: "wz-footer" }, h("button", { type: "button", class: "secondary", onclick: () => go(2) }, "← Etapas"),
+      h("span", { class: "spacer" }), runBtn));
+  smilesIn.id = "pc-smiles";
+  nameIn.id = "pc-name";
+  const layout = h("div", { class: "pipeline-layout no-side" }, h("div", { class: "pipeline-main" }, panes[1], panes[2], panes[3]), side);
   mount(app,
     h("div", { class: "page-head" },
-      h("div", {}, h("p", { class: "eyebrow" }, "Fluxo principal"), h("h1", {}, "Novo cálculo"), h("p", { class: "muted" }, "Do SMILES aos resultados: estrutura, etapas e execução.")),
-      h("a", { class: "button secondary", href: "#/install" }, "Guia de instalação")),
-    flowHost,
-    h("div", { class: "pipeline-layout" },
-      h("div", { class: "pipeline-main" },
-        h("section", { class: "panel", id: "sec-estrutura" },
-          h("div", { class: "panel-head" }, h("span", { class: "num" }, "01"), h("h2", {}, "Estrutura")),
-          h("div", { class: "struct-row" }, smilesIn),
-          h("div", { class: "struct-row two" }, nameIn, variantIn, projectSel),
-          viewer, unitInfo, legend(), sideHost),
-        listPanel(),
-        h("section", { class: "panel", id: "sec-etapas" },
-          h("div", { class: "panel-head" }, h("span", { class: "num" }, "02"), h("h2", {}, "Etapas"),
-            h("span", { class: "spacer" }), h("span", { class: "small muted" }, "ligue as etapas e ajuste os parâmetros"),
-            h("button", { class: "ghost small", onclick: () => { if (confirmReset()) { saveDraft(null); location.reload(); } } }, "restaurar padrões")),
-          stagesHost),
-        h("section", { class: "panel", id: "sec-execucao" },
-          h("div", { class: "panel-head" }, h("span", { class: "num" }, "03"), h("h2", {}, "Execução")),
-          h("label", { class: "check-row" },
-            h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; syncChargeConfirms(); recheck(); } }),
-            " Aplicar a todos os polímeros do projeto escolhido (na variante escolhida)"),
-          modeHost, checkHost, chargeHost, submitErrHost, h("div", { class: "row end" }, runBtn))),
-      h("aside", { class: "pipeline-side" }, h("h3", {}, "Avisos"), alertsHost, h("h3", {}, "Execuções"), runsHost,
-        h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")))));
+      h("div", {}, h("h1", {}, "Novo cálculo")),
+      h("div", { class: "row" }, runsToggle, h("a", { class: "button secondary", href: "#/install" }, "Guia de instalação"))),
+    stepsHost, layout);
 
   syncChargeConfirms();
   drawStages();
