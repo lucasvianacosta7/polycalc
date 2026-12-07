@@ -1106,7 +1106,7 @@ export async function showPipeline(uid) {
     h("div", { class: "row", style: { marginTop: "12px" } },
       p.mode === "remote" && p.remote_job_id ? h("button", { class: "secondary", onclick: async (e) => {
         e.target.disabled = true;
-        try { const r = await api.post(`/api/pipeline/${uid}/refresh`); toast(`Cluster: ${r.overall}`); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
+        try { await api.post(`/api/pipeline/${uid}/refresh`); toast("Andamento atualizado."); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
         e.target.disabled = false;
       } }, "↻ Atualizar andamento") : null,
       linksHost),
