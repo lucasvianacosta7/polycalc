@@ -129,15 +129,22 @@ def configure_hidden_series(home: Path | None) -> None:
     _hidden_home = Path(home) if home else None
 
 
-def hidden_labels(project: Project) -> set[str]:
-    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar)."""
+def _series_config(project: Project) -> dict:
     if _hidden_home is None:
-        return set()
+        return {}
     try:
         data = json.loads((_hidden_home / HIDDEN_SERIES_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return set()
-    labels = (data.get(project.code or "") or data.get(project.uid) or []) if isinstance(data, dict) else []
+        return {}
+    entry = (data.get(project.code or "") or data.get(project.uid)) if isinstance(data, dict) else None
+    if isinstance(entry, list):  # formato curto: só a lista de rótulos a esconder
+        return {"ocultar": entry}
+    return entry if isinstance(entry, dict) else {}
+
+
+def hidden_labels(project: Project) -> set[str]:
+    """Rótulos que o estudo esconde dos gráficos (as corridas continuam no banco; tirar o rótulo do arquivo volta a mostrar)."""
+    labels = _series_config(project).get("ocultar") or []
     return {str(x) for x in labels} if isinstance(labels, list) else set()
 
 
@@ -152,6 +159,12 @@ def project_labels(s: Session, project: Project) -> set[str]:
     return {short_label(module, sig, (params or {}).get("geometry")) for module, sig, params in s.execute(stmt)}
 
 
+def label_aliases(project: Project) -> dict[str, str]:
+    """Nome de exibição de um rótulo neste estudo ({"renomear": {rótulo: nome}}), ex.: dizer de que geometria veio."""
+    names = _series_config(project).get("renomear") or {}
+    return {str(k): str(v) for k, v in names.items() if str(v).strip()} if isinstance(names, dict) else {}
+
+
 def collect(s: Session, project: Project) -> list[dict]:
     """Uma entrada por execução válida e não substituída do projeto (a mais recente por oligômero e protocolo)."""
     stmt = (select(CalculationRun, Oligomer, MonomerUnit)
@@ -163,9 +176,11 @@ def collect(s: Session, project: Project) -> list[dict]:
             .options(selectinload(CalculationRun.results), selectinload(CalculationRun.states))
             .order_by(CalculationRun.created_at))
     latest: dict[tuple, dict] = {}
+    aliases = label_aliases(project)
     for run, oligomer, monomer in s.execute(stmt):
         geometry = (run.parameters or {}).get("geometry")
         label = short_label(run.module, run.protocol_signature, geometry)
+        label = aliases.get(label, label)
         values = {r.key: r.value for r in run.results}
         check = (run.run_metadata or {}).get("structure_check") or {}
         latest[(oligomer.id, label)] = {
@@ -509,6 +524,7 @@ def spectra(s: Session, project: Project, polymer: str, n_units: int, *, variant
         if not states:
             continue
         label = short_label(run.module, run.protocol_signature, (run.parameters or {}).get("geometry"))
+        label = label_aliases(project).get(label, label)
         latest[(monomer.variant, label)] = {"label": label, "module": run.module, "variant": monomer.variant,
                                             "run_uid": run.uid, **display_spectrum(states, fwhm_nm, window_nm)}
     return {"polymer": polymer, "n_units": n_units, "fwhm_nm": fwhm_nm,

@@ -445,3 +445,21 @@ def test_hidden_series_only_leave_the_screen(client, lab_1b, settings):
     with client.app.state.db.session() as s:
         project = s.query(Project).filter_by(uid=lab_1b).one()
         assert labels["tddft"] in {r["label"] for r in analysis.collect(s, project)}
+
+
+def test_series_config_hides_and_renames(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from polycalc.services import analysis as an
+
+    (tmp_path / an.HIDDEN_SERIES_FILE).write_text(json.dumps({
+        "EST-A": {"ocultar": ["velha"], "renomear": {"sTDA · xtb": "sTDA · g-xTB", "vazio": " "}},
+        "EST-B": ["outra"]}), encoding="utf-8")
+    an.configure_hidden_series(tmp_path)
+    try:
+        a, b = SimpleNamespace(code="EST-A", uid="PRJ-A"), SimpleNamespace(code=None, uid="EST-B")
+        assert an.hidden_labels(a) == {"velha"} and an.label_aliases(a) == {"sTDA · xtb": "sTDA · g-xTB"}
+        assert an.hidden_labels(b) == {"outra"} and an.label_aliases(b) == {}
+    finally:
+        an.configure_hidden_series(None)
