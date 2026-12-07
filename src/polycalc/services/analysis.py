@@ -75,7 +75,12 @@ def short_label(module: str, signature: str | None, geometry: str | None) -> str
     suffix = f" · {geometry}" if geometry else ""
     if module == "xtb":
         gfn = re.search(r"--gfn\s*(\d)", signature)
-        name = "xTB GFN-FF" if "--gfnff" in signature else f"xTB GFN{gfn.group(1) if gfn else '2'}"
+        if re.search(r"--gxtb(?:\s|$)", signature):
+            name = "g-xTB"
+        elif "--gfnff" in signature:
+            name = "xTB GFN-FF"
+        else:
+            name = f"xTB GFN{gfn.group(1) if gfn else '2'}"
         solvent = re.search(r"--(alpb|gbsa|cosmo)\s+(\S+)", signature)
         return name + (f" · {solvent.group(1).upper()}({solvent.group(2)})" if solvent else "") + suffix
     if module in ("dft", "tddft"):
