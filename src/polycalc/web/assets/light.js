@@ -3,7 +3,7 @@
 // daqui. Estado guardado só enquanto a página está aberta (trocar de tela e voltar mantém as fontes).
 
 import { api } from "./api.js";
-import { legend, xyChart } from "./charts.js";
+import { fmtNumber, legend, xyChart } from "./charts.js";
 import { AM15G_CITATION, am15gPoints } from "./am15g.js";
 import { BAND_NAMES, DEFAULT_CUTS, DEFAULT_WINDOW, bandsOf, checkSettings, fmt1, gridOf, metricsOf, parseSpectra, resample,
   scaleForPlot, syntheticExamples, trapz } from "./lightmath.js";
@@ -103,13 +103,13 @@ export function viewLight(app) {
     const series = rows.map((r, i) => ({ label: r.name, cls: r.isAm ? "experimental" : cls(r.colorIdx), line: true, markers: false, dashed: r.isAm,
       points: grid.map((x, k) => ({ x, y: scaleForPlot(grid, r.y, lightState.norm)[k] })) }));
     if (lightState.abs && model.absY) {
-      series.push({ label: `Absorção: ${lightState.abs.name}`, cls: "series-2", line: true, markers: false, dashed: true,
+      series.push({ label: `Absorção: ${lightState.abs.name}`, cls: "absorb", line: true, markers: false, dashed: false,
         points: grid.map((x, k) => ({ x, y: (model.absY[k] / (Math.max(...model.absY) || 1)) * (lightState.norm === "raw" ? Math.max(...series.flatMap((s) => s.points.map((p) => p.y))) : 1) })) });
     }
     const yLabel = lightState.norm === "peak" ? "Intensidade (pico = 1)" : lightState.norm === "area" ? "Intensidade (área = 1)" : "Intensidade (unidade do arquivo)";
     mount(chartHost, xyChart({ series, width: 960, xLabel: "Comprimento de onda (nm)", yLabel, xDomain: [grid[0], grid.at(-1)],
       ariaLabel: `Espectros de ${rows.length} fonte(s) de luz entre ${grid[0]} e ${grid.at(-1)} nm: ${rows.map((r) => r.name).join("; ")}`,
-      xTickFormat: (v) => String(Math.round(v)), yTickFormat: (v) => fmtComma(v, lightState.norm === "raw" ? 2 : 1) }));
+      xTickFormat: (v) => String(Math.round(v)), yTickFormat: (v) => fmtNumber(v, 3), yTicks: lightState.norm === "peak" ? [0, 0.25, 0.5, 0.75, 1] : undefined }));
     mount(legendHost, legend(series.map((sr) => ({ label: sr.label, cls: sr.cls, dashed: sr.dashed }))));
     const cut = rows.filter((r) => r.covered < 0.98 && !r.isAm).map((r) => `${r.name} cobre ${Math.round(100 * r.covered)} % da janela`);
     mount(noteHost,
@@ -264,7 +264,7 @@ export function viewLight(app) {
       h("section", { class: "card", "aria-labelledby": "lz-h-src" },
         h("h2", { id: "lz-h-src" }, "Espectros"), drop, msgHost, listHost,
         h("div", { class: "row", style: { marginTop: "10px" } },
-          h("button", { type: "button", class: "tertiary small", onclick: () => { lightState.srcs.push(...syntheticExamples().map((s) => ({ ...s, on: true }))); lightState.example = true; lightState.notice = null; draw(); } }, "Usar 3 exemplos sintéticos")),
+          h("button", { type: "button", class: "tertiary small", onclick: () => { lightState.srcs = lightState.srcs.filter((s) => !s.example).concat(syntheticExamples().map((s) => ({ ...s, on: true, example: true }))); lightState.notice = null; draw(); } }, "Usar 3 exemplos sintéticos")),
         h("p", { class: "small muted", style: { margin: "10px 0 0" } }, "Os arquivos ficam só neste navegador.")),
       h("div", { class: "stack" },
         h("section", { class: "card", "aria-labelledby": "lz-h-chart" },

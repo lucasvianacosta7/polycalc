@@ -837,7 +837,9 @@ table.metrics .dot { margin-right: 6px; vertical-align: -1px; }
 .chart-head .tg { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; font-size: 12.5px; color: var(--muted); }
 .metrics-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); margin-top: var(--space-3); }
 table.metrics { border-collapse: collapse; width: 100%; font-size: 13px; }
-table.metrics th, table.metrics td { padding: 8px 12px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table.metrics th, table.metrics td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table.metrics thead th { white-space: normal; vertical-align: bottom; min-width: 96px; }
+table.metrics th[scope="row"], table.metrics thead th:first-child { white-space: normal; min-width: 150px; max-width: 190px; }
 table.metrics th[scope="row"], table.metrics thead th:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); font-weight: 500; }
 table.metrics thead th { background: var(--surface-2); font-weight: 600; }
 table.metrics thead th:first-child { background: var(--surface-2); }
@@ -904,3 +906,5 @@ details.more[open] > summary { margin-bottom: 8px; }
 .seg button .cnt { font-size: 11px; opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
 .seg button[disabled] { opacity: .45; cursor: not-allowed; }
 /* ===== fim do PR2 ===== */
+.chart .line.absorb { stroke: var(--muted); stroke-width: 2.5; stroke-dasharray: 2 4; stroke-linecap: round; }
+.swatch.absorb { border-color: var(--muted); border-top-style: dotted; }

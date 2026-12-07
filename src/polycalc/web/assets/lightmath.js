@@ -150,9 +150,9 @@ export function syntheticExamples() {
   const xs = Array.from({ length: 401 }, (_, i) => 380 + i);
   const mk = (name, f) => ({ name, pts: xs.map((x) => [x, f(x)]) });
   return [
-    mk("Exemplo 1 (azul + fósforo)", (x) => g(x, 450, 10) + g(x, 560, 55, 0.6)),
-    mk("Exemplo 2 (vermelho)", (x) => g(x, 625, 9)),
-    mk("Exemplo 3 (verde)", (x) => g(x, 520, 16)),
+    mk("Exemplo 1 (pico em 450 nm)", (x) => g(x, 450, 10) + g(x, 560, 55, 0.6)),
+    mk("Exemplo 2 (pico em 625 nm)", (x) => g(x, 625, 9)),
+    mk("Exemplo 3 (pico em 520 nm)", (x) => g(x, 520, 16)),
   ];
 }
 
