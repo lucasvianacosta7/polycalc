@@ -16,12 +16,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   exibição (a exportação e o estágio 7 continuam com tudo), e a aba Análise diz quantas e quais séries estão ocultas.
 - **Outras grandezas** (sub-aba de Resultados, só aparece com dados): lê `grandezas_externas.csv` da pasta de dados,
   com estudo, polímero, N, método, grandeza, valor, unidade, arquivo de origem e SHA-256 — para valores calculados
-  fora do PolyCalc (ΔSCF, tripletos, análise de transferência de carga). Linhas inválidas são recusadas e listadas.
+  fora do PolyCalc (ΔSCF, tripletos, análise de transferência de carga). Linhas inválidas do estudo são recusadas e listadas.
 - **Curvas experimentais nos espectros**: `curvas_experimentais.csv` (estudo, polímero, curva, λ, intensidade, origem,
   SHA-256) aparece tracejado e normalizado sobre o espectro calculado do mesmo polímero, com caixa para esconder e uma
   nota de que oligômeros curtos absorvem mais no UV que o polímero.
 - `series_ocultas.json` aceita também `{"ocultar": [...], "renomear": {rótulo: nome}}` para dar a uma série um nome
-  que diga de onde ela veio. Níveis de energia avisa quais protocolos xTB do N não têm HOMO/LUMO (ex.: sem IP/EA).
+  que diga de onde ela veio (só na tela; renomear para um rótulo que já existe é recusado e a aba avisa). Níveis de
+  energia avisa quais protocolos xTB do N não têm HOMO/LUMO (ex.: sem IP/EA).
 - Convergência com N: coluna **Faixa N → ∞**, entre a reta em 1/N com todos os pontos e a reta sem o menor N, com uma
   linha explicando que o valor extrapolado depende da forma.
 - Sprint do primeiro uso (itens 1, 3 e 5 da rodada 1):
