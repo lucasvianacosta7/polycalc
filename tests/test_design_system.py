@@ -440,6 +440,8 @@ def test_r6_failed_send_says_not_sent_only_when_the_package_was_not_copied(ux2_p
     copied, not_copied = ux2_pipeline["r6"]["copied"], ux2_pipeline["r6"]["notCopied"]
     assert copied == {"notSent": False, "unconfirmed": True, "cells": ["não confirmado"]}
     assert not_copied == {"notSent": True, "unconfirmed": False, "cells": ["não enviado"]}
+    refused = ux2_pipeline["r6"]["refused"]   # Censor (#51 r2): falha definitiva depois da cópia
+    assert refused["notSent"] is False and refused["unconfirmed"] is False and refused["cells"] == []
 
 
 def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):

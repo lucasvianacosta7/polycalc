@@ -55,6 +55,9 @@ CASES = {
     "ana@192.0.2.10: Permission denied (publickey); chave ~/.ssh/id_ed25519":
         "<usuário>@<computador de cálculo>: Permission denied (publickey); chave …",
     "xtb 6.7.1, orca 6.1.0": "xtb 6.7.1, orca 6.1.0",
+    # Censor (#51 r1): IP no fim da frase; sequência de 5 números não é IP
+    "Não consegui conectar a 192.0.2.10.": "Não consegui conectar a <endereço IP>.",
+    "versão 1.2.3.4.5": "versão 1.2.3.4.5",
     # o que não é caminho nem usuário@host fica como está (Censor, #48 r1: SMILES com / e @)
     "c1ccc(/C=C/c2ccc(Br)cc2)cc1": "c1ccc(/C=C/c2ccc(Br)cc2)cc1",
     "F/C=C/F": "F/C=C/F",

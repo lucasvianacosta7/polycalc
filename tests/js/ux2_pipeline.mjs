@@ -77,8 +77,9 @@ let pkgDir = null;
 let jobId = null;
 let refreshError = null;       // mensagem do 502 de /refresh (cenário do computador de cálculo)
 let remoteDir = null;          // pasta no computador de cálculo: gravada assim que o pacote é copiado (R6)
+let pipeErrors = [];
 const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: pipeMode, status: pipeStatus, project_uid: "PRJ-TESTE",
-  errors: [], warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: jobId, remote_dir: remoteDir,
+  errors: pipeErrors, warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: jobId, remote_dir: remoteDir,
   created_at: "2026-11-30T12:00:00Z", enabled_stages: ["xtb", "stda", "scan"],
   stage_status: { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
 function route(url) {
@@ -241,14 +242,20 @@ out.remote.lateJob.after = refreshButtons();
 out.remote.lateJob.phraseAfter = modalBody.textContent.includes("clique em Atualizar andamento");
 // R6, condições da Venustas no #51: "não foi enviado" só quando o pacote não foi copiado; copiado e sem confirmação
 // do início, a janela diz que não deu para confirmar (o cálculo pode estar rodando).
-const failedSend = async (dir) => {
+const failedSend = async (dir, errors = []) => {
   timers.clear();
-  pipeMode = "remote"; pipeStatus = "failed"; jobId = null; remoteDir = dir; refreshError = null;
+  pipeMode = "remote"; pipeStatus = "failed"; jobId = null; remoteDir = dir; refreshError = null; pipeErrors = errors;
   await showPipeline("PIPE-TESTE");
   await settle();
   const text = modalBody.textContent;
   return { notSent: text.includes("não foi enviado"), unconfirmed: text.includes("não consegui confirmar se o cálculo começou"),
     cells: [...new Set(find(modalBody, (e) => e.tagName === "td" && e.textContent.startsWith("não ")).map((e) => e.textContent))] };
 };
-out.r6 = { copied: await failedSend("/pasta/remota/PIPE-TESTE"), notCopied: await failedSend(null) };
+out.r6 = {
+  copied: await failedSend("/pasta/remota/PIPE-TESTE", ["Não consegui confirmar o início em calc: o pacote foi copiado, mas a máquina não respondeu"]),
+  notCopied: await failedSend(null, ["Computador de cálculo fora do ar"]),
+  // Censor (#51 r2): sbatch recusado depois da cópia é falha definitiva: nem "não enviado" nem "pode estar rodando".
+  refused: await failedSend("/pasta/remota/PIPE-TESTE", ["Falha na submissão: sbatch: error: invalid partition"]),
+};
+pipeErrors = [];
 console.log(JSON.stringify(out));

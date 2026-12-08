@@ -192,7 +192,8 @@ const HOME_DIR = /(?<!https?:\/\/[^\s"'<>]{0,200})(?:[A-Za-z]:)?[/\\](?:Users|ho
 const SEG = "[^\\s\"'()<>,;:[\\]/\\\\‘’“”]+";
 const ABS_PATH = new RegExp(`(^|[\\s"'=:,‘“]|\\((?=/(?:scratch|prj|work|data|mnt)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
 // R6 (Venustas): IP solto (ex.: "connect to host <IP> port 22") também some.
-const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g;
+// Censor (#51 r1): "(?!\.?\d)" aceita o ponto final da frase ("conectar a <IP>."); "1.2.3.4.5" continua de fora.
+const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/g;
 const USER_AT_HOST = /(?<![A-Za-z0-9._\[@-])[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*/g;
 // Só extensões de arquivo conhecidas: "ana.souza" (login nome.sobrenome) não é arquivo (Venustas, #48 r3).
 const FILE_EXT = /\.(out|log|err|inp|xyz|gbw|csv|json|txt|sh|cube|png|zip|molden|hess|engrad|opt|exe|py|dat|toml)$/i;

@@ -1470,9 +1470,10 @@ def _launch(conn, command: str, q: str, *, queued: bool, profile_name: str, log)
     except subprocess.TimeoutExpired as exc:
         logging.getLogger("polycalc.pipeline").warning("início do cálculo sem resposta: %s", exc)
         try:
-            # "cat" sem arquivo sai com 1 e não escreve nada: a máquina respondeu e o pacote não começou.
+            # "cat" sai com 0 (arquivo lido) ou 1 (sem arquivo: a máquina respondeu e o pacote não começou). Outro
+            # código (ex.: 255 do ssh com a conexão caída) não é resposta da máquina (Censor, #51 r2).
             code, out, _err = conn.run(f"cat {q}/.polycalc_status 2>/dev/null", timeout=30)
-            checked = True
+            checked = code in (0, 1)
         except (subprocess.TimeoutExpired, OSError, env.RemoteError):
             code, out, checked = 1, "", False
         started = code == 0 and bool(out.strip())

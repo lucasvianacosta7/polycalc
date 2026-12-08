@@ -121,8 +121,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   "Falhou" com o pacote já rodando. Agora o run.sh sai com entrada, saída e erro redirecionados, dentro de `sh -c`; se
   o início não responder a tempo, o PolyCalc confere se o pacote começou antes de declarar falha (com fila, avisa que o
   job pode ter sido aceito). A pasta remota fica gravada assim que o pacote é enviado. Quando a conferência também não
-  responde, a mensagem diz que não deu para confirmar o início (o cálculo pode estar rodando); a janela só diz "não foi
-  enviado" quando o pacote não chegou a ser copiado, e senão mostra "não confirmado".
+  responde (ou o ssh cai), a mensagem diz que não deu para confirmar o início (o cálculo pode estar rodando). A janela
+  só diz "não foi enviado" quando o pacote não chegou a ser copiado e só mostra "não confirmado" nesse início sem
+  resposta; uma recusa da fila é falha comum. IP no fim da frase também some.
 - Privacidade (R6): mensagens das tarefas (Visão geral, Cálculos, varredura) e notas do plano passam pelo mesmo filtro
   das outras telas; IP solto também some.
 - Privacidade nas telas (R5): a ficha da execução (pasta, arquivos, parâmetros, metadados, avisos), a janela do cálculo,

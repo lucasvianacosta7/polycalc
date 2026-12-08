@@ -267,6 +267,24 @@ def test_r6_launch_and_check_timeout_says_it_could_not_confirm(settings, package
     assert "não começou" not in msg and "não foi enviado" not in msg and "pacote foi copiado" in msg
 
 
+class _DroppedConn(_SlowConn):
+    """O início estoura o tempo e a conferência volta com 255 (ssh sem conexão), sem exceção."""
+
+    def run(self, command, timeout=120):
+        self.commands.append(command)
+        if len(self.commands) == 1:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return 255, "", "ssh: connect to host maquina.exemplo port 22: Operation timed out"
+
+
+def test_r6_check_answered_by_ssh_failure_is_not_a_machine_answer(settings, package):
+    """Censor (#51 r2): o ssh devolve 255 sem exceção quando a conexão cai; isso não diz que o pacote não começou."""
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_DroppedConn(""))
+    msg = str(caught.value)
+    assert msg.startswith("Não consegui confirmar o início em calc") and "não começou" not in msg
+
+
 def test_r6_queue_timeout_warns_the_job_may_have_been_accepted(settings, package):
     profile = env.get_profile(settings, "calc")
     env.save_profile(settings, {**profile, "scheduler": "slurm"})

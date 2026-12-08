@@ -900,8 +900,12 @@ const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
 // Envio ao computador de cálculo que falhou antes de virar job e antes de o pacote ser copiado: nada rodou nem está na
 // fila. R6 (condição da Venustas no #51): com o pacote copiado (remote_dir) e o início sem confirmação, o cálculo pode
 // estar rodando; aí a tela diz "não confirmado", nunca "não foi enviado".
+// Censor (#51 r2): só as duas falhas de início sem resposta (fila ou conferência) são "não confirmado"; elas começam por
+// UNCONFIRMED_START (service._launch). Um sbatch recusado depois da cópia é falha definitiva: nem uma coisa nem outra.
+const UNCONFIRMED_START = "Não consegui confirmar o início";
 const isNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !r.remote_dir;
-const isUnconfirmed = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !!r.remote_dir;
+const isUnconfirmed = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id
+  && (r.errors || []).some((e) => String(e).startsWith(UNCONFIRMED_START));
 const unsentLabel = (r) => isNotSent(r) ? "não enviado" : isUnconfirmed(r) ? "não confirmado" : null;
 // Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
 const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
