@@ -12,7 +12,7 @@ import subprocess
 import time
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from sqlalchemy import select
@@ -1303,7 +1303,10 @@ def finalize(db: Database, settings: Settings, uid: str, failure: str | None = N
                 MonomerUnit.uid.in_(monomer_uids), CalculationRun.superseded.is_(False)))
             if r.module in MODULES and MODULES[r.module].mode != "planned"})
         n_runs = len(pipe.run_uids or [])
-        where = (f" Os arquivos completos continuam no cluster, em {pipe.remote_dir}; só as saídas leves foram baixadas."
+        # Sem o caminho remoto: ele traz o usuário do cluster (/home/<usuário>/…) e iria para a tela, para a central
+        # de avisos e para o e-mail do vigia. Basta o perfil e o nome da pasta do pacote.
+        where = (f" Os arquivos completos continuam no computador de cálculo{' ' + pipe.profile_name if pipe.profile_name else ''}, na pasta "
+                 f"{PurePosixPath(pipe.remote_dir).name}; só as saídas leves foram baixadas."
                  if pipe.mode == "remote" and pipe.remote_dir else "")
     table = ""
     if modules:

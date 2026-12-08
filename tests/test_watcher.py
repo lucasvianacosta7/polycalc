@@ -289,6 +289,28 @@ def test_ac16_5_a_failed_run_also_notifies_with_the_reason(world):
     assert [n["kind"] for n in news] == ["failed"] and "TIMEOUT" in news[0]["message"]
 
 
+
+@pytest.mark.parametrize("ending", ["completed", "failed"])
+def test_ac16_5_notices_name_the_profile_and_folder_but_never_the_remote_path(world, ending):
+    """O caminho remoto traz o usuário do cluster; o aviso (tela, central e e-mail do vigia) diz só perfil e pasta."""
+    _, uid = remote_pipeline(world)
+    if ending == "completed":
+        world["conn"].status = "completed\n"
+    else:
+        world["conn"].squeue, world["conn"].sacct = "", "TIMEOUT\n"
+    from polycalc.pipeline import service
+
+    service.refresh_remote(world["db"], world["settings"], uid)
+    with world["db"].session() as s:
+        remote_dir = s.query(PipelineRun).filter_by(uid=uid).one().remote_dir
+    assert remote_dir and remote_dir.startswith(PROFILE["remote_dir"])
+    news = notifications(world)
+    assert len(news) == 1
+    text = news[0]["title"] + " " + news[0]["message"]
+    assert remote_dir not in text and PROFILE["remote_dir"] not in text and PROFILE["username"] not in text
+    assert "computador de cálculo pbs1" in text and remote_dir.rsplit("/", 1)[-1] in text
+
+
 # ---------------------------------------------------------------- AC-16-6
 
 
