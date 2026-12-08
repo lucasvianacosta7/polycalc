@@ -308,7 +308,29 @@ def test_ac16_5_notices_name_the_profile_and_folder_but_never_the_remote_path(wo
     assert len(news) == 1
     text = news[0]["title"] + " " + news[0]["message"]
     assert remote_dir not in text and PROFILE["remote_dir"] not in text and PROFILE["username"] not in text
-    assert "computador de cálculo pbs1" in text and remote_dir.rsplit("/", 1)[-1] in text
+    assert "computador de cálculo “pbs1”" in text and remote_dir.rsplit("/", 1)[-1] in text
+
+
+def test_ac16_5_partial_collection_error_reaches_the_failed_notice_without_the_remote_path(world, monkeypatch):
+    """Venustas (#47 r1): se a coleta parcial também falha, o stderr do cd/tar cita a pasta remota com o usuário. O aviso
+    "falhou" e o erro gravado no pipeline dizem só que os parciais não vieram; o original fica no log local."""
+    _, uid = remote_pipeline(world)
+    world["conn"].squeue, world["conn"].sacct = "", "TIMEOUT\n"
+
+    def broken(remote, local_parent, level="summary"):
+        raise env.RemoteError(f"Falha ao buscar resultados: cd: {remote}: No such file or directory "
+                              f"({PROFILE['username']}@{PROFILE['host']})")
+
+    monkeypatch.setattr(world["conn"], "get_results", broken)
+    from polycalc.pipeline import service
+
+    service.refresh_remote(world["db"], world["settings"], uid)
+    news = notifications(world)
+    assert [n["kind"] for n in news] == ["failed"]
+    text = news[0]["message"] + " " + " ".join(pipeline_row(world, uid)["errors"])
+    assert "TIMEOUT (e não consegui baixar os resultados parciais)" in text
+    for private in (PROFILE["remote_dir"], PROFILE["username"], PROFILE["host"], "No such file"):
+        assert private not in text
 
 
 # ---------------------------------------------------------------- AC-16-6

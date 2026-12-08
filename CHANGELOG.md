@@ -114,6 +114,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ### Corrigido
 - Privacidade: os avisos "cálculos terminaram" e "o cálculo falhou" (tela, central de avisos e e-mail do vigia) não
   trazem mais o caminho remoto com o usuário do cluster; dizem só o perfil do computador de cálculo e a pasta do pacote.
+  Se a coleta parcial também falhar, o aviso diz só que os resultados parciais não vieram (o erro cru fica no log local).
 - Cartão de resultados: o gap óptico é a energia da 1ª excitação permitida (não a do pico λmax, que pode ser uma
   transição mais alta). Convergência com N em λmax usa a transição mais forte entre todos os estados, como o cartão
   (antes um tamanho com o pico abaixo de 250 nm sumia). Novo cálculo depois de enviar começa vazio.

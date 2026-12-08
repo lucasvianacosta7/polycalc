@@ -1305,8 +1305,8 @@ def finalize(db: Database, settings: Settings, uid: str, failure: str | None = N
         n_runs = len(pipe.run_uids or [])
         # Sem o caminho remoto: ele traz o usuário do cluster (/home/<usuário>/…) e iria para a tela, para a central
         # de avisos e para o e-mail do vigia. Basta o perfil e o nome da pasta do pacote.
-        where = (f" Os arquivos completos continuam no computador de cálculo{' ' + pipe.profile_name if pipe.profile_name else ''}, na pasta "
-                 f"{PurePosixPath(pipe.remote_dir).name}; só as saídas leves foram baixadas."
+        where = (f" Os arquivos completos continuam no computador de cálculo{f' “{pipe.profile_name}”' if pipe.profile_name else ''}, "
+                 f"na pasta {PurePosixPath(pipe.remote_dir).name}; para cá vieram só os arquivos pequenos, usados nos resultados."
                  if pipe.mode == "remote" and pipe.remote_dir else "")
     table = ""
     if modules:
@@ -1553,7 +1553,10 @@ def _refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> di
                 _fetch_diagnosis(conn, remote_dir, root)
                 import_results(db, settings, uid, root, announce=False)
             except Exception as exc:  # noqa: BLE001 - o motivo da falha é o que importa
-                state = f"{state} (e a coleta parcial falhou: {exc})"
+                # Venustas (#47 r1): o erro cru traz o stderr do cd/tar com a pasta remota (/home/<usuário>/…). O aviso
+                # diz só o que aconteceu; o original fica no log local.
+                logging.getLogger("polycalc.pipeline").warning("coleta parcial de %s falhou: %s", uid, exc)
+                state = f"{state} (e não consegui baixar os resultados parciais)"
             what = ("não está mais na fila do cluster e o pacote não terminou" if cast(str, state).startswith("NOT_IN_QUEUE")
                     else f"saiu do cluster sem concluir: {state}")
             reason = f"O job {job_id} {what}."
