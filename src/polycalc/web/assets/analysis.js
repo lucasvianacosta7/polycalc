@@ -687,7 +687,7 @@ export async function tabAnalysis(project, body) {
           h("span", { style: { width: `${(100 * (s.f ?? 0)) / maxF}%` } }), h("em", {}, fmtNumber(s.f ?? 0, 3))),
         h("div", { class: "tr-stack", role: "img", title: rest ? `não listado na saída: ${rest}%` : null,
           "aria-label": [...s.contributions.slice(0, 4).map((c, i) => `${c.from} para ${c.to}: ${shares[i]}%`), ...(rest ? [`não listado na saída: ${rest}%`] : [])].join("; ") },
-          s.contributions.map((c) => h("span", { class: `pc-${cat(c)}`, style: { width: `${(100 * c.weight) / total}%` }, title: `${c.from} → ${c.to}: ${Math.round(100 * c.weight / total)}% (orbitais ${c.from_idx} → ${c.to_idx})` }))),
+          s.contributions.map((c, i) => h("span", { class: `pc-${cat(c)}`, style: { width: `${(100 * c.weight) / total}%` }, title: `${c.from} → ${c.to}: ${shares[i]}% (orbitais ${c.from_idx} → ${c.to_idx})` }))),
         h("div", { class: "small" }, [...s.contributions.slice(0, 3).map((c, i) => `${c.from}→${c.to} ${shares[i]}%`),
           ...(rest ? [`não listado ${rest}%`] : [])].join(" · ")));
     };

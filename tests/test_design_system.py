@@ -595,7 +595,7 @@ def test_r5_g1_xtb_run_sheet_says_orbital_levels_are_not_the_summary_values(ux2_
     assert empty_vipea is None   # Venustas (#49 r1): sem --vipea o parser grava IP/EA vazios; aí não há nota
     assert "não é o HOMO do resumo" in homo and "−IP" in homo
     assert "não é o gap do resumo" in gap and "IP − EA" in gap
-    assert no_vipea is None and dft is None   # sem IP/EA o resumo usa os orbitais; DFT idem
+    assert no_vipea is None and dft is None   # sem IP/EA no xTB, ou fora do xTB: sem nota
 
 
 def test_leigo_r1_item3_plain_progress(ux2_nav):
