@@ -1128,6 +1128,7 @@ function sentNote(view, uid = null, pkg = false) {
   const cls = { ok: "ok-line", warn: "callout warn", fail: "callout fail", info: "small" }[view.tone];
   return h("div", { class: cls }, view.text, open ? " " : null, open);
 }
+
 // R7 (G2), textos da Venustas (#58 r1).
 const AMBIGUOUS_ENDS = "Esta unidade tem mais de um anel ou grupo ligado: o PolyCalc não sugere as pontas. Escolha os átomos por onde a cadeia continua e confira a prévia com 2 unidades.";
 const DIMER_HINT = "Veja a ligação nova, entre as duas cópias. Ela deve unir os átomos por onde a cadeia do polímero continua, e não um grupo lateral, mesmo que esse grupo seja um anel.";
