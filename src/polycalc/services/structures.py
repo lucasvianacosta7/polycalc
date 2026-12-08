@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import unicodedata
 from dataclasses import asdict
 from typing import Any, cast
 
@@ -387,7 +388,9 @@ def import_units_csv(s: Session, project: Project, content: str, n_values: list[
 
 
 def safe_name(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("_") or "item"
+    # R7 (L4): acento sai sem virar "_" ("Polímero 1" → "Polimero_1", não "Pol_mero_1").
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", plain).strip("_") or "item"
 
 
 # --------------------------------------------------------------------------- #

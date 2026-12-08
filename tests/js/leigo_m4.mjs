@@ -84,6 +84,7 @@ let BATCH = null;
 let FAIL_POST = false;
 // Venustas e Censor (#60 r2): contagem de leituras e de conferências, conferência fora do ar e pedido que demora.
 let READS = 0, PREFLIGHTS = 0, PREFLIGHT_DOWN = false, holdPost = null;
+let PREVIEW_ERR = null;   // R7 (L7): prévia recusada
 function route(url, body) {
   if (url === "/api/pipeline/PIPE-M4") { READS += 1; return RUN ?? { __status: 500, error: { message: "sem execução" } }; }
   if (url === "/api/pipeline/batch" && body) { sentBodies.push(body); return BATCH; }
@@ -95,6 +96,7 @@ function route(url, body) {
     return FAIL_POST ? { __status: 500, error: { message: "Falha sintética do pedido." } } : { uid: "PIPE-M4" };
   }
   if (url === "/api/structures/preview") {
+    if (PREVIEW_ERR) return { valid: false, error: PREVIEW_ERR };
     return { valid: true, kind: "wildcard_smiles", summary: { warnings: [] }, depiction: { svg: "", width: 10, height: 10, atoms: [] },
       repeat_unit: { template_smiles: body?.smiles || "", tail_atom_idx: 0, head_atom_idx: 1 } };
   }
@@ -143,6 +145,16 @@ const has = (t) => app.textContent.includes(t);
 const openLink = () => walk(app).find((e) => e.getAttribute("data-focus") === "sent-open");
 await setSmiles("[*:1]c1ccc([*:2])s1");
 const out = { before: btn() };
+// R7 (L1, L3): o resumo do passo 3 mostra o SMILES e os tamanhos; o perfil sem fila não ganha "(none)"; o modo diz
+// "computador de cálculo", não "cluster"; a caixa de lote não repete a variante.
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Continuar: Executar →"), "click");
+await settle();
+const sumText = walk(app).find((e) => e.tagName === "ul" && e.className === "sumlist")?.textContent ?? "";
+out.l1 = { smiles: sumText.includes("[*:1]c1ccc([*:2])s1"), sizes: sumText.includes("s1 · 1, 2 e 3 unidades"),
+  desc: sumText.includes("Descritores (RDKit, Mordred)"), doubleParen: sumText.includes(") ("),
+  batch: app.textContent.includes(" Aplicar a todos os polímeros do projeto escolhido") && !app.textContent.includes("(na variante escolhida)") };
+out.l3 = { profile: walk(app).filter((e) => e.tagName === "option" && e.getAttribute("value") === "calc").map((o) => o.textContent),
+  modeLabel: has("Enviar ao computador de cálculo"), cluster: has("Enviar ao cluster") };
 await send();
 out.sent = sentBodies.length;
 out.after = { ...btn(), pronto: has("Pronto para executar"), link: openLink()?.textContent ?? null,
@@ -291,4 +303,13 @@ out.table = {
   unread: view("remote", null, { readFailed: true }),
   packagePreparing: view("package", { status: "preparing", mode: "package", errors: [] }),
 };
+// R7 (L7): nome do polímero no campo do SMILES. O erro de sintaxe ganha a explicação do que é SMILES; outro erro, não.
+const { SMILES_HELP } = await import(pathToFileURL(path.join(assets, "pipeline.js")).href);
+PREVIEW_ERR = { code: "SYNTAX_ERROR", message: "SMILES com erro de sintaxe." };
+await setSmiles("Politiofeno");
+out.l7 = { syntax: has(SMILES_HELP) };
+PREVIEW_ERR = { code: "SANITIZE_ERROR", message: "Valência impossível." };
+await setSmiles("[*:1]C(C)(C)(C)(C)[*:2]");
+out.l7.other = has(SMILES_HELP);
+PREVIEW_ERR = null;
 console.log(JSON.stringify({ ...out, errors }));

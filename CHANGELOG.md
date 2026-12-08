@@ -121,6 +121,20 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Itens leves da rodada R7 (L1–L9):
+  - o resumo do passo 3 mostra o SMILES com as pontas e os tamanhos ("1, 2 e 3 unidades"), sem
+    "(RDKit, Mordred) (RDKit / Mordred)", e a caixa de lote não repete a variante;
+  - no envio ao computador de cálculo, "Ver resultados" e "Baixar pacote" esperam o cálculo terminar, e
+    "Atualizar andamento" some depois de concluído;
+  - o modo de envio se chama "Enviar ao computador de cálculo"; perfil sem fila aparece só pelo nome (sem "(none)") e
+    como "sem fila" em Ambiente; a janela diz "nº 123 no computador de cálculo", não "job 123";
+  - nomes de pasta tiram o acento em vez de trocá-lo por "_" ("Polímero 1" → `Polimero_1`); "1 oligômero" e
+    "1 dataset" no singular;
+  - o eixo y do espectro diz "força do oscilador (f)";
+  - com o LUMO do xTB acima de zero, a tabela por tamanho traz a mesma ressalva do gráfico de níveis (EA negativa);
+  - SMILES com erro de sintaxe (por exemplo, o nome do polímero no campo) explica o que é SMILES, com um exemplo;
+  - a aba Cálculos começa pelo que está acontecendo (Tarefas, Execuções); importar e o catálogo vêm depois, e o
+    exemplo de pasta não é uma pasta pessoal.
 - Depois de enviar (R7, M4): o passo 3 segue o estado real do que foi pedido, relido a cada 3 s enquanto ele pode
   mudar (a cada 30 s depois de "Enviado", até terminar ou falhar): "Enviando…", "✓ Enviado ao computador de cálculo"
   (com o job), "Calculando" (neste computador), "Gerando…", "✓ Pacote gerado", "Não confirmado" ou "Concluído", com o

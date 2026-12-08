@@ -203,7 +203,9 @@ def test_r7_m1_m2_m3_one_send_state_on_every_screen(nav):
     assert card.startswith("Cálculo no computador de cálculo") and "Abrir o envio" in card and empty is None
     assets = Path(__file__).parent.parent / "src" / "polycalc" / "web" / "assets"
     app = (assets / "app.js").read_text(encoding="utf-8")
-    # Cálculos: o mesmo bloco, que também relê as tarefas (a aba não abre no DOM mínimo)
+    calc_page = pages["#/p/PRJ-SINT1/calculations"]   # R7 (L8): a aba passou a abrir no DOM mínimo (parentElement)
+    assert "Polímero vivo · Calculando no computador de cálculo" in calc_page and "Preparação do envio · Polímero vivo" in calc_page
+    # Cálculos: o mesmo bloco, que também relê as tarefas
     calc = app.split("async function tabCalculations", 1)[1].split("\nasync function ", 1)[0]
     assert 'api.get("/api/pipeline?limit=50")' in calc and "jobsTable(jobs.slice(0, 8), pipes)" in calc
     assert "liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => keepFocus(tasksHost, () => mount(tasksHost, jobsTable(jobs.slice(0, 8), all)))" in calc

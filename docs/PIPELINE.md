@@ -59,7 +59,7 @@ confira os nomes de materiais e os monitores.
 |---|---|
 | **Pacote para download** | Gera geometria, entradas e `run.sh` num `.zip`. Você roda onde quiser (`bash run.sh`) e depois usa *Importar resultados* no detalhe da execução. |
 | **Executar neste computador** | Roda o `run.sh` com os programas configurados em **Ambiente → Programas** e acompanha cada etapa por oligômero. No fim, importa os resultados. |
-| **Enviar ao cluster** | Antes de enviar, confere memória pedida × RAM do nó, input × script de fila e nós down/excluídos ([`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)); depois envia o pacote por SSH (`scp`), submete com `sbatch`/`qsub` (ou `nohup` sem fila), consulta o andamento em *Consultar cluster* e, ao terminar, baixa só as saídas leves e importa os resultados. |
+| **Enviar ao computador de cálculo** (cluster) | Antes de enviar, confere memória pedida × RAM do nó, input × script de fila e nós down/excluídos ([`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)); depois envia o pacote por SSH (`scp`), submete com `sbatch`/`qsub` (ou `nohup` sem fila), consulta o andamento em *Consultar cluster* e, ao terminar, baixa só as saídas leves e importa os resultados. |
 
 O `run.sh` grava `.polycalc_status` em cada etapa e pula etapas cujo pré-requisito falhou. Os resultados
 entram no histórico como execuções comuns, com proveniência, checagem de fórmula e SHA-256, e aparecem

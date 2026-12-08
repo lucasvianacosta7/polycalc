@@ -276,4 +276,23 @@ await settle();
 out.m3 = { badge: find(modalBody, (e) => e.tagName === "span" && e.className.startsWith("badge")).map((e) => e.textContent)[0],
   cells: [...new Set(find(modalBody, (e) => e.tagName === "td").map((e) => e.textContent))] };
 stageOverride = null; timers.clear();
+// R7 (L2, L9): envio ao computador de cálculo coletando, com execuções e pacote gravados: nem "Ver resultados" nem
+// "Baixar pacote" antes de terminar; concluído, os dois aparecem e o botão "Atualizar andamento" some.
+const remoteLinks = async (status) => {
+  timers.clear();
+  pipeMode = "remote"; pipeStatus = status; jobId = "4242"; remoteDir = "/pasta/remota/PIPE-TESTE"; pkgDir = "/pacotes/PIPE-TESTE"; refreshError = null;
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  const anchors = find(modalBody, (e) => e.tagName === "a").map((a) => a.textContent);
+  const res = { results: anchors.filter((t) => t === "Ver resultados").length, download: anchors.filter((t) => t.includes("Baixar pacote")).length,
+    refresh: find(modalBody, (e) => e.tagName === "button" && e.textContent.includes("Atualizar andamento")).length,
+    subtitle: modalBody.textContent.includes("· nº 4242 no computador de cálculo") && !modalBody.textContent.includes("job 4242") };
+  const lst = recentRuns({ pollers: new Set() });
+  await lst.draw();
+  res.listResults = find(lst.host, (e) => e.tagName === "a" && e.textContent === "Ver resultados" && e.getAttribute("data-focus") === "results:PIPE-TESTE").length;
+  timers.clear();
+  return res;
+};
+out.l2 = { collecting: await remoteLinks("collecting"), completed: await remoteLinks("completed") };
+pkgDir = null; remoteDir = null; jobId = null;
 console.log(JSON.stringify(out));

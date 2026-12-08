@@ -64,6 +64,7 @@ const spectrum = (n) => {
       { state: 4, energy_eV: 1239.84193 / (c - 40), wavelength_nm: c - 40, oscillator_strength: 0.1 }] };
 };
 let CONV_N = [1, 2, 3];
+let LUMO_UP = 0;   // R7 (L6): LUMO acima de zero (EA negativa), sintético
 const SPEC_PRM = { method: "stda", solvation: "alpb", solvent: "chloroform" };
 function route(url) {
   const u = new URL(url, "http://x"); const q = Object.fromEntries(u.searchParams);
@@ -76,7 +77,7 @@ function route(url) {
   }
   if (u.pathname.endsWith("/levels")) {
     const n = Number(q.n_units);
-    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", run_uid: `RUN-X${n}`, homo: -6.0, lumo: -6.0 + GAP[n], gap: GAP[n], origin: {} }] }], missing: [] };
+    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", run_uid: `RUN-X${n}`, homo: -6.0, lumo: -6.0 + GAP[n] + LUMO_UP, gap: GAP[n], origin: {} }] }], missing: [] };
   }
   // R6 (E-4): oligômeros do estudo e parâmetros da execução dos níveis. Dados sintéticos.
   if (u.pathname.endsWith("/oligomers")) {
@@ -106,9 +107,9 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap, transitionShares, calculatedLine } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
-const { spectrumChart } = await imp("ui.js");
+const { spectrumChart, SPECTRUM_Y_LABEL } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
 const out = {};
 // Venustas (#55 r1): fase igual nas duas etapas diz uma vez; sTDA sem registro de solvatação não ganha fase inventada.
@@ -164,7 +165,10 @@ const sp = spectrumChart({ wavelength_nm: Array.from({ length: 141 }, (_, i) => 
   sticks: [{ state: 1, wavelength_nm: 300, oscillator_strength: 0.6 }] });
 const texts = find(sp, (e) => e.tagName === "text").map((e) => [e.getAttribute("text-anchor"), e.textContent]);
 out.spectrum = { x: texts.filter(([a, t]) => a === "middle" && /^\d+$/.test(t)).map(([, t]) => Number(t)),
-  y: texts.filter(([a]) => a === "end").map(([, t]) => t) };
+  y: texts.filter(([a]) => a === "end").map(([, t]) => t),
+  // R7 (L5): o eixo y diz o que é f
+  yLabel: find(sp, (e) => e.tagName === "text" && (e.getAttribute("transform") || "").startsWith("rotate(-90")).map((e) => e.textContent),
+  yLabelConst: SPECTRUM_Y_LABEL };
 
 // 4) Nome de arquivo e gap óptico.
 out.names = [safeFileName("Polímero 1_N3_resultados.csv"), safeFileName("Açaí/ç?*_N1_espectro.png")];
@@ -191,4 +195,17 @@ await tabAnalysis({ uid: "PRJ-R5" }, body2);
 await settle(); await settle();
 const card2 = find(body2, (e) => e.tagName === "section" && has(e, "answer"))[0];
 out.coincide = find(card2, (e) => has(e, "answer-item")).map((e) => e.textContent)[4];
+// 8) R7 (L6): com o LUMO do xTB acima de zero, a tabela por tamanho traz a ressalva; abaixo de zero, não.
+const lumoNote = async () => {
+  const b = new Element("div");
+  await tabAnalysis({ uid: "PRJ-R7" }, b);
+  await settle(); await settle();
+  const c = find(b, (e) => e.tagName === "section" && has(e, "answer"))[0];
+  const sz = find(c, (e) => has(e, "answer-sizes"))[0];
+  return sz ? find(sz, (e) => e.getAttribute("role") === "note" && e.textContent === POSITIVE_LUMO_NOTE).length : null;
+};
+out.lumoNote = { below: await lumoNote() };
+LUMO_UP = 10;
+out.lumoNote.above = await lumoNote();
+LUMO_UP = 0;
 console.log(JSON.stringify(out));

@@ -14,7 +14,7 @@ const FETCH_OPTIONS = [
 // Memória do PBS (revisão de UX A1): o que o campo faz, em uma frase, e a conta que o pesquisador precisa fazer.
 const MEM_HELP = "Memória pedida ao PBS (#PBS -l mem=), usada só com PBS. Precisa cobrir núcleos × MaxCore das etapas do ORCA: se faltar, o nó encerra o cálculo. Vazio = não pede memória (vale a padrão da fila). Com Slurm este campo não é usado.";
 
-// Resumo do que o perfil pede ao escalonador (revisão de UX A1): confere-se antes de clicar em "Enviar ao cluster".
+// Resumo do que o perfil pede ao escalonador (revisão de UX A1): confere-se antes de enviar ao computador de cálculo.
 function profileSummary(p) {
   if (!p) return [];
   const gb = /^(\d+)gb$/i.exec(p.mem || "");
@@ -31,10 +31,17 @@ function profileSummary(p) {
   return out;
 }
 
+// R7 (L7): o que é SMILES, com um exemplo genérico (uma unidade de tiofeno com as duas pontas).
+export const SMILES_HELP = "SMILES é a estrutura escrita em uma linha de texto, não o nome do polímero. Exemplo, uma unidade de tiofeno: [*:1]c1ccc([*:2])s1. Programas de desenho de moléculas copiam o SMILES de uma estrutura desenhada.";
+
+// R7 (L3): "perfil (none)" dizia o escalonador em código; sem fila, só o nome.
+const profileOption = (p) => (p.scheduler && p.scheduler !== "none" ? `${p.name} (${String(p.scheduler).toUpperCase()})` : p.name);
+
 const MODES = [
   ["package", "Pacote para download", "Gera geometria + entradas + run.sh; você roda onde quiser e importa de volta.", "Offline / ZIP"],
   ["local", "Executar neste computador", "Usa os programas instalados aqui (configure em Ambiente).", "Este PC"],
-  ["remote", "Enviar ao cluster", "Envia por SSH e submete na fila (SLURM/PBS) com um perfil de acesso.", "SSH / Fila"],
+  // R7 (L3): "cluster" e "job" eram palavras de especialista; a tela fala em computador de cálculo.
+  ["remote", "Enviar ao computador de cálculo", "Envia por SSH e põe na fila (Slurm/PBS) com um perfil de acesso.", "SSH / Fila"],
 ];
 
 function loadDraft() {
@@ -465,7 +472,9 @@ export async function viewPipeline(app, ctx) {
   function renderStructure() {
     const pv = state.preview;
     if (!pv.valid) {
-      mount(viewer, h("div", { class: "callout fail" }, pv.error.message));
+      // R7 (L7): quem digita o nome do polímero recebe "erro de sintaxe" sem saber o que é SMILES.
+      mount(viewer, h("div", { class: "callout fail" }, pv.error.message,
+        pv.error.code === "SYNTAX_ERROR" ? h("p", { class: "small", style: { margin: "6px 0 0" } }, SMILES_HELP) : null));
       mount(unitInfo);
       drawSideChains(null);
       return;
@@ -605,7 +614,7 @@ export async function viewPipeline(app, ctx) {
       extra = h("div", {}, h("div", { class: "row" },
         h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; state.modeChosen = true; persist(); drawMode(); recheck(); } },
           h("option", { value: "" }, profiles.length ? "— perfil de acesso —" : "nenhum perfil cadastrado"),
-          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} (${p.scheduler})`))),
+          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, profileOption(p)))),
         cur ? badge(cur.unlocked ? "completed" : "queued", cur.unlocked ? "Desbloqueado" : "Bloqueado") : null,
         cur ? h("button", { type: "button", class: "ghost", onclick: () => unlockDialog(cur, loadEnv) }, cur.unlocked ? "trocar senha" : "desbloquear") : null,
         h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { state.modeChosen = true; await loadEnv(); state.mode = "remote"; state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
@@ -906,6 +915,7 @@ export async function viewPipeline(app, ctx) {
   const goalsHost = h("div", { class: "goals" });
   const toExec = h("button", { type: "button", class: "primary big", onclick: () => go(3) }, "Continuar: Executar →");
   const nOf = () => config.stages.oligomer?.params.n_units || [];
+  const sizesText = () => (nOf().length ? `${nOf().slice(0, -1).join(", ")}${nOf().length > 1 ? " e " : ""}${nOf().at(-1)} unidade${nOf().length > 1 || nOf()[0] > 1 ? "s" : ""}` : "nenhum");
   function drawGoals() {
     const xtb = config.stages.xtb, stda = config.stages.stda;
     const spectrum = !!stda?.enabled;
@@ -916,7 +926,7 @@ export async function viewPipeline(app, ctx) {
     const nInput = h("input", { value: nOf().join(", "), style: { width: "120px" }, "aria-label": "Tamanhos da cadeia (unidades)",
       onchange: (e) => { const list = parseNList(e.target.value); if (list.length) { config.stages.oligomer.params.n_units = list; persist(); drawStages(); recheck(); } drawGoals(); } });
     const nEdit = h("span", { hidden: true }, " ", nInput);
-    const sizes = nOf().length ? `${nOf().slice(0, -1).join(", ")}${nOf().length > 1 ? " e " : ""}${nOf().at(-1)} unidade${nOf().length > 1 || nOf()[0] > 1 ? "s" : ""}` : "nenhum";
+    const sizes = sizesText();
     const fast = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).every((sg) => FIRST_USE_STAGES.includes(sg.id));
     // Nada a calcular (as duas metas desmarcadas e nenhuma etapa de especialista): não deixa seguir para gerar um pacote vazio.
     const expertOnly = schema.stages.some((sg) => config.stages[sg.id]?.enabled && !sg.always_on && !FIRST_USE_STAGES.includes(sg.id));
@@ -953,7 +963,7 @@ export async function viewPipeline(app, ctx) {
     }));
   }
   const stageChain = () => schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on)
-    .map((sg) => sg.program ? `${sg.title} (${sg.program})` : sg.title);
+    .map((sg) => sg.program && !sg.title.includes("(") ? `${sg.title} (${sg.program})` : sg.title);  // R7 (L1): sem "(RDKit, Mordred) (RDKit / Mordred)"
 
   // Passo 3: o que vai ser calculado, com atalho de volta a cada passo.
   const summaryHost = h("ul", { class: "sumlist" });
@@ -962,8 +972,9 @@ export async function viewPipeline(app, ctx) {
     const edit = (n) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); go(n); } }, "editar");
     mount(summaryHost,
       h("li", {}, h("b", {}, "Estrutura"), state.all ? h("span", {}, "todos os polímeros do projeto escolhido")
-        : h("span", {}, `${nameOf()} · `, h("span", { class: "mono" }, state.smiles.trim() || "—"),
-          state.variant !== "full" ? ` · sem cadeias laterais (${state.capWith})` : ""), h("span", { class: "spacer" }), edit(1)),
+        // R7 (L1): o SMILES com as pontas escolhidas ([*:1] e [*:2]) e os tamanhos que vão ser calculados.
+        : h("span", {}, `${nameOf()} · `, h("span", { class: "mono" }, state.preview?.repeat_unit?.template_smiles || state.smiles.trim() || "—"),
+          state.variant !== "full" ? ` · sem cadeias laterais (${state.capWith})` : "", ` · ${sizesText()}`), h("span", { class: "spacer" }), edit(1)),
       h("li", {}, h("b", {}, "Etapas"), h("span", {}, chain.length ? chain.join(" → ") : "nenhuma etapa ligada"), h("span", { class: "spacer" }), edit(2)));
   }
 
@@ -1018,7 +1029,7 @@ export async function viewPipeline(app, ctx) {
     modeHost,
     h("label", { class: "check-row" },
       h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; syncChargeConfirms(); drawSummary(); recheck(); } }),
-      " Aplicar a todos os polímeros do projeto escolhido (na variante escolhida)"),
+      " Aplicar a todos os polímeros do projeto escolhido"),  // R7 (L1): a variante está na linha "Estrutura"
     checkHost, sentSay, chargeHost, submitErrHost,
     h("div", { class: "wz-footer" }, h("button", { type: "button", class: "secondary", onclick: () => go(2) }, "← Etapas"),
       h("span", { class: "spacer" }), runBtn));
@@ -1146,6 +1157,10 @@ const isNotSent = sendNotSent;
 const isUnconfirmed = sendUnconfirmed;
 const unsentLabel = (r) => isNotSent(r) ? "não começou" : isUnconfirmed(r) ? "não confirmado" : null;
 // Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
+// R7 (L2): no envio ao computador de cálculo, as execuções registradas antes do fim são só as geometrias de partida
+// e o pacote é o que foi enviado; "Ver resultados" e "Baixar pacote" esperam o cálculo terminar.
+const REMOTE_BUSY = ["preparing", "queued", "submitted", "running", "collecting"];
+const remoteBusy = (r) => r.mode === "remote" && REMOTE_BUSY.includes(r.status);
 const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
 const REMOTE_POLL_MS = 30000;
 const runCount = (n) => `${n} ${n === 1 ? "execução registrada" : "execuções registradas"} no projeto`;
@@ -1171,7 +1186,7 @@ export function recentRuns(ctx = {}) {
             isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status, sendStatusLabel(r) || undefined)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
-        hasResults(r) && !isPackageReady(r) && !unsentLabel(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+        hasResults(r) && !isPackageReady(r) && !unsentLabel(r) && !remoteBusy(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
           "aria-label": resultsLabel(r) }, "Ver resultados") : null))
         : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
     }
@@ -1413,15 +1428,16 @@ export async function showPipeline(uid) {
       drawnPackage = pkg;
       drawPackage();
     }
-    const canRefresh = p.mode === "remote" && !!p.remote_job_id;  // sem job, o botão fica junto do aviso (acima)
+    // Sem job, o botão fica junto do aviso (acima). R7 (L9): concluído, não há andamento a conferir.
+    const canRefresh = p.mode === "remote" && !!p.remote_job_id && p.status !== "completed";
     if (drawnRefresh !== canRefresh) {
       drawnRefresh = canRefresh;
       mount(refreshHost, canRefresh ? refreshButton() : null);
     }
-    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${unsent}`;
+    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${unsent}|${remoteBusy(p)}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
       drawnLinks = links;
-      keepFocus(linksHost, () => mount(linksHost, packageReady() || unsent ? null : [
+      keepFocus(linksHost, () => mount(linksHost, packageReady() || unsent || remoteBusy(p) ? null : [
         hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
           "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
         p.run_uids.length ? h("span", { class: "small muted" }, runCount(p.run_uids.length)) : null]));
@@ -1440,7 +1456,7 @@ export async function showPipeline(uid) {
     return h("div", { class: "row", style: { marginTop: "6px" } }, file, send);
   }
   async function drawPackage() {
-    const download = p.package_dir ? h("a", { class: "button secondary", href: `/api/pipeline/${uid}/download` }, "⬇ Baixar pacote (.zip)") : null;
+    const download = p.package_dir && !remoteBusy(p) ? h("a", { class: "button secondary", href: `/api/pipeline/${uid}/download` }, "⬇ Baixar pacote (.zip)") : null;
     mount(packageHost, packageReady()
       ? h("div", { class: "callout", role: "note", style: { marginTop: "12px" } },
         h("strong", {}, "Pacote pronto: falta calcular."),
@@ -1494,7 +1510,7 @@ export async function showPipeline(uid) {
   drawLive();
   openModal(
     h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${p.name} · ${uid}`), h("span", { class: "spacer" }), statusHost),
-    h("p", { class: "small muted" }, `${MODES.find((m) => m[0] === p.mode)?.[1]}${p.remote_job_id ? ` · job ${p.remote_job_id}` : ""} · criado ${fmtDate(p.created_at)}`),
+    h("p", { class: "small muted" }, `${MODES.find((m) => m[0] === p.mode)?.[1]}${p.remote_job_id ? ` · nº ${p.remote_job_id} no computador de cálculo` : ""} · criado ${fmtDate(p.created_at)}`),
     liveHost,
     diagHost,
     packageHost,
@@ -1700,7 +1716,7 @@ export async function viewEnvironment(app) {
           h("td", {}, h("strong", {}, p.name)),
           h("td", { class: "mono small" }, h("span", {}, veiled(() => (envShown ? `${p.username}@${p.host}:${p.port} · ` : "")), `${p.auth === "key" ? "chave" : "senha"} `),
             badge(p.unlocked ? "completed" : "queued", p.unlocked ? "Desbloqueado" : "Bloqueado")),
-          h("td", {}, `${p.scheduler}${p.partition ? ` · ${p.partition}` : ""}${p.scheduler === "pbs" && /^\d+gb$/i.test(p.mem || "") ? ` · ${p.mem.slice(0, -2)} GB` : ""}`),
+          h("td", {}, `${p.scheduler === "none" ? "sem fila" : p.scheduler}${p.partition ? ` · ${p.partition}` : ""}${p.scheduler === "pbs" && /^\d+gb$/i.test(p.mem || "") ? ` · ${p.mem.slice(0, -2)} GB` : ""}`),
           h("td", { class: "mono small" }, veiled(() => (!p.remote_dir ? "—" : envShown ? p.remote_dir : "definida"))),
           h("td", {}, h("div", { class: "row" },
             h("button", { class: "ghost small", onclick: async (e) => { e.target.disabled = true; const r = await api.post(`/api/environment/profiles/${encodeURIComponent(p.name)}/test`); toast(testMessage(p, r), r.ok ? "info" : "error"); e.target.disabled = false; } }, "testar"),

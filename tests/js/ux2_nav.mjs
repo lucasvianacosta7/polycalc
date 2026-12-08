@@ -19,6 +19,7 @@ class Node {
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { this.replaceChildren(String(v)); }
   get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n.root === true; }
+  get parentElement() { return this.parentNode; }   // aba Cálculos: a caixa de orbital esconde o pai
 }
 class Text extends Node { constructor(t) { super(); this.data = t; } get textContent() { return this.data; } }
 class Element extends Node {
@@ -379,7 +380,8 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
   globalThis.FormData = realFormData;
   const mailSent = sent["POST /api/watch/mail"] || {};
   const mailKept = { host: mailSent.host, user: mailSent.user };
-  results["env-m5"] = { hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle, sameToggle, mailClosed,
+  const noQueue = hidden.includes("sem fila") && !/\bnone\b/.test(hidden);   // R7 (L3): perfil sem fila não mostra "none"
+  results["env-m5"] = { noQueue, hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle, sameToggle, mailClosed,
     keptPage: updatesAfter === updates, typedHidden, imapDom: hiddenDom.includes("imap.example.org") || againDom.includes("imap.example.org"),
     mailKept, hiddenDom: has(hiddenDom), againDom: has(againDom), savedHidden, shownField, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
 }
@@ -649,7 +651,30 @@ for (const [k, files] of [["com", { csv: "s.csv", xlsx: "s.xlsx", sobre: "s.sobr
   sobreLink[k] = a ? a.getAttribute("href") : null;
 }
 DATASETS = [];
+// R7 (L4): "1 oligômero", "1 dataset" no singular (lista de estudos e trilho da visão geral). (L8): na aba Cálculos,
+// primeiro o que está acontecendo (Tarefas, Execuções), depois importar e o catálogo; exemplo de pasta sem pasta de Mac.
+const light = { plural: {} };
+for (const n of [1, 2]) {
+  Object.assign(PROJECT, { n_oligomers: n, n_datasets: n });
+  globalThis.location.hash = "#/projects";
+  await route(); await settle(); await settle();
+  const list = appEl.textContent;
+  globalThis.location.hash = "#/p/PRJ-SINT1";
+  await route(); await settle(); await settle();
+  const trail = find(appEl, (e) => e.tagName === "ol" && e.className === "trail").map((e) => e.textContent)[0] ?? "";
+  light.plural[n] = { list: list.includes(n === 1 ? "· 1 oligômero · 1 dataset ·" : "· 2 oligômeros · 2 datasets ·"),
+    trail: trail.includes(n === 1 ? "1oligômero" : "2oligômeros") && !(n === 1 && trail.includes("1oligômeros")) };
+}
+Object.assign(PROJECT, { n_oligomers: 1, n_datasets: 0 });
+globalThis.location.hash = "#/p/PRJ-SINT1/calculations";
+await route(); await settle(); await settle();
+light.calcOrder = find(appEl, (e) => (e.tagName === "h2" || e.tagName === "h3")
+  && ["Tarefas", "Execuções", "Importar resultados de uma pasta", "Módulos disponíveis"].includes(e.textContent)).map((e) => e.textContent);
+light.placeholder = find(appEl, (e) => e.tagName === "input" && (e.getAttribute("placeholder") || "").startsWith("pasta com as saídas"))
+  .map((e) => e.getAttribute("placeholder"));
+light.macPath = find(appEl, (e) => (e.getAttribute?.("placeholder") || "").includes("/Users/")).length;
 console.log(JSON.stringify({
+  light,
   dataNote, xlsxNote, xlsxRow, sobreLink,
   tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, liveFilter, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
