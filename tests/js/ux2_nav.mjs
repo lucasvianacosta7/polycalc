@@ -343,6 +343,9 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
   for (const fn of toggle.listeners?.click || []) await fn({ target: toggle });
   await settle(); await settle();
   const typedHidden = { dom: dom(appEl).includes("/home/fulano"), hint: xtbField.getAttribute("placeholder") };
+  // Venustas (#62 r3): no campo oculto, digitar e apagar não troca o caminho guardado por vazio.
+  for (const v of ["x", ""]) { xtbField.value = v; for (const fn of xtbField.listeners?.input || []) await fn({ target: xtbField }); }
+  typedHidden.cleared = xtbField.value === "" && xtbField.getAttribute("placeholder") === "…/xtb (oculto)";
   const saveAgain = find(appEl, (e) => e.tagName === "button" && e.textContent === "Salvar caminhos")[0];
   for (const fn of saveAgain?.listeners?.click || []) await fn({ target: saveAgain });
   await settle(); await settle();

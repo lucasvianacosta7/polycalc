@@ -1383,11 +1383,12 @@ export async function viewEnvironment(app) {
   const toolRows = Object.entries(tools).filter(([k]) => k !== "LUMERICAL").map(([k, t]) => {
     // Censor e Venustas (#62 r2): caminho com pasta pessoal fica fora do DOM até "mostrar" (só a dica encurtada), o
     // salvo e também o digitado e não salvo; salvar com ele oculto grava o caminho guardado aqui.
-    let current = t.configured || "";
-    inputs[k] = h("input", { "aria-label": `Caminho do ${t.label}`, autocomplete: "off", oninput: (e) => { current = e.target.value; } });
+    let current = t.configured || "", veiledPath = "";  // veiledPath: o caminho que está fora do campo agora
+    inputs[k] = h("input", { "aria-label": `Caminho do ${t.label}`, autocomplete: "off", oninput: (e) => { current = e.target.value || veiledPath; } });
     kept[k] = () => current;
     const paintInput = () => {
       const masked = !envShown && hidePaths(current) !== current;
+      veiledPath = masked ? current : "";
       inputs[k].value = masked ? "" : current;
       inputs[k].setAttribute("placeholder", masked ? `${hidePaths(current)} (oculto)` : `${t.default_binary} (PATH)`);
     };
@@ -1430,7 +1431,7 @@ export async function viewEnvironment(app) {
               if (!window.confirm(`Remover o perfil «${p.name}»? A senha desta sessão também é esquecida.`)) return;
               await api.del(`/api/environment/profiles/${encodeURIComponent(p.name)}`); viewEnvironment(app); } }, "remover")))))))) : h("div", { class: "empty soft" }, glyph("repeat"), "Nenhum perfil cadastrado.")),
     h("div", { class: "card" }, h("h2", {}, "Programas neste computador"),
-      h("p", { class: "small muted" }, "Deixe em branco para procurar no PATH. Para o ORCA paralelo use o caminho absoluto. ",
+      h("p", { class: "small muted" }, "Deixe em branco para procurar no PATH. Campo com \"(oculto)\" mantém o caminho guardado; para apagar, use antes \"mostrar endereço e pastas\". Para o ORCA paralelo use o caminho absoluto. ",
         h("a", { href: "#/install" }, "Como instalar cada programa")),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Programa", "Caminho", "Status", "Resolvido"].map((c) => h("th", {}, c)))), h("tbody", {}, toolRows))),
       h("div", { class: "row end", style: { marginTop: "10px" } }, saveBtn)),

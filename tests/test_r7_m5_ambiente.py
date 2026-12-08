@@ -30,8 +30,9 @@ def test_environment_hides_address_user_folder_and_mail_until_asked():
     assert m5["hiddenDom"] == nothing and m5["againDom"] == nothing, "oculto: nada da conta no DOM, nem em campo ou <details>"
     assert m5["savedHidden"] == "/home/fulano/bin/xtb", "salvar com o caminho oculto grava o caminho de antes"
     assert m5["shownField"] == "/home/fulano/bin/xtb", "depois de mostrar, o campo traz o caminho para editar"
-    assert m5["typedHidden"] == {"dom": False, "hint": "…/xtb (oculto)", "saved": "/home/fulano/outro/xtb"}, \
-        "Venustas (#62 r2): o digitado e não salvo também some ao ocultar, e salvar grava o digitado"
+    assert m5["typedHidden"] == {"dom": False, "hint": "…/xtb (oculto)", "cleared": True, "saved": "/home/fulano/outro/xtb"}, \
+        "Venustas (#62 r2): o digitado e não salvo também some ao ocultar, e salvar grava o digitado; " \
+        "Venustas (#62 r3): digitar e apagar no campo oculto não grava vazio"
     assert m5["imapDom"] is False, "Censor (#62 r2): o servidor do e-mail também fora do DOM"
     assert m5["mailKept"] == {"host": "imap.example.org", "user": "pessoa@example.org"}, "só a senha religa com os dados atuais"
     assert m5["mailOnlyToggle"], "Censor (#62 r1): com só o e-mail ligado, o botão aparece"
