@@ -1,5 +1,5 @@
 // Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
-import { sendNotSent, sendUnconfirmed, stateLabel } from "./states.js";
+import { liveSends, sendNotSent, sendStatusLabel, sendUnconfirmed, stateLabel } from "./states.js";
 import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
@@ -968,7 +968,7 @@ const resultsLabel = (r) => `Ver resultados de ${r.name} nos gráficos`;
 
 // IRIS (lote 2): a leitura periódica redesenha só quando algo mudou e, quando redesenha, devolve o foco do teclado ao
 // elemento equivalente (mesmo data-focus). Antes, a cada 2,5–3 s o link ou o botão focado era recriado e o foco se perdia.
-function keepFocus(host, render) {
+export function keepFocus(host, render) {
   const active = document.activeElement;
   const key = active && typeof host.contains === "function" && host.contains(active) && active.getAttribute
     ? active.getAttribute("data-focus") : null;
@@ -1029,7 +1029,7 @@ export function recentRuns(ctx = {}) {
       keepFocus(host, () => mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
         h("button", { class: "run-item", "data-focus": `run:${r.uid}`, onclick: () => showPipeline(r.uid) },
           h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }),
-            isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
+            isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status, sendStatusLabel(r) || undefined)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
         hasResults(r) && !isPackageReady(r) && !unsentLabel(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
@@ -1044,6 +1044,52 @@ export function recentRuns(ctx = {}) {
   return { host, draw, stop };
 }
 
+// R7 (M2): o envio em andamento aparece também em Cálculos e Acompanhamento (antes: "Nenhum plano ainda" e nenhuma
+// execução enquanto o cálculo rodava), com o mesmo rótulo da janela e o botão para abrir.
+// Venustas (#59 r1): "os resultados entram aqui" nem sempre é verdade (fila sem e-mail, acompanhamento parado, coleta
+// interrompida); o cartão diz como conferir. role="note": é uma região com botões, não um aviso que o leitor relê.
+export function liveSendsCard(sends) {
+  if (!sends.length) return null;
+  return h("div", { class: "callout", role: "note" },
+    h("strong", {}, sends.length === 1 ? "Cálculo no computador de cálculo" : `${sends.length} cálculos no computador de cálculo`),
+    h("ul", { class: "small", style: { margin: "4px 0 0", paddingLeft: "18px" } }, sends.map((p) => h("li", {},
+      `${p.name} · ${sendStatusLabel(p)}. Para conferir se já terminou, abra o envio e clique em Atualizar andamento. `,
+      h("button", { type: "button", class: "link small", "data-focus": `send:${p.uid}`, onclick: () => showPipeline(p.uid) }, "Abrir o envio")))));
+}
+
+// Venustas (#59 r1): o cartão (e o que se inscreve em onChange) se relê a cada 30 s e troca só a si mesmo, sem
+// redesenhar a aba (Dados e Cálculos têm o que a pessoa marcou ou digitou); some quando o envio termina. Relê a lista
+// deste computador, não a máquina. Para sozinho quando sai da tela ou não há mais envio; a troca de rota também limpa.
+export const LIVE_SENDS_MS = 30000;
+export function liveSendsBlock(projectUid, pipes, { pollers, get = (u) => api.get(u), every = LIVE_SENDS_MS, onChange } = {}) {
+  const host = h("div");
+  let sig = null;
+  const draw = (all) => {
+    const sends = liveSends(all, projectUid);
+    const next = sends.map((p) => `${p.uid}:${sendStatusLabel(p)}`).join("|");
+    if (next === sig) return;
+    const first = sig === null;
+    sig = next;
+    keepFocus(host, () => mount(host, liveSendsCard(sends)));
+    if (!first) onChange?.(sends, all);
+  };
+  draw(pipes);
+  if (!sig || !pollers) return host;
+  let reading = 0;  // a leitura mais nova vence: uma resposta atrasada não desenha estado velho
+  const id = setInterval(async () => {
+    if (!host.isConnected) { clearInterval(id); pollers.delete(id); return; }
+    if (document.visibilityState === "hidden") return;  // aba do navegador escondida: não lê
+    const mine = ++reading;
+    let all;
+    try { all = await get("/api/pipeline?limit=50"); } catch { return; }
+    if (mine !== reading || !host.isConnected) return;
+    draw(all);
+    if (!sig) { clearInterval(id); pollers.delete(id); }
+  }, every);
+  pollers.add(id);
+  return host;
+}
+
 function stageDots(r) {
   const mols = Object.entries(r.stage_status || {});
   if (!mols.length) return null;
@@ -1051,7 +1097,8 @@ function stageDots(r) {
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
     Object.entries(stages).map(([sid, st]) => {
       const label = isPackageReady(r) && st === "pending" ? "falta calcular"
-        : unsentLabel(r) && ["pending", "queued", "submitted"].includes(st) ? unsentLabel(r) : stateLabel(st);
+        : unsentLabel(r) && ["pending", "queued", "submitted"].includes(st) ? unsentLabel(r)
+          : sendStatusLabel(r) && ["pending", "queued", "submitted"].includes(st) ? "aguardando" : stateLabel(st);  // R7 (M3)
       return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
     }))));
 }
@@ -1190,8 +1237,10 @@ export async function showPipeline(uid) {
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
     const notSent = isNotSent(p);
     const unsent = unsentLabel(p);
-    const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent) : badge(st);
-    mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
+    // R7 (M3): no computador de cálculo, etapa que ainda não rodou é "Aguardando" (não "Na fila", que não existia).
+    const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent)
+      : sendStatusLabel(p) && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "Aguardando") : badge(st);
+    mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status, sendStatusLabel(p) || undefined));
     mount(liveHost,
       [...p.errors.map(errorCallout), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
       warningReasons(p),

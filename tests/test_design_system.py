@@ -761,3 +761,10 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert c3["failed"]["runOff"] is True and c3["failed"]["issue"] is True
     assert c3["afterRetry"]["runOff"] is False and c3["afterNewSmiles"]["runOff"] is False
     assert c3["dimerFail"] == {"runOff": True, "podeCalcular": False, "issue": False, "dimerMsg": True}
+
+
+def test_r7_m3_send_window_badge_and_stage_cells(ux2_pipeline):
+    """R7 (M3): na janela, o selo é o rótulo do envio e a etapa que não rodou é "Aguardando", sem esconder falha nem pulada."""
+    m3 = ux2_pipeline["m3"]
+    assert m3["badge"] == "Calculando no computador de cálculo"
+    assert {"Aguardando", "Falhou", "Pulada"} <= set(m3["cells"]) and "Na fila" not in m3["cells"]

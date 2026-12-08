@@ -51,18 +51,45 @@ export const sendUnconfirmed = (r) => r.mode === "remote" && r.status === "faile
 export const sendNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !sendUnconfirmed(r);
 const REMOTE_LIVE = ["submitted", "running", "collecting"];
 
+// R7 (M1, M3): um estado só do envio ao computador de cálculo, igual na janela, na lista de Execuções, nas tarefas e
+// nas abas do estudo. Sem fila (follow diferente de "queue", #57) o run.sh roda direto: "Na fila" não existia; a coleta
+// é "Trazendo resultados" (antes também aparecia "Na fila"). null quando o envio não está no computador de cálculo.
+// "Na fila" vem do perfil (follow "queue"), não de auto_follow: um envio sem fila que o vigia parou não está na fila.
+export function sendStatusLabel(p) {
+  if (!p || p.mode !== "remote" || !p.remote_job_id || !REMOTE_LIVE.includes(p.status)) return null;
+  if (p.status === "collecting") return "Trazendo resultados";
+  if (p.status === "running") return "Calculando no computador de cálculo";
+  return p.follow === "queue" ? "Na fila do computador de cálculo" : "No computador de cálculo";
+}
+// Envios do estudo que estão no computador de cálculo (Cálculos, Acompanhamento, Dados).
+export const liveSends = (pipes, projectUid) => (pipes || []).filter((p) => p.project_uid === projectUid && sendStatusLabel(p));
+
 // L-4: o que dizer onde antes aparecia "Ainda não há resultados: falta calcular" depois de um envio. Olha só a
 // R7 (G1): frase do resumo conforme quem confere o envio (campo ``follow`` da API, routes/pipeline.py: _with_follow).
+// Venustas (#59 r1): a frase começa pelo rótulo do envio (sendStatusLabel), o mesmo da tarefa na mesma tela; antes, com
+// fila e já rodando, a Visão geral dizia "na fila" no próximo passo e "calculando" na tarefa.
 export const FOLLOW_NOTES = {
-  auto: "O cálculo está no computador de cálculo. O PolyCalc confere o andamento sozinho, a cada poucos minutos; os resultados aparecem aqui quando ele terminar.",
+  auto: "O PolyCalc confere o andamento sozinho, a cada poucos minutos; os resultados aparecem aqui quando ele terminar.",
   stopped: "O PolyCalc parou de acompanhar sozinho. Abra o envio e clique em Atualizar andamento.",
-  off: "O cálculo foi enviado ao computador de cálculo. O PolyCalc não confere sozinho; para ver o andamento, abra o envio e clique em Atualizar andamento.",
-  queue: "O cálculo foi enviado à fila do computador de cálculo. Sem o e-mail da fila ou a consulta automática ligados (Avançado → Ambiente), o PolyCalc pode não ver sozinho que o cálculo terminou; para ver o andamento, abra o envio e clique em Atualizar andamento.",
+  off: "O PolyCalc não confere sozinho; para ver o andamento, abra o envio e clique em Atualizar andamento.",
+  queue: "Sem o e-mail da fila ou a consulta automática ligados (Avançado → Ambiente), o PolyCalc pode não ver sozinho que o cálculo terminou; para ver o andamento, abra o envio e clique em Atualizar andamento.",
   // Venustas (#57 r2): perfil apagado não é "na fila": sem ele, nada confere.
   noprofile: "O PolyCalc não está conferindo este cálculo: não encontrei o perfil do computador de cálculo usado no envio. Recrie o perfil com o mesmo nome (Avançado → Ambiente), abra o envio e clique em Atualizar andamento. O cálculo pode continuar lá.",
 };
 // Venustas (#57 r2): a rede caiu ao trazer os resultados: o envio fica em "collecting" e ninguém volta a ele sozinho.
-export const COLLECTING_NOTE = "O cálculo terminou e falta trazer os resultados. Se esta mensagem não mudar em alguns minutos, abra o envio e clique em Atualizar andamento.";
+// Depois do rótulo "Trazendo resultados." (Venustas, #59 r1: a frase começa pelo rótulo).
+export const COLLECTING_NOTE = "O cálculo terminou; se esta mensagem não mudar em alguns minutos, abra o envio e clique em Atualizar andamento.";
+
+// Venustas (#59 r1): a tarefa "Preparação do envio" diz como o cálculo ficou também quando ele não está mais no
+// computador de cálculo (antes, "Concluído" com o cálculo que falhou, e "Falhou" sem dizer que pode estar rodando).
+export function sendOutcome(p) {
+  if (!p || p.mode !== "remote") return null;
+  const live = sendStatusLabel(p);
+  if (live) return `${live.charAt(0).toLowerCase()}${live.slice(1)}`;
+  if (sendUnconfirmed(p)) return "não confirmado, pode estar rodando";
+  if (sendNotSent(p)) return "não começou";
+  return { failed: "falhou", completed: "concluído", completed_with_warnings: "concluído com ressalva" }[p.status] || null;
+}
 
 // execução mais recente do estudo; null quando ela não muda a mensagem (sem execução, pacote, concluída).
 export function lastSendState(pipes, projectUid) {
@@ -81,8 +108,8 @@ export function lastSendState(pipes, projectUid) {
     // R7 (G1): sem fila, o vigia do servidor segue o envio sozinho e esta tela se relê (app.js: watchSend). Com fila,
     // o fim vem pelo e-mail do escalonador ou pela consulta automática de Ambiente, se ligados: a frase não promete
     // mais que isso (Venustas, #57 r1). Parado ou sem vigia, só o botão confere.
-    const note = last.status === "collecting" ? COLLECTING_NOTE : FOLLOW_NOTES[last.follow] || FOLLOW_NOTES.off;
-    return { ...base, kind: "remote", title: "Acompanhar o cálculo", note };
+    const tail = last.status === "collecting" ? COLLECTING_NOTE : FOLLOW_NOTES[last.follow] || FOLLOW_NOTES.off;
+    return { ...base, kind: "remote", title: "Acompanhar o cálculo", note: `${sendStatusLabel(last)}. ${tail}` };
   }
   if (last.status === "failed") {
     return { ...base, kind: "failed", title: "O último cálculo falhou", note: "Abra a execução para ver o motivo e o que fazer." };

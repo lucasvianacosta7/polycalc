@@ -78,10 +78,11 @@ let jobId = null;
 let refreshError = null;       // mensagem do 502 de /refresh (cenário do computador de cálculo)
 let remoteDir = null;          // pasta no computador de cálculo: gravada assim que o pacote é copiado (R6)
 let pipeErrors = [];
+let stageOverride = null;   // R7 (M3)
 const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: pipeMode, status: pipeStatus, project_uid: "PRJ-TESTE",
   errors: pipeErrors, warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: jobId, remote_dir: remoteDir,
   created_at: "2026-11-30T12:00:00Z", enabled_stages: ["xtb", "stda", "scan"],
-  stage_status: { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
+  stage_status: stageOverride || { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
 function route(url) {
   calls.push(url);
   if (url.startsWith("/api/pipeline?limit=")) return [PIPE(), { ...PIPE(), uid: "PIPE-VELHO", status: "completed", run_uids: ["RUN-0"] }];
@@ -265,4 +266,14 @@ out.r6.legacy.button = find(modalBody, (e) => e.tagName === "button" && e.textCo
 out.r6.copiedButton = (await failedSend("/pasta/remota/PIPE-TESTE", ["Não consegui confirmar o início em calc: sem resposta"]),
   find(modalBody, (e) => e.tagName === "button" && e.textContent.includes("Atualizar andamento")).length);
 pipeErrors = [];
+// R7 (M3): janela de um envio rodando no computador de cálculo: selo com o rótulo do envio; etapa que não rodou é
+// "Aguardando", sem esconder "Falhou" nem "Pulada".
+timers.clear();
+pipeMode = "remote"; pipeStatus = "running"; jobId = "4242"; remoteDir = "/pasta/remota/PIPE-TESTE"; refreshError = null;
+stageOverride = { P3HT_truncated_N1: { ff: "done", xtb: "running", stda: "failed", scan: "pending" }, P3HT_truncated_N2: { ff: "done", xtb: "skipped", stda: "skipped", scan: "pending" } };
+await showPipeline("PIPE-TESTE");
+await settle();
+out.m3 = { badge: find(modalBody, (e) => e.tagName === "span" && e.className.startsWith("badge")).map((e) => e.textContent)[0],
+  cells: [...new Set(find(modalBody, (e) => e.tagName === "td").map((e) => e.textContent))] };
+stageOverride = null; timers.clear();
 console.log(JSON.stringify(out));
