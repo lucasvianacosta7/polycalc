@@ -361,7 +361,7 @@ async function viewProjects() {
           h("span", { class: "spacer" }), h("span", { class: "muted small mono" }, p.uid)),
         p.purpose ? h("p", { class: "muted small", style: { margin: "4px 0 0" } }, p.purpose) : null,
         h("div", { class: "row small muted", style: { marginTop: "6px" } },
-          `${p.n_monomers} unidades · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
+          `${p.n_monomers} ${p.n_monomers === 1 ? "unidade" : "unidades"} · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
       : h("div", { class: "empty" }, filter === "mine" ? "Você não tem estudos privados."
         : filter === "lab" ? "Nenhum estudo do laboratório." : "Nenhum estudo ainda. Crie o primeiro ao lado."));
   }
@@ -520,7 +520,7 @@ async function tabOverview(project, body) {
       next.open ? h("button", { type: "button", class: "primary big", onclick: () => showPipeline(next.open) }, next.button)
         : h("a", { class: "button primary big", href: next.href }, next.button)),
     h("ol", { class: "trail", "aria-label": "Andamento do estudo" },
-      pill(project.n_monomers, "unidades", project.n_monomers ? "done" : "now"), arrow(),
+      pill(project.n_monomers, project.n_monomers === 1 ? "unidade" : "unidades", project.n_monomers ? "done" : "now"), arrow(),
       pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
       pill(next.total ? `${next.done}/${next.total}` : "—", "cálculos", next.done && next.done === next.total ? "done" : project.n_oligomers ? "now" : ""), arrow(),
       pill(next.done ? "✓" : "—", "resultados", next.done ? "done" : "")),

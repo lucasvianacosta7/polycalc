@@ -409,7 +409,7 @@ export async function viewPipeline(app, ctx) {
     if (pv.kind === "wildcard_smiles") {
       mount(viewer, moleculeViewer(pv.depiction, { selection: { tail: pv.repeat_unit?.tail_atom_idx, head: pv.repeat_unit?.head_atom_idx }, maxHeight: MOL_MAX_H }));
     } else {
-      mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true, maxHeight: MOL_MAX_H }));
+      keepFocus(viewer, () => mount(viewer, moleculeViewer(pv.depiction, { selectable: pv.selectable_atoms, selection: { tail: state.tail, head: state.head }, onPick: pick, interactive: true, maxHeight: MOL_MAX_H })));
     }
     const step = pv.kind === "wildcard_smiles" ? "✓ Encontramos as duas pontas de ligação."
       : state.tail === null ? "Clique na ponta de ENTRADA — cauda [*:1]"
@@ -424,6 +424,9 @@ export async function viewPipeline(app, ctx) {
         pv.kind !== "wildcard_smiles" && state.tail !== null && state.head !== null
           ? h("button", { class: "ghost small", onclick: () => { [state.tail, state.head] = [state.head, state.tail]; persist(); refreshStructure(); } }, "⇄ inverter") : null),
       pv.repeat_unit ? h("div", { class: "mono small muted template" }, pv.repeat_unit.template_smiles) : null,
+      pv.kind !== "wildcard_smiles" && !(state.tail !== null && state.head !== null)
+        ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "As pontas são os dois átomos por onde uma unidade se liga à vizinha, em geral na cadeia principal ou no anel, não na cadeia lateral.") : null,
+      methylEnd(pv, state) ? h("div", { class: "callout warn", role: "alert" }, "Confira as pontas: uma delas está num CH₃. Se for o fim de uma cadeia lateral, o polímero sai errado. Clique nela para desmarcar e escolha o átomo da cadeia principal.") : null,
       pv.unit_error ? h("div", { class: "callout fail" }, pv.unit_error.message) : null,
       (pv.summary?.warnings || []).length ? h("div", { class: "callout warn" }, pv.summary.warnings.join(" ")) : null);
     drawSideChains(pv);
@@ -891,6 +894,15 @@ function keepFocus(host, render) {
 // UX v2, lote 2: lista "Execuções" com um laço só de atualização. O temporizador vai para ctx.pollers, que a troca de
 // rota limpa (app.js: stopPollers); cada nova leitura cancela a anterior, e nada volta a ler com a lista fora da tela.
 // Antes, cada visita e cada envio somavam um laço setTimeout(drawRuns, 2500) que nunca era cancelado.
+// R7: com anel aromático na unidade, ponta num CH3 costuma ser o fim de uma cadeia lateral escolhido por engano.
+// Só avisa (há unidades em que o CH3 é mesmo a ponta); não bloqueia.
+export function methylEnd(pv, { tail, head }) {
+  if (pv.kind === "wildcard_smiles") return false;
+  const atoms = pv.depiction?.atoms || [];
+  if (!atoms.some((a) => a.is_aromatic)) return false;
+  return atoms.some((a) => (a.idx === tail || a.idx === head) && !a.is_aromatic && a.total_hs === 3);
+}
+
 // Altura do desenho no passo 1 (CSS #sec-estrutura .svg-host svg): as plaquetas [*:n] crescem para caber nela.
 const MOL_MAX_H = 280;
 
@@ -1087,7 +1099,8 @@ export async function showPipeline(uid) {
         h("div", { class: "row", style: { marginTop: "8px" } }, refreshButton())) : null,
       isRemoteWaiting(p) ? (remoteStopped
         ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
-        : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.")) : null,
+        : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento. ",
+          "Se fechar a janela, o cálculo continua, mas os resultados só chegam quando você abrir este envio de novo.")) : null,
       packageReady() || unsent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
       h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
         h("summary", {}, "Detalhes técnicos (etapas)"),
@@ -1149,7 +1162,10 @@ export async function showPipeline(uid) {
       h("div", { class: "file-browser" },
         h("div", { class: "file-list" }, tree.map((f) => h("button", { class: "file", onclick: async () => {
           const text = await fetch(`/api/pipeline/${uid}/file?path=${encodeURIComponent(f)}`).then((r) => r.text());
-          mount(viewerHost, h("div", { class: "small muted mono" }, f), h("pre", { class: "code" }, text));
+          // R7 (privacidade): as saídas dos programas trazem a pasta pessoal da máquina. Só a exibição muda; o arquivo não.
+          mount(viewerHost, h("div", { class: "small muted mono" }, f),
+            h("p", { class: "small muted" }, "Na tela, caminhos, usuário e endereço aparecem ocultos; o arquivo baixado não muda."),
+            h("pre", { class: "code" }, hidePaths(text)));
         } }, f))),
         viewerHost)) : null);
   }
