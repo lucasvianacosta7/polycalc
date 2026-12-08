@@ -124,6 +124,27 @@ def test_run_script_syntax(tmp_path):
     assert script.index("stage_xtb") < script.index("stage_dft()") < script.index("stage_stda")  # sTDA depois do DFT
 
 
+def test_run_script_syntax_with_every_stage_on(tmp_path):
+    """Todas as etapas ligadas (inclui o heredoc do centrador do quadrupolo, padrão desde o #46): run.sh é bash válido."""
+    from polycalc.pipeline.schema import default_config
+
+    config = default_config()
+    for st in config["stages"].values():
+        if "enabled" in st:
+            st["enabled"] = True
+    if "dftb" in config["stages"]:
+        config["stages"]["dftb"]["params"]["sk_path"] = "/sk"
+    script = inputs.run_script("PIPE-X", "0.2.0", "agora", config, ["P_N1"], {"P_N1": 0})
+    assert "POLYCALC_CENTER" in script
+    assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
+
+
+def test_indent_stage_keeps_heredoc_bodies_and_skips_here_strings():
+    body = "a <<< \"$x\"\ncat <<-'FIM'\n\tlinha\n\tFIM\nb\n(( 1 << 2 ))\nc"
+    assert inputs._indent_stage(body).splitlines() == [
+        '  a <<< "$x"', "  cat <<-'FIM'", "\tlinha", "\tFIM", "  b", "  (( 1 << 2 ))", "  c"]
+
+
 # --------------------------------------------------------------------------- #
 # Execução local de ponta a ponta com programas simulados
 # --------------------------------------------------------------------------- #

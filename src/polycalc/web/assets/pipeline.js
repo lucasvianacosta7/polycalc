@@ -44,7 +44,9 @@ function saveDraft(draft) {
   try { localStorage.setItem(draftKey(), JSON.stringify(draft)); } catch { /* sem storage */ }
 }
 
-const DRAFT_VERSION = 5; // 2: padrões novos e etapas reordenadas (2026-11-11); 5: padrão do primeiro uso; rascunho antigo não sobrepõe
+const DRAFT_VERSION = 6; // 2: padrões novos e etapas reordenadas (2026-11-11); 5: padrão do primeiro uso; rascunho antigo não sobrepõe
+// 6: "Quadrupolo na geometria centrada" passou a vir ligado. Rascunho v5 mantém as outras escolhas, mas não o valor
+// antigo dessa opção (gravado como false sem a pessoa ter mexido); sem isso, quem já usou a tela seguia com "Atenção".
 // Sprint leigo R1, item 1: sem rascunho, o Novo cálculo abre no caminho rápido que responde espectro e orbitais
 // (xTB com IP/EA vertical + sTDA, N = 1, 2 e 3), sem DFT: nada pede funcional ou base. O resto fica em "Opções para especialista".
 const FIRST_USE_STAGES = ["desc", "ff", "xtb", "stda"];
@@ -229,7 +231,8 @@ export async function viewPipeline(app, ctx) {
   const draft = loadDraft();
   const config = structuredClone(schema.default_config);
   if (draft?.config?.fetch) config.fetch = draft.config.fetch;
-  if (draft?.config && draft.v === DRAFT_VERSION) {
+  if (draft?.config && (draft.v === DRAFT_VERSION || draft.v === 5)) {
+    if (draft.v === 5) delete draft.config.stages?.xtb?.params?.quad_centered;
     for (const [sid, st] of Object.entries(draft.config.stages || {})) {
       if (!config.stages[sid]) continue;
       config.stages[sid].enabled = st.enabled;

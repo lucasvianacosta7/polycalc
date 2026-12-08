@@ -224,9 +224,9 @@ STAGES: list[dict] = [
                    "partir da geometria distorcida que o xtb grava. 0 desliga."),
             p("quad_centered", "Quadrupolo na geometria centrada", "toggle", True, "sugestão",
               show_if={"method": ["gfn2", "gxtb_tblite"]},
-              help="Dipolo e quadrupolo da cópia com centro de massa na origem (quad.out). Em íons e neutras polares "
-                   "(termo μ·d) os invariantes dependem da origem: compare com a mesma referência (quad_origin_offset_A). "
-                   "Fora de H, B, C, N, O, F, Si, P, S, Cl, Se, Br, I fica o da otimização."),
+              help="Já vem ligado; não precisa mexer. Não muda geometria, espectro, HOMO, LUMO nem gap: refaz dipolo e "
+                   "quadrupolo com a molécula centrada (quad.out). Íons e polares (μ·d): compare só com o mesmo "
+                   "quad_origin_offset_A. Centra só H, B, C, N, O, F, Si, P, S, Cl, Se, Br, I."),
             p("vipea_solvents", "IP/EA também em solvente (ALPB)", "text", "", None, optional=True, show_if={"vipea": [True]},
               placeholder="ex.: chloroform", suggestions=XTB_SOLVENTS,
               help="Solventes ALPB, separados por vírgula, para repetir o --vipea na mesma geometria (a otimização continua em gás)."),

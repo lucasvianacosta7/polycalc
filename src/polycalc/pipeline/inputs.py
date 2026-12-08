@@ -611,23 +611,25 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
 '''
 
 
-_HEREDOC = re.compile(r"<<-?\s*'?\"?([A-Za-z_][A-Za-z0-9_]*)'?\"?")
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")  # não pega <<< (here-string)
 
 
 def _indent_stage(body: str) -> str:
     """Indenta o corpo da etapa dentro da função, menos o conteúdo e o fim de um heredoc: o terminador tem de ficar na
     coluna 0 e o Python do centrador não aceita recuo. Antes, ``quad_centered`` ligado deixava o run.sh sem fechar."""
-    lines, end = [], None
+    lines: list[str] = []
+    end: str | None = None
+    strip_tabs = False
     for line in body.splitlines():
         if end is not None:
             lines.append(line)
-            if line == end:
+            if (line.lstrip("\t") if strip_tabs else line) == end:
                 end = None
             continue
         lines.append("  " + line)
         match = _HEREDOC.search(line)
         if match:
-            end = match.group(1)
+            strip_tabs, end = bool(match.group(1)), match.group(2)
     return "\n".join(lines)
 
 
