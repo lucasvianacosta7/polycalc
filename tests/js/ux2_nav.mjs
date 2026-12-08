@@ -333,16 +333,17 @@ const sendStates = {
 // R7 (M1, M2, M3): um estado só do envio no computador de cálculo, em todas as telas do estudo. Dados sintéticos.
 const { sendStatusLabel } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
 const sendLabels = Object.fromEntries(Object.entries({
-  semFila: pipe({ status: "submitted", remote_job_id: "321", auto_follow: true }),
-  comFila: pipe({ status: "submitted", remote_job_id: "4242", auto_follow: false }),
-  rodando: pipe({ status: "running", remote_job_id: "4242", auto_follow: false }),
-  trazendo: pipe({ status: "collecting", remote_job_id: "321", auto_follow: true }),
+  semFila: pipe({ status: "submitted", remote_job_id: "321", follow: "auto", auto_follow: true }),
+  semFilaParado: pipe({ status: "submitted", remote_job_id: "321", follow: "stopped", auto_follow: false }),
+  comFila: pipe({ status: "submitted", remote_job_id: "4242", follow: "queue", auto_follow: false }),
+  rodando: pipe({ status: "running", remote_job_id: "4242", follow: "queue", auto_follow: false }),
+  trazendo: pipe({ status: "collecting", remote_job_id: "321", follow: "auto", auto_follow: true }),
   concluido: pipe({ status: "completed", remote_job_id: "321" }),
   semJob: pipe({ status: "submitted" }),
   local: pipe({ status: "running", mode: "local", remote_job_id: null }),
 }).map(([k, v]) => [k, sendStatusLabel(v)]));
 const LIVE = { uid: "PIPE-LIVE", name: "Polímero vivo", project_uid: "PRJ-SINT1", mode: "remote", status: "running",
-  remote_job_id: "321", auto_follow: true, job_uid: "JOB-LIVE", enabled_stages: ["ff", "xtb", "stda"], errors: [], warnings: [],
+  remote_job_id: "321", follow: "auto", auto_follow: true, job_uid: "JOB-LIVE", enabled_stages: ["ff", "xtb", "stda"], errors: [], warnings: [],
   run_uids: [], stage_status: { P_N1: { ff: "completed", xtb: "running", stda: "pending" } }, created_at: "2026-12-02T00:00:00Z" };
 PIPE_LIST = [LIVE, PIPE_FAIL];
 JOBS = [{ uid: "JOB-LIVE", kind: "pipeline", status: "completed", progress: 3, total: 3, message: "", created_at: "2026-12-02T00:00:00Z" }];

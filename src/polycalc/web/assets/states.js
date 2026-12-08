@@ -52,13 +52,14 @@ export const sendNotSent = (r) => r.mode === "remote" && r.status === "failed" &
 const REMOTE_LIVE = ["submitted", "running", "collecting"];
 
 // R7 (M1, M3): um estado só do envio ao computador de cálculo, igual na janela, na lista de Execuções, nas tarefas e
-// nas abas do estudo. Sem fila (auto_follow, #57) o run.sh roda direto: "Na fila" não existia; a coleta é "Trazendo
-// resultados" (antes também aparecia "Na fila"). null quando o envio não está no computador de cálculo.
+// nas abas do estudo. Sem fila (follow diferente de "queue", #57) o run.sh roda direto: "Na fila" não existia; a coleta
+// é "Trazendo resultados" (antes também aparecia "Na fila"). null quando o envio não está no computador de cálculo.
+// "Na fila" vem do perfil (follow "queue"), não de auto_follow: um envio sem fila que o vigia parou não está na fila.
 export function sendStatusLabel(p) {
   if (!p || p.mode !== "remote" || !p.remote_job_id || !REMOTE_LIVE.includes(p.status)) return null;
   if (p.status === "collecting") return "Trazendo resultados";
   if (p.status === "running") return "Calculando no computador de cálculo";
-  return p.auto_follow === false ? "Na fila do computador de cálculo" : "No computador de cálculo";
+  return p.follow === "queue" ? "Na fila do computador de cálculo" : "No computador de cálculo";
 }
 // Envios do estudo que estão no computador de cálculo (Cálculos, Acompanhamento, Dados).
 export const liveSends = (pipes, projectUid) => (pipes || []).filter((p) => p.project_uid === projectUid && sendStatusLabel(p));

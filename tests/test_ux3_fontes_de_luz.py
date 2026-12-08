@@ -171,7 +171,8 @@ def test_r7_m1_m2_m3_one_send_state_on_every_screen(nav):
     """R7 (M1, M2, M3): o envio no computador de cálculo tem um rótulo só, igual em todas as telas: sem "Na fila" sem
     fila nem na coleta; a tarefa que prepara o pacote não diz só "Concluído"; Cálculos e Acompanhamento listam o envio
     em andamento; Dados não manda rodar de novo o que já está rodando."""
-    assert nav["sendLabels"] == {"semFila": "No computador de cálculo", "comFila": "Na fila do computador de cálculo",
+    assert nav["sendLabels"] == {"semFila": "No computador de cálculo", "semFilaParado": "No computador de cálculo",
+                                 "comFila": "Na fila do computador de cálculo",
                                  "rodando": "Calculando no computador de cálculo", "trazendo": "Trazendo resultados",
                                  "concluido": None, "semJob": None, "local": None}
     pages = nav["livePages"]
