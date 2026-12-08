@@ -137,3 +137,31 @@ def test_r6_overview_shows_the_last_send_instead_of_missing_results(nav):
                                  "antigoTempo": "unconfirmed",
                                  "rodando": "remote", "concluido": None, "outroEstudo": None}
     assert nav["sendStep"] == {"title": "Conferir o último envio", "open": "PIPE-1", "button": "Abrir o envio →"}
+
+
+def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav):
+    """R7 (G1): "os resultados aparecem aqui" ficava parado sem a janela do envio aberta. Sem fila, o servidor segue o
+    envio sozinho e a tela se relê (a lista local, não a máquina) a cada 30 s; com fila, a frase diz quem confere."""
+    notes = nav["followNotes"]
+    auto, queued, stopped, off = notes["auto"], notes["queue"], notes["stopped"], notes["off"]
+    assert "confere o andamento sozinho" in auto and "aparecem aqui quando ele terminar" in auto
+    # Venustas (#57 r1): com fila, e-mail e consulta podem estar desligados; e o envio pode já estar rodando.
+    # Venustas (#57 r3): não promete a consulta da abertura (senha fora da memória, PolyCalc já aberto pelo ícone).
+    assert "Sem o e-mail da fila ou a consulta automática ligados" in queued and "ao ser aberto" not in queued
+    assert "Atualizar andamento" in queued and "está na fila" not in queued
+    assert stopped.startswith("O PolyCalc parou de acompanhar sozinho.") and "Atualizar andamento" in stopped
+    # Venustas (#57 r2): perfil apagado e resultados por trazer têm frase própria, sem promessa
+    assert notes["noprofile"].startswith("O PolyCalc não está conferindo este cálculo: não encontrei o perfil")
+    assert notes["collecting"].startswith("O cálculo terminou e falta trazer os resultados.")
+    assert "sozinho" not in notes["noprofile"] + notes["collecting"]
+    assert "não confere sozinho" in off and "Atualizar andamento" in off
+    assert notes["undefined"] == off, "sem o campo: não promete seguir sozinho"
+    w = nav["watch"]
+    assert w["id"] == 77 and w["every"] == 30000 and w["intervals"] == 1
+    assert w["whileRunning"] == 0, "rodando: não redesenha"
+    assert w["whileModal"] == 0, "janela do envio aberta: espera"
+    assert w["after"] == 1, "terminou: redesenha uma vez"
+    assert w["cleared"] == [77, 77], "o laço para ao redesenhar (o do fim e o da parada)"
+    assert w["stopRedraws"] == 1, "Venustas (#57 r2): o vigia parou: a frase muda e a tela se redesenha"
+    assert w["nothingToWatch"] is None, "sem envio no computador de cálculo: nenhum laço"
+    assert w["movedAway"] is None and w["movedLoops"] == 0, "Censor (#57 r1): trocou de tela na 1ª leitura: nenhum laço"

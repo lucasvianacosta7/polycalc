@@ -587,7 +587,8 @@ def test_png_background_follows_the_theme_and_refresh_toast_is_plain():
     body = src[src.index("export async function downloadSvgAsPng"):src.index("export function downloadBlob")]
     assert "backgroundBehind(svg)" in body and '"white"' not in body
     pipeline = (WEB / "assets" / "pipeline.js").read_text(encoding="utf-8")
-    assert "Cluster: ${" not in pipeline and 'toast("Andamento atualizado.")' in pipeline
+    # Venustas (#57 r1): com o vigia já consultando, "Já estou conferindo" no lugar de "Andamento atualizado."
+    assert "Cluster: ${" not in pipeline and ': "Andamento atualizado.");' in pipeline
 
 
 def test_r5_g1_xtb_run_sheet_says_orbital_levels_are_not_the_summary_values(ux2_nav):

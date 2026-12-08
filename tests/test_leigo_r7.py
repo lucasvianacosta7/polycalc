@@ -71,7 +71,8 @@ def test_file_viewer_hides_paths_and_remote_wait_says_how_results_arrive():
     pipeline = (ASSETS / "pipeline.js").read_text(encoding="utf-8")
     assert 'h("pre", { class: "code" }, hidePaths(text))' in pipeline
     assert 'h("pre", { class: "code" }, text)' not in pipeline
-    assert "os resultados só chegam quando você abrir este envio de novo" in pipeline
+    # R7 (G1): sem fila, o servidor segue o envio com a janela fechada; com fila, e-mail ou consulta automática
+    assert "o PolyCalc continua conferindo sozinho" in pipeline and "e-mail da fila" in pipeline
     states = (ASSETS / "states.js").read_text(encoding="utf-8")
-    assert "só confere o andamento por ela" in states
-    assert "os resultados aparecem aqui quando ele terminar" not in states
+    assert "só confere o andamento por ela" not in states   # R7 (G1): não é mais verdade
+    assert "confere o andamento sozinho" in states
