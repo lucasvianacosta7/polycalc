@@ -66,6 +66,11 @@ XTB_SOLVENTS = ["chloroform", "toluene", "thf", "ch2cl2", "benzene", "acetone", 
                 "dioxane", "dmf", "dmso", "ether", "ethylacetate", "furane", "hexadecane", "hexane", "methanol", "nitromethane",
                 "octanol", "phenol", "water"]
 
+H_IMAG_TOL = ("Modos imaginários com módulo até este valor contam como ruído numérico e não reprovam a geometria. Vale quando "
+              "a etapa roda frequências. O valor do laboratório vem do pacote de padrões local.")
+H_IMAG_COUNT = ("Quantos modos imaginários acima da tolerância a geometria pode ter e ainda seguir para as etapas seguintes. "
+                "Acima disso, a etapa falha, a geometria não é usada adiante e o motivo aparece no cálculo, com o caráter de "
+                "cada modo (rotação de metila, torção entre anéis ou outro).")
 H_GEOMETRY = "De qual etapa vem a geometria usada aqui. A etapa escolhida precisa estar ligada."
 H_FUNCTIONAL = ("Aproximação do DFT. Funcionais com correção de longo alcance (ex.: CAM-B3LYP, ωB97X-V) são os usuais para "
                 "níveis e excitações em sistemas doador–aceitador. Métodos 3c já trazem base e dispersão.")
@@ -222,6 +227,10 @@ STAGES: list[dict] = [
             p("hessian_max_n", "Frequências (--ohess) até N", "number", 0, "sugestão", min=0, step=1,
               help="Para N até este valor, confere a geometria final com --ohess tight. Com frequência imaginária relevante, reotimiza a "
                    "partir da geometria distorcida que o xtb grava. 0 desliga."),
+            p("imag_tol_cm", "Portão de frequências: tolerância (cm⁻¹)", "number", 5.0, "corte do xtb para modo imaginário", min=0,
+              step=0.1, advanced=True, help=H_IMAG_TOL),
+            p("imag_max_count", "Portão de frequências: imaginárias aceitas", "number", 0, "sugestão", min=0, step=1,
+              advanced=True, help=H_IMAG_COUNT),
             p("quad_centered", "Quadrupolo na geometria centrada", "toggle", True, "sugestão",
               show_if={"method": ["gfn2", "gxtb_tblite"]},
               help="Já vem ligado; não precisa mexer. Não muda geometria, espectro, HOMO, LUMO nem gap: refaz dipolo e "
@@ -310,7 +319,11 @@ STAGES: list[dict] = [
             p("geom_maxiter", "Máx. ciclos da otimização", "number", 0, "padrão do ORCA", min=0, step=1, advanced=True,
               help="MaxIter do bloco %geom. 0 deixa o padrão do ORCA."),
             p("freq_max_n", "Frequências até N", "number", 0, "sugestão", min=0, step=1,
-              help="Para N até este valor, a otimização vira 'Opt Freq' e o PolyCalc exige zero frequências imaginárias. 0 desliga."),
+              help="Para N até este valor, a otimização vira 'Opt Freq' e passa pelo portão de frequências (abaixo). 0 desliga."),
+            p("imag_tol_cm", "Portão de frequências: tolerância (cm⁻¹)", "number", 0.0, "o ORCA marca toda negativa", min=0,
+              step=0.1, advanced=True, help=H_IMAG_TOL),
+            p("imag_max_count", "Portão de frequências: imaginárias aceitas", "number", 0, "sugestão", min=0, step=1,
+              advanced=True, help=H_IMAG_COUNT),
             p("grid", "Grade de integração", "select", "DefGrid2", "padrão do ORCA", options=ORCA_GRID,
               help="Finura da grade numérica do DFT. DefGrid2 é o padrão do ORCA; DefGrid3 é mais fina e mais lenta."),
             p("solvation", "Solvatação", "select", "none", "sugestão (gás)", options=ORCA_SOLVATION, help=H_SOLVATION),

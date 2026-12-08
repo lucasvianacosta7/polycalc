@@ -10,6 +10,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   linhas da aba `sobre` (data, versão, configuração, avisos e, quando há colunas `_in_window`, a faixa do λmax) num
   JSON, para quem usa só o CSV. Em Dados → Datasets exportados, o link "Sobre (JSON)" aparece ao lado de
   "CSV · XLSX" (datasets antigos não têm o arquivo). O formato do CSV não muda.
+- **Portão de frequências**: quando a etapa roda análise vibracional (xTB `--ohess`, DFT `Opt Freq`), a geometria só
+  segue para as etapas seguintes se o número de modos imaginários além da tolerância não passar do aceito. Os dois
+  limites são parâmetros da etapa (o pacote de padrões local define os do laboratório; sem ele, o critério do
+  programa). Reprovada, a etapa falha com o motivo, as dependentes ficam puladas e o diagnóstico explica.
+- **Caráter do modo imaginário**: cada modo imaginário vem com os átomos que mais se movem e um rótulo (rotação de
+  metila, torção entre anéis ou outro), no portão, na falha e no `manifesto_calculos.csv`.
 - **Modo apresentação** (`?apresentacao=1` no endereço; `?apresentacao=0` desliga; fica guardado no navegador):
   esconde da navegação o que é de operação (Avançado, Novo cálculo, Tarefas recentes, Calcular descritores) e as
   análises que pedem vários valores experimentais (Método × método, Cálculo × experimento, Custo × precisão).

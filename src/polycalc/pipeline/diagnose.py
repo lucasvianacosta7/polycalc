@@ -113,6 +113,12 @@ RULES: tuple[Rule, ...] = (
          "O computador de cálculo continuou ocupado e este cálculo não rodou (o programa esperou a vez e saiu com o "
          "código 75). O cálculo em si não errou.",
          "Tenta de novo sem mudar nada; o que já terminou não roda de novo.", True, None),
+    Rule("freq_reject", "Geometria reprovada no portão de frequências", "otimizacao",
+         r"POLYCALC_FREQ_REJECT",
+         "A análise vibracional achou mais modos imaginários do que o pacote de padrões aceita (ou não gravou as "
+         "frequências). A geometria não foi usada nas etapas seguintes.",
+         "Veja no cálculo importado (Portão) o valor e o caráter de cada modo. Reenviar sem mudar nada dá o mesmo "
+         "resultado: parta de outra geometria ou revise a tolerância no pacote de padrões local.", False, ("xtb", "dft")),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",
          "O executável (ou uma biblioteca dele) não está no PATH do nó.",

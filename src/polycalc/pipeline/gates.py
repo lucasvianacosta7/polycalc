@@ -5,8 +5,12 @@ cálculo importado (status ``failed``): ele fica no histórico, mas fora dos dat
 os da diretriz de 30/11/2026 e ficam fixos aqui, antes de ver os dados.
 
 - C (xTB): mensagem de convergência na última tentativa e nenhum NOT_CONVERGED; gap HOMO–LUMO positivo; fórmula e
-  conectividade de ``xtbopt.xyz`` iguais às da geometria de entrada; sem frequência imaginária onde o --ohess rodou.
-- D (DFT): otimização convergida, terminação normal, conectividade preservada; sem frequência imaginária se houver Freq.
+  conectividade de ``xtbopt.xyz`` iguais às da geometria de entrada; onde o --ohess rodou, o portão de frequências.
+- D (DFT): otimização convergida, terminação normal, conectividade preservada; com Freq, o portão de frequências.
+
+Portão de frequências: o ``freq_gate`` do run.sh conta os modos imaginários além da tolerância e reprova a geometria
+acima do número aceito (os dois vêm do pacote de padrões; sem ele, o critério do programa). Reprovada, a etapa falha e
+a geometria não semeia as seguintes. Aqui ele só é lido de volta, com o caráter de cada modo (``chem.vibmode``).
 - E (SCF): carga e multiplicidade lidas do output iguais às pedidas; SCF estável (quando a análise de estabilidade
   rodou); gap de Kohn–Sham positivo e diferente de 0,1 Eh exato.
 - F (espectro): terminação normal; raiz mais alta acima de 3,4 eV (365 nm).
@@ -81,9 +85,66 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
             failures.append(f"fórmula mudou na otimização ({f_ref} → {f_opt})")
     hess = _read(folder / ".polycalc_hessian").strip()
     checks["hessian"] = hess or None
-    if hess == "imaginary":
+    if not freq_gate(folder, checks, failures) and hess == "imaginary":
         failures.append("frequência imaginária depois da reotimização a partir da geometria distorcida")
     return {"gate": "C", "passed": not failures, "failures": failures, "checks": checks}
+
+
+def read_freq_gate(folder: Path) -> dict | None:
+    """``.polycalc_freq_gate`` que o ``freq_gate`` do run.sh grava (pacotes anteriores não têm)."""
+    text = _read(folder / ".polycalc_freq_gate")
+    if "verdict=" not in text:
+        return None
+    raw = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+    def number(key: str) -> float | None:
+        try:
+            return float(raw.get(key, ""))
+        except ValueError:
+            return None
+
+    values = []
+    for token in raw.get("imaginary_cm", "").split():
+        try:
+            values.append(float(token))
+        except ValueError:
+            pass
+    count = number("count")
+    max_count = number("max_count")
+    return {"verdict": raw.get("verdict", "").strip(), "source": raw.get("source", "").strip(), "tol_cm": number("tol_cm"),
+            "max_count": None if max_count is None else int(max_count), "count": None if count is None else int(count),
+            "imaginary_cm": values}
+
+
+def freq_gate(folder: Path, checks: dict, failures: list[str]) -> bool:
+    """Portão de frequências que liberou (ou não) a geometria: número, valores e caráter dos modos imaginários.
+
+    Devolve False quando a etapa não tem o registro do portão (pacote anterior ou sem análise vibracional)."""
+    from ..chem import vibmode
+
+    gate = read_freq_gate(folder)
+    if gate is None:
+        return False
+    source = folder / gate["source"] if gate["source"] else None
+    modes: list[dict] = []
+    if source is not None and source.is_file() and gate["tol_cm"] is not None:
+        text = _read(source)
+        found = vibmode.parse_g98(text) if source.name == "g98.out" else vibmode.parse_orca(text)
+        modes = vibmode.describe(found, -gate["tol_cm"])
+    checks["freq_gate"] = {**gate, "modes": modes}
+    checks["imaginary_count"] = gate["count"]
+    checks["imaginary_character"] = "; ".join(vibmode.summary(m) for m in modes) or None
+    if gate["verdict"] == "pass":
+        return True
+    if gate["verdict"] == "missing":
+        failures.append(f"a análise vibracional foi pedida, mas {gate['source'] or 'a saída'} não tem as frequências; "
+                        "a geometria não seguiu para as etapas seguintes")
+        return True
+    tol = vibmode.num(gate["tol_cm"] or 0.0)
+    detail = "; ".join(vibmode.summary(m) for m in modes) or ", ".join(vibmode.num(v) for v in gate["imaginary_cm"])
+    failures.append(f"{gate['count']} modo(s) imaginário(s) além de {tol} cm⁻¹ ({detail}); o pacote de padrões aceita até "
+                    f"{gate['max_count']}. A geometria não seguiu para as etapas seguintes")
+    return True
 
 
 def orca_walltime_s(text: str) -> float | None:
@@ -178,7 +239,7 @@ def gate_dft(folder: Path, want_charge: int = 0, want_mult: int = 1) -> dict:
                 failures.append("a conectividade da geometria DFT difere da de entrada")
     imag = _orca_imaginary(text)
     checks["imaginary_modes"] = imag
-    if imag:
+    if not freq_gate(folder, checks, failures) and imag:
         failures.append(f"{imag} frequência(s) imaginária(s)")
     checks["walltime_s"] = orca_walltime_s(text)
     return {"gate": "D", "passed": not failures, "failures": failures, "checks": checks}

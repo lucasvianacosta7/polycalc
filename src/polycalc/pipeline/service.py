@@ -1291,6 +1291,8 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "falhas_portao": " | ".join(f for g in gate_info for f in g.get("failures", [])) or None,
                 "gradiente_final": checks.get("final_gradient_Eh_bohr"), "ciclos": checks.get("cycles"),
                 "tentativas": checks.get("attempts"), "hessiana": checks.get("hessian"),
+                "imaginarias_alem_da_tolerancia": checks.get("imaginary_count"),
+                "carater_modos_imaginarios": checks.get("imaginary_character"),
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "scf_estavel": checks.get("scf_stable"),
                 "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
