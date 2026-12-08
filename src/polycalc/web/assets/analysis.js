@@ -113,6 +113,23 @@ export function opticalGap(spec) {
   return energyOf(firstAllowed(spec));
 }
 // Nome de arquivo: troca só o que não é letra, número, "_", "." ou "-" (acentos ficam: "Polímero 1" → "Polímero_1").
+// R5 (G2): porcentagem de cada par = peso × 100, sem reescalar os pares listados para somar 100%. A saída lista só
+// parte do vetor (sTDA: até 3 pares, amplitude²; ORCA: pesos acima de um limiar); o que falta é o "resto" (fundo da
+// barra). Arredondamento pelos maiores restos: pares + resto somam 100, nunca 101. Se a soma passar de 1 (arredondamento
+// da saída, ou RPA / TD-DFT sem TDA, onde ΣX² pode passar de 1), os pares são normalizados e não há resto. Estado sem
+// pares listados: nada a mostrar, nem resto.
+export function transitionShares(contributions) {
+  const list = contributions || [];
+  const listed = list.reduce((a, c) => a + (c.weight || 0), 0);
+  const total = Math.max(1, listed);
+  const raw = list.map((c) => (100 * (c.weight || 0)) / total);
+  const shares = raw.map(Math.floor);
+  const target = list.length ? Math.round(raw.reduce((a, b) => a + b, 0)) : 0;
+  const order = raw.map((v, i) => [v - shares[i], i]).sort((a, b) => b[0] - a[0]);
+  const missing = target - shares.reduce((a, b) => a + b, 0);
+  for (let k = 0; k < missing && k < order.length; k += 1) shares[order[k][1]] += 1;
+  return { total, rest: list.length ? Math.max(0, 100 - target) : 0, shares };
+}
 export const safeFileName = (name) => String(name).replace(/[^\p{L}\p{N}_.-]+/gu, "_");
 
 export function answerCard({ base, ov, variant, onConvergence = null }) {
@@ -182,7 +199,11 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
         line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
         line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
         line(gapName, levels?.gap, "eV", xtbLevels ? "energia para tirar um elétron menos a para pôr um" : "diferença de energia entre os dois"),
-        line("Gap óptico", eOpt, "eV", eOpt !== null ? "energia da 1ª transição que absorve luz (não é o pico λmax)" : `sem espectro com ${units(a.n)}`)),
+        // R5 (menor 1): quando a 1ª permitida é o próprio pico, "não é o pico" ficaria falso.
+        line("Gap óptico", eOpt, "eV", eOpt === null ? `sem espectro com ${units(a.n)}`
+          : peak && Math.abs(energyOf(peak) - eOpt) < 0.005
+            ? "energia da 1ª transição que absorve luz; aqui coincide com o pico λmax, mas nem sempre coincide"
+            : "energia da 1ª transição que absorve luz (não é o pico λmax)")),
       levels || peak ? h("p", { class: "small", style: { margin: "6px 0 0" } },
         !levels || xtbLevels
           ? "O gap fundamental (IP − EA) e o gap óptico medem coisas diferentes: no fundamental o elétron sai da molécula; no óptico ele só sobe de nível, por isso o óptico costuma ser menor. Num espectro medido, o gap óptico costuma ser lido no início (borda) da absorção, não no pico."
@@ -648,18 +669,21 @@ export async function tabAnalysis(project, body) {
     const maxF = Math.max(1e-9, ...states.map((s) => s.f ?? 0));
     const cat = (c) => { const k = PAIRS.indexOf(`${c.from}→${c.to}`); return k < 0 ? 4 : k; };
     const row = (s) => {
-      const total = s.contributions.reduce((a, c) => a + c.weight, 0) || 1;
+      const { total, rest, shares } = transitionShares(s.contributions);
       return h("div", { class: "tr-row" },
         h("div", { class: "tr-name" }, h("strong", {}, `S${s.state}`), h("span", { class: "small muted" }, ` ${fmtNumber(s.energy_eV, 2)} eV · ${s.wavelength_nm ? fmtNumber(s.wavelength_nm, 0) : "—"} nm`)),
         h("div", { class: "tr-f", title: `força do oscilador f = ${fmtNumber(s.f ?? 0, 4)}` },
           h("span", { style: { width: `${(100 * (s.f ?? 0)) / maxF}%` } }), h("em", {}, fmtNumber(s.f ?? 0, 3))),
-        h("div", { class: "tr-stack", role: "img", "aria-label": s.contributions.slice(0, 4).map((c) => `${c.from} para ${c.to}: ${Math.round(100 * c.weight / total)}%`).join("; ") },
+        h("div", { class: "tr-stack", role: "img", title: rest ? `não listado na saída: ${rest}%` : null,
+          "aria-label": [...s.contributions.slice(0, 4).map((c, i) => `${c.from} para ${c.to}: ${shares[i]}%`), ...(rest ? [`não listado na saída: ${rest}%`] : [])].join("; ") },
           s.contributions.map((c) => h("span", { class: `pc-${cat(c)}`, style: { width: `${(100 * c.weight) / total}%` }, title: `${c.from} → ${c.to}: ${Math.round(100 * c.weight / total)}% (orbitais ${c.from_idx} → ${c.to_idx})` }))),
-        h("div", { class: "small" }, s.contributions.slice(0, 3).map((c) => `${c.from}→${c.to} ${Math.round(100 * c.weight / total)}%`).join(" · ")));
+        h("div", { class: "small" }, [...s.contributions.slice(0, 3).map((c, i) => `${c.from}→${c.to} ${shares[i]}%`),
+          ...(rest ? [`não listado ${rest}%`] : [])].join(" · ")));
     };
     return [
       controls,
-      h("div", { class: "row" }, h("div", { class: "legend" }, [...PAIRS, "outros"].map((label, i) => h("span", {}, h("i", { class: `pc-${i}` }), label))),
+      h("div", { class: "row" }, h("div", { class: "legend" }, [...PAIRS, "outros pares"].map((label, i) => h("span", {}, h("i", { class: `pc-${i}` }), label)),
+        h("span", {}, h("i", { class: "pc-rest" }), "não listado na saída")),
         helpTip("Força do oscilador (f): o quanto o estado absorve luz; f perto de zero é um estado escuro, que quase não aparece no espectro. Cada barra colorida mostra de quais pares de orbitais a excitação vem: um estado 90% HOMO→LUMO é uma transição limpa; vários pares indicam um estado misto.", "força do oscilador e contribuições")),
       h("div", { class: "tr-head small muted" }, h("span", {}, "Estado"), h("span", {}, "Força do oscilador"), h("span", {}, "De onde vem a excitação (peso de cada par de orbitais)"), h("span", {})),
       states.length ? states.map(row) : h("div", { class: "empty" }, "Nenhum estado com essa força de oscilador."),
@@ -667,7 +691,7 @@ export async function tabAnalysis(project, body) {
       dataTable([{ label: "Estado", render: (r) => `S${r.state}` }, { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) },
         { label: "f", class: "num", render: (r) => fmtNumber(r.f ?? 0, 4) }, { label: "Par", render: (r) => `${r.from} → ${r.to}` },
         { label: "Orbitais", render: (r) => `${r.from_idx} → ${r.to_idx}` }, { label: "Peso", class: "num", render: (r) => fmtNumber(r.weight, 3) }],
-      data.states.flatMap((s) => s.contributions.map((c) => ({ state: s.state, energy_eV: s.energy_eV, f: s.f, ...c }))), "Todas as contribuições"),
+      data.states.flatMap((s) => s.contributions.map((c) => ({ state: s.state, energy_eV: s.energy_eV, f: s.f, ...c }))), "Maiores contribuições (as que a saída lista)"),
     ];
   }
 

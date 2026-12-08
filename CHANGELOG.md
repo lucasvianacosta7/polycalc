@@ -117,6 +117,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Sprint leigo R5: a ficha da execução xTB diz que HOMO_eV, LUMO_eV e hl_gap_eV são níveis de orbital e não os
+  valores do resumo (−IP, −EA, IP − EA); Transições mostra cada par como peso × 100 e o não listado na saída (antes os pares listados
+  eram reescalados para somar 100%), e a tabela vira "Maiores contribuições"; o gap óptico diz quando coincide com o pico.
 - Privacidade: os avisos "cálculos terminaram" e "o cálculo falhou" (tela, central de avisos e e-mail do vigia) não
   trazem mais o caminho remoto com o usuário do cluster; dizem só o perfil do computador de cálculo e a pasta do pacote.
   Se a coleta parcial também falhar, o aviso diz só que os resultados parciais não vieram (o erro cru fica no log local).

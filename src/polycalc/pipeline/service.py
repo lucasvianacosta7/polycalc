@@ -105,8 +105,10 @@ QUAD_ORIGIN_PLAIN = {
     "kind": "quad_origin",
     "text": "A geometria final do xTB ficou com o centro de massa fora da origem.",
     "affects": "Afeta só o quadrupolo (uma grandeza extra da tabela de features). λmax, espectro, HOMO, LUMO e gap não mudam.",
-    "fix": "O cálculo padrão já centra a molécula para o quadrupolo; este aviso vem de cálculo anterior a isso ou com "
-           "“Quadrupolo na geometria centrada” desligado nas opções do xTB. Para não vê-lo, deixe a opção ligada.",
+    # Venustas e Censor (#46 r2): com a opção ligada o aviso ainda aparece quando não dá para centrar; o texto cobre o caso.
+    "fix": "Cálculos novos já centram a molécula. Este aviso aparece em cálculo antigo, com “Quadrupolo na geometria "
+           "centrada” desligado, ou quando não deu para centrar (ex.: elemento fora de H, B, C, N, O, F, Si, P, S, Cl, Se, "
+           "Br, I; o motivo fica no xtb.err). Se você não usa o quadrupolo, não precisa fazer nada.",
 }
 
 
