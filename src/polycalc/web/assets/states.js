@@ -45,9 +45,10 @@ export function stateLabel(status) {
 export const UNCONFIRMED_START = "Não consegui confirmar o início";
 export const sendUnconfirmed = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id
   && (r.errors || []).some((e) => String(e).startsWith(UNCONFIRMED_START) || /^TimeoutExpired\b/.test(e));
-// Envio que falhou antes de o pacote ser copiado: nada rodou nem está na fila.
-export const sendNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !r.remote_dir
-  && !sendUnconfirmed(r);
+// Envio que falhou antes de virar job e não está "não confirmado": o pacote não foi copiado, a fila recusou o job ou a
+// máquina respondeu que ele não começou. Venustas (#51 r3, #53 r1): um estado só, "não começou", com o caminho para
+// calcular de novo (antes a recusa da fila ficava sem estado, com "0 de 1 prontos" e "Na fila").
+export const sendNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !sendUnconfirmed(r);
 const REMOTE_LIVE = ["submitted", "running", "collecting"];
 
 // L-4: o que dizer onde antes aparecia "Ainda não há resultados: falta calcular" depois de um envio. Olha só a
@@ -62,8 +63,7 @@ export function lastSendState(pipes, projectUid) {
       note: "O pacote foi para o computador de cálculo, mas o início não foi confirmado: o cálculo pode estar rodando. Abra o envio e clique em Atualizar andamento antes de enviar de novo." };
   }
   if (sendNotSent(last)) {
-    return { ...base, kind: "not_sent", title: "O último envio não foi feito",
-      note: "O pacote não chegou ao computador de cálculo. Abra o envio para ver o motivo." };
+    return { ...base, kind: "not_sent", title: "O último envio não começou", note: "Abra o envio para ver o motivo." };
   }
   if (last.mode === "remote" && last.remote_job_id && REMOTE_LIVE.includes(last.status)) {
     return { ...base, kind: "remote", title: "Acompanhar o cálculo",

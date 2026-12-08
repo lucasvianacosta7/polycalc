@@ -901,7 +901,7 @@ const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
 // tela diz "não confirmado", nunca "não foi enviado". As regras ficam em states.js (também usadas na Visão geral).
 const isNotSent = sendNotSent;
 const isUnconfirmed = sendUnconfirmed;
-const unsentLabel = (r) => isNotSent(r) ? "não enviado" : isUnconfirmed(r) ? "não confirmado" : null;
+const unsentLabel = (r) => isNotSent(r) ? "não começou" : isUnconfirmed(r) ? "não confirmado" : null;
 // Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
 const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
 const REMOTE_POLL_MS = 30000;
@@ -1078,7 +1078,7 @@ export async function showPipeline(uid) {
     mount(liveHost,
       [...p.errors.map(errorCallout), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
       warningReasons(p),
-      notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
+      notSent ? h("p", { class: "small" }, "Este cálculo não começou. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
       isUnconfirmed(p) ? h("div", { class: "callout warn", role: "note" },
         h("p", { style: { margin: 0 } }, "O pacote foi para o computador de cálculo, mas não consegui confirmar se o cálculo ",

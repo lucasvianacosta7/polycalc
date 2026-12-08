@@ -1415,7 +1415,7 @@ def _notify_start_failure(db: Database, settings: Settings, uid: str, text: str)
             pipe = get_pipeline(s, uid)
             name, mode, profile_name = pipe.name, pipe.mode, pipe.profile_name
             project_uid = s.get(Project, pipe.project_id).uid
-        title = f"{name}: problema no envio ao computador de cálculo" if mode == "remote" else f"{name}: o cálculo parou com erro"
+        title = f"{name}: problema no envio ao computador de cálculo" if mode == "remote" else f"{name}: o cálculo falhou"
         notify.add(settings, "failed", title, env.scrub_remote(text, _profile(settings, profile_name)),
                    project_uid=project_uid, pipeline_uid=uid, link=f"#/p/{project_uid}")
     except Exception:  # noqa: BLE001 - o aviso é um extra; a falha já está gravada na execução
@@ -1561,6 +1561,10 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
                                  profile_name=cast(str, profile_name), log=log)
         # PID lido; se o início só foi confirmado pelo status (sem PID), "iniciado" — a tela continua acompanhando.
         job_id = (out.strip() or "iniciado") if code == 0 else None
+    if code == 255:  # Venustas (#51 r3): o ssh caiu no próprio início; o comando pode ter rodado
+        raise env.RemoteError(f"{UNCONFIRMED_START} em {profile_name}: o pacote foi copiado, mas a conexão caiu durante o "
+                              "início e o cálculo pode estar rodando. Confira antes de enviar de novo, para não rodar "
+                              "duas vezes.")
     if code != 0:
         raise env.RemoteError(f"Falha na submissão: {err.strip() or out.strip()}")
     _set(db, uid, status="submitted", remote_dir=remote_dir, remote_job_id=job_id)
@@ -1631,28 +1635,35 @@ def _queued_job_id(conn, profile: dict, uid: str) -> str | None:
     return None
 
 
+def _send_answer(db: Database, uid: str, message: str, code: str, *, remote_dir: str | None) -> None:
+    """Grava a resposta da máquina na execução (a tela relida mostra o motivo, não só um aviso de 12 s) e a devolve.
+    Venustas (#53 r1): com ``remote_dir=None`` a execução vira "não começou"; mensagens que começam por
+    UNCONFIRMED_START continuam "não confirmado"."""
+    _set(db, uid, errors=[message], remote_dir=remote_dir)
+    raise ServiceError(message, code=code)
+
+
 def _recover_send(db: Database, uid: str, remote_dir: str, overall: str, profile: dict, profile_name: str,
                   job_id: str | None = None) -> None:
     """R6 (L-5, L-6): execução marcada "Falhou" no envio. Se o pacote está lá e começou, ela volta a ser acompanhada sem
-    enviar de novo; se não está ou não começou, continua "Falhou" e a mensagem diz o que a máquina respondeu."""
-    if overall == "missing":
-        raise ServiceError(f"O pacote não está em {profile_name}: este cálculo não foi enviado. Para tentar de novo, "
-                           "volte a Novo cálculo e clique em Calcular.", code="NOT_SENT")
-    if overall == "pending":
-        _set(db, uid, remote_dir=remote_dir)
-        if (profile.get("scheduler") or "slurm") in ("slurm", "pbs"):
-            raise ServiceError(f"O pacote está em {profile_name}, mas o cálculo ainda não começou. Se o job entrou na "
-                               "fila, ele começa sozinho: confira a fila (squeue ou qstat) antes de enviar de novo e "
-                               "clique em Atualizar andamento mais tarde.", code="NOT_STARTED")
-        raise ServiceError(f"O pacote está em {profile_name}, mas o cálculo não começou. Para tentar de novo, volte a "
-                           "Novo cálculo e clique em Calcular.", code="NOT_STARTED")
+    enviar de novo; se não está ou não começou, continua "Falhou" e a resposta da máquina fica gravada."""
     queued = (profile.get("scheduler") or "slurm") in ("slurm", "pbs")
+    if overall == "missing":
+        _send_answer(db, uid, f"O pacote não está em {profile_name}: este cálculo não começou. Para tentar de novo, "
+                     "volte a Novo cálculo e clique em Calcular.", "NOT_SENT", remote_dir=None)
+    if overall == "pending":
+        if queued:
+            _send_answer(db, uid, f"{UNCONFIRMED_START} em {profile_name}: o pacote está lá, mas o cálculo ainda não "
+                         "começou. Se o job entrou na fila, ele começa sozinho: confira a fila (squeue ou qstat) antes "
+                         "de enviar de novo e clique em Atualizar andamento mais tarde.", "NOT_STARTED",
+                         remote_dir=remote_dir)
+        _send_answer(db, uid, f"O pacote está em {profile_name}, mas o cálculo não começou. Para tentar de novo, volte a "
+                     "Novo cálculo e clique em Calcular.", "NOT_STARTED", remote_dir=None)
     if queued and not job_id and overall != "completed":
         # Com fila e sem o número, o vigia não veria o job morrer (walltime, memória): fica "Falhou", com o motivo.
-        _set(db, uid, remote_dir=remote_dir)
-        raise ServiceError(f"O cálculo começou em {profile_name}, mas não achei o job na fila para acompanhar. Confira a "
-                           "fila (squeue ou qstat); quando ele terminar, clique em Atualizar andamento de novo.",
-                           code="JOB_NOT_FOUND")
+        _send_answer(db, uid, f"{UNCONFIRMED_START} em {profile_name}: o cálculo começou, mas não achei o job na fila "
+                     "para acompanhar. Confira a fila (squeue ou qstat); quando ele terminar, clique em Atualizar "
+                     "andamento de novo.", "JOB_NOT_FOUND", remote_dir=remote_dir)
     # Começou: volta a ser acompanhada. Sem fila (ou já concluído), "iniciado", como no início confirmado pelo status.
     with db.session() as s:
         pipe = get_pipeline(s, uid)
@@ -1678,6 +1689,10 @@ def _refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> di
     conn = conn or env.connect(profile)
     if recovering:
         code, _out, _err = conn.run(f"test -d {shlex.quote(remote_dir)}")
+        if code not in (0, 1):  # Venustas (#53 r1): 255 do ssh caído não é "pasta ausente"
+            raise ServiceError(f"{UNCONFIRMED_START} em {profile_name}: não consegui falar com a máquina para conferir. "
+                               "Confira a conexão de rede (e a VPN, se ela for necessária) e clique em Atualizar "
+                               "andamento de novo; não envie de novo antes de conferir.", code="CHECK_FAILED")
         overall = "missing" if code else _remote_status(conn, remote_dir, dirs, config)[0]
         job_id = _queued_job_id(conn, profile, uid) if overall in ("running", "completed") else None
         _recover_send(db, uid, remote_dir, overall, profile, profile_name, job_id)

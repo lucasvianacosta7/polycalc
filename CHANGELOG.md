@@ -125,6 +125,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
     do ssh (`TimeoutExpired`) vira uma frase, com o original recolhido.
   - Visão geral e Resultados mostram o estado do último envio (e abrem a execução) em vez de "falta calcular".
   - A falha antes de o cálculo começar vira aviso, sem a pasta remota, o usuário e o host.
+  - A resposta da máquina fica gravada na execução. Pacote ausente, recusa da fila ou parada sem fila viram "não
+    começou", com o caminho para calcular de novo. Conexão que cai (ssh 255) na conferência ou no próprio início vira
+    "não confirmado". Com fila, a execução recuperada só volta a ser acompanhada com o número do job.
 - Coleta padrão do computador de cálculo (R6): passa a trazer `quad.out`, `quad/input.xyz` e `xtb.err`. Sem eles, o
   quadrupolo na geometria centrada não valia em execução remota e o cálculo padrão voltava com o aviso de origem. O
   padrão com pasta (`quad/input.xyz`) casa o fim do caminho, então os outros `input.xyz` continuam lá. O texto do aviso

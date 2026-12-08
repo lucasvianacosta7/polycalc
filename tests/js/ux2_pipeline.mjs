@@ -248,13 +248,13 @@ const failedSend = async (dir, errors = []) => {
   await showPipeline("PIPE-TESTE");
   await settle();
   const text = modalBody.textContent;
-  return { notSent: text.includes("não foi enviado"), unconfirmed: text.includes("não consegui confirmar se o cálculo começou"),
+  return { notSent: text.includes("Este cálculo não começou"), unconfirmed: text.includes("não consegui confirmar se o cálculo começou"),
     cells: [...new Set(find(modalBody, (e) => e.tagName === "td" && e.textContent.startsWith("não ")).map((e) => e.textContent))] };
 };
 out.r6 = {
   copied: await failedSend("/pasta/remota/PIPE-TESTE", ["Não consegui confirmar o início em calc: o pacote foi copiado, mas a máquina não respondeu"]),
   notCopied: await failedSend(null, ["Computador de cálculo fora do ar"]),
-  // Censor (#51 r2): sbatch recusado depois da cópia é falha definitiva: nem "não enviado" nem "pode estar rodando".
+  // Censor (#51 r2), Venustas (#51 r3): sbatch recusado depois da cópia não é "pode estar rodando"; é "não começou".
   refused: await failedSend("/pasta/remota/PIPE-TESTE", ["Falha na submissão: sbatch: error: invalid partition"]),
 };
 // R6 (L-3, L-5, L-6): execução gravada por versão anterior (erro cru do ssh, sem pasta remota). A janela traduz o erro,

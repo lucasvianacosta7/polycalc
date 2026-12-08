@@ -807,8 +807,27 @@ def test_r6_failed_send_whose_package_is_not_there_stays_failed_and_says_so(worl
                         else real(command, timeout))
     with pytest.raises(ServiceError) as caught:
         service.refresh_remote(world["db"], world["settings"], uid)
-    assert caught.value.code == "NOT_SENT" and "não foi enviado" in str(caught.value)
-    assert pipeline_row(world, uid)["status"] == "failed"
+    assert caught.value.code == "NOT_SENT" and "não começou" in str(caught.value)
+    row = pipeline_row(world, uid)   # Venustas (#53 r1): a resposta fica gravada e a pasta sai ("não começou")
+    assert row["status"] == "failed" and row["errors"] == [str(caught.value)]
+    with world["db"].session() as s:
+        assert s.query(PipelineRun).filter_by(uid=uid).one().remote_dir is None
+
+
+def test_r6_check_with_dropped_ssh_is_not_read_as_missing_package(world, monkeypatch):
+    """Venustas (#53 r1): test -d com o ssh caído sai 255; isso não é "pasta ausente" nem "não começou"."""
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid)
+    real = world["conn"].run
+    monkeypatch.setattr(world["conn"], "run", lambda command, timeout=120: (255, "", "ssh: timeout")
+                        if command.startswith("test -d") else real(command, timeout))
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    assert caught.value.code == "CHECK_FAILED" and str(caught.value).startswith("Não consegui confirmar o início")
+    assert pipeline_row(world, uid)["errors"] == ["TimeoutExpired: o início não respondeu"]   # nada mudou
 
 
 def test_r6_failed_send_not_started_with_a_queue_points_to_the_queue(world):
@@ -821,7 +840,8 @@ def test_r6_failed_send_not_started_with_a_queue_points_to_the_queue(world):
     with pytest.raises(ServiceError) as caught:
         service.refresh_remote(world["db"], world["settings"], uid)
     assert caught.value.code == "NOT_STARTED" and "squeue" in str(caught.value)
-    assert pipeline_row(world, uid)["status"] == "failed"
+    row = pipeline_row(world, uid)   # com fila continua "não confirmado": a resposta gravada começa pela marca
+    assert row["status"] == "failed" and row["errors"][0].startswith("Não consegui confirmar o início")
 
 
 def test_r6_send_failure_becomes_a_notice_without_the_remote_folder(world, monkeypatch):

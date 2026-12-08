@@ -285,6 +285,22 @@ def test_r6_check_answered_by_ssh_failure_is_not_a_machine_answer(settings, pack
     assert msg.startswith("Não consegui confirmar o início em calc") and "não começou" not in msg
 
 
+class _Ssh255Conn(_Conn):
+    """O ssh cai no próprio início: sai 255 sem estourar o tempo."""
+
+    def run(self, command, timeout=120):
+        self.commands.append(command)
+        return 255, "", "ssh: connect to host maquina.exemplo port 22: Connection reset"
+
+
+def test_r6_ssh_dropping_during_launch_is_unconfirmed_not_a_submission_failure(settings, package):
+    """Venustas (#51 r3): 255 no início não é "Falha na submissão": o comando pode ter rodado."""
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_Ssh255Conn())
+    msg = str(caught.value)
+    assert msg.startswith("Não consegui confirmar o início em calc") and "maquina.exemplo" not in msg
+
+
 def test_r6_queue_timeout_warns_the_job_may_have_been_accepted(settings, package):
     profile = env.get_profile(settings, "calc")
     env.save_profile(settings, {**profile, "scheduler": "slurm"})
