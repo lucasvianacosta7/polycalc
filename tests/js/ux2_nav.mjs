@@ -262,8 +262,8 @@ const testHashes = [
 ];
 
 const results = {};
-var PROTOCOLS = {};
-var DATASETS = [];  // R7 (M7, opção c do Nexus): datasets exportados (sintéticos)  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
+var PROTOCOLS = {};  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
+var DATASETS = [];  // R7 (M7, opção c do Nexus): datasets exportados (sintéticos)
 for (const hash of testHashes) {
   globalThis.location.hash = hash;
   await route();
@@ -343,17 +343,21 @@ for (const [k, prot] of [["sem", {}], ["com", { stda: [{ protocol: "sTDA sintét
 PROTOCOLS = {};
 // R7 (M7, opção c do Nexus): ao lado de "CSV · XLSX", o aviso de onde estão a faixa e o dicionário, só em dataset com espectro.
 const xlsxNote = {};
+const xlsxRow = {};  // Censor (#61 r3): a lista de datasets continua aparecendo em todos os casos (não quebra)
 const XLSX_NOTE = "A faixa e o dicionário estão no XLSX (abas colunas e sobre).";
-for (const [k, modules] of [["sem", [{ module: "xtb" }]], ["com", [{ module: "xtb" }, { module: "tddft" }]], ["stda", [{ module: "stda" }]], ["semConfig", null]]) {
-  DATASETS = [{ uid: "DS-SINT1", name: "sintético", n_rows: 2, n_columns: 3, created_at: "2026-12-01T10:00:00Z", config: modules ? { modules } : null }];
+for (const [k, report, config] of [["sem", {}], ["com", { window_note: true }], ["antigo", { n_rows: 2 }], ["semRelatorio", null],
+  ["semConfig", { window_note: true }, null], ["configVazia", {}, {}]]) {
+  DATASETS = [{ uid: "DS-SINT1", name: "sintético", n_rows: 2, n_columns: 3, created_at: "2026-12-01T10:00:00Z",
+    config: config === undefined ? { modules: [{ module: "stda" }] } : config, report }];
   globalThis.location.hash = "#/p/PRJ-SINT1/datasets";
   await route();
   await settle(); await settle();
   xlsxNote[k] = appEl.textContent.includes(XLSX_NOTE);
+  xlsxRow[k] = appEl.textContent.includes("DS-SINT1");
 }
 DATASETS = [];
 console.log(JSON.stringify({
-  dataNote, xlsxNote,
+  dataNote, xlsxNote, xlsxRow,
   tabMap, nextSteps, progress, sendStates, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {

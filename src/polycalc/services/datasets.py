@@ -467,6 +467,7 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
         })
     if any(str(c).endswith("_in_window") for c in built["data"].columns):
         meta_rows.append({"campo": "lambda_max", "valor": window_note()})
+        built["report"]["window_note"] = True  # a tela só avisa da faixa quando ela está mesmo neste XLSX
     meta = pd.DataFrame(meta_rows)
     # Escrita atômica (NFR-CONF-3): os dois arquivos vão para *.tmp e só ganham o nome final no fim.
     try:

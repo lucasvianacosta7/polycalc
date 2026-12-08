@@ -40,6 +40,7 @@ def _export(settings, monkeypatch, data: pd.DataFrame):
             s.flush()
             ds = D.export_dataset(s, settings, project.uid, "t", {})
             xlsx, csv = ds.files["xlsx"], ds.files["csv"]
+    assert built["report"].get("window_note", False) == any(c.endswith("_in_window") for c in data.columns)
     return pd.read_excel(xlsx, sheet_name="sobre"), pd.read_csv(csv)
 
 
@@ -130,5 +131,7 @@ def test_data_note_only_when_the_study_has_a_spectrum():
                          capture_output=True, text=True, check=True, timeout=120)
     result = json.loads(out.stdout)
     assert result["dataNote"] == {"sem": False, "com": True}
-    # Nexus (M7, opção c): ao lado de "CSV · XLSX", o aviso de onde estão a faixa e o dicionário, só em dataset com espectro.
-    assert result["xlsxNote"] == {"sem": False, "com": True, "stda": True, "semConfig": False}
+    # Nexus (M7, opção c): ao lado de "CSV · XLSX", o aviso, só quando o XLSX daquele dataset levou a faixa.
+    assert result["xlsxNote"] == {"sem": False, "com": True, "antigo": False, "semRelatorio": False, "semConfig": True,
+                                  "configVazia": False}
+    assert set(result["xlsxRow"].values()) == {True}, "Censor (#61 r3): a lista não quebra sem config ou sem relatório"
