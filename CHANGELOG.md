@@ -106,6 +106,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- xTB (GFN2 e g-xTB): "Quadrupolo na geometria centrada" vem ligado por padrão. O xtb refere dipolo e quadrupolo à
+  origem das coordenadas; com a cópia centrada, o cálculo padrão deixa de terminar em "Atenção" pelo centro de massa
+  fora da origem. Energia, HOMO/LUMO, IP/EA e espectro não mudam; as componentes do quadrupolo passam ao referencial
+  de inércia. Nova grandeza `quad_sp_energy_delta_Eh` e nota (sem rebaixar o estado) se o ponto único não bater com a
+  otimização.
 - **Estudo com 5 abas** (Visão geral, Estrutura, Cálculos, Resultados, Dados): Unidades e Oligômeros ficam em Estrutura;
   Cálculos e Acompanhamento em Cálculos; Análises vira Resultados e Datasets vira Dados. Os endereços das abas antigas
   continuam abrindo a aba nova. A visão geral mostra um único próximo passo (com botão grande), a trilha do estudo e as

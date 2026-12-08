@@ -241,7 +241,8 @@ def xtb_stage_script(prm: dict) -> str:
             "then",
             f'  ( cd quad && "$XTB" input.xyz {sp} > ../quad.out 2> xtb.err ) {BUSY_OR_GO}',
             '  grep -q "molecular quadrupole" quad.out 2>/dev/null || echo "quadrupolo centrado: o xtb não imprimiu o quadrupolo" >> xtb.err',
-            'else echo "quadrupolo centrado: python3 indisponível ou XYZ ilegível; quadrupolo fica o da otimização" >> xtb.err; fi',
+            'else echo "quadrupolo centrado: python3 indisponível, XYZ ilegível ou elemento sem massa na tabela do '
+            'centrador (H, B, C, N, O, F, Si, P, S, Cl, Se, Br, I); quadrupolo fica o da otimização" >> xtb.err; fi',
         ]
     lines.append("test -s xtbopt.xyz")
     return "\n".join(lines)
@@ -610,6 +611,26 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
 '''
 
 
+_HEREDOC = re.compile(r"<<-?\s*'?\"?([A-Za-z_][A-Za-z0-9_]*)'?\"?")
+
+
+def _indent_stage(body: str) -> str:
+    """Indenta o corpo da etapa dentro da função, menos o conteúdo e o fim de um heredoc: o terminador tem de ficar na
+    coluna 0 e o Python do centrador não aceita recuo. Antes, ``quad_centered`` ligado deixava o run.sh sem fechar."""
+    lines, end = [], None
+    for line in body.splitlines():
+        if end is not None:
+            lines.append(line)
+            if line == end:
+                end = None
+            continue
+        lines.append("  " + line)
+        match = _HEREDOC.search(line)
+        if match:
+            end = match.group(1)
+    return "\n".join(lines)
+
+
 def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs: list[str],
                charges: dict[str, int]) -> str:
     st = config["stages"]
@@ -638,7 +659,7 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
             body = scan_stage_script(prm)
         else:
             body = orca_stage_script(stage, prm)
-        out.append(f"stage_{stage}() {{\n" + "\n".join("  " + l for l in body.splitlines()) + "\n}\n")
+        out.append(f"stage_{stage}() {{\n" + _indent_stage(body) + "\n}\n")
     out.append("for MOL in " + " ".join(shlex.quote(m) for m in molecule_dirs) + "; do")
     for stage in enabled:
         out.append(f'  run_stage "$MOL" {STAGE_DIRS[stage]} "{deps[stage]}" stage_{stage}')

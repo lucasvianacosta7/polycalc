@@ -35,6 +35,10 @@ from .common import ParseResult, extract_numbers, read_text
 from .geometry import center_of_mass, read_xyz_block
 
 ORIGIN_TOLERANCE_A = 0.05  # acima disso o quadrupolo não está referido ao centro de massa
+# Ponto único na cópia centrada × energia da otimização: transladar e girar não mudam a energia (em gás, ~1e-6 Eh pelo
+# critério de convergência do SCF); com solvente implícito (ALPB/GBSA) a superfície é refeita na cópia girada e pode
+# mexer um pouco mais. Acima disso, nota: a cópia pode não ser a mesma geometria. Nunca rebaixa o estado (Nexus, 08/12).
+QUAD_ENERGY_TOL_EH = 1e-4
 # Sinal de birradical (auditoria de valência, 2026-11): camada fechada tem HOMO com 2 elétrons e LUMO vazio.
 BIRADICAL_HOMO_OCC = 1.9
 BIRADICAL_LUMO_OCC = 0.1
@@ -304,6 +308,17 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
                 if not key.startswith("_") and value is not None:
                     found[key] = (value, quad_out.name)
             result.metadata["quadrupole_reference"] = "centro de massa e eixos principais de inércia (quad.out)"
+            e_quad = _last(r"TOTAL ENERGY\s+([-+]?\d*\.\d+)\s+Eh", qtext)
+            main_text_q = texts.get(Path(main_out)) if main_out else None
+            e_opt = _last(r"TOTAL ENERGY\s+([-+]?\d*\.\d+)\s+Eh", main_text_q) if main_text_q else None
+            if e_quad is not None and e_opt is not None:
+                delta = abs(e_quad - e_opt)
+                result.add("quad_sp_energy_delta_Eh", delta, "Eh", source_file=quad_out.name,
+                           derived_from="|E(ponto único na cópia centrada) − E(otimização)|")
+                if delta > QUAD_ENERGY_TOL_EH:  # nota, não aviso: o estado não muda por isto
+                    result.metadata.setdefault("notes", []).append(
+                        f"A energia do ponto único na cópia centrada difere {delta:.1e} Eh da otimização (tolerância "
+                        f"{QUAD_ENERGY_TOL_EH:.0e} Eh): confira se quad/input.xyz é a mesma geometria.")
             if quad_xyz and quad_xyz.is_file():
                 opt_xyz = quad_xyz
         else:

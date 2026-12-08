@@ -1,6 +1,6 @@
 """Opção ``xtb.quad_centered``: quadrupolo num ponto único sobre a cópia centrada da geometria final.
 
-Garantias testadas: (1) desligada por padrão e, desligada, o script da etapa xTB não muda; (2) só aparece para métodos
+Garantias testadas: (1) ligada por padrão (GFN2 e g-xTB) e, desligada, o script da etapa xTB não muda; (2) só aparece para métodos
 que imprimem o quadrupolo; (3) o centrador dá a mesma geometria para qualquer translação/rotação da molécula;
 (4) com ``quad.out`` presente, o parser usa dipolo e quadrupolo dele e mede a origem na cópia centrada.
 """
@@ -48,9 +48,12 @@ def _xtb_param(key):
     return next(p for p in stage["params"] if p["key"] == key)
 
 
-def test_option_is_off_by_default_and_limited_to_methods_with_quadrupole():
+def test_option_is_on_by_default_and_limited_to_methods_with_quadrupole():
+    """Nexus (08/12): o xtb refere o quadrupolo à origem das coordenadas (molmom soma sobre xyz sem deslocar); a cópia
+    centrada vira o padrão no GFN2 e no g-xTB, e o aviso de origem deixa de aparecer no cálculo padrão."""
     prm = _xtb_param("quad_centered")
-    assert prm["type"] == "toggle" and prm["default"] is False
+    assert prm["type"] == "toggle" and prm["default"] is True
+    assert "μ·d" in prm["help"] and "quad_origin_offset_A" in prm["help"] and "Se, Br, I" in prm["help"]
     assert set(prm["show_if"]["method"]) == {"gfn2", "gxtb_tblite"}
 
 
@@ -122,3 +125,86 @@ def test_parser_prefers_quad_out_and_checks_origin_on_centered_copy(tmp_path):
     assert got["quad_origin_offset_A"].value < 1e-9
     assert res.metadata["quadrupole_reference"].startswith("centro de massa")
     assert not any("centro de massa de xtbopt.xyz" in w for w in res.warnings)
+
+
+def test_default_xtb_stage_runs_the_centered_single_point():
+    from polycalc.pipeline.schema import default_config
+
+    prm = default_config()["stages"]["xtb"]["params"]
+    assert prm["quad_centered"] is True and prm["method"] in inputs.QUAD_METHODS
+    script = inputs.xtb_stage_script(prm)
+    assert "POLYCALC_CENTER" in script and "elemento sem massa na tabela" in script
+
+
+ENERGY = "          | TOTAL ENERGY             {e} Eh   |\n"
+
+
+def _quad_run(tmp_path, e_opt, e_quad):
+    (tmp_path / "xtb.out").write_text(QBLOCK.format(xx="9.001") + ENERGY.format(e=e_opt))
+    (tmp_path / "xtbopt.xyz").write_text("2\nfora da origem\nH 1.0 0.0 0.0\nH 1.74 0.0 0.0\n")
+    (tmp_path / "quad.out").write_text(QBLOCK.format(xx="7.896") + ENERGY.format(e=e_quad))
+    (tmp_path / "quad").mkdir(exist_ok=True)
+    (tmp_path / "quad" / "input.xyz").write_text("2\ncentrado\nH -0.37 0.0 0.0\nH 0.37 0.0 0.0\n")
+    return parse_xtb_run(tmp_path / "xtb.out", None, tmp_path / "xtbopt.xyz")
+
+
+def test_centered_single_point_energy_matches_and_gives_no_note(tmp_path):
+    res = _quad_run(tmp_path, "-10.123456789012", "-10.123457989012")              # |ΔE| = 1,2e-6 Eh (inventado)
+    got = {p.key: p.value for p in res.properties}
+    assert math.isclose(got["quad_sp_energy_delta_Eh"], 1.2e-6, rel_tol=1e-6)
+    assert "notes" not in res.metadata
+    # o bloco sintético não tem orbitais ("Features ausentes"); fora isso, nada de aviso de origem nem de energia
+    assert not any("centro de massa" in w or "energia" in w for w in res.warnings)
+
+
+def test_centered_single_point_energy_mismatch_is_a_note_and_never_demotes(tmp_path):
+    res = _quad_run(tmp_path, "-10.123456789012", "-10.120456789012")              # |ΔE| = 3e-3 Eh (inventado)
+    assert not any("centro de massa" in w or "energia" in w for w in res.warnings)  # nota, não aviso: não rebaixa
+    assert len(res.metadata["notes"]) == 1 and "quad/input.xyz" in res.metadata["notes"][0]
+    from polycalc.parsers.xtb import QUAD_ENERGY_TOL_EH
+
+    assert 1e-6 < QUAD_ENERGY_TOL_EH <= 1e-4    # acima do ruído do SCF em gás; com folga para o solvente implícito
+
+
+def test_run_sh_with_the_default_xtb_stage_runs_the_centering_for_real(tmp_path):
+    """O run.sh do padrão é bash válido e a etapa xTB, rodada com um xtb falso, grava quad/input.xyz centrada.
+    Antes, o corpo da etapa era indentado inteiro dentro da função: o fim do heredoc do centrador (POLYCALC_CENTER)
+    saía com recuo e o run.sh não fechava (bash -n: "unexpected end of file") — a opção nunca tinha funcionado."""
+    import os
+    import shutil
+
+    from polycalc.pipeline.schema import default_config
+
+    if shutil.which("bash") is None:
+        import pytest
+
+        pytest.skip("bash não encontrado")
+    config = default_config()
+    run_sh = inputs.run_script("PIPE-X", "0", "agora", config, ["P_N1"], {"P_N1": 0})
+    assert subprocess.run(["bash", "-n"], input=run_sh, text=True, capture_output=True).returncode == 0
+    fake = tmp_path / "xtb_falso.sh"
+    fake.write_text("#!/usr/bin/env bash\n"
+                    'in="$1"; shift\n'
+                    'case " $* " in *" --opt "*) cp "$in" xtbopt.xyz; echo "GEOMETRY OPTIMIZATION CONVERGED";; esac\n'
+                    'echo "molecular quadrupole (traceless):"\n'
+                    'echo "TOTAL ENERGY -1.0 Eh"\n')
+    fake.chmod(0o755)
+    body = inputs.xtb_stage_script(config["stages"]["xtb"]["params"])
+    script = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora") + (
+        "stage_xtb() {\n" + inputs._indent_stage(body) + "\n}\n" 'run_stage P_N1 01_xtb "" stage_xtb\n')
+    stage = tmp_path / "P_N1" / "01_xtb"
+    stage.mkdir(parents=True)
+    (tmp_path / "P_N1" / "00_ff").mkdir()
+    (tmp_path / "P_N1" / "00_ff" / "geom.xyz").write_text(f"{len(MOL.splitlines())}\nqualquer\n{MOL}\n")
+    (tmp_path / "run.sh").write_text(script)
+    path = f"{os.path.dirname(sys.executable)}:/usr/bin:/bin"
+    run = subprocess.run(["bash", str(tmp_path / "run.sh")], capture_output=True, text=True,
+                         env={"PATH": path, "XTB": str(fake)})
+    centered = stage / "quad" / "input.xyz"
+    assert centered.is_file(), run.stdout + run.stderr + (stage / "xtb.err").read_text(errors="replace")
+    assert "quadrupolo centrado:" not in (stage / "xtb.err").read_text(errors="replace")
+    masses = {"C": 12.011, "H": 1.008, "S": 32.06}
+    rows = [line.split() for line in centered.read_text().splitlines()[2:] if line.strip()]
+    total = sum(masses[r[0]] for r in rows)
+    com = [sum(masses[r[0]] * float(r[k]) for r in rows) / total for k in (1, 2, 3)]
+    assert max(abs(c) for c in com) < 1e-6
