@@ -293,6 +293,21 @@ const remoteLinks = async (status) => {
   timers.clear();
   return res;
 };
-out.l2 = { collecting: await remoteLinks("collecting"), completed: await remoteLinks("completed") };
+out.l2 = {};
+for (const st of ["preparing", "submitted", "running", "collecting", "completed", "completed_with_warnings"]) out.l2[st] = await remoteLinks(st);
+// Censor (#64, 5): com a janela aberta, o envio termina e a próxima leitura recria os links (chave com remoteBusy).
+{
+  timers.clear();
+  pipeMode = "remote"; pipeStatus = "collecting"  /* as execuções já estão registradas: só o estado muda */; jobId = "4242"; remoteDir = "/pasta/remota/PIPE-TESTE"; pkgDir = "/pacotes/PIPE-TESTE"; refreshError = null;
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  const results = () => find(modalBody, (e) => e.tagName === "a" && e.textContent === "Ver resultados").length;
+  const before = results();
+  const mounts = modalMounts;
+  pipeStatus = "completed";
+  await fireAll();
+  out.l2live = { before, after: results(), redrawnWindow: modalMounts !== mounts };
+  timers.clear();
+}
 pkgDir = null; remoteDir = null; jobId = null;
 console.log(JSON.stringify(out));

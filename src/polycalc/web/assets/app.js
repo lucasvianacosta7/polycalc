@@ -922,7 +922,7 @@ async function tabCalculations(project, body) {
 
   // ---- formulário de importação ----
   const module = h("select", {}, ["xtb", "stda", "tddft", "dft"].map((id) => h("option", { value: id }, moduleName(id))));
-  const root = h("input", { placeholder: "pasta com as saídas, ex.: resultados/xtb" });  // R7 (L8): exemplo neutro, sem pasta de Mac
+  const root = h("input", { placeholder: "pasta com as saídas (caminho completo), ex.: ~/resultados/xtb" });  // R7 (L8): exemplo neutro, sem pasta de Mac
   const pattern = h("input", { value: patterns.xtb.pattern });
   const aliases = h("input", { placeholder: "ex.: PM-6=PM6" });
   const variant = h("select", {}, h("option", { value: "" }, "todas"), h("option", { value: "full" }, "full"), h("option", { value: "truncated" }, "truncated"));
@@ -1016,13 +1016,13 @@ async function tabCalculations(project, body) {
   // R7 (M2): o cálculo em andamento, antes das execuções já importadas. Venustas (#59 r1): o cartão e as tarefas se
   // releem sozinhos; o resto da aba (filtro, importação) fica como está.
   const tasksHost = h("div", {}, jobsTable(jobs.slice(0, 8), pipes));
-  // R7 (L8): primeiro o que está acontecendo (tarefas e execuções); a importação e o catálogo de módulos vêm depois.
+  // R7 (L8): primeiro o que está acontecendo (tarefas), depois importar e execuções; o catálogo de módulos vem por último.
   mount(body,
     liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => keepFocus(tasksHost, () => mount(tasksHost, jobsTable(jobs.slice(0, 8), all))) }),
     h("div", { class: "card" }, h("h2", {}, "Tarefas"), tasksHost),
+    importCard,  // antes das Execuções: os links "Importar resultados" caem nesta aba, e a lista não tem fim
     h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Execuções"), h("span", { class: "spacer" }), h("div", { style: { width: "220px" } }, moduleFilter)),
       h("div", { style: { marginTop: "12px" } }, runsHost)),
-    importCard,
     h("h3", {}, "Módulos disponíveis"), catalog);
 }
 

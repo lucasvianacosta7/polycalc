@@ -44,6 +44,7 @@ def test_step_three_follows_the_real_state_of_the_send(tmp_path, mode, going, bu
     assert out["changed"] == {"text": idle, "disabled": False, "done": False}, "mudou a molécula: pode calcular de novo"
     assert out["failed"] == {"text": idle, "disabled": False, "msg": True, "enviado": False}, "falha certa: botão volta"
     assert out["postError"] == {"text": idle, "disabled": False, "enviado": False, "alert": True}
+    assert "todos os polímeros do projeto escolhido · com as cadeias laterais · 1, 2 e 3 unidades" in out["batchSummary"]
     assert out["batch"] == {"text": "Pedido feito", "disabled": True, "partial": True, "path": False}, "lote parcial diz quem ficou"
     assert out["batchVariant"] == {"text": idle, "disabled": False, "partial": False}, "outra variante: outro lote"
     assert out["batchAll"] == {"text": "Pedido feito", "disabled": True, "msg": True}

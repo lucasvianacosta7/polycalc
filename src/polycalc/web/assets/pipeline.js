@@ -7,8 +7,8 @@ import { draftKey } from "./session.js";
 import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, hidePaths, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, parseNList, PURPOSE, toast } from "./ui.js";
 
 const FETCH_OPTIONS = [
-  ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no cluster; é o que menos pesa no PC."],
-  ["important", "os arquivos mais importantes", "Soma entradas, logs, geometrias e trajetórias leves (cada arquivo com menos de 20 MB). O que é pesado (.gbw, densidades, cubos) fica no cluster."],
+  ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no computador de cálculo; é o que menos pesa no PC."],
+  ["important", "os arquivos mais importantes", "Soma entradas, logs, geometrias e trajetórias leves (cada arquivo com menos de 20 MB). O que é pesado (.gbw, densidades, cubos) fica no computador de cálculo."],
   ["full", "os arquivos completos", "Copia a pasta inteira do cálculo para este PC. Pode ocupar gigabytes: use só se houver espaço."],
 ];
 // Memória do PBS (revisão de UX A1): o que o campo faz, em uma frase, e a conta que o pesquisador precisa fazer.
@@ -799,7 +799,7 @@ export async function viewPipeline(app, ctx) {
       showPipeline(res.uid);
     } catch (err) {
       const detail = err.payload?.error?.detail;
-      const what = { package: "gerar o pacote", local: "executar neste computador", remote: "enviar ao cluster" }[state.mode];
+      const what = { package: "gerar o pacote", local: "executar neste computador", remote: "enviar ao computador de cálculo" }[state.mode];
       const msg = `Não foi possível ${what}: ${Array.isArray(detail) ? detail.join(" · ") : err.message}`;
       mount(submitErrHost, h("div", { class: "callout fail", role: "alert" }, msg));
       toast(msg, "error");
@@ -971,7 +971,8 @@ export async function viewPipeline(app, ctx) {
     const chain = stageChain();
     const edit = (n) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); go(n); } }, "editar");
     mount(summaryHost,
-      h("li", {}, h("b", {}, "Estrutura"), state.all ? h("span", {}, "todos os polímeros do projeto escolhido")
+      h("li", {}, h("b", {}, "Estrutura"), state.all ? h("span", {}, "todos os polímeros do projeto escolhido",  // Venustas (#64): variante e tamanhos também no lote
+          state.variant !== "full" ? ` · sem cadeias laterais (${state.capWith})` : " · com as cadeias laterais", ` · ${sizesText()}`)
         // R7 (L1): o SMILES com as pontas escolhidas ([*:1] e [*:2]) e os tamanhos que vão ser calculados.
         : h("span", {}, `${nameOf()} · `, h("span", { class: "mono" }, state.preview?.repeat_unit?.template_smiles || state.smiles.trim() || "—"),
           state.variant !== "full" ? ` · sem cadeias laterais (${state.capWith})` : "", ` · ${sizesText()}`), h("span", { class: "spacer" }), edit(1)),
@@ -1159,7 +1160,7 @@ const unsentLabel = (r) => isNotSent(r) ? "não começou" : isUnconfirmed(r) ? "
 // Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
 // R7 (L2): no envio ao computador de cálculo, as execuções registradas antes do fim são só as geometrias de partida
 // e o pacote é o que foi enviado; "Ver resultados" e "Baixar pacote" esperam o cálculo terminar.
-const REMOTE_BUSY = ["preparing", "queued", "submitted", "running", "collecting"];
+const REMOTE_BUSY = ["preparing", "submitted", "running", "collecting"];  // estados de envio (db/models.py)
 const remoteBusy = (r) => r.mode === "remote" && REMOTE_BUSY.includes(r.status);
 const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
 const REMOTE_POLL_MS = 30000;
@@ -1429,7 +1430,7 @@ export async function showPipeline(uid) {
       drawPackage();
     }
     // Sem job, o botão fica junto do aviso (acima). R7 (L9): concluído, não há andamento a conferir.
-    const canRefresh = p.mode === "remote" && !!p.remote_job_id && p.status !== "completed";
+    const canRefresh = p.mode === "remote" && !!p.remote_job_id && !["completed", "completed_with_warnings"].includes(p.status);
     if (drawnRefresh !== canRefresh) {
       drawnRefresh = canRefresh;
       mount(refreshHost, canRefresh ? refreshButton() : null);
@@ -1535,7 +1536,7 @@ export async function showPipeline(uid) {
 // ---------------------------------------------------------------------------
 
 function unlockDialog(profile, onDone) {
-  const input = h("input", { type: "password", autocomplete: "new-password", required: true, placeholder: profile.auth === "password" ? "senha do cluster" : "frase da chave (deixe vazio se não tiver)" });
+  const input = h("input", { type: "password", autocomplete: "new-password", required: true, placeholder: profile.auth === "password" ? "senha do computador de cálculo" : "frase da chave (deixe vazio se não tiver)" });
   const form = h("form", { class: "stack", autocomplete: "off" },
     h("h2", {}, `Desbloquear ${profile.name}`),
     h("p", { class: "small muted" }, `A credencial fica só na memória desta sessão: não é gravada em lugar nenhum e é apagada ao sair do PolyCalc.`),
@@ -1561,7 +1562,7 @@ function profileForm(existing, onSaved) {
   const memOther = v.mem && !memGb ? v.mem : "";
   const isDefault = h("input", { type: "checkbox", checked: !!v.default });
   const form = h("form", { class: "stack", autocomplete: "off" },
-    h("h2", {}, existing ? `Perfil ${v.name}` : "Novo perfil de cluster"),
+    h("h2", {}, existing ? `Perfil ${v.name}` : "Novo perfil de computador de cálculo"),
     h("label", { class: "check-row" }, isDefault, " Computador de cálculo padrão (o botão Calcular usa este perfil, mesmo que este computador tenha os programas)"),
     h("p", { class: "form-subhead", style: { borderTop: "0", paddingTop: "0", marginTop: "0" } }, "Acesso SSH"),
     h("div", { class: "field-row" }, f("name", "Nome do perfil", { required: true, readonly: !!existing }), f("host", "Host", { required: true, placeholder: "cluster.universidade.br" }),
@@ -1626,7 +1627,7 @@ async function scheduleCard() {
   });
   return h("div", { class: "card" }, h("h2", {}, "Quando o PolyCalc consulta o cluster"),
     h("p", { class: "small muted" }, "Sempre: uma vez ao abrir o app, quando chega o e-mail de término ou falha do job e quando você clica em ",
-      h("em", {}, "Consultar cluster"), ". A consulta de reserva é para quem deixa o app ligado (o PC do laboratório): a primeira acontece depois da fração escolhida do tempo pedido à fila, e o intervalo dobra a cada consulta até o máximo. Jobs do mesmo cluster são consultados juntos, numa conexão só."),
+      h("em", {}, "Atualizar andamento"), ". A consulta de reserva é para quem deixa o app ligado (o PC do laboratório): a primeira acontece depois da fração escolhida do tempo pedido à fila, e o intervalo dobra a cada consulta até o máximo. Jobs do mesmo cluster são consultados juntos, numa conexão só."),
     form);
 }
 

@@ -98,7 +98,7 @@ function route(url, body) {
   if (url === "/api/structures/preview") {
     if (PREVIEW_ERR) return { valid: false, error: PREVIEW_ERR };
     return { valid: true, kind: "wildcard_smiles", summary: { warnings: [] }, depiction: { svg: "", width: 10, height: 10, atoms: [] },
-      repeat_unit: { template_smiles: body?.smiles || "", tail_atom_idx: 0, head_atom_idx: 1 } };
+      repeat_unit: { template_smiles: body?.smiles === "[*]c1ccc([*])s1" ? "[*:1]c1ccc([*:2])s1" : body?.smiles || "", tail_atom_idx: 0, head_atom_idx: 1 } };
   }
   if (url === "/api/structures/side-chains") {
     const one = { depiction: { svg: "" }, formula: "C4H2S", n_heavy_atoms: 5 };
@@ -143,14 +143,14 @@ const setSmiles = async (v) => { smi.value = v; await fire(smi, "input"); await 
 const send = async () => { await fire(runBtn(), "click"); await settle(); await settle(); await settle(); };
 const has = (t) => app.textContent.includes(t);
 const openLink = () => walk(app).find((e) => e.getAttribute("data-focus") === "sent-open");
-await setSmiles("[*:1]c1ccc([*:2])s1");
+await setSmiles("[*]c1ccc([*])s1");  // a prévia devolve as pontas numeradas: o resumo mostra a da prévia
 const out = { before: btn() };
 // R7 (L1, L3): o resumo do passo 3 mostra o SMILES e os tamanhos; o perfil sem fila não ganha "(none)"; o modo diz
 // "computador de cálculo", não "cluster"; a caixa de lote não repete a variante.
 await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Continuar: Executar →"), "click");
 await settle();
 const sumText = walk(app).find((e) => e.tagName === "ul" && e.className === "sumlist")?.textContent ?? "";
-out.l1 = { smiles: sumText.includes("[*:1]c1ccc([*:2])s1"), sizes: sumText.includes("s1 · 1, 2 e 3 unidades"),
+out.l1 = { smiles: sumText.includes("[*:1]c1ccc([*:2])s1") && !sumText.includes("[*]c1ccc([*])s1"), sizes: sumText.includes("s1 · 1, 2 e 3 unidades"),
   desc: sumText.includes("Descritores (RDKit, Mordred)"), doubleParen: sumText.includes(") ("),
   batch: app.textContent.includes(" Aplicar a todos os polímeros do projeto escolhido") && !app.textContent.includes("(na variante escolhida)") };
 out.l3 = { profile: walk(app).filter((e) => e.tagName === "option" && e.getAttribute("value") === "calc").map((o) => o.textContent),
@@ -268,6 +268,8 @@ const allBox = walk(app).find((e) => e.tagName === "input" && e.getAttribute("ty
 const projectSel = walk(app).find((e) => e.tagName === "select" && e.childNodes.some((o) => o.getAttribute?.("value") === "PRJ-1"));
 projectSel.value = "PRJ-1"; await fire(projectSel, "change");
 allBox.checked = true; await fire(allBox, "change"); await settle(); await settle();
+// Venustas (#64): no lote, a linha "Estrutura" também diz a variante e os tamanhos.
+out.batchSummary = walk(app).find((e) => e.tagName === "ul" && e.className === "sumlist")?.textContent ?? "";
 BATCH = { created: [{ uid: "PIPE-A" }, { uid: "PIPE-B" }], failed: [{ name: "Polímero C", reason: "sem SMILES em /home/fulano/x" }] };
 await send();
 await fire(projectSel, "change"); await settle(); await settle();  // nova conferência depois do pedido (no navegador, o debounce vem depois)

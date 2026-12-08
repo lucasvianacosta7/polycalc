@@ -65,6 +65,7 @@ const spectrum = (n) => {
 };
 let CONV_N = [1, 2, 3];
 let LUMO_UP = 0;   // R7 (L6): LUMO acima de zero (EA negativa), sintético
+let LEVELS = { label: "xTB", module: "xtb" };   // Censor (#64, 4): níveis de DFT, onde LUMO não é −EA
 const SPEC_PRM = { method: "stda", solvation: "alpb", solvent: "chloroform" };
 function route(url) {
   const u = new URL(url, "http://x"); const q = Object.fromEntries(u.searchParams);
@@ -77,7 +78,7 @@ function route(url) {
   }
   if (u.pathname.endsWith("/levels")) {
     const n = Number(q.n_units);
-    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", run_uid: `RUN-X${n}`, homo: -6.0, lumo: -6.0 + GAP[n] + LUMO_UP, gap: GAP[n], origin: {} }] }], missing: [] };
+    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ ...LEVELS, run_uid: `RUN-X${n}`, homo: -6.0, lumo: -6.0 + GAP[n] + LUMO_UP, gap: GAP[n], origin: {} }] }], missing: [] };
   }
   // R6 (E-4): oligômeros do estudo e parâmetros da execução dos níveis. Dados sintéticos.
   if (u.pathname.endsWith("/oligomers")) {
@@ -207,5 +208,8 @@ const lumoNote = async () => {
 out.lumoNote = { below: await lumoNote() };
 LUMO_UP = 10;
 out.lumoNote.above = await lumoNote();
+LEVELS = { label: "DFT", module: "dft" };
+out.lumoNote.dftAbove = await lumoNote();
+LEVELS = { label: "xTB", module: "xtb" };
 LUMO_UP = 0;
 console.log(JSON.stringify(out));

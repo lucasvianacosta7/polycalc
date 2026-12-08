@@ -465,8 +465,14 @@ def test_r7_l2_l9_remote_send_hides_results_and_download_until_done(ux2_pipeline
     resultados" e "Baixar pacote" esperam o cálculo terminar (na janela e na lista). R7 (L9): concluído, sem
     "Atualizar andamento"."""
     l2 = ux2_pipeline["l2"]
-    assert l2["collecting"] == {"results": 0, "download": 0, "refresh": 1, "subtitle": True, "listResults": 0}
-    assert l2["completed"] == {"results": 1, "download": 1, "refresh": 0, "subtitle": True, "listResults": 1}  # L3: "nº", não "job"
+    busy = {"results": 0, "download": 0, "refresh": 1, "subtitle": True, "listResults": 0}
+    done = {"results": 1, "download": 1, "refresh": 0, "subtitle": True, "listResults": 1}  # L3: "nº", não "job"
+    assert {s: l2[s] for s in ("preparing", "submitted", "running", "collecting")} == dict.fromkeys(
+        ("preparing", "submitted", "running", "collecting"), busy), "todo estado do envio esconde os dois links"
+    # Censor (#64): a coleta também termina como "concluído com avisos", e a tela o trata como concluído.
+    assert l2["completed"] == done and l2["completed_with_warnings"] == done
+    # Censor (#64): com a janela aberta, o envio termina e o link aparece na leitura seguinte, sem reabrir a janela.
+    assert ux2_pipeline["l2live"] == {"before": 0, "after": 1, "redrawnWindow": False}
 
 
 def test_leigo_r1_item4_package_ready_shows_download_without_reopening(ux2_pipeline):
@@ -529,8 +535,8 @@ def test_r7_l4_l8_singular_counts_and_calculations_tab_order(ux2_nav):
     exemplo de pasta não é uma pasta pessoal de Mac."""
     light = ux2_nav["light"]
     assert light["plural"] == {"1": {"list": True, "trail": True}, "2": {"list": True, "trail": True}}
-    assert light["calcOrder"] == ["Tarefas", "Execuções", "Importar resultados de uma pasta", "Módulos disponíveis"]
-    assert light["placeholder"] == ["pasta com as saídas, ex.: resultados/xtb"] and light["macPath"] == 0
+    assert light["calcOrder"] == ["Tarefas", "Importar resultados de uma pasta", "Execuções", "Módulos disponíveis"]
+    assert light["placeholder"] == ["pasta com as saídas (caminho completo), ex.: ~/resultados/xtb"] and light["macPath"] == 0
 
 
 def test_ux2_lote3_advanced_group_starts_collapsed_and_follows_active_route(ux2_nav):
