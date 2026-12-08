@@ -329,6 +329,7 @@ def test_ac16_5_partial_collection_error_reaches_the_failed_notice_without_the_r
     assert [n["kind"] for n in news] == ["failed"]
     text = news[0]["message"] + " " + " ".join(pipeline_row(world, uid)["errors"])
     assert "TIMEOUT (e não consegui baixar os resultados parciais)" in text
+    assert "vieram só os arquivos pequenos" not in text      # Venustas (#47 r2): nada veio, não dizer que veio
     for private in (PROFILE["remote_dir"], PROFILE["username"], PROFILE["host"], "No such file"):
         assert private not in text
 
