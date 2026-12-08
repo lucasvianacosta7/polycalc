@@ -40,6 +40,11 @@ CASES = {
     "(/scratch/ana/PIPE-1/xtb.out)": "(…/PIPE-1/xtb.out)",
     "cd: /home/ana: No such file or directory": "cd: …: No such file or directory",
     "https://exemplo.org/users/ana/x": "https://exemplo.org/users/ana/x",
+    # Venustas (#48 r7): home dentro de outra pasta ou colada a uma opção continua escondida
+    "(/gpfs/home/ana/job/x.out)": "(/gpfs…/job/x.out)",
+    "`/nfs/home/ana/x.out`": "`/nfs…/x.out`",
+    "-I/home/ana/include": "-I…/include",
+    "[/export/home/ana/x]": "[/export…/x]",
     # linha de comando: o programa continua legível
     "/opt/orca_6/orca job.inp": "…/orca job.inp",
     "/home/ana/bin/xtb geom.xyz --opt": "…/xtb geom.xyz --opt",
@@ -72,7 +77,7 @@ def test_hide_paths_shortens_absolute_paths_and_user_at_host(tmp_path):
         f"const cases = {json.dumps(list(CASES))};\n"
         f"const obj = {json.dumps(JSON_IN)};\n"
         "const big = (unit) => unit.repeat(Math.ceil(100000 / unit.length));\n"
-        "const slow = ['a.a.', '/a', 'a@', '/Users/x', '[C@H]', '(/scratch/a', '‘/a', '/home/a b'].map((u) => { const t0 = performance.now(); hidePaths(big(u));"
+        "const slow = ['a.a.', '/a', 'a@', '/Users/x', '[C@H]', '(/scratch/a', '‘/a', '/home/a b', 'http://a/', 'https://' + 'x'.repeat(300) + '/home/a '].map((u) => { const t0 = performance.now(); hidePaths(big(u));"
         " return performance.now() - t0; });\n"
         "console.log(JSON.stringify({ got: cases.map((c) => hidePaths(c)), json: JSON.parse(hideJson(obj)), slow }));\n",
         encoding="utf-8")
