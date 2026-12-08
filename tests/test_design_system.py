@@ -439,9 +439,13 @@ def test_r6_failed_send_says_not_sent_only_when_the_package_was_not_copied(ux2_p
     (o cálculo pode estar rodando); sem pacote copiado, continua dizendo."""
     copied, not_copied = ux2_pipeline["r6"]["copied"], ux2_pipeline["r6"]["notCopied"]
     assert copied == {"notSent": False, "unconfirmed": True, "cells": ["não confirmado"]}
-    assert not_copied == {"notSent": True, "unconfirmed": False, "cells": ["não enviado"]}
+    assert not_copied == {"notSent": True, "unconfirmed": False, "cells": ["não começou"]}
     refused = ux2_pipeline["r6"]["refused"]   # Censor (#51 r2): falha definitiva depois da cópia
-    assert refused["notSent"] is False and refused["unconfirmed"] is False and refused["cells"] == []
+    assert refused == {"notSent": True, "unconfirmed": False, "cells": ["não começou"]}   # Venustas (#51 r3)
+    legacy = ux2_pipeline["r6"]["legacy"]   # versão anterior: erro cru do ssh e sem pasta remota (L-3, L-5, L-6)
+    assert legacy["notSent"] is False and legacy["unconfirmed"] is True and legacy["cells"] == ["não confirmado"]
+    assert legacy["plainError"] is True and legacy["button"] == 1
+    assert ux2_pipeline["r6"]["copiedButton"] == 1   # início sem resposta: o botão fica junto do aviso
 
 
 def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):

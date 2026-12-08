@@ -314,8 +314,23 @@ const nextSteps = {
   // só o pacote gerado (geometria e descritores concluídos): ainda falta calcular
   soPacote: nextStepFor({ ...P0, n_monomers: 1, n_oligomers: 3 }, [{ status: "completed", module: "ff" }, { status: "completed", module: "rdkit" }], []).href,
 };
+// R6 (L-4): estado do último envio no lugar de "falta calcular". Dados sintéticos.
+const { lastSendState } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
+const pipe = (extra) => ({ uid: "PIPE-1", name: "P", project_uid: "P", mode: "remote", created_at: "2026-01-02T00:00:00Z", errors: [], ...extra });
+const older = { ...pipe({ status: "completed", remote_job_id: "1" }), uid: "PIPE-0", created_at: "2026-01-01T00:00:00Z" };
+const sendStates = {
+  semPasta: lastSendState([older, pipe({ status: "failed" })], "P")?.kind,
+  comPasta: lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] }), older], "P")?.kind,
+  recusado: lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Falha na submissão: sbatch: error"] })], "P")?.kind,
+  antigoTempo: lastSendState([pipe({ status: "failed", errors: ["TimeoutExpired: comando"] })], "P")?.kind,
+  rodando: lastSendState([pipe({ status: "running", remote_job_id: "iniciado" })], "P")?.kind,
+  concluido: lastSendState([pipe({ status: "completed", remote_job_id: "1" })], "P"),
+  outroEstudo: lastSendState([pipe({ status: "failed", project_uid: "Q" })], "P"),
+};
+const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
+  lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
 console.log(JSON.stringify({
-  tabMap, nextSteps, progress,
+  tabMap, nextSteps, progress, sendStates, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

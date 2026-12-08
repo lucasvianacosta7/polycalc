@@ -757,3 +757,149 @@ def test_watcher_connection_errors_are_reported_without_host(world, monkeypatch)
     assert out["errors"] and all("cluster.exemplo" not in e["error"] and "fora do ar" in e["error"] for e in out["errors"])
     texts = [n["message"] for n in notify._read(world["settings"]) if n.get("pipeline_uid") == uid]
     assert texts and all(".." not in t for t in texts), "aviso do vigia sem ponto duplo"
+
+
+# ---------------------------------------------------------------- R6: recuperar um envio marcado "Falhou"
+
+
+def _mark_send_failed(world, uid, *, keep_dir=False, error="TimeoutExpired: o início não respondeu"):
+    """Como ficava a execução da R6: o início estourou o tempo antes de virar job (versão anterior: sem pasta remota)."""
+    with world["db"].session() as s:
+        p = s.query(PipelineRun).filter_by(uid=uid).one()
+        p.status, p.remote_job_id, p.errors = "failed", None, [error]
+        if not keep_dir:
+            p.remote_dir = None
+
+
+def test_r6_failed_send_that_started_is_followed_again_without_resending(world):
+    from polycalc.pipeline import service
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid)
+    world["conn"].status = "running\n"
+    real = world["conn"].run
+    asked = []
+
+    def by_name(command, timeout=120):  # o job é achado na fila pelo nome do submit_slurm.sh
+        if f"-n polycalc-{uid}" in command:
+            asked.append(command)
+            return 0, "4243\n", ""
+        return real(command, timeout)
+    world["conn"].run = by_name
+    sent_before = sum("sbatch" in c for c in world["conn"].commands)
+    service.refresh_remote(world["db"], world["settings"], uid)
+    row = pipeline_row(world, uid)
+    assert row["status"] == "running" and row["job"] == "4243" and row["errors"] == [] and asked
+    with world["db"].session() as s:
+        remote_dir = s.query(PipelineRun).filter_by(uid=uid).one().remote_dir
+    assert remote_dir.startswith(PROFILE["remote_dir"] + "/") and uid in remote_dir   # pasta-base do perfil + pacote
+    assert sum("sbatch" in c for c in world["conn"].commands) == sent_before         # nada foi enviado de novo
+
+
+def test_r6_failed_send_whose_package_is_not_there_stays_failed_and_says_so(world, monkeypatch):
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid)
+    real = world["conn"].run
+    monkeypatch.setattr(world["conn"], "run", lambda command, timeout=120: (1, "", "") if command.startswith("test -d")
+                        else real(command, timeout))
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    assert caught.value.code == "NOT_SENT" and "não começou" in str(caught.value)
+    row = pipeline_row(world, uid)   # Venustas (#53 r1): a resposta fica gravada e a pasta sai ("não começou")
+    assert row["status"] == "failed" and row["errors"] == [str(caught.value)]
+    with world["db"].session() as s:
+        assert s.query(PipelineRun).filter_by(uid=uid).one().remote_dir is None
+
+
+def test_r6_check_with_dropped_ssh_is_not_read_as_missing_package(world, monkeypatch):
+    """Venustas (#53 r1): test -d com o ssh caído sai 255; isso não é "pasta ausente" nem "não começou"."""
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid)
+    real = world["conn"].run
+    monkeypatch.setattr(world["conn"], "run", lambda command, timeout=120: (255, "", "ssh: timeout")
+                        if command.startswith("test -d") else real(command, timeout))
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    assert caught.value.code == "CHECK_FAILED" and str(caught.value).startswith("Não consegui confirmar o início")
+    assert pipeline_row(world, uid)["errors"] == ["TimeoutExpired: o início não respondeu"]   # nada mudou
+
+
+def test_r6_failed_send_not_started_with_a_queue_points_to_the_queue(world):
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid, keep_dir=True)
+    world["conn"].status = ""
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    assert caught.value.code == "NOT_STARTED" and "squeue" in str(caught.value)
+    row = pipeline_row(world, uid)   # com fila continua "não confirmado": a resposta gravada começa pela marca
+    assert row["status"] == "failed" and row["errors"][0].startswith("Não consegui confirmar o início")
+
+
+def test_r6_send_failure_becomes_a_notice_without_the_remote_folder(world, monkeypatch):
+    """L-11: "Nenhum aviso" ao lado de "Falhou". A falha no envio vira aviso, sem a pasta-base, o usuário e o host."""
+    def refused(local, remote_parent):
+        raise env.RemoteError(f"scp: {PROFILE['remote_dir']}/x: Permission denied ({PROFILE['username']}@{PROFILE['host']})")
+    monkeypatch.setattr(world["conn"], "put_dir", refused)
+    _, uid = remote_pipeline(world)
+    assert pipeline_row(world, uid)["status"] == "failed"
+    notes = [n for n in notifications(world) if n["pipeline_uid"] == uid]
+    assert len(notes) == 1 and notes[0]["kind"] == "failed" and "problema no envio" in notes[0]["title"]
+    text = notes[0]["message"]
+    assert "Permission denied" in text and PROFILE["username"] not in text and PROFILE["host"] not in text
+    assert PROFILE["remote_dir"] not in text
+
+
+def test_r6_recovered_queued_job_without_a_number_is_not_followed_blindly(world):
+    """Censor (#53 r1): com fila e sem o número do job, o vigia não veria o job morrer; continua "Falhou" e diz por quê."""
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid)
+    world["conn"].status, world["conn"].squeue, world["conn"].sacct = "running\n", "", ""
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    row = pipeline_row(world, uid)   # Censor (#53 r3): com a marca, segue "não confirmado" (o job pode estar rodando)
+    assert caught.value.code == "JOB_NOT_FOUND" and row["status"] == "failed"
+    assert row["errors"][0].startswith("Não consegui confirmar o início")
+
+
+def test_r6_not_started_without_a_queue_is_recorded_and_clears_the_folder(world):
+    """Censor (#53 r3): sem fila e sem status, a máquina respondeu que não começou: a resposta fica gravada, sem a marca
+    de "não confirmado", e a pasta sai (a tela mostra "não começou", com o caminho para calcular de novo)."""
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    env.save_profile(world["settings"], {**PROFILE, "scheduler": "none"})
+    _mark_send_failed(world, uid, keep_dir=True)
+    world["conn"].status = ""
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    row = pipeline_row(world, uid)
+    assert caught.value.code == "NOT_STARTED" and row["status"] == "failed" and row["errors"] == [str(caught.value)]
+    assert not row["errors"][0].startswith("Não consegui confirmar o início")
+    with world["db"].session() as s:
+        assert s.query(PipelineRun).filter_by(uid=uid).one().remote_dir is None
+
+
+def test_r6_definitive_send_failure_is_not_recovered(world):
+    """Censor (#53 r1): fila que recusou o job (falha comum) não vira "pode estar rodando" nem volta a "enviado"."""
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    _mark_send_failed(world, uid, keep_dir=True, error="Falha na submissão: sbatch: error: invalid partition")
+    world["conn"].status = "running\n"
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    assert caught.value.code == "NOT_STARTED" and pipeline_row(world, uid)["status"] == "failed"

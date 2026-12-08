@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
 import { tabAnalysis, viewBenchmark } from "./analysis.js";
 import { diagnosisSection } from "./diagnosis.js";
+import { lastSendState } from "./states.js";
 import { tabTracking } from "./tracking.js";
 import { updatesCard } from "./updates.js";
 import { viewLight } from "./light.js";
@@ -485,7 +486,7 @@ const DONE_RUN = ["completed", "completed_with_warnings", "ok", "ok_with_warning
 // um estudo só com o pacote dizia "Ver os resultados · 2 de 2 cálculos concluídos" e Resultados estava vazio.
 const SETUP_MODULES = ["ff", "rdkit", "mordred"];
 
-export function nextStepFor(project, allRuns, jobs) {
+export function nextStepFor(project, allRuns, jobs, send = null) {
   const uid = project.uid;
   const runs = allRuns.filter((r) => !SETUP_MODULES.includes(r.module));
   const done = runs.filter((r) => DONE_RUN.includes(r.status)).length;
@@ -494,6 +495,8 @@ export function nextStepFor(project, allRuns, jobs) {
   const base = { done, failed, running, total: runs.length };
   if (!project.n_monomers) return { ...base, title: "Adicionar a primeira unidade", button: "Nova unidade →", href: `#/p/${uid}/new-unit`, note: "Comece pela unidade repetitiva do polímero." };
   if (!project.n_oligomers) return { ...base, title: "Gerar os oligômeros", button: "Abrir Estrutura →", href: `#/p/${uid}/oligomers`, note: `${project.n_monomers} unidade(s) cadastrada(s).` };
+  // R6 (L-4): depois de um envio, sem resultado ainda, o próximo passo é o estado do envio (não "falta calcular").
+  if (!runs.length && !running && send) return { ...base, title: send.title, button: "Abrir o envio →", open: send.uid, href: `#/p/${uid}/calculations`, note: send.note };
   if (!runs.length && !running) {
     if (presentationMode()) return { ...base, title: "Trazer os resultados", button: "Importar resultados →", href: `#/p/${uid}/calculations`, note: `${project.n_oligomers} oligômero(s) prontos.` };
     return { ...base, title: "Fazer o primeiro cálculo", button: "Novo cálculo →", href: "#/",
@@ -506,14 +509,16 @@ export function nextStepFor(project, allRuns, jobs) {
 }
 
 async function tabOverview(project, body) {
-  const [runs, jobs] = await Promise.all([api.get(`/api/projects/${project.uid}/runs`), api.get(`/api/projects/${project.uid}/jobs`)]);
-  const next = nextStepFor(project, runs, jobs);
+  const [runs, jobs, pipes] = await Promise.all([api.get(`/api/projects/${project.uid}/runs`), api.get(`/api/projects/${project.uid}/jobs`),
+    api.get("/api/pipeline?limit=50").catch(() => [])]);
+  const next = nextStepFor(project, runs, jobs, lastSendState(pipes, project.uid));
   const pill = (value, label, state) => h("li", { class: state || "" }, h("span", { class: "v" }, value), label);
   const arrow = () => h("li", { class: "arr", "aria-hidden": "true" }, "→");
   mount(body,
     h("section", { class: "next-card", "aria-label": "Próximo passo" },
       h("div", { class: "t" }, h("p", { class: "eyebrow" }, "Próximo passo"), h("strong", {}, next.title), h("div", { class: "small muted" }, next.note)),
-      h("a", { class: "button primary big", href: next.href }, next.button)),
+      next.open ? h("button", { type: "button", class: "primary big", onclick: () => showPipeline(next.open) }, next.button)
+        : h("a", { class: "button primary big", href: next.href }, next.button)),
     h("ol", { class: "trail", "aria-label": "Andamento do estudo" },
       pill(project.n_monomers, "unidades", project.n_monomers ? "done" : "now"), arrow(),
       pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),

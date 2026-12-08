@@ -2,6 +2,7 @@
 // Toda estatística vem do servidor (services/analysis.py); aqui só se desenha e se mostra a tabela equivalente.
 
 import { api } from "./api.js";
+import { lastSendState } from "./states.js";
 import { TIME_TICKS, fmtDuration, fmtNumber, legend, levelDiagram, seriesClass, xyChart } from "./charts.js";
 import { downloadBlob, downloadSvgAsPng, h, helpTip, hidePaths, mount, presentationMode, spectrumChart, table, toast } from "./ui.js";
 
@@ -234,6 +235,16 @@ export async function tabAnalysis(project, body) {
     api.get(`${base}/analysis/experimental-curves`).catch(() => ({ curves: [], errors: [] })),
   ]);
   if (!ov.labels.length) {
+    // R6 (L-4): depois de um envio, o estado dele no lugar de "falta calcular" (que mandava calcular de novo).
+    const send = lastSendState(await api.get("/api/pipeline?limit=50").catch(() => []), project.uid);
+    if (send) {
+      mount(body, h("div", { class: "empty" },
+        h("p", {}, h("strong", {}, `Ainda não há resultados. ${send.title}.`)),
+        h("p", { class: "small" }, send.note),
+        h("p", {}, h("button", { type: "button", class: "ops", onclick: async () => (await import("./pipeline.js")).showPipeline(send.uid) },
+          "Abrir o envio"))));
+      return;
+    }
     mount(body, h("div", { class: "empty" },
       h("p", {}, h("strong", {}, "Ainda não há resultados: falta calcular.")),
       h("p", {}, h("a", { class: "button ops", href: "#/" }, "Calcular agora")),
