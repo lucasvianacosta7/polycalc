@@ -229,6 +229,7 @@ def check(db: Database, settings: Settings, uids: list[str], announce: bool = Tr
         if uid in profiles:
             by_profile.setdefault(profiles[uid], []).append(uid)
     errors: list[dict]
+    busy: list[str] = []
     checked, errors = 0, []
     for name, group in by_profile.items():
         profile: dict | None = None
@@ -244,7 +245,8 @@ def check(db: Database, settings: Settings, uids: list[str], announce: bool = Tr
             for uid in group:
                 checked += 1
                 try:
-                    service.refresh_remote(db, settings, uid, conn=conn)
+                    if service.refresh_remote(db, settings, uid, conn=conn).get("busy"):
+                        busy.append(uid)  # a janela já consultava: nem sucesso nem falha (Censor, #57 r1)
                     _LAST_ERROR.pop(uid, None)
                 except Exception as exc:  # noqa: BLE001 - parsing, cluster: o vigia continua com os outros
                     text = str(exc) if isinstance(exc, env.RemoteError) else f"{type(exc).__name__}: {exc}"  # já traduzido
@@ -252,7 +254,7 @@ def check(db: Database, settings: Settings, uids: list[str], announce: bool = Tr
                     _report_error(db, settings, uid, env.scrub_remote(text, profile), errors, announce)
         finally:
             env.close(conn)  # Custos (#57 r1): uma sessão por rodada, fechada no fim; antes ficava aberta até sair do app
-    return {"checked": checked, "errors": errors}
+    return {"checked": checked, "errors": errors, "busy": busy}
 
 
 def tick(db: Database, settings: Settings) -> dict:
@@ -298,7 +300,9 @@ class Watcher:
             self.history[uid] = (now, self.history.get(uid, (None, 0))[1] + 1)
 
     def resume(self, uid: str) -> None:
-        """O andamento foi atualizado à mão com sucesso: o seguimento automático volta (como na janela do envio)."""
+        """O andamento foi atualizado com sucesso (botão ou consulta da janela aberta): o seguimento automático volta.
+
+        As travas ficam só na memória: ao reabrir o PolyCalc, o seguimento também volta (Censor, #57 r1)."""
         with self._lock:
             self.stopped.pop(uid, None)
             self.follow_fails.pop(uid, None)
@@ -332,9 +336,12 @@ class Watcher:
         state = self.app.state
         result = check(state.db, state.settings, uids, announce=False)
         failed = {e["pipeline_uid"]: e["error"] for e in result["errors"]}
+        busy = set(result.get("busy") or [])
         now = datetime.now(timezone.utc)
         for uid in uids:
             self.follow_last[uid] = now
+            if uid in busy:
+                continue  # a janela consultava ao mesmo tempo: a contagem de "fora do ar" fica como estava
             message = failed.get(uid)
             with self._lock:
                 if message is None:
@@ -356,9 +363,12 @@ class Watcher:
         out = []
         for uid, _job, prof, created in _pending_rows(state.db):
             try:
-                walltime = walltime_hours(env.get_profile(state.settings, prof).get("walltime"))
+                profile = env.get_profile(state.settings, prof)
             except ValueError:
-                walltime = 24.0
+                profile = {}
+            if profile and not queued(profile):
+                continue  # Censor (#57 r2): sem fila, quem consulta é o seguimento (following), com as travas dele
+            walltime = walltime_hours(profile.get("walltime")) if profile else 24.0
             last, checks = self.history.get(uid, (None, 0))
             if next_check(created, walltime, cfg, last, checks) <= now:
                 out.append(uid)
@@ -370,6 +380,9 @@ class Watcher:
             uids = [uid for uid, _job in _pending(state.db)]
             tick(state.db, state.settings)
             self._record(uids)
+            opened = datetime.now(timezone.utc)
+            for uid in uids:  # Censor (#57 r1): o seguimento não repete, logo em seguida, a consulta de abertura
+                self.follow_last.setdefault(uid, opened)
         except Exception:  # noqa: BLE001 - o vigia nunca morre por uma rodada ruim
             log.exception("vigia: consulta inicial falhou")
         while not self._stop.wait(self.wake):

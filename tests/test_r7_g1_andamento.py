@@ -158,6 +158,119 @@ def test_screens_learn_who_checks_the_send(world):
     assert seen() == ("auto", True)
     env.save_profile(world["settings"], PROFILE)
     assert seen() == ("queue", False)
+    world["app"].state.watcher = None
+    assert seen() == ("off", False), "Venustas (#57 r2): sem vigia, nem o e-mail nem a consulta da fila rodam"
+    world["app"].state.watcher = w
+    env.delete_profile(world["settings"], PROFILE["name"])
+    assert seen() == ("noprofile", False), "Venustas (#57 r2): perfil apagado não é \"na fila\""
+
+
+def test_refresh_with_a_deleted_profile_says_what_to_do(world):
+    """Venustas (#57 r2): perfil apagado dava "Erro 500"; a frase pronta pede para recriar o perfil."""
+    _, uid = remote_pipeline(world)
+    env.delete_profile(world["settings"], NO_QUEUE["name"])
+    r = world["client"].post(f"/api/pipeline/{uid}/refresh")
+    assert r.status_code != 500
+    assert "Recrie o perfil com o mesmo nome em Ambiente" in r.text and "O cálculo continua lá." in r.text
+
+
+def test_lock_is_released_after_an_error(world, monkeypatch):
+    """Censor (#57 r1): sem o finally, um erro deixaria o envio "ocupado" para sempre."""
+    _, uid = remote_pipeline(world)
+
+    def boom(db, settings, u, conn=None):
+        raise OSError("caiu")
+
+    monkeypatch.setattr(service, "_refresh_remote", boom)
+    with pytest.raises(Exception):
+        service.refresh_remote(world["db"], world["settings"], uid)
+    monkeypatch.setattr(service, "_refresh_remote", lambda db, settings, u, conn=None: {"overall": "running"})
+    assert service.refresh_remote(world["db"], world["settings"], uid) == {"overall": "running"}
+
+
+def test_follow_waits_the_interval_after_a_check(world):
+    """Censor (#57 r1): sem guardar a hora da consulta, o vigia consultaria a cada rodada."""
+    _, uid = remote_pipeline(world)
+    with world["db"].session() as s:
+        s.query(PipelineRun).filter_by(uid=uid).one().created_at = datetime.now(timezone.utc) - timedelta(hours=2)
+        s.commit()
+    world["conn"].status = "running\n"
+    w, now = Watcher(world["app"], 60), datetime.now(timezone.utc)
+    assert w.following(now) == [uid]
+    w.follow([uid])
+    assert w.following(now + timedelta(seconds=60)) == []
+    assert w.following(now + timedelta(minutes=14)) == [uid]  # a idade cresce: o intervalo passa de 12 min
+
+
+def test_resume_clears_the_offline_count(world, monkeypatch):
+    """Censor (#57 r1): depois de retomar, um único "fora do ar" não para o seguimento de novo."""
+    _, uid = remote_pipeline(world)
+    monkeypatch.setattr(watcher, "check", lambda db, s, uids, announce=True: {
+        "checked": 1, "errors": [{"pipeline_uid": uid, "error": OFFLINE}]})
+    w = Watcher(world["app"], 60)
+    for _ in range(3):
+        w.follow([uid])
+    w.resume(uid)
+    w.follow([uid])
+    assert uid not in w.stopped
+
+
+def test_busy_is_neither_success_nor_failure(world, monkeypatch):
+    """Censor (#57 r1): "ocupado" (a janela consultava ao mesmo tempo) não zera a contagem de "fora do ar"."""
+    _, uid = remote_pipeline(world)
+    answers = iter([{"checked": 1, "errors": [{"pipeline_uid": uid, "error": OFFLINE}]}] * 2
+                   + [{"checked": 1, "errors": [], "busy": [uid]}]
+                   + [{"checked": 1, "errors": [{"pipeline_uid": uid, "error": OFFLINE}]}])
+    monkeypatch.setattr(watcher, "check", lambda db, s, uids, announce=True: next(answers))
+    w = Watcher(world["app"], 60)
+    for _ in range(4):
+        w.follow([uid])
+    assert w.is_stopped(uid), "2 fora do ar, ocupado, fora do ar: são 3 seguidos"
+
+
+def test_check_reports_busy_sends(world, monkeypatch):
+    _, uid = remote_pipeline(world)
+    monkeypatch.setattr(service, "refresh_remote", lambda db, settings, u, conn=None: {"busy": True})
+    assert watcher.check(world["db"], world["settings"], [uid], announce=False)["busy"] == [uid]
+
+
+def test_the_watcher_round_calls_follow(world, monkeypatch):
+    """Censor (#57 r1): sem a chamada na rodada, o vigia nunca seguiria nada."""
+    _, uid = remote_pipeline(world)
+    w, seen = Watcher(world["app"], 60), threading.Event()
+    monkeypatch.setattr(w, "following", lambda now=None: [uid])
+    monkeypatch.setattr(w, "follow", lambda uids: seen.set())
+    monkeypatch.setattr(watcher, "tick", lambda db, s: {"checked": 0, "errors": []})
+    w.wake = 0.01
+    t = threading.Thread(target=w._run, daemon=True)
+    t.start()
+    ok = seen.wait(3)
+    w.stop()
+    t.join(3)
+    assert ok
+
+
+def test_opening_check_seeds_the_follow_clock(world, monkeypatch):
+    """Censor (#57 r1): a consulta de abertura conta; o seguimento não repete logo em seguida."""
+    _, uid = remote_pipeline(world)
+    monkeypatch.setattr(watcher, "tick", lambda db, s: {"checked": 1, "errors": []})
+    w = Watcher(world["app"], 3600)
+    w.stop()
+    w._run()
+    assert uid in w.follow_last
+    assert w.following(datetime.now(timezone.utc) + timedelta(seconds=30)) == []
+
+
+def test_reserve_check_skips_sends_without_a_queue(world, monkeypatch):
+    """Censor (#57 r1): no Linux a consulta de reserva vem ligada e passava por cima das travas do seguimento."""
+    _, uid = remote_pipeline(world)
+    monkeypatch.setattr(watcher, "load_schedule", lambda settings: {
+        "enabled": True, "first_fraction": 0.5, "min_hours": 1, "max_hours": 6})
+    w, later = Watcher(world["app"], 60), datetime.now(timezone.utc) + timedelta(hours=13)
+    w.stopped[uid] = DENIED
+    assert w.due(later) == [], "sem fila: só o seguimento consulta"
+    env.save_profile(world["settings"], PROFILE)
+    assert w.due(later) == [uid], "com fila: a reserva volta"
 
 
 def test_refresh_says_busy_instead_of_updated(world, monkeypatch):
@@ -172,8 +285,9 @@ def test_refresh_says_busy_instead_of_updated(world, monkeypatch):
     js = (ASSETS / "pipeline.js").read_text(encoding="utf-8")
     assert 'out?.busy ? "Já estou conferindo; o andamento aparece em instantes." : "Andamento atualizado."' in js
     assert "WINDOW_FOLLOW[p.follow] || WINDOW_FOLLOW.off" in js, "janela: a frase segue o mesmo campo do resumo"
-    assert "O PolyCalc parou de acompanhar sozinho com a janela fechada" in js
-    assert "só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados" in js
+    assert "Com a janela fechada, o PolyCalc não está conferindo: ele parou depois de um erro." in js
+    assert "o PolyCalc confere ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática" in js
+    assert 'p.follow === "noprofile" ? h("p", { class: "small" }, WINDOW_NOPROFILE)' in js, "sem perfil: parágrafo próprio"
 
 
 class _Closing(FakeConn):

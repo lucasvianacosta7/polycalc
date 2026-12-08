@@ -145,10 +145,15 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     notes = nav["followNotes"]
     auto, queued, stopped, off = notes["auto"], notes["queue"], notes["stopped"], notes["off"]
     assert "confere o andamento sozinho" in auto and "aparecem aqui quando ele terminar" in auto
-    # Venustas (#57 r1): com fila, e-mail e consulta podem estar desligados; e o envio pode já estar rodando
-    assert "só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados" in queued
+    # Venustas (#57 r1): com fila, e-mail e consulta podem estar desligados; e o envio pode já estar rodando.
+    # Censor (#57 r1): ao abrir, o PolyCalc confere uma vez, com fila ou sem.
+    assert "confere o andamento ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática" in queued
     assert "Atualizar andamento" in queued and "está na fila" not in queued
     assert stopped.startswith("O PolyCalc parou de acompanhar sozinho.") and "Atualizar andamento" in stopped
+    # Venustas (#57 r2): perfil apagado e resultados por trazer têm frase própria, sem promessa
+    assert notes["noprofile"].startswith("O PolyCalc não está conferindo este cálculo: não encontrei o perfil")
+    assert notes["collecting"].startswith("O cálculo terminou e falta trazer os resultados.")
+    assert "sozinho" not in notes["noprofile"] + notes["collecting"]
     assert "não confere sozinho" in off and "Atualizar andamento" in off
     assert notes["undefined"] == off, "sem o campo: não promete seguir sozinho"
     w = nav["watch"]
@@ -156,4 +161,7 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     assert w["whileRunning"] == 0, "rodando: não redesenha"
     assert w["whileModal"] == 0, "janela do envio aberta: espera"
     assert w["after"] == 1, "terminou: redesenha uma vez"
+    assert w["cleared"] == [77, 77], "o laço para ao redesenhar (o do fim e o da parada)"
+    assert w["stopRedraws"] == 1, "Venustas (#57 r2): o vigia parou: a frase muda e a tela se redesenha"
     assert w["nothingToWatch"] is None, "sem envio no computador de cálculo: nenhum laço"
+    assert w["movedAway"] is None and w["movedLoops"] == 0, "Censor (#57 r1): trocou de tela na 1ª leitura: nenhum laço"

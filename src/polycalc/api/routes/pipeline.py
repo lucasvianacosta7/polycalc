@@ -85,27 +85,30 @@ def list_pipelines(request: Request, limit: int = 30):
         visible = access.visible_projects(user.user_uid if user else None).with_only_columns(Project.id)
         rows = s.scalars(select(PipelineRun).where(PipelineRun.project_id.in_(visible))
                          .order_by(PipelineRun.created_at.desc()).limit(limit))
-        follow = P.auto_follow_profiles(request.app.state.settings)
+        follow = P.follow_profiles(request.app.state.settings)
         vigia = getattr(request.app.state, "watcher", None)
         return [_with_follow(P.pipeline_dict(p), follow, vigia) for p in rows]
 
 
-def _with_follow(d: dict, follow: set[str], vigia) -> dict:
-    """R7 (G1): quem confere este envio, para a tela escolher o texto. ``follow``:
+def _with_follow(d: dict, profiles: dict[str, bool] | None, vigia) -> dict:
+    """R7 (G1): quem confere este envio, para a tela escolher o texto. ``profiles``: ``follow_profiles``. ``follow``:
 
-    - ``auto``: perfil sem fila e o vigia o segue sozinho;
-    - ``stopped``: sem fila, mas o vigia parou depois de um erro (volta com Atualizar andamento);
-    - ``off``: sem fila e sem vigia (``POLYCALC_WATCH_SECONDS=0``): só a janela ou o botão conferem;
+    - ``noprofile``: o perfil do envio não existe mais (ou a lista não pôde ser lida): nada confere (Venustas, #57 r2);
+    - ``off``: sem vigia (``POLYCALC_WATCH_SECONDS=0``): nem o seguimento nem o e-mail ou a reserva da fila rodam;
     - ``queue``: com fila: e-mail da fila ou consulta automática, se estiverem ligados;
+    - ``auto``: perfil sem fila e o vigia o segue sozinho;
+    - ``stopped``: sem fila, mas o vigia parou depois de um erro (volta com Atualizar andamento ou ao reabrir o app);
     - ``None``: não é envio ao computador de cálculo.
 
     ``auto_follow`` fica para quem só quer saber se o PolyCalc segue sozinho."""
     if d["mode"] != "remote":
         state = None
-    elif d["profile_name"] not in follow:
-        state = "queue"
+    elif profiles is None or d["profile_name"] not in profiles:
+        state = "noprofile"
     elif vigia is None:
-        state = "off"
+        state = "off"  # Venustas (#57 r2): sem vigia, ligar o e-mail ou a consulta da fila não adianta
+    elif not profiles[d["profile_name"]]:
+        state = "queue"
     else:
         state = "stopped" if vigia.is_stopped(d["uid"]) else "auto"
     return {**d, "follow": state, "auto_follow": state == "auto"}
@@ -115,7 +118,7 @@ def _with_follow(d: dict, follow: set[str], vigia) -> dict:
 def get_pipeline(uid: str, request: Request):
     with request.app.state.db.session() as s:
         p = P.get_pipeline(s, uid)
-        follow = P.auto_follow_profiles(request.app.state.settings)
+        follow = P.follow_profiles(request.app.state.settings)
         vigia = getattr(request.app.state, "watcher", None)
         return {**_with_follow(P.pipeline_dict(p), follow, vigia), "run_warnings": P.run_warnings(s, p)}
 

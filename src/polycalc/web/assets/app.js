@@ -479,17 +479,19 @@ async function viewProject(uid, id = "overview") {
 
 // R7 (G1): Visão geral e Resultados diziam "os resultados aparecem aqui" e ficavam parados. Com um envio no computador
 // de cálculo, a tela relê a lista local a cada 30 s (o banco deste computador, não a máquina; quem consulta a máquina
-// é o vigia do servidor ou a janela do envio) e se redesenha quando o envio sai de "Acompanhar o cálculo". Com uma
-// janela aberta, espera ela fechar. A troca de rota limpa o laço (stopPollers).
+// é o vigia do servidor ou a janela do envio) e se redesenha quando o envio sai de "Acompanhar o cálculo" ou quando a
+// frase muda (o vigia parou, o perfil sumiu: Venustas, #57 r2). Com uma janela aberta, espera ela fechar. A troca de
+// rota limpa o laço (stopPollers); o hash é lido antes da 1ª leitura (Censor, #57 r1: trocar de tela durante ela
+// deixava um laço que redesenhava o estudo antigo por cima da tela nova).
 export const SEND_WATCH_MS = 30000;
 export async function watchSend(projectUid, redraw, { get = (u) => api.get(u), every = SEND_WATCH_MS } = {}) {
   const read = () => get("/api/pipeline?limit=50").then((pipes) => lastSendState(pipes, projectUid)).catch(() => undefined);
-  const first = await read();
-  if (first?.kind !== "remote") return null;
   const hash = location.hash;
+  const first = await read();
+  if (first?.kind !== "remote" || location.hash !== hash) return null;
   const id = setInterval(async () => {
     const now = await read();
-    if (now === undefined || (now?.kind === "remote" && now.uid === first.uid)) return;  // sem resposta ou igual
+    if (now === undefined || (now?.kind === "remote" && now.uid === first.uid && now.note === first.note)) return;  // sem resposta ou igual
     const modal = document.getElementById("modal");
     if (modal && !modal.hidden) return;  // janela do envio aberta: redesenha depois
     clearInterval(id);

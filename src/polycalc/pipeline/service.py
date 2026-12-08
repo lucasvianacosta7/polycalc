@@ -93,16 +93,17 @@ def pipeline_dict(p: PipelineRun) -> dict:
     }
 
 
-def auto_follow_profiles(settings: Settings) -> set[str]:
-    """Perfis sem fila: o vigia segue os envios deles sozinho (R7, G1). Com fila, o fim vem pelo e-mail do escalonador
-    ou pela consulta de reserva de Ambiente; a tela diz qual dos dois vale."""
+def follow_profiles(settings: Settings) -> dict[str, bool] | None:
+    """Nome de cada perfil -> o vigia segue os envios dele sozinho (sem fila; R7, G1). Com fila, o fim vem pelo e-mail
+    do escalonador ou pela consulta de reserva de Ambiente; a tela diz qual dos dois vale. ``None``: a lista de perfis
+    não pôde ser lida (a tela trata como perfil não encontrado; Venustas, #57 r2)."""
     from .watcher import queued  # import tardio: o vigia usa este módulo
 
     try:
         profiles = env.list_profiles(settings)
     except (OSError, ValueError):
-        return set()
-    return {str(p["name"]) for p in profiles if not queued(p)}
+        return None
+    return {str(p["name"]): not queued(p) for p in profiles}
 
 
 def get_pipeline(s, uid: str) -> PipelineRun:
@@ -1637,6 +1638,12 @@ def _refresh_remote_scrubbed(db: Database, settings: Settings, uid: str, conn=No
         with db.session() as s:
             name = get_pipeline(s, uid).profile_name or "o computador de cálculo"
         logging.getLogger("polycalc.pipeline").warning("consulta do andamento de %s falhou: %s", uid, exc)
+        raise env.RemoteError(env.status_error_message(exc, name)) from exc
+    except ValueError as exc:  # Venustas (#57 r2): perfil apagado virava "Erro 500"; a frase pronta diz o que fazer
+        if not str(exc).startswith("Perfil de cluster"):
+            raise
+        with db.session() as s:
+            name = get_pipeline(s, uid).profile_name or "o computador de cálculo"
         raise env.RemoteError(env.status_error_message(exc, name)) from exc
 
 

@@ -1070,10 +1070,12 @@ export async function showPipeline(uid) {
   // R7 (G1): o que acontece se a janela fechar, conforme o campo ``follow`` da API (Venustas, #57 r1).
   const WINDOW_FOLLOW = {
     auto: "Se fechar a janela, o PolyCalc continua conferindo sozinho, a cada poucos minutos, e os resultados aparecem em Resultados.",
-    stopped: "O PolyCalc parou de acompanhar sozinho com a janela fechada; para ele voltar, clique em Atualizar andamento.",
+    stopped: "Com a janela fechada, o PolyCalc não está conferindo: ele parou depois de um erro. Para ele voltar, clique em Atualizar andamento.",
     off: "Se fechar a janela, o cálculo continua, mas o PolyCalc não confere sozinho: abra este envio de novo para ver o andamento.",
-    queue: "Se fechar a janela, o cálculo continua; o PolyCalc só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados (Avançado → Ambiente).",
+    queue: "Se fechar a janela, o cálculo continua; o PolyCalc confere ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática estiverem ligados (Avançado → Ambiente).",
   };
+  // Venustas (#57 r2): sem o perfil, nem esta janela consegue conferir; a frase substitui o parágrafo inteiro.
+  const WINDOW_NOPROFILE = "O cálculo pode continuar no computador de cálculo, mas o PolyCalc não consegue conferir: não encontrei o perfil usado no envio. Recrie o perfil com o mesmo nome (Avançado → Ambiente) e clique em Atualizar andamento.";
   // R6 (L-6): o mesmo botão no rodapé (job acompanhado) e junto do aviso de envio sem confirmação. Na execução que
   // estava "Falhou", a resposta da máquina (pacote ausente, ainda não começou) vem no aviso e a janela é relida.
   const refreshButton = () => h("button", { class: "secondary", onclick: async (e) => {
@@ -1110,6 +1112,7 @@ export async function showPipeline(uid) {
         h("div", { class: "row", style: { marginTop: "8px" } }, refreshButton())) : null,
       isRemoteWaiting(p) ? (remoteStopped
         ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
+        : p.follow === "noprofile" ? h("p", { class: "small" }, WINDOW_NOPROFILE)
         : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento. ",
           WINDOW_FOLLOW[p.follow] || WINDOW_FOLLOW.off)) : null,  // R7 (G1): quem confere com a janela fechada
       packageReady() || unsent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"

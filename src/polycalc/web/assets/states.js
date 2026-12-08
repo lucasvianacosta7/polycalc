@@ -57,8 +57,12 @@ export const FOLLOW_NOTES = {
   auto: "O cálculo está no computador de cálculo. O PolyCalc confere o andamento sozinho, a cada poucos minutos; os resultados aparecem aqui quando ele terminar.",
   stopped: "O PolyCalc parou de acompanhar sozinho. Abra o envio e clique em Atualizar andamento.",
   off: "O cálculo foi enviado ao computador de cálculo. O PolyCalc não confere sozinho; para ver o andamento, abra o envio e clique em Atualizar andamento.",
-  queue: "O cálculo foi enviado à fila do computador de cálculo. O PolyCalc só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados (Avançado → Ambiente); para ver agora, abra o envio e clique em Atualizar andamento.",
+  queue: "O cálculo foi enviado à fila do computador de cálculo. O PolyCalc confere o andamento ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática estiverem ligados (Avançado → Ambiente); para ver agora, abra o envio e clique em Atualizar andamento.",
+  // Venustas (#57 r2): perfil apagado não é "na fila": sem ele, nada confere.
+  noprofile: "O PolyCalc não está conferindo este cálculo: não encontrei o perfil do computador de cálculo usado no envio. Recrie o perfil com o mesmo nome (Avançado → Ambiente), abra o envio e clique em Atualizar andamento. O cálculo pode continuar lá.",
 };
+// Venustas (#57 r2): a rede caiu ao trazer os resultados: o envio fica em "collecting" e ninguém volta a ele sozinho.
+export const COLLECTING_NOTE = "O cálculo terminou e falta trazer os resultados. Se esta mensagem não mudar em alguns minutos, abra o envio e clique em Atualizar andamento.";
 
 // execução mais recente do estudo; null quando ela não muda a mensagem (sem execução, pacote, concluída).
 export function lastSendState(pipes, projectUid) {
@@ -77,7 +81,8 @@ export function lastSendState(pipes, projectUid) {
     // R7 (G1): sem fila, o vigia do servidor segue o envio sozinho e esta tela se relê (app.js: watchSend). Com fila,
     // o fim vem pelo e-mail do escalonador ou pela consulta automática de Ambiente, se ligados: a frase não promete
     // mais que isso (Venustas, #57 r1). Parado ou sem vigia, só o botão confere.
-    return { ...base, kind: "remote", title: "Acompanhar o cálculo", note: FOLLOW_NOTES[last.follow] || FOLLOW_NOTES.off };
+    const note = last.status === "collecting" ? COLLECTING_NOTE : FOLLOW_NOTES[last.follow] || FOLLOW_NOTES.off;
+    return { ...base, kind: "remote", title: "Acompanhar o cálculo", note };
   }
   if (last.status === "failed") {
     return { ...base, kind: "failed", title: "O último cálculo falhou", note: "Abra a execução para ver o motivo e o que fazer." };
