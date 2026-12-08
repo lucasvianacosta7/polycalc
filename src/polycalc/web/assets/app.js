@@ -3,11 +3,11 @@ import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
 import { strongestState, tabAnalysis, viewBenchmark } from "./analysis.js";
 import { diagnosisSection } from "./diagnosis.js";
-import { lastSendState, liveSends, sendStatusLabel } from "./states.js";
+import { lastSendState, liveSends, sendOutcome, sendStatusLabel } from "./states.js";
 import { tabTracking } from "./tracking.js";
 import { updatesCard } from "./updates.js";
 import { viewLight } from "./light.js";
-import { liveSendsCard, manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
+import { keepFocus, liveSendsBlock, manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
   logViewer, presentationMode,
   badge, closeModal, debounce, fmt, fmtDate, h, helpTip, hideJson, hidePaths, legend, moleculeViewer, mount, openModal, parseNList,
@@ -471,10 +471,15 @@ async function viewProject(uid, id = "overview") {
       tab === "structure" && sub === "units" ? [h("span", { class: "spacer" }), h("a", { class: "button secondary", href: `#/p/${uid}/new-unit` }, "+ Nova unidade")] : null) : null,
     body);
   const views = { overview: tabOverview, units: tabUnits, oligomers: tabOligomers, calculations: tabCalculations,
-    tracking: (p, b) => tabTracking(p, b, { showRun, poll: (fn, ms) => state.pollers.add(setInterval(fn, ms)) }),
+    tracking: (p, b) => tabTracking(p, b, { showRun, poll: (fn, ms) => state.pollers.add(setInterval(fn, ms)), pollers: state.pollers }),
     results: tabAnalysis, data: tabDatasets };
   await (views[sub || tab] || tabOverview)(project, body);
-  if (["overview", "results"].includes(sub || tab)) watchSend(project.uid, () => viewProject(uid, id));
+  // Venustas (#59 r1): a Visão geral se redesenha também quando o rótulo do envio muda (fila → calculando); Resultados
+  // só no estado vazio, para não desfazer os gráficos escolhidos.
+  if (["overview", "results"].includes(sub || tab)) {
+    watchSend(project.uid, () => viewProject(uid, id),
+      { onLabel: (sub || tab) === "overview" ? () => true : () => !!body.querySelector?.(".empty") });
+  }
 }
 
 // R7 (G1): Visão geral e Resultados diziam "os resultados aparecem aqui" e ficavam parados. Com um envio no computador
@@ -484,14 +489,16 @@ async function viewProject(uid, id = "overview") {
 // rota limpa o laço (stopPollers); o hash é lido antes da 1ª leitura (Censor, #57 r1: trocar de tela durante ela
 // deixava um laço que redesenhava o estudo antigo por cima da tela nova).
 export const SEND_WATCH_MS = 30000;
-export async function watchSend(projectUid, redraw, { get = (u) => api.get(u), every = SEND_WATCH_MS } = {}) {
+export async function watchSend(projectUid, redraw, { get = (u) => api.get(u), every = SEND_WATCH_MS, onLabel = () => true } = {}) {
   const read = () => get("/api/pipeline?limit=50").then((pipes) => lastSendState(pipes, projectUid)).catch(() => undefined);
   const hash = location.hash;
   const first = await read();
   if (first?.kind !== "remote" || location.hash !== hash) return null;
   const id = setInterval(async () => {
     const now = await read();
-    if (now === undefined || (now?.kind === "remote" && now.uid === first.uid && now.note === first.note)) return;  // sem resposta ou igual
+    if (now === undefined) return;  // sem resposta
+    // Mesmo envio ainda no computador de cálculo: só redesenha se a frase mudou (rótulo ou quem confere) e a tela quer.
+    if (now?.kind === "remote" && now.uid === first.uid && (now.note === first.note || !onLabel())) return;
     const modal = document.getElementById("modal");
     if (modal && !modal.hidden) return;  // janela do envio aberta: redesenha depois
     clearInterval(id);
@@ -563,9 +570,9 @@ function jobsTable(jobs, pipes = []) {
   const sendOf = (j) => pipes.find((p) => p.job_uid === j.uid && p.mode === "remote");
   return table([
     { label: "Tarefa", render: (j) => {
-      const send = sendOf(j), live = sendStatusLabel(send);
+      const send = sendOf(j), outcome = sendOutcome(send);  // Venustas (#59 r1): também não confirmado, falhou, concluído
       return h("span", {}, send ? `Preparação do envio · ${send.name}` : j.kind, h("div", { class: "muted small mono" }, j.uid),
-        live ? h("div", { class: "small" }, `O cálculo: ${live.charAt(0).toLowerCase()}${live.slice(1)}`) : null);
+        outcome ? h("div", { class: "small" }, `O cálculo: ${outcome}`) : null);
     } },
     { label: "Status", render: (j) => badge(j.status) },
     { label: "Progresso", render: (j) => h("div", {}, h("div", { class: "progress" }, h("span", { style: { width: `${j.total ? (100 * j.progress) / j.total : (j.status === "completed" ? 100 : 0)}%` } })),
@@ -1000,11 +1007,14 @@ async function tabCalculations(project, body) {
   moduleFilter.addEventListener("change", drawRuns);
   drawRuns();
 
+  // R7 (M2): o cálculo em andamento, antes das execuções já importadas. Venustas (#59 r1): o cartão e as tarefas se
+  // releem sozinhos; o resto da aba (filtro, importação) fica como está.
+  const tasksHost = h("div", {}, jobsTable(jobs.slice(0, 8), pipes));
   mount(body,
-    liveSendsCard(liveSends(pipes, project.uid)),  // R7 (M2): o cálculo em andamento, antes das execuções já importadas
+    liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => mount(tasksHost, jobsTable(jobs.slice(0, 8), all)) }),
     h("h3", {}, "Módulos disponíveis"), catalog,
     h("div", { class: "grid two", style: { marginTop: "18px" } }, importCard,
-      h("div", { class: "card" }, h("h2", {}, "Tarefas"), jobsTable(jobs.slice(0, 8), pipes))),
+      h("div", { class: "card" }, h("h2", {}, "Tarefas"), tasksHost)),
     h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Execuções"), h("span", { class: "spacer" }), h("div", { style: { width: "220px" } }, moduleFilter)),
       h("div", { style: { marginTop: "12px" } }, runsHost)));
 }
@@ -1107,7 +1117,8 @@ function missingResultLink(m, project, sends = []) {
   const running = sends.find((p) => (p.enabled_stages || []).includes(m.id));
   if (running) {
     return h("span", { class: "row small" }, `${sendStatusLabel(running)}:`,
-      h("button", { type: "button", class: "link small", onclick: () => showPipeline(running.uid) }, "Abrir o envio"));
+      h("button", { type: "button", class: "link small", "aria-label": `Abrir o envio: ${m.name}`, "data-focus": `send:${m.id}`,
+        onclick: () => showPipeline(running.uid) }, "Abrir o envio"));
   }
   if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
@@ -1119,6 +1130,11 @@ async function tabDatasets(project, body) {
     api.get("/api/pipeline?limit=50").catch(() => []),
   ]);
   const sends = liveSends(pipes, project.uid);
+  // Venustas (#59 r1): o cartão e as células "Calculando…: Abrir o envio" se releem sozinhos; o que a pessoa marcou
+  // nesta aba (módulos, N, colunas) não é redesenhado.
+  const linkHosts = [];
+  const sendsBlock = liveSendsBlock(project.uid, pipes, { pollers: state.pollers,
+    onChange: (now) => linkHosts.forEach(([m, host]) => keepFocus(host, () => mount(host, missingResultLink(m, project, now)))) });
   const usable = state.modules.filter((m) => m.mode !== "planned");
   const modeOligo = h("input", { type: "radio", name: "mode", value: "oligomer", checked: true });
   const modePoly = h("input", { type: "radio", name: "mode", value: "polymer" });
@@ -1136,6 +1152,11 @@ async function tabDatasets(project, body) {
   const columnsHost = h("div");
   const alertsHost = h("div");
 
+  const linkCell = (m) => {
+    const host = h("span", {}, missingResultLink(m, project, sends));
+    linkHosts.push([m, host]);
+    return host;
+  };
   const defaultN = { rdkit: 2, mordred: 2, xtb: 4, stda: 1, tddft: 1, dft: 1 };
   const moduleRows = usable.map((m) => {
     const check = h("input", { type: "checkbox", checked: m.id === "rdkit" });
@@ -1146,7 +1167,7 @@ async function tabDatasets(project, body) {
     return { id: m.id, check, n, proto, row: h("tr", {},
       h("td", {}, h("label", { class: "check", style: { margin: 0 } }, check, m.name)),
       h("td", { class: "n-col" }, n),
-      h("td", {}, protos.length ? proto : missingResultLink(m, project, sends))) };
+      h("td", {}, protos.length ? proto : linkCell(m))) };
   });
 
   const syncMode = () => {
@@ -1244,6 +1265,7 @@ async function tabDatasets(project, body) {
 
   [modeOligo, modePoly].forEach((r) => r.addEventListener("change", syncMode));
   mount(body,
+    sendsBlock,
     h("div", { class: "grid split-3-2" },
       h("div", { class: "card stack" },
         h("h2", {}, "Montar dataset"),

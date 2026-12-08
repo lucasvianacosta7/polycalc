@@ -149,10 +149,12 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     # Venustas (#57 r3): não promete a consulta da abertura (senha fora da memória, PolyCalc já aberto pelo ícone).
     assert "Sem o e-mail da fila ou a consulta automática ligados" in queued and "ao ser aberto" not in queued
     assert "Atualizar andamento" in queued and "está na fila" not in queued
-    assert stopped.startswith("O PolyCalc parou de acompanhar sozinho.") and "Atualizar andamento" in stopped
+    assert "O PolyCalc parou de acompanhar sozinho." in stopped and "Atualizar andamento" in stopped
+    # Venustas (#59 r1): a frase começa pelo rótulo do envio, o mesmo da tarefa (com fila e já rodando: "Calculando")
+    assert all(n.startswith("Calculando no computador de cálculo. O PolyCalc") for n in (auto, queued, stopped, off))
     # Venustas (#57 r2): perfil apagado e resultados por trazer têm frase própria, sem promessa
-    assert notes["noprofile"].startswith("O PolyCalc não está conferindo este cálculo: não encontrei o perfil")
-    assert notes["collecting"].startswith("O cálculo terminou e falta trazer os resultados.")
+    assert notes["noprofile"].startswith("Calculando no computador de cálculo. O PolyCalc não está conferindo este cálculo")
+    assert notes["collecting"].startswith("Trazendo resultados. O cálculo terminou; se esta mensagem não mudar")
     assert "sozinho" not in notes["noprofile"] + notes["collecting"]
     assert "não confere sozinho" in off and "Atualizar andamento" in off
     assert notes["undefined"] == off, "sem o campo: não promete seguir sozinho"
@@ -161,10 +163,11 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     assert w["whileRunning"] == 0, "rodando: não redesenha"
     assert w["whileModal"] == 0, "janela do envio aberta: espera"
     assert w["after"] == 1, "terminou: redesenha uma vez"
-    assert w["cleared"] == [77, 77], "o laço para ao redesenhar (o do fim e o da parada)"
+    assert w["cleared"] == [77, 77, 77], "o laço para ao redesenhar (o do fim, o da parada e o da troca de rótulo)"
     assert w["stopRedraws"] == 1, "Venustas (#57 r2): o vigia parou: a frase muda e a tela se redesenha"
     assert w["nothingToWatch"] is None, "sem envio no computador de cálculo: nenhum laço"
     assert w["movedAway"] is None and w["movedLoops"] == 0, "Censor (#57 r1): trocou de tela na 1ª leitura: nenhum laço"
+    assert w["label"] == {"overview": 1, "results": 0}, "rótulo mudou: Visão geral redesenha; Resultados com gráficos não"
 
 
 def test_r7_m1_m2_m3_one_send_state_on_every_screen(nav):
@@ -179,12 +182,39 @@ def test_r7_m1_m2_m3_one_send_state_on_every_screen(nav):
     overview = pages["#/p/PRJ-SINT1"]
     assert "Preparação do envio · Polímero vivo" in overview and "O cálculo: calculando no computador de cálculo" in overview
     tracking = pages["#/p/PRJ-SINT1/tracking"]
-    assert "Cálculo em andamento" in tracking and "Polímero vivo · Calculando no computador de cálculo" in tracking
+    assert "Cálculo no computador de cálculo" in tracking and "Polímero vivo · Calculando no computador de cálculo" in tracking
+    # Venustas (#59 r1): não promete que os resultados entram sozinhos; diz como conferir
+    assert "Para conferir se já terminou, abra o envio e clique em Atualizar andamento." in tracking
+    assert "Os resultados entram aqui" not in tracking
     data = pages["#/p/PRJ-SINT1/data"]
     assert "Calculando no computador de cálculo:" in data and "Abrir o envio" in data and "Rodar em Novo cálculo" not in data
     assert pages["runList"][0].startswith("Polímero vivoCalculando no computador de cálculo")   # lista Execuções
     assert pages["dots"][:3] == ["ff: Concluído", "xtb: Executando", "stda: aguardando"]       # não "Na fila"
     card, empty = pages["card"]
-    assert card.startswith("Cálculo em andamento") and "Abrir o envio" in card and empty is None
-    app = (Path(__file__).parent.parent / "src" / "polycalc" / "web" / "assets" / "app.js").read_text(encoding="utf-8")
-    assert "liveSendsCard(liveSends(pipes, project.uid))" in app   # Cálculos: o mesmo cartão (a aba não abre no DOM mínimo)
+    assert card.startswith("Cálculo no computador de cálculo") and "Abrir o envio" in card and empty is None
+    assets = Path(__file__).parent.parent / "src" / "polycalc" / "web" / "assets"
+    app = (assets / "app.js").read_text(encoding="utf-8")
+    # Cálculos: o mesmo bloco, que também relê as tarefas (a aba não abre no DOM mínimo)
+    assert "liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => mount(tasksHost," in app
+
+
+def test_r7_m_venustas_59_r1_send_state_follows_the_send_over_time(nav):
+    """Venustas (#59 r1): o cartão e as células do envio se releem a cada 30 s sem redesenhar a aba e somem quando o
+    envio termina; a tarefa diz também "não confirmado", "não começou", "falhou" e "concluído"; Acompanhamento não diz
+    "Na fila" para uma etapa que espera."""
+    pages = nav["livePages"]
+    data = pages["dataLive"]
+    assert 30000 in data["every"]
+    assert "Trazendo resultados:" in data["collecting"] and "Polímero vivo · Trazendo resultados" in data["collecting"]
+    assert "Cálculo no computador de cálculo" not in data["done"] and "Rodar em Novo cálculo" in data["done"]
+    assert data["kept"], "a aba não foi redesenhada: a caixa marcada é a mesma"
+    block = pages["block"]
+    assert "Calculando" in block["seen"][0] and block["seen"][1] == block["seen"][0]
+    assert "Trazendo resultados" in block["seen"][2] and block["seen"][3] == ""
+    assert block["changes"] == [1, 0], "só avisa quando muda"
+    assert block["stopped"] and block["intervals"] == 1, "terminou: o laço para; sem envio, nenhum laço"
+    assert block["noneText"] == ""
+    assert pages["outcomes"] == ["calculando no computador de cálculo", "não confirmado, pode estar rodando", "não começou", "falhou",
+                                 "concluído", "concluído com ressalva", None]
+    tracking = (Path(__file__).parent.parent / "src" / "polycalc" / "web" / "assets" / "tracking.js").read_text(encoding="utf-8")
+    assert 'queued: ["Aguardando", "…"]' in tracking and "rodando ou na fila" not in tracking

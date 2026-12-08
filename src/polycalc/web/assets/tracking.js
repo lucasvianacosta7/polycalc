@@ -2,12 +2,11 @@
 // banco (execuções importadas e pipelines em andamento), barra de progresso, falhas com detalhes e tarefas à mão.
 import { api } from "./api.js";
 import { closeModal, h, helpTip, hidePaths, mount, openModal, parseDate, parseNList, toast } from "./ui.js";
-import { liveSendsCard, showPipeline } from "./pipeline.js";
-import { liveSends } from "./states.js";
+import { liveSendsBlock, showPipeline } from "./pipeline.js";
 
 const STATUS = {
   done: ["Concluído", "✓"], warning: ["Concluído com ressalva", "!"], running: ["Rodando", "⟳"],
-  queued: ["Na fila", "…"], failed: ["Falhou", "✗"], not_started: ["Não iniciado", "·"],
+  queued: ["Aguardando", "…"], failed: ["Falhou", "✗"], not_started: ["Não iniciado", "·"],
 };
 const ORDER = ["done", "warning", "running", "queued", "failed", "not_started"];
 const STAGES = [["rdkit", "RDKit"], ["mordred", "Mordred"], ["ff", "Campo de força"], ["xtb", "xTB"], ["stda", "sTDA"],
@@ -163,7 +162,7 @@ export async function tabTracking(project, body, ctx) {
             await api.del(`/api/projects/${project.uid}/plans/${selected}`); selected = null; load();
           } }, "Excluir")),
         h("p", { class: "big-number" }, `${Math.round(100 * s.progress)}%`, h("span", { class: "muted small" }, ` concluído · ${s.done + s.warning} de ${s.total}`)),
-        progressBar(s, { big: true }), h("div", { class: "row" }, legendRow(s), helpTip("O status vem sozinho do banco: um pipeline em andamento mais novo que o último resultado aparece como rodando ou na fila; senão vale a última execução importada (concluída, concluída com ressalva ou falhou); um job do cluster que falhou também conta como falha. Tarefas manuais você marca.", "como o status é decidido")),
+        progressBar(s, { big: true }), h("div", { class: "row" }, legendRow(s), helpTip("O status vem sozinho do banco: um pipeline em andamento mais novo que o último resultado aparece como rodando ou aguardando; senão vale a última execução importada (concluída, concluída com ressalva ou falhou); um job do cluster que falhou também conta como falha. Tarefas manuais você marca.", "como o status é decidido")),
         h("div", { class: "row", style: { marginTop: "10px" } }, filters.map(([id, label]) => h("button", {
           class: id === filter ? "" : "secondary", "aria-pressed": String(id === filter), onclick: () => { filter = id; showDetail(); },
         }, label)))),
@@ -175,7 +174,8 @@ export async function tabTracking(project, body, ctx) {
     const [plans, pipes] = await Promise.all([api.get(`/api/projects/${project.uid}/plans`), api.get("/api/pipeline?limit=50").catch(() => [])]);
     if (!plans.find((p) => p.uid === selected)) selected = plans[0]?.uid || null;
     mount(host,
-      liveSendsCard(liveSends(pipes, project.uid)),  // R7 (M2): sem plano, o cálculo em andamento aparecia como "nada"
+      // R7 (M2): sem plano, o cálculo em andamento aparecia como "nada"; o cartão se relê sozinho (Venustas, #59 r1)
+      liveSendsBlock(project.uid, pipes, { pollers: ctx.pollers }),
       h("div", { class: "row" }, h("p", { class: "muted", style: { margin: 0, flex: 1 } },
         "Monte o plano do que você quer calcular; o PolyCalc marca sozinho o que terminou, o que está rodando e o que falhou."),
       h("button", { onclick: () => editor(project, null, (uid) => { selected = uid; load(); }) }, "+ Novo plano")),

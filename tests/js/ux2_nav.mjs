@@ -348,7 +348,11 @@ const LIVE = { uid: "PIPE-LIVE", name: "Polímero vivo", project_uid: "PRJ-SINT1
 PIPE_LIST = [LIVE, PIPE_FAIL];
 JOBS = [{ uid: "JOB-LIVE", kind: "pipeline", status: "completed", progress: 3, total: 3, message: "", created_at: "2026-12-02T00:00:00Z" }];
 const livePages = {};
+const liveTicks = {};  // Venustas (#59 r1): os laços de releitura de cada aba, para rodar à mão
+const realLiveInterval = globalThis.setInterval;
 for (const hash of ["#/", "#/p/PRJ-SINT1", "#/p/PRJ-SINT1/calculations", "#/p/PRJ-SINT1/tracking", "#/p/PRJ-SINT1/data"]) {
+  liveTicks[hash] = [];
+  globalThis.setInterval = (fn, ms) => { liveTicks[hash].push([fn, ms]); return 1; };
   globalThis.location.hash = hash;
   await route();
   await settle(); await settle();
@@ -358,8 +362,50 @@ for (const hash of ["#/", "#/p/PRJ-SINT1", "#/p/PRJ-SINT1/calculations", "#/p/PR
     livePages.dots = find(appEl, (e) => e.className.includes("dot ")).map((e) => e.getAttribute("aria-label"));
   }
 }
+globalThis.setInterval = realLiveInterval;
+// Dados aberta: o envio passa a "Trazendo resultados" e depois termina. Só o cartão e as células do envio mudam; a
+// caixa que a pessoa marcou continua a mesma (a aba não é redesenhada); terminado, o cartão some e volta o caminho.
+{
+  const box = find(appEl, (e) => e.tagName === "input" && e.getAttribute("type") === "checkbox")[0];
+  box.checked = !box.checked;
+  const mark = box.checked;
+  const tick = async () => { for (const [fn] of liveTicks["#/p/PRJ-SINT1/data"]) await fn(); await settle(); };
+  PIPE_LIST = [{ ...LIVE, status: "collecting" }, PIPE_FAIL];
+  await tick();
+  const collecting = appEl.textContent;
+  PIPE_LIST = [{ ...LIVE, status: "completed" }, PIPE_FAIL];
+  await tick();
+  livePages.dataLive = { every: liveTicks["#/p/PRJ-SINT1/data"].map(([, ms]) => ms), collecting, done: appEl.textContent,
+    kept: box.isConnected && box.checked === mark };
+}
 PIPE_LIST = [PIPE_FAIL]; JOBS = [];
-const { liveSendsCard } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
+const { liveSendsCard, liveSendsBlock } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
+// O bloco do cartão: troca só quando o rótulo muda, avisa quem se inscreveu e para quando o envio termina.
+livePages.block = await (async () => {
+  const ticks = [], pollers = new Set(), changes = [];
+  const realI = globalThis.setInterval, realC = globalThis.clearInterval;
+  globalThis.setInterval = (fn, ms) => { ticks.push(fn); return 91; };
+  globalThis.clearInterval = (id) => { pollers.delete(id); };
+  let answer = [LIVE];
+  const host = liveSendsBlock("PRJ-SINT1", [LIVE], { pollers, get: async () => answer, onChange: (now) => changes.push(now.length) });
+  appEl.replaceChildren(host);
+  const seen = [host.textContent];
+  await ticks[0](); seen.push(host.textContent);
+  answer = [{ ...LIVE, status: "collecting" }]; await ticks[0](); seen.push(host.textContent);
+  answer = [{ ...LIVE, status: "completed" }]; await ticks[0](); seen.push(host.textContent);
+  const stopped = !pollers.has(91);
+  const none = liveSendsBlock("PRJ-SINT1", [], { pollers, get: async () => answer });
+  globalThis.setInterval = realI; globalThis.clearInterval = realC;
+  return { seen, changes, stopped, intervals: ticks.length, noneText: none.textContent };
+})();
+// Venustas (#59 r1, item 5): a tarefa diz como o cálculo ficou também fora do computador de cálculo.
+const { sendOutcome } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
+livePages.outcomes = [
+  pipe({ status: "running", remote_job_id: "321", follow: "auto" }), pipe({ status: "failed", errors: ["Não consegui confirmar o início em calc: x"] }),
+  pipe({ status: "failed", errors: ["Falha na submissão"] }), pipe({ status: "failed", remote_job_id: "321" }),
+  pipe({ status: "completed", remote_job_id: "321" }), pipe({ status: "completed_with_warnings", remote_job_id: "321" }),
+  pipe({ status: "running", mode: "local", remote_job_id: null }),
+].map(sendOutcome);
 livePages.card = [liveSendsCard([LIVE])?.textContent ?? null, liveSendsCard([])];  // Cálculos usa o mesmo cartão
 // R7 (G1): o texto do envio diz quem confere o andamento (sem fila: o PolyCalc, sozinho; com fila: e-mail ou reserva).
 // Venustas (#57 r1): parado e sem vigia também têm frase própria (campo follow da API).
@@ -394,6 +440,15 @@ const watch = await (async () => {
   modalEl.hidden = true;
   await ticks[0][0]();
   const nothingToWatch = await watchSend("P", () => {}, { get: async () => [pipe({ status: "failed" })] });
+  // Venustas (#59 r1): o mesmo envio mudou de rótulo (fila → calculando): a Visão geral redesenha; Resultados com
+  // gráficos (onLabel falso) não.
+  const queued = [pipe({ status: "submitted", remote_job_id: "4242", follow: "queue" })];
+  const label = { overview: 0, results: 0 };
+  answer = queued;
+  await watchSend("P", () => { label.overview += 1; }, { get });
+  await watchSend("P", () => { label.results += 1; }, { get, onLabel: () => false });
+  answer = [pipe({ status: "running", remote_job_id: "4242", follow: "queue" })];
+  for (const [fn] of ticks.slice(-2)) await fn();
   // Censor (#57 r1): trocar de tela durante a 1ª leitura não deixa um laço que redesenha o estudo antigo.
   const before = ticks.length, hashBefore = globalThis.location.hash;
   const movedAway = await watchSend("P", () => {}, { get: async () => { globalThis.location.hash = "#/outra"; return running; } });
@@ -401,7 +456,7 @@ const watch = await (async () => {
   globalThis.setInterval = realInterval;
   globalThis.clearInterval = realClear;
   return { id, every: ticks[0][1], whileRunning, whileModal, after: redraws, nothingToWatch, intervals: stopTicks,
-    stopRedraws, cleared, movedAway, movedLoops: ticks.length - before };
+    stopRedraws, cleared, movedAway, movedLoops: ticks.length - before, label };
 })();
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));

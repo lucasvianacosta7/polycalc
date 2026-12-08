@@ -1,5 +1,5 @@
 // Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
-import { sendNotSent, sendStatusLabel, sendUnconfirmed, stateLabel } from "./states.js";
+import { liveSends, sendNotSent, sendStatusLabel, sendUnconfirmed, stateLabel } from "./states.js";
 import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
@@ -881,7 +881,7 @@ const resultsLabel = (r) => `Ver resultados de ${r.name} nos gráficos`;
 
 // IRIS (lote 2): a leitura periódica redesenha só quando algo mudou e, quando redesenha, devolve o foco do teclado ao
 // elemento equivalente (mesmo data-focus). Antes, a cada 2,5–3 s o link ou o botão focado era recriado e o foco se perdia.
-function keepFocus(host, render) {
+export function keepFocus(host, render) {
   const active = document.activeElement;
   const key = active && typeof host.contains === "function" && host.contains(active) && active.getAttribute
     ? active.getAttribute("data-focus") : null;
@@ -954,13 +954,42 @@ export function recentRuns(ctx = {}) {
 
 // R7 (M2): o envio em andamento aparece também em Cálculos e Acompanhamento (antes: "Nenhum plano ainda" e nenhuma
 // execução enquanto o cálculo rodava), com o mesmo rótulo da janela e o botão para abrir.
+// Venustas (#59 r1): "os resultados entram aqui" nem sempre é verdade (fila sem e-mail, acompanhamento parado, coleta
+// interrompida); o cartão diz como conferir. role="note": é uma região com botões, não um aviso que o leitor relê.
 export function liveSendsCard(sends) {
   if (!sends.length) return null;
-  return h("div", { class: "callout", role: "status" },
-    h("strong", {}, sends.length === 1 ? "Cálculo em andamento" : `${sends.length} cálculos em andamento`),
+  return h("div", { class: "callout", role: "note" },
+    h("strong", {}, sends.length === 1 ? "Cálculo no computador de cálculo" : `${sends.length} cálculos no computador de cálculo`),
     h("ul", { class: "small", style: { margin: "4px 0 0", paddingLeft: "18px" } }, sends.map((p) => h("li", {},
-      `${p.name} · ${sendStatusLabel(p)}. Os resultados entram aqui quando ele terminar. `,
-      h("button", { type: "button", class: "link small", onclick: () => showPipeline(p.uid) }, "Abrir o envio")))));
+      `${p.name} · ${sendStatusLabel(p)}. Para conferir se já terminou, abra o envio e clique em Atualizar andamento. `,
+      h("button", { type: "button", class: "link small", "data-focus": `send:${p.uid}`, onclick: () => showPipeline(p.uid) }, "Abrir o envio")))));
+}
+
+// Venustas (#59 r1): o cartão (e o que se inscreve em onChange) se relê a cada 30 s e troca só a si mesmo, sem
+// redesenhar a aba (Dados e Cálculos têm o que a pessoa marcou ou digitou); some quando o envio termina. Relê a lista
+// deste computador, não a máquina. Para sozinho quando sai da tela ou não há mais envio; a troca de rota também limpa.
+export const LIVE_SENDS_MS = 30000;
+export function liveSendsBlock(projectUid, pipes, { pollers, get = (u) => api.get(u), every = LIVE_SENDS_MS, onChange } = {}) {
+  const host = h("div");
+  let sig = null;
+  const draw = (all) => {
+    const sends = liveSends(all, projectUid);
+    const next = sends.map((p) => `${p.uid}:${sendStatusLabel(p)}`).join("|");
+    if (next === sig) return;
+    const first = sig === null;
+    sig = next;
+    keepFocus(host, () => mount(host, liveSendsCard(sends)));
+    if (!first) onChange?.(sends, all);
+  };
+  draw(pipes);
+  if (!sig || !pollers) return host;
+  const id = setInterval(async () => {
+    if (!host.isConnected) { clearInterval(id); pollers.delete(id); return; }
+    try { draw(await get("/api/pipeline?limit=50")); } catch { return; }
+    if (!sig) { clearInterval(id); pollers.delete(id); }
+  }, every);
+  pollers.add(id);
+  return host;
 }
 
 function stageDots(r) {
