@@ -76,9 +76,9 @@ _SPECTRUM_OUT = (
     OutputSpec("first_allowed_energy_eV", "eV", "1ª transição com f ≥ limiar"),
     OutputSpec("first_allowed_wavelength_nm", "nm", "1ª transição com f ≥ limiar (λ)"),
     OutputSpec("first_allowed_f", None, "Força de oscilador da 1ª transição permitida"),
-    OutputSpec("strongest_energy_eV_in_window", "eV", "Transição mais intensa na janela"),
-    OutputSpec("strongest_wavelength_nm_in_window", "nm", "Transição mais intensa na janela (λ)"),
-    OutputSpec("strongest_f_in_window", None, "f da transição mais intensa na janela"),
+    OutputSpec("strongest_energy_eV_in_window", "eV", "Transição mais intensa na janela 250–1200 nm"),
+    OutputSpec("strongest_wavelength_nm_in_window", "nm", "Transição mais intensa na janela 250–1200 nm (λ)"),
+    OutputSpec("strongest_f_in_window", None, "f da transição mais intensa na janela 250–1200 nm"),
 )
 
 MODULES: dict[str, ModuleSpec] = {

@@ -598,6 +598,31 @@ def test_r5_g1_xtb_run_sheet_says_orbital_levels_are_not_the_summary_values(ux2_
     assert no_vipea is None and dft is None   # sem IP/EA no xTB, ou fora do xTB: sem nota
 
 
+def test_r6_e2_lambda_max_has_one_definition_written_on_the_run_sheet(ux2_nav):
+    """E-2 (R6): com N = 1 o resumo mostrava λmax e a ficha, "ausente" (pico abaixo de 250 nm). A ficha escreve a faixa
+    das linhas "_in_window" e traz o λmax do resumo (transição mais forte entre todos os estados)."""
+    out_of_window, inside, other_key, no_states, xtb = ux2_nav["windowNotes"]
+    assert out_of_window == ("só estados entre 250 e 1200 nm; o λmax desta execução, pela regra do resumo (transição "
+                             "mais forte entre todos os estados): 210 nm (estado 4), fora da janela")
+    # o resumo pode mostrar outro espectro do mesmo N (TD-DFT antes do sTDA): a ficha não diz que o valor é "do resumo"
+    assert "λmax do resumo" not in out_of_window + inside + no_states
+    assert inside.endswith("481 nm (estado 1), a mesma desta linha")
+    assert other_key == "só estados entre 250 e 1200 nm" and "todos os estados" in no_states and xtb is None
+    # a faixa escrita na tela é a dos descritores (parsers/spectra.py); se uma mudar, a outra muda junto
+    from polycalc.parsers.spectra import DEFAULT_SETTINGS
+
+    app = (WEB / "assets" / "app.js").read_text(encoding="utf-8")
+    lo, hi = int(DEFAULT_SETTINGS.wavelength_min_nm), int(DEFAULT_SETTINGS.wavelength_max_nm)
+    assert f"export const SPECTRUM_WINDOW_NM = [{lo}, {hi}];" in app
+    assert "strongestState(states)" in app   # a mesma função do cartão do resumo: uma definição só
+    from polycalc.modules.registry import MODULES
+
+    window = [o.label for o in MODULES["stda"].outputs if o.key.endswith("_in_window") and o.key.startswith("strongest")]
+    assert len(window) == 3 and all(f"{lo}–{hi} nm" in x for x in window)   # descrições do registro amarradas à faixa
+    analysis = (WEB / "assets" / "analysis.js").read_text(encoding="utf-8")
+    assert "transição mais forte entre todos os estados calculados, sem limite de faixa" in analysis
+
+
 def test_leigo_r1_item3_plain_progress(ux2_nav):
     """Falha parcial diz o que ficou pronto; o tempo típico só aparece nas etapas rápidas do primeiro uso."""
     pr = ux2_nav["progress"]

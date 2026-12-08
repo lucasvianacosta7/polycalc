@@ -339,6 +339,14 @@ console.log(JSON.stringify({
     return [resultNote("xtb", "HOMO_eV", vipea), resultNote("xtb", "hl_gap_eV", vipea), resultNote("xtb", "HOMO_eV", [ok("HOMO_eV")]),
       resultNote("dft", "HOMO_eV", vipea), resultNote("xtb", "HOMO_eV", empty)];
   })(),
+  // R6 (E-2): na ficha do sTDA/TD-DFT, a faixa escrita e o λmax do resumo (todos os estados). Estados sintéticos.
+  windowNotes: (() => {
+    const uv = [{ state: 1, wavelength_nm: 300, oscillator_strength: 0.02 }, { state: 4, wavelength_nm: 210.4, oscillator_strength: 0.9 }];
+    const vis = [{ state: 1, wavelength_nm: 480.6, oscillator_strength: 1.1 }, { state: 2, wavelength_nm: 230, oscillator_strength: 0.1 }];
+    return [resultNote("stda", "strongest_wavelength_nm_in_window", [], uv), resultNote("tddft", "strongest_wavelength_nm_in_window", [], vis),
+      resultNote("stda", "strongest_f_in_window", [], uv), resultNote("stda", "strongest_wavelength_nm_in_window", [], []),
+      resultNote("xtb", "strongest_wavelength_nm_in_window", [], uv)];
+  })(),
   initialAdvancedOpen,
   results,
   aiAutoCalled: apiCalls.some((c) => c.includes("/ask-ai")),

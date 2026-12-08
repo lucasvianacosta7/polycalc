@@ -195,7 +195,7 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${a.polymer} · resultados`), pick, h("span", { class: "spacer" }), nChips),
       h("div", { class: "answer-grid" },
         line("Absorve mais em λmax", peak?.wavelength_nm, "nm", peak
-          ? `onde esta cadeia de ${units(a.n)} mais absorve (transição mais forte, ${spec.label})${peak.wavelength_nm < 400 ? "; ultravioleta, fora do visível" : ""}`
+          ? `onde esta cadeia de ${units(a.n)} mais absorve: a transição mais forte entre todos os estados calculados, sem limite de faixa (${spec.label})${peak.wavelength_nm < 400 ? "; ultravioleta, fora do visível" : ""}`
           : `sem espectro com ${units(a.n)}`),
         line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
         line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
