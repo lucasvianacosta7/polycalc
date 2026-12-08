@@ -374,19 +374,38 @@ export async function viewPipeline(app, ctx) {
   const viewer = h("div", { class: "viewer-host" });
   const unitInfo = h("div", { class: "unit-info" });
 
+  // Venustas (#58 r1): só a resposta do último pedido vale. Uma resposta atrasada de um SMILES anterior mostrava a
+  // sugestão (e o botão) de outra molécula; erro e campo vazio deixavam a prévia antiga e o rodapé "✓ Pronto".
+  let previewSeq = 0;
+  let previewFailed = null;
   async function refreshStructure() {
+    const seq = ++previewSeq;
     const smi = state.smiles.trim();
-    if (!smi) { mount(viewer, h("div", { class: "empty soft" }, glyph("ring"), "A estrutura aparece aqui. Depois, clique na ponta de entrada (cauda) e na ponta de saída (cabeça).")); mount(unitInfo); drawSideChains(null); return; }
-    try {
-      state.preview = await api.post("/api/structures/preview", { smiles: smi, tail_idx: state.tail, head_idx: state.head });
-    } catch (err) {
-      mount(viewer, h("div", { class: "callout warn" }, err.message)); return;
+    if (!smi) {
+      state.preview = null; previewFailed = null;
+      mount(viewer, h("div", { class: "empty soft" }, glyph("ring"), "A estrutura aparece aqui. Depois, clique na ponta de entrada (cauda) e na ponta de saída (cabeça)."));
+      mount(unitInfo); drawSideChains(null); recheck(); return;
     }
+    let pv;
+    try {
+      pv = await api.post("/api/structures/preview", { smiles: smi, tail_idx: state.tail, head_idx: state.head });
+    } catch (err) {
+      if (seq !== previewSeq) return;
+      state.preview = null; previewFailed = err.message;
+      mount(viewer, h("div", { class: "callout warn" }, err.message)); mount(unitInfo); drawSideChains(null); recheck(); return;
+    }
+    if (seq !== previewSeq) return;  // resposta de um pedido anterior: a do último ainda vem
+    state.preview = pv; previewFailed = null;
     renderStructure();
     recheck();
   }
   const refreshSoon = debounce(() => { state.tail = state.head = null; refreshStructure(); persist(); }, 450);
-  smilesIn.addEventListener("input", (e) => { state.smiles = e.target.value; resetChargeConfirm(); refreshSoon(); });
+  smilesIn.addEventListener("input", (e) => {
+    state.smiles = e.target.value; resetChargeConfirm();
+    // Nos 450 ms até a nova prévia, nada da molécula anterior fica clicável (sugestão, inverter) nem "✓ Pronto".
+    previewSeq += 1; state.preview = null; mount(unitInfo); drawFlow(false);
+    refreshSoon();
+  });
 
   function pick(idx) {
     if (state.tail === idx) state.tail = null;
@@ -398,22 +417,43 @@ export async function viewPipeline(app, ctx) {
     refreshStructure();
   }
 
-  // R7 (G2): sugestão das pontas (servidor: as mais afastadas na parte conjugada) com um botão para usar, e a prévia
-  // com 2 unidades ligadas, para conferir por onde a ligação passa antes de seguir.
+  // R7 (G2): sugestão das pontas (servidor: a parte conjugada principal, chem/repeat_unit.py: suggest_ends) com um
+  // botão para usar, e a prévia com 2 unidades ligadas, para conferir por onde a ligação passa antes de seguir.
+  // Unidade com mais de um anel ou grupo ligado: o servidor não sugere (a cadeia lateral pode ser um anel) e a tela
+  // diz por quê (Venustas, #58 r1).
+  async function useSuggestion(sug) {
+    state.tail = sug.tail; state.head = sug.head; persist();
+    await refreshStructure();
+    unitInfo.querySelector?.('[data-focus="swap"]')?.focus();  // o botão some; o foco vai para "⇄ inverter"
+  }
+  const useButton = (sug, label = "Usar as pontas sugeridas") =>
+    h("button", { type: "button", class: "secondary small", onclick: () => useSuggestion(sug) }, label);
   function suggestEnds(pv) {
+    if (pv.kind === "wildcard_smiles" || (state.tail !== null && state.head !== null)) return null;
     const sug = pv.suggested_ends;
-    if (pv.kind === "wildcard_smiles" || !sug || (state.tail !== null && state.head !== null)) return null;
+    if (!sug) {
+      return pv.ends_ambiguous ? h("p", { class: "small", style: { margin: "6px 0 0" } }, AMBIGUOUS_ENDS) : null;
+    }
     return h("div", { class: "row small", style: { marginTop: "6px" } },
-      h("span", {}, `Sugestão do PolyCalc: átomos ${sug.tail} e ${sug.head}, as pontas mais afastadas na parte conjugada (anel ou ligação dupla).`),
-      h("button", { type: "button", class: "secondary small", onclick: () => { state.tail = sug.tail; state.head = sug.head; persist(); refreshStructure(); } },
-        "Usar as pontas sugeridas"));
+      h("span", {}, `Sugestão automática, confira: átomos ${sug.tail} e ${sug.head}, o par mais afastado em anel ou ligação dupla ou tripla.`),
+      useButton(sug));
+  }
+  // Aviso das pontas com a saída em um clique: a sugestão, quando há (Venustas, #58 r1).
+  function endsCallout(pv) {
+    const text = pv.ends_warning || (methylEnd(pv, state) ? METHYL_END : null);
+    if (!text) return null;
+    const sug = pv.suggested_ends;
+    const other = sug && !(sug.tail === state.tail && sug.head === state.head);
+    return h("div", { class: "callout warn", role: "alert" }, h("p", { style: { margin: 0 } }, text),
+      other ? h("div", { class: "row", style: { marginTop: "6px" } }, useButton(sug, `Usar as pontas sugeridas (átomos ${sug.tail} e ${sug.head})`)) : null);
   }
   function dimerPreview(pv) {
     if (!pv.repeat_unit || !pv.dimer) return null;
     return h("div", { class: "dimer-preview", style: { marginTop: "8px" } },
-      h("strong", { class: "small" }, "Prévia com 2 unidades ligadas"),
-      h("p", { class: "small muted", style: { margin: "2px 0 4px" } }, "Confira se a ligação entre as unidades passa pela cadeia principal ou pelo anel, e não por uma cadeia lateral."),
-      pv.dimer.smiles && pv.dimer_depiction ? h("div", { class: "mol-scroll" }, moleculeViewer(pv.dimer_depiction, { maxHeight: 200 }))
+      h("h4", { class: "small", style: { margin: 0 } }, "Prévia com 2 unidades ligadas"),
+      h("p", { class: "small muted", style: { margin: "2px 0 4px" } }, DIMER_HINT),
+      pv.dimer.smiles && pv.dimer_depiction
+        ? h("div", { class: "mol-scroll", role: "img", "aria-label": "Desenho de 2 unidades ligadas" }, moleculeViewer(pv.dimer_depiction, { maxHeight: 200 }))
         : h("div", { class: "callout fail" }, pv.dimer.message || "Não consegui ligar duas unidades com estas pontas."));
   }
 
@@ -441,14 +481,13 @@ export async function viewPipeline(app, ctx) {
         state.tail !== null ? badge("tail", `[*:1] átomo ${state.tail}`) : null,
         state.head !== null ? badge("head", `[*:2] átomo ${state.head}`) : null,
         pv.kind !== "wildcard_smiles" && state.tail !== null && state.head !== null
-          ? h("button", { class: "ghost small", onclick: () => { [state.tail, state.head] = [state.head, state.tail]; persist(); refreshStructure(); } }, "⇄ inverter") : null),
+          ? h("button", { class: "ghost small", "data-focus": "swap", onclick: () => { [state.tail, state.head] = [state.head, state.tail]; persist(); refreshStructure(); } }, "⇄ inverter") : null),
       pv.repeat_unit ? h("div", { class: "mono small muted template" }, pv.repeat_unit.template_smiles) : null,
       pv.kind !== "wildcard_smiles" && !(state.tail !== null && state.head !== null)
         ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "As pontas são os dois átomos por onde uma unidade se liga à vizinha, em geral na cadeia principal ou no anel, não na cadeia lateral.") : null,
       suggestEnds(pv),
       // R7 (G2): o aviso do servidor cobre a cadeia lateral e a posição errada no anel; o do CH₃ (#56) fica como reserva.
-      pv.ends_warning ? h("div", { class: "callout warn", role: "alert" }, pv.ends_warning)
-        : methylEnd(pv, state) ? h("div", { class: "callout warn", role: "alert" }, "Confira as pontas: uma delas está num CH₃. Se for o fim de uma cadeia lateral, o polímero sai errado. Clique nela para desmarcar e escolha o átomo da cadeia principal.") : null,
+      endsCallout(pv),
       dimerPreview(pv),
       pv.unit_error ? h("div", { class: "callout fail" }, pv.unit_error.message) : null,
       (pv.summary?.warnings || []).length ? h("div", { class: "callout warn" }, pv.summary.warnings.join(" ")) : null);
@@ -620,7 +659,12 @@ export async function viewPipeline(app, ctx) {
     runBtn.disabled = errors.length > 0;
     drawFlow(errors.length === 0);
     mount(checkHost,
-      errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
+      errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e)))
+        // Venustas (#58 r1): com aviso nas pontas, o passo 3 não diz "✓ Pronto" e leva de volta ao passo 1.
+        : endsIssue() ? h("div", { class: "callout warn", role: "note" },
+          h("p", { style: { margin: 0 } }, "Há um aviso sobre as pontas no passo 1. Confira antes de calcular."),
+          h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { type: "button", class: "secondary small", onclick: () => go(1) }, "Ver as pontas")))
+        : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
       // Onde o resultado fica: o estudo escolhido ou o seu estudo com o nome da molécula (o de outra pessoa não é usado).
       !errors.length ? h("p", { class: "small muted" }, state.project
         ? `Resultado no estudo ${projects.find((p) => p.uid === state.project)?.name || state.project}.`
@@ -713,8 +757,18 @@ export async function viewPipeline(app, ctx) {
     const pv = state.preview;
     return !!pv?.valid && (pv.kind === "wildcard_smiles" || (state.tail !== null && state.head !== null));
   };
+  // Venustas (#58 r1): aviso nas pontas (servidor ou CH₃), unidade ou prévia de 2 unidades que falhou: o passo 1 não
+  // fica "concluído" nem diz "✓ Pronto" (não bloqueia: há unidades em que a escolha é mesmo essa).
+  const endsIssue = () => {
+    const pv = state.preview;
+    if (state.all || !pv?.valid || pv.kind === "wildcard_smiles" || state.tail === null || state.head === null) return null;
+    if (pv.unit_error || (pv.dimer && !pv.dimer.smiles)) return "Não consegui montar a unidade com estas pontas. Escolha outras.";
+    if (pv.ends_warning || methylEnd(pv, state)) return "Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir.";
+    return null;
+  };
   const unitMissing = () => {
     if (!state.smiles.trim()) return "Cole o SMILES da unidade.";
+    if (previewFailed) return "Não consegui conferir a estrutura. Mude o SMILES ou tente de novo.";
     const pv = state.preview;
     if (pv && !pv.valid) return "O SMILES não é válido.";
     if (pv?.kind === "monomer_smiles" && (state.tail === null || state.head === null)) return "Clique nas duas pontas na estrutura.";
@@ -739,7 +793,8 @@ export async function viewPipeline(app, ctx) {
     lastReady = ready;
     const unitOk = unitReady() || state.all;
     const enabled = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).length;
-    const done = { 1: unitOk, 2: visited.has(2) && unitOk && enabled > 0, 3: false };
+    const issue = unitOk && !state.all ? endsIssue() : null;
+    const done = { 1: unitOk && !issue, 2: visited.has(2) && unitOk && enabled > 0, 3: false };
     mount(stepsHost, STEPS.map(([n, label]) => {
       const cur = n === state.step;
       return h("li", { class: cur ? "cur" : done[n] ? "done" : "" },
@@ -749,10 +804,8 @@ export async function viewPipeline(app, ctx) {
     }));
     toStages.disabled = !unitOk;
     // R7 (G2): com aviso nas pontas, não diz "✓ Pronto" (o leigo seguia com o polímero ligado pela cadeia lateral).
-    const endsWarned = unitOk && !state.all && !!state.preview?.ends_warning;
-    unitStatus.className = endsWarned ? "small warn" : unitOk ? "small ok" : "small muted";
-    unitStatus.textContent = endsWarned ? "Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."
-      : unitOk ? "✓ Pronto para o próximo passo" : unitMissing();
+    unitStatus.className = issue ? "small warn" : unitOk ? "small ok" : "small muted";
+    unitStatus.textContent = issue || (unitOk ? "✓ Pronto para o próximo passo" : unitMissing());
   }
 
   // Sprint leigo R1, item 1: o passo 2 pergunta o que a pessoa quer saber; as etapas e os métodos ficam para o especialista.
@@ -928,6 +981,11 @@ export function methylEnd(pv, { tail, head }) {
   if (!atoms.some((a) => a.is_aromatic)) return false;
   return atoms.some((a) => (a.idx === tail || a.idx === head) && !a.is_aromatic && a.total_hs === 3);
 }
+
+// R7 (G2), textos da Venustas (#58 r1).
+const AMBIGUOUS_ENDS = "Esta unidade tem mais de um anel ou grupo ligado: o PolyCalc não sugere as pontas. Escolha os átomos por onde a cadeia continua e confira a prévia com 2 unidades.";
+const DIMER_HINT = "Veja a ligação nova, entre as duas cópias. Ela deve unir os átomos por onde a cadeia do polímero continua, e não um grupo lateral, mesmo que esse grupo seja um anel.";
+const METHYL_END = "Confira as pontas: uma delas está num CH₃. Se for o fim de uma cadeia lateral, o polímero sai errado. Clique nela para desmarcar e escolha o átomo da cadeia principal.";
 
 // Altura do desenho no passo 1 (CSS #sec-estrutura .svg-host svg): as plaquetas [*:n] crescem para caber nela.
 const MOL_MAX_H = 280;

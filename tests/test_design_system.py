@@ -728,3 +728,17 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert g2["suggestion"] and g2["button"] and not g2["dimerBefore"]
     assert g2["afterUse"] == {"dimer": True, "warn": False, "status": ["✓ Pronto para o próximo passo"], "button": False}
     assert g2["wrong"] == {"warn": True, "status": ["Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."]}
+    # Venustas (#58 r1): foco no "⇄ inverter" depois de usar a sugestão; o aviso traz a sugestão em um clique; com
+    # aviso, o passo 1 não fica concluído e o passo 3 manda conferir em vez de "✓ Pronto".
+    assert g2["focus"] == "swap"
+    assert g2["wrongMore"] == {"warnButton": True, "step1Done": False, "step3": True, "step3Pronto": False, "verPontas": True}
+    assert g2["fixed"] == {"warn": False, "status": ["✓ Pronto para o próximo passo"], "step1Done": True, "step3Pronto": True}
+    assert g2["stale"] == {"mine": True, "old": False}, "resposta atrasada de um SMILES anterior é ignorada"
+    pronto = "✓ Pronto para o próximo passo"
+    assert g2["failed"] == {"before": pronto, "status": "Não consegui conferir a estrutura. Mude o SMILES ou tente de novo.",
+                            "dimer": False, "continueOff": True}
+    assert g2["empty"] == {"before": pronto, "status": "Cole o SMILES da unidade.", "dimer": False, "continueOff": True}
+    assert g2["ambiguous"] is True
+    assert g2["methyl"] == {"warn": True, "status": "Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."}
+    assert g2["dimerFail"] == "Não consegui montar a unidade com estas pontas. Escolha outras."
+    assert g2["typing"] == {"before": pronto, "status": "Conferindo a estrutura…", "swap": False, "continueOff": True}

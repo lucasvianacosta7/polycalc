@@ -55,11 +55,11 @@ def test_warning_for_a_side_chain_end_and_for_neighbouring_ring_positions():
     a, b = suggest_ends(mol)
     assert ends_warning(mol, a, b) is None and ends_warning(mol, b, a) is None, "a sugestão (em qualquer ordem) não avisa"
     side = ends_warning(mol, 0, a)
-    assert side and "fora da parte conjugada" in side and "prévia de 2 unidades" in side
+    assert side and "fora de anel e de ligação dupla ou tripla" in side and "prévia de 2 unidades" in side
     ring = [i for i in range(mol.GetNumAtoms()) if mol.GetAtomWithIdx(i).GetIsAromatic()
             and mol.GetAtomWithIdx(i).GetTotalNumHs() and i not in (a, b)]
     close = ends_warning(mol, ring[0], a if mol.GetBondBetweenAtoms(ring[0], a) else b)
-    assert close and "mais perto" in close and f"átomos {a} e {b}" in close
+    assert close and "Há um par de pontas mais afastado" in close and f"átomos {a} e {b}" in close
     assert ends_warning(parse_smiles("CCCC"), 0, 3) is None, "sem parte conjugada, sem aviso"
 
 

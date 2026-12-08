@@ -135,6 +135,7 @@ def preview_structure(smiles: str, tail_idx: int | None = None, head_idx: int | 
     from ..chem.depict import depict
     from ..chem.oligomer import build_oligomer
     from ..chem.repeat_unit import (
+        ends_ambiguous,
         ends_warning,
         repeat_unit_from_selection,
         repeat_unit_from_wildcard_smiles,
@@ -165,6 +166,7 @@ def preview_structure(smiles: str, tail_idx: int | None = None, head_idx: int | 
             out["selectable_atoms"] = selectable_atom_indices(mol)
             best = suggest_ends(mol)  # R7 (G2): sugestão para conferir na prévia de 2 unidades
             out["suggested_ends"] = {"tail": best[0], "head": best[1]} if best else None
+            out["ends_ambiguous"] = best is None and ends_ambiguous(mol)  # Venustas (#58 r1): a tela diz por quê
             highlight = {}
             if tail_idx is not None:
                 highlight["tail"] = tail_idx

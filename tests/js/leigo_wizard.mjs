@@ -88,9 +88,12 @@ function route(url, body = null) {
   if (url.startsWith("/api/notifications") || url.startsWith("/api/pipeline?")) return [];
   return {};
 }
+// R7 (G2 r2): a resposta pode vir depois (Promise) ou com erro ({ __status, error }).
 globalThis.fetch = async (url, opts = {}) => {
-  const b = JSON.stringify(route(String(url), opts.body ? JSON.parse(opts.body) : null));
-  return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) };
+  const r = await route(String(url), opts.body ? JSON.parse(opts.body) : null);
+  const status = r?.__status || 200;
+  const b = JSON.stringify(r);
+  return { status, ok: status < 400, text: async () => b, json: async () => JSON.parse(b) };
 };
 const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
 const fire = async (el, type) => {
@@ -173,8 +176,9 @@ const textOf = () => app.textContent;
 const statusText = () => walk(app).filter((e) => /Pronto para o próximo passo|Pontas definidas: confira/.test(e.textContent || "")
   && !e.childNodes.some((c) => c instanceof Element)).map((e) => e.textContent);
 const useBtn = walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas");
-out.g2 = { suggestion: textOf().includes("Sugestão do PolyCalc: átomos 2 e 4"), button: !!useBtn, dimerBefore: textOf().includes("Prévia com 2 unidades") };
+out.g2 = { suggestion: textOf().includes("Sugestão automática, confira: átomos 2 e 4"), button: !!useBtn, dimerBefore: textOf().includes("Prévia com 2 unidades") };
 if (useBtn) { await fire(useBtn, "click"); await settle(); await settle(); }
+out.g2.focus = document.activeElement?.getAttribute?.("data-focus") ?? null;  // Venustas (#58 r1): o foco não se perde
 out.g2.afterUse = { dimer: textOf().includes("Prévia com 2 unidades ligadas"), warn: textOf().includes("AVISO-PONTAS"),
   status: statusText(), button: walk(app).some((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas") };
 // troca a cauda pelo átomo 1 (vizinho no anel): o servidor avisa e o passo deixa de dizer "✓ Pronto"
@@ -182,6 +186,73 @@ const atom = (i) => walk(app).find((e) => e.tagName === "circle" && e.getAttribu
 await fire(atom(2), "click"); await settle(); await settle();
 await fire(atom(1), "click"); await settle(); await settle();
 out.g2.wrong = { warn: textOf().includes("AVISO-PONTAS"), status: statusText() };
+// Venustas (#58 r1): o aviso traz a sugestão em um clique; o passo 1 não fica "concluído"; o passo 3 não diz "Pronto".
+const steps = () => walk(app).filter((e) => e.tagName === "li" && e.parentNode?.getAttribute?.("aria-label") === "Passos do novo cálculo");
+const step1DoneSeenFrom3 = async () => {  // o passo atual nunca aparece "concluído": olha do passo 3 e volta
+  await fire(steps()[2].childNodes[0], "click"); await settle();
+  const done = steps()[0].className.includes("done");
+  await fire(steps()[0].childNodes[0], "click"); await settle();
+  return done;
+};
+const warnBtn = walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas (átomos 2 e 4)");
+out.g2.wrongMore = { warnButton: !!warnBtn, step1Done: await step1DoneSeenFrom3(),
+  step3: textOf().includes("Há um aviso sobre as pontas no passo 1. Confira antes de calcular."),
+  step3Pronto: textOf().includes("✓ Pronto para executar."), verPontas: walk(app).some((e) => e.tagName === "button" && e.textContent === "Ver as pontas") };
+if (warnBtn) { await fire(warnBtn, "click"); await settle(); await settle(); }
+out.g2.fixed = { warn: textOf().includes("AVISO-PONTAS"), status: statusText(), step1Done: await step1DoneSeenFrom3(),
+  step3Pronto: textOf().includes("✓ Pronto para executar.") };
+const statusAny = () => walk(app).find((e) => e.getAttribute("role") === "status" && e.tagName === "span")?.textContent ?? null;
+const setSmiles = async (v) => { smi.value = v; await fire(smi, "input"); await settle(); await settle(); };
+// resposta atrasada de um SMILES anterior não substitui a do último
+let releaseOld;
+const base = previewFor;
+previewFor = (b) => b.smiles === "LENTO" ? new Promise((r) => { releaseOld = () => r({ ...base(b), suggested_ends: { tail: 0, head: 1 } }); }) : base(b);
+smi.value = "LENTO"; await fire(smi, "input"); await settle();
+await setSmiles("RAPIDO");
+releaseOld(); await settle(); await settle(); await settle();
+out.g2.stale = { mine: textOf().includes("átomos 2 e 4"), old: textOf().includes("átomos 0 e 1") };
+// prévia que falha depois de "Pronto": sem prévia antiga, sem "Pronto", sem Continuar
+const sug = walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas");
+await fire(sug, "click"); await settle(); await settle();
+const toStages = () => walk(app).find((e) => e.tagName === "button" && e.textContent === "Continuar: Etapas →");
+const readyBefore = statusAny();
+previewFor = () => ({ __status: 500, error: { message: "Falha sintética da prévia." } });
+await fire(atom(1), "click"); await settle(); await settle();
+out.g2.failed = { before: readyBefore, status: statusAny(), dimer: textOf().includes("Prévia com 2 unidades"), continueOff: !!toStages()?.disabled };
+previewFor = base;
+await setSmiles("c1ccsc1");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+const readyAgain = statusAny();
+await setSmiles("");
+out.g2.empty = { before: readyAgain, status: statusAny(), dimer: textOf().includes("Prévia com 2 unidades"), continueOff: !!toStages()?.disabled };
+// unidade ambígua: sem sugestão, a tela diz por quê
+previewFor = (b) => ({ ...base(b), suggested_ends: null, ends_ambiguous: true });
+await setSmiles("AMBIGUA");
+out.g2.ambiguous = textOf().includes("Esta unidade tem mais de um anel ou grupo ligado: o PolyCalc não sugere as pontas.");
+// CH₃ de reserva (Censor, #58 r1, item 5): sem sugestão, ponta num CH₃ de unidade aromática avisa e tira o "Pronto"
+const withMethyl = { ...ring, atoms: [...ring.atoms, { idx: 5, symbol: "C", total_hs: 3, is_aromatic: false, x: 120, y: 10, map_number: 0 }] };
+previewFor = (b) => ({ ...base(b), depiction: withMethyl, selectable_atoms: [0, 1, 2, 4, 5], suggested_ends: null, ends_warning: null });
+await setSmiles("METILA");
+await fire(atom(2), "click"); await settle(); await settle();
+await fire(atom(5), "click"); await settle(); await settle();
+out.g2.methyl = { warn: textOf().includes("uma delas está num CH₃"), status: statusAny() };
+// prévia de 2 unidades que falha: o rodapé diz para escolher outras pontas
+previewFor = (b) => ({ ...base(b), ...(b?.tail_idx != null && b?.head_idx != null ? { dimer: { smiles: null, message: "Falha sintética do dímero." }, ends_warning: null } : {}) });
+await setSmiles("DIMERO");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+out.g2.dimerFail = statusAny();
+// nos 450 ms até a prévia nova, nada da molécula anterior fica clicável nem "Pronto" (Venustas, #58 r1)
+previewFor = base;
+await setSmiles("c1ccsc1");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+const waitingBefore = statusAny();
+const pending = [];
+globalThis.setTimeout = (fn) => { pending.push(fn); return 0; };
+smi.value = "c1ccoc1"; await fire(smi, "input"); await settle();
+out.g2.typing = { before: waitingBefore, status: statusAny(), swap: walk(app).some((e) => e.getAttribute("data-focus") === "swap"),
+  continueOff: !!toStages()?.disabled };
+globalThis.setTimeout = (fn) => { fn(); return 0; };
+pending.forEach((fn) => fn()); await settle(); await settle();
 globalThis.setTimeout = realTimeout;
 previewFor = null;
 console.log(JSON.stringify({ ...out, errors }));

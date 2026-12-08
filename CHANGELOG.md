@@ -117,11 +117,16 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
-- Pontas da unidade (R7, G2): no passo 1, o PolyCalc sugere as pontas (as mais afastadas na parte conjugada, anel ou
-  ligação dupla; no empate, as vizinhas de um heteroátomo do anel, como as posições 2 e 5 do tiofeno), com o botão
-  "Usar as pontas sugeridas", e mostra a prévia com 2 unidades ligadas. Pontas fora da parte conjugada (cadeia
-  lateral) ou mais perto que a sugestão (posições vizinhas no anel) trazem um aviso, e o passo deixa de dizer
-  "✓ Pronto". Não bloqueia: há unidades em que a escolha é mesmo essa.
+- Pontas da unidade (R7, G2): no passo 1, o PolyCalc sugere as pontas, com o botão "Usar as pontas sugeridas", e
+  mostra a prévia com 2 unidades ligadas. A sugestão fica na parte conjugada (anel aromático ou ligação dupla ou
+  tripla; carbonila não conta): primeiro as posições 2 e 5 de um anel aromático de 5 membros com heteroátomo, depois o
+  par mais afastado, e a simetria desempata (fluoreno e carbazol: 2 e 7, em qualquer ordem do SMILES). Unidade com
+  mais de um anel ou grupo conjugado ligado (anel lateral, vinila, N ou S com H no anel) não recebe sugestão, e a tela
+  diz por quê. Ponta fora de anel e de ligação múltipla (cadeia lateral) ou pior que o melhor par do mesmo anel
+  (posições vizinhas) traz um aviso com a sugestão em um clique; N ou S que liga unidades não é chamado de lateral.
+  Com aviso, ou com a prévia ou a unidade que falhou, o passo 1 não diz "✓ Pronto" nem fica concluído, e o passo 3
+  manda conferir as pontas. Não bloqueia: há unidades em que a escolha é mesmo essa. A prévia só vale para o último
+  SMILES digitado, e erro ou campo vazio limpam a prévia antiga.
 - Telas (R7): o visor "Arquivos do pacote" esconde caminhos, usuário e endereço nas saídas dos programas (só na
   tela; o arquivo não muda); as pontas da unidade também se escolhem pelo teclado (Tab, Enter ou espaço), com dica de
   onde ficam e aviso quando uma delas está num CH₃ de unidade com anel; "1 unidade" no singular; a janela e o resumo
