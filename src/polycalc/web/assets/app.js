@@ -1237,7 +1237,7 @@ async function tabDatasets(project, body) {
           { label: "Tamanho", class: "num", render: (d) => `${d.n_rows} × ${d.n_columns}` },
           { label: "Arquivos", render: (d) => h("span", {}, h("a", { href: `/api/datasets/${d.uid}/download/csv` }, "CSV"), " · ", h("a", { href: `/api/datasets/${d.uid}/download/xlsx` }, "XLSX"),
             // R7 (M7), decisão do Nexus (opção c): o CSV não leva a faixa nem o dicionário; quem baixa só ele precisa saber onde estão.
-            hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, "A faixa e o dicionário estão no XLSX (abas colunas e sobre).") : null) },
+            hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre).") : null) },
           { label: "Data", render: (d) => fmtDate(d.created_at) },
         ], datasets, { empty: "Nenhum dataset exportado." }))),
     h("div", { class: "card" }, h("h2", {}, "Pré-visualização"), alertsHost, previewHost, columnsHost));

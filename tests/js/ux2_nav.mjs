@@ -344,7 +344,7 @@ PROTOCOLS = {};
 // R7 (M7, opção c do Nexus): ao lado de "CSV · XLSX", o aviso de onde estão a faixa e o dicionário, só em dataset com espectro.
 const xlsxNote = {};
 const xlsxRow = {};  // Censor (#61 r3): a lista de datasets continua aparecendo em todos os casos (não quebra)
-const XLSX_NOTE = "A faixa e o dicionário estão no XLSX (abas colunas e sobre).";
+const XLSX_NOTE = "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre).";
 for (const [k, report, config] of [["sem", {}], ["com", { window_note: true }], ["antigo", { n_rows: 2 }], ["semRelatorio", null],
   ["semConfig", { window_note: true }, null], ["configVazia", {}, {}]]) {
   DATASETS = [{ uid: "DS-SINT1", name: "sintético", n_rows: 2, n_columns: 3, created_at: "2026-12-01T10:00:00Z",
