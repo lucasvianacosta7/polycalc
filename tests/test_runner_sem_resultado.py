@@ -127,18 +127,19 @@ CFG = {"stages": {
 }}
 
 
-def _local(tmp_path, run_sh: str):
-    """Pacote de um oligômero cujo run.sh é trocado por ``run_sh`` (nenhum programa de química roda)."""
+def _local(tmp_path, run_sh: str, n_units=(1,), auto_fix: bool = False):
+    """Pacote cujo run.sh é trocado por ``run_sh`` (nenhum programa de química roda)."""
     settings = load_settings(tmp_path / "home")
     db = Database(settings.db_url)
     ensure_schema(settings, db.engine)
     runner = InlineRunner(db)
+    cfg = {"stages": {**CFG["stages"], "oligomer": {"enabled": True, "params": {"n_units": list(n_units)}}}}
     res = P.start_pipeline(db, settings, runner, {"name": "Tiofeno", "smiles": THIOPHENE, "mode": "package",
-                                                  "config": CFG, "project_name": "Tiofeno"})
+                                                  "config": cfg, "project_name": "Tiofeno"})
     with db.session() as s:
         pipe = s.query(PipelineRun).filter_by(uid=res["uid"]).one()
         pipe.mode = "local"
-        pipe.config = {**pipe.config, "auto_fix": False}          # sem reenvio automático: o que fica é o aviso
+        pipe.config = {**pipe.config, "auto_fix": auto_fix}       # sem reenvio automático, o que fica é o aviso
         root, dirs, config = Path(pipe.package_dir), dict(pipe.molecule_dirs), pipe.config
     (root / "run.sh").write_text(run_sh)
     ctx = JobContext(db, runner.create_job("pipeline", {}, None))
@@ -163,9 +164,10 @@ def test_local_job_that_exits_zero_without_results_is_not_a_success(tmp_path, le
         status, errors, stage_status, runs = pipe.status, list(pipe.errors or []), pipe.stage_status, pipe.run_uids
     assert status == "failed" and runs == before, "nada novo importado da etapa sem resultado"
     assert stage_status[mol]["xtb"] == "failed"
-    assert any("sem o arquivo de resultado" in e and "Corrigir e reenviar" in e for e in errors), errors
+    assert any("ficaram sem o arquivo de resultado" in e and "veja o Diagnóstico" in e for e in errors), errors
     failed = [n for n in notify._read(settings) if n["kind"] == "failed"]
     assert len(failed) == 1 and "sem o arquivo de resultado" in failed[0]["message"], failed
+    assert not [n for n in notify._read(settings) if n["kind"] == "finished"]
     diag = P.diagnosis(db, settings, uid)
     assert [d["rule"] for d in diag["diagnoses"]] == ["no_result"] and diag["plan"]["can_auto"]
     # O reenvio libera a etapa: o status sai e o aviso antigo não volta no próximo diagnóstico.
@@ -200,9 +202,122 @@ def test_remote_package_finished_without_the_stage_result_is_resubmitted(world):
 def test_remote_without_auto_fix_warns_and_the_researcher_can_resend(world):  # noqa: F811
     uid, result = _remote_finished_without_stage_status(world, auto_fix=False)
     assert result["status"] == "failed" and not result.get("retried")
+    assert "diagnosis" in world["conn"].levels, "etapa que nem começou: os logs de erro do cluster também vêm"
     c = world["client"]
     failed = [n for n in c.get("/api/notifications").json() if n["kind"] == "failed"]
     assert len(failed) == 1 and "sem o arquivo de resultado" in failed[0]["message"], failed
     assert [d["rule"] for d in c.get(f"/api/pipeline/{uid}/diagnosis").json()["diagnoses"]] == ["no_result"]
     again = c.post(f"/api/pipeline/{uid}/retry")
     assert again.status_code == 202 and again.json()["record"]["rules"] == ["no_result"]
+    retried = [n for n in c.get("/api/notifications").json() if n["kind"] == "retried"]
+    assert retried and "sem mudança de parâmetro." in retried[-1]["message"]
+    assert "falha do nó" not in retried[-1]["message"], "sem resultado não é falha do nó"
+
+
+
+# ---------------------------------------------------------------- rodada 2 (Venustas e Censor no #65)
+
+MARK_FAILED = ('for d in */01_xtb; do echo failed > "$d/.polycalc_status"; '
+               'echo "POLYCALC_NO_RESULT: a etapa terminou sem erro, mas sem o resultado esperado (xtbopt.xyz)." '
+               '> "$d/polycalc_no_result.log"; done\n')
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_stage_the_run_script_marked_without_result_is_not_an_imported_result(tmp_path):
+    """Venustas 1: o caso principal (o run.sh já gravou "failed" e o aviso) não conta como resultado importado."""
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, f"#!/usr/bin/env bash\n{MARK_FAILED}exit 0\n")
+    with db.session() as s:
+        before = list(s.query(PipelineRun).filter_by(uid=uid).one().run_uids or [])
+    assert P._run_local(db, settings, uid, root, dirs, config, ctx) == "failed"
+    with db.session() as s:
+        pipe = s.query(PipelineRun).filter_by(uid=uid).one()
+        status, errors, runs = pipe.status, list(pipe.errors or []), list(pipe.run_uids or [])
+    assert status == "failed" and runs == before, "só a geometria inicial voltou"
+    assert any(e.startswith("1 etapa(s) ficaram sem o arquivo de resultado") for e in errors), errors
+    kinds = [n["kind"] for n in notify._read(settings)]
+    assert "finished" not in kinds and kinds.count("failed") == 1
+    # O mesmo pacote trazido de volta (.zip ou pasta): a importação reconhece o aviso sem saber do fim do job.
+    again = P.import_results(db, settings, uid, root, announce=False)
+    assert again["no_result"] == [f"{next(iter(dirs))} · {P.NO_RESULT_NAME['xtb']}"] and again["imported"] == []
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_partial_result_is_completed_with_warnings_and_names_only_the_missing_stage(tmp_path):
+    """Censor 1: um oligômero com resultado e outro sem; o pipeline não sai "completed"."""
+    run_sh = ("#!/usr/bin/env bash\nset -- */01_xtb\n"
+              'cp "$(dirname "$1")/00_ff/geom.xyz" "$1/xtbopt.xyz"; echo completed > "$1/.polycalc_status"\n'
+              'echo pending > "$2/.polycalc_status"\nexit 0\n')
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, run_sh, n_units=(1, 2))
+    good, bad = sorted(dirs)
+    with db.session() as s:
+        before = list(s.query(PipelineRun).filter_by(uid=uid).one().run_uids or [])
+    outcome = P._run_local(db, settings, uid, root, dirs, config, ctx)
+    with db.session() as s:
+        pipe = s.query(PipelineRun).filter_by(uid=uid).one()
+        status, errors, runs = pipe.status, list(pipe.errors or []), list(pipe.run_uids or [])
+    assert outcome == status == "completed_with_warnings"
+    assert len(runs) == len(before) + 1, "a etapa boa entra"
+    message = next(e for e in errors if "sem o arquivo de resultado" in e)
+    assert f"{bad} · " in message and f"{good} · " not in message
+    finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
+    assert len(finished) == 1 and finished[0]["message"].startswith("1 etapa(s) ficaram sem o arquivo de resultado")
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_local_no_result_goes_to_the_automatic_retry(tmp_path, monkeypatch):
+    """Censor 3: na fila local, a única falha sendo "sem resultado" também chama o reenvio automático."""
+    calls: list[str] = []
+
+    def fake_retry(db, settings, uid, conn=None, ctx=None):
+        calls.append(uid)
+        return False
+
+    monkeypatch.setattr(P, "_auto_retry", fake_retry)
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, "#!/usr/bin/env bash\nexit 0\n", auto_fix=True)
+    assert P._run_local(db, settings, uid, root, dirs, config, ctx) == "failed"
+    assert calls == [uid]
+
+
+@requires_bash
+@pytest.mark.parametrize("sid", ["dft", "tddft"])
+def test_orca_output_without_its_final_line_is_no_result(tmp_path, sid):
+    """Censor 2: um .out não vazio sem a frase final do ORCA não conta como concluído."""
+    stage = tmp_path / "A_N1" / inputs.STAGE_DIRS[sid]
+    stage.mkdir(parents=True)
+    name, check = inputs.STAGE_RESULT[sid]
+    _run(tmp_path, f"stage_x() {{\n  echo 'SCF ITERATIONS' > {name}\n}}\n"
+                   f"result_{sid}() {{ {check}; }}\n"
+                   f'run_stage A_N1 {stage.name} "" stage_x result_{sid} {name}\n')
+    assert _status(stage) == "failed" and "POLYCALC_NO_RESULT" in (stage / inputs.NO_RESULT_LOG).read_text()
+
+
+def test_windows_script_marks_the_scan_as_not_applicable():
+    """Censor 5: o run.ps1 não roda a varredura; a pasta dela ganha .not_applicable para não virar "sem resultado"."""
+    from polycalc.pipeline import powershell
+
+    config = default_config()
+    config["stages"]["scan"]["enabled"] = True
+    script = powershell.run_script_ps1("PIPE-X", "0", "agora", config, ["P_N2"], {"P_N2": 0})
+    assert f"Join-Path (Join-Path $ROOT $MOL) '{inputs.STAGE_DIRS['scan']}'" in script
+    assert "'.not_applicable'" in script
+    config["stages"]["scan"]["enabled"] = False
+    assert ".not_applicable" not in powershell.run_script_ps1("PIPE-X", "0", "agora", config, ["P_N2"], {"P_N2": 0})
+
+
+def test_diagnosis_button_says_try_again_when_nothing_is_fixed():
+    """Venustas 3: sem nada a corrigir, o botão é "Tentar de novo" (tests/js/diagnostico_botao.mjs)."""
+    import json
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado: o botão é verificado onde houver node")
+    js = Path(__file__).resolve().parent / "js" / "diagnostico_botao.mjs"
+    assets = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
+    out = json.loads(subprocess.run([node, str(js), str(assets)], capture_output=True, text=True, check=True,
+                                    timeout=60).stdout)
+    assert out == {"no_result": "Tentar de novo", "busy_no_result": "Tentar de novo",
+                   "no_result_scf": "Corrigir e reenviar", "with_manual": "Corrigir o que dá e reenviar"}

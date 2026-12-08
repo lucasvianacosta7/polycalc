@@ -170,6 +170,10 @@ def run_script_ps1(uid: str, version: str, created: str, config: dict, molecule_
     out.append("foreach ($MOL in @(" + ", ".join(ps_quote(m) for m in molecule_dirs) + ")) {")
     for stage in enabled:
         out.append(f"  Run-Stage $MOL {ps_quote(STAGE_DIRS[stage])} @({ps_quote(deps[stage])}) 'Stage-{stage}'")
+    if st["scan"]["enabled"]:  # a pasta existe para toda etapa ligada: sem a marca, a importação a contaria "sem resultado"
+        out.append(f"  $scan = Join-Path (Join-Path $ROOT $MOL) {ps_quote(STAGE_DIRS['scan'])}")
+        out.append("  if (Test-Path $scan) { Set-Content -Path (Join-Path $scan '.not_applicable') "
+                   "-Value 'run.ps1: a varredura torsional roda só no run.sh (bash)' -Encoding utf8 }")
     out.append("}")
     out.append("Set-Content -Path (Join-Path $ROOT '.polycalc_status') -Value 'completed' -Encoding ascii")
     out.append("Write-Host \"PolyCalc: pacote concluído $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')\"")

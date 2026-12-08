@@ -1,0 +1,75 @@
+// Rótulo do botão de reenvio do Diagnóstico conforme o que o plano corrige, num DOM mínimo e com API falsa de dados
+// FICTÍCIOS. Sem nada a corrigir (ocupado, sem resultado), o botão diz "Tentar de novo", não "Corrigir e reenviar".
+// Uso: node diagnostico_botao.mjs <pasta web/assets>  → imprime um JSON {caso: rótulo}.
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+
+class Node {
+  constructor() { this.childNodes = []; this.parentNode = null; }
+  append(...items) {
+    for (const item of items) {
+      if (item === null || item === undefined || item === false) continue;
+      const n = item instanceof Node ? item : new Text(String(item));
+      n.parentNode = this; this.childNodes.push(n);
+    }
+  }
+  replaceChildren(...items) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...items); }
+  get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.replaceChildren(String(v)); }
+}
+class Text extends Node { constructor(t) { super(); this.data = t; } get textContent() { return this.data; } }
+class Element extends Node {
+  constructor(tag) { super(); this.tagName = tag; this.attributes = {}; this.listeners = {}; this.style = {}; this.hidden = false; this.value = ""; }
+  setAttribute(k, v) { this.attributes[k] = String(v); }
+  getAttribute(k) { return this.attributes[k] ?? null; }
+  removeAttribute(k) { delete this.attributes[k]; }
+  get disabled() { return "disabled" in this.attributes; }          // como no navegador: propriedade ↔ atributo
+  set disabled(v) { if (v) this.attributes.disabled = ""; else delete this.attributes.disabled; }
+  get className() { return this.attributes.class || ""; }
+  set className(v) { this.attributes.class = v; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  async fire(type) { for (const fn of this.listeners[type] || []) await fn({ target: this }); }
+}
+globalThis.Node = Node;
+globalThis.HTMLElement = Element;
+const toastEl = new Element("div");
+globalThis.document = {
+  createElement: (tag) => new Element(tag), createElementNS: (_ns, tag) => new Element(tag), createTextNode: (t) => new Text(t),
+  addEventListener() {}, querySelector: () => null, getElementById: (id) => (id === "toast" ? toastEl : new Element("div")),
+};
+globalThis.window = { dispatchEvent() {}, addEventListener() {} };
+globalThis.setTimeout = () => 0;
+globalThis.clearTimeout = () => {};
+const settle = () => new Promise((r) => setImmediate(r));
+
+const ITEM = (rule, auto = true) => ({ rule, auto, title: rule, mol_dir: "MOL_FICT_N1", stage: "xtb", file: "01_xtb/x.log",
+  explanation: "x", evidence: "y", fix: "z", manual: [] });
+const CASES = {
+  no_result: [["no_result"], []],
+  busy_no_result: [["busy", "no_result"], []],
+  no_result_scf: [["no_result", "orca_scf"], []],
+  with_manual: [["no_result"], ["freq_reject"]],
+};
+let current = null;
+globalThis.fetch = async (url) => {
+  if (!url.endsWith("/diagnosis")) throw new Error(`rota não prevista no teste: ${url}`);
+  const [fixed, manual] = CASES[current];
+  const data = { diagnoses: [...fixed.map((r) => ITEM(r)), ...manual.map((r) => ITEM(r, false))],
+    plan: { fixed: fixed.map((r) => ITEM(r)), manual: manual.map((r) => ITEM(r, false)), changes: [] },
+    auto_fix: false, auto_left: 0, corrections: [] };
+  const b = JSON.stringify(data);
+  return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) };
+};
+const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
+
+const assets = path.resolve(process.argv[2]);
+const { diagnosisSection } = await import(pathToFileURL(path.join(assets, "diagnosis.js")).href);
+const out = {};
+for (const name of Object.keys(CASES)) {
+  current = name;
+  const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed" }, () => {});
+  await settle(); await settle();
+  out[name] = walk(host).filter((e) => e.tagName === "button").map((e) => e.textContent)[0];
+}
+console.log(JSON.stringify(out));
+

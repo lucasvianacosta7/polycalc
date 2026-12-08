@@ -132,8 +132,8 @@ RULES: tuple[Rule, ...] = (
          "parou.", False, ("xtb", "dft")),
     Rule("no_result", "Etapa terminou sem resultado", "fila",
          r"POLYCALC_NO_RESULT",
-         "O job (ou o programa) terminou sem erro, mas esta etapa não deixou o arquivo de resultado. Ela não conta "
-         "como concluída: nada foi importado dela.",
+         "Esta etapa não deixou o arquivo de resultado (o programa saiu sem gravá-lo, ou a etapa não chegou ao fim). "
+         "Ela não conta como concluída.",
          "Roda a etapa de novo sem mudar nada; o que já terminou não roda de novo. Se voltar a acontecer, leia as "
          "últimas linhas da saída da etapa.", True, None),
     Rule("missing_program", "Programa não encontrado", "ambiente",
