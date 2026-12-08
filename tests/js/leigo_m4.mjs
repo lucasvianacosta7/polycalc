@@ -283,6 +283,7 @@ const view = (mode, run, extra = {}) => { const v = sentView({ mode, run, ...ext
 out.table = {
   remotePreparing: view("remote", { status: "preparing", remote_job_id: null, mode: "remote", errors: [] }),
   remoteJob: view("remote", { status: "running", remote_job_id: "321", mode: "remote", errors: [] }),
+  remoteResend: view("remote", { status: "preparing", remote_job_id: "321", mode: "remote", errors: [] }),
   localRunning: view("local", { status: "running", mode: "local", errors: [] }),
   localFailed: view("local", { status: "failed", mode: "local", errors: ["x"] }),
   done: view("remote", { status: "completed", remote_job_id: "321", mode: "remote", errors: [] }),

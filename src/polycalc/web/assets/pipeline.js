@@ -1030,6 +1030,8 @@ export function sentView(sent) {
       : wait("Gerando…", "Gerando o pacote.");
   }
   if (sent.mode === "local") return wait("Calculando", "Cálculo pedido neste computador. Para calcular outra coisa, mude a molécula ou as opções.");
+  // Venustas (#60 r3): reenvio após falha guarda o id antigo; enquanto prepara, ainda não é "Enviado".
+  if (r.remote_job_id && r.status === "preparing") return wait("Enviando…", "Preparando o reenvio. O cálculo ainda não recomeçou no computador de cálculo.");
   if (r.remote_job_id) return { locked: true, poll: "slow", button: "Enviado", tone: "ok", text: "✓ Enviado ao computador de cálculo. Para calcular outra coisa, mude a molécula ou as opções." };
   return wait("Enviando…", "Preparando o envio. O cálculo ainda não chegou ao computador de cálculo.");
 }

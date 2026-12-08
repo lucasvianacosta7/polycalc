@@ -67,6 +67,9 @@ def test_remote_only_cases_fetch_option_and_unconfirmed_start(tmp_path):
     t = out["table"]
     assert t["remotePreparing"][:3] == ["Enviando…", True, True]
     assert t["remoteJob"][:3] == ["Enviado", True, True]
+    # Venustas (#60 r3): reenvio após falha (id antigo, ainda preparando) não diz "Enviado"
+    assert t["remoteResend"] == ["Enviando…", True, True,
+                                 "Preparando o reenvio. O cálculo ainda não recomeçou no computador de cálculo."]
     assert t["localRunning"][:3] == ["Calculando", True, True]
     assert t["localFailed"][:3] == [None, False, True]
     assert t["done"] == ["Concluído", True, False, "✓ Cálculo concluído."]
