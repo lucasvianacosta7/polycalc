@@ -100,6 +100,22 @@ def available_protocols(s: Session, project_uid: str) -> dict:
     return {m: [{**v, "n_units": sorted(v["n_units"])} for v in sigs.values()] for m, sigs in out.items()}
 
 
+def _output_label(module: str, key: str) -> str | None:
+    """Descrição da coluna no dicionário do XLSX (a do registro dos módulos; R7, M7: diz a faixa das colunas "na janela")."""
+    spec = MODULES.get(module)
+    return next((o.label for o in spec.outputs if o.key == key), None) if spec else None
+
+
+def window_note() -> str:
+    """R7 (M7): o λmax tem duas leituras no PolyCalc. As colunas ``*_in_window`` são descritores da janela fixa de
+    parsers/spectra.py; o resumo e a Convergência com N usam a transição mais forte entre todos os estados."""
+    from ..parsers.spectra import DEFAULT_SETTINGS
+
+    lo, hi = int(DEFAULT_SETTINGS.wavelength_min_nm), int(DEFAULT_SETTINGS.wavelength_max_nm)
+    return (f"Colunas *_in_window: só estados entre {lo} e {hi} nm. O λmax do resumo e da Convergência com N usa a "
+            "transição mais forte entre todos os estados; nos tamanhos pequenos os dois podem diferir.")
+
+
 def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
     """Monta o DataFrame + dicionário de colunas + proveniência + relatório."""
 
@@ -245,7 +261,8 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
             col_name[key] = f"{prefix}{bare}"
             feature_columns.append(col_name[key])
             columns.append({"column": col_name[key], "kind": "feature", "module": module, "key": key,
-                            "unit": units.get(key), "n_units": n if mode == "polymer" else None,
+                            "unit": units.get(key), "description": _output_label(module, key),
+                            "n_units": n if mode == "polymer" else None,
                             "conformer_scope": CONFORMER_SINGLE_LABEL if key in CONFORMER_SENSITIVE_KEYS else None})
 
         meta_cols = [f"{prefix}run_uid", f"{prefix}status"]
@@ -426,6 +443,8 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
             "campo": "dependencia_conformacional",
             "valor": f"{scope['label']} (não são médias de ensemble): " + ", ".join(scope["columns"]),
         })
+    if any(str(c).endswith("_in_window") for c in built["data"].columns):
+        meta_rows.append({"campo": "lambda_max", "valor": window_note()})
     meta = pd.DataFrame(meta_rows)
     # Escrita atômica (NFR-CONF-3): os dois arquivos vão para *.tmp e só ganham o nome final no fim.
     try:

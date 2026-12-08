@@ -309,7 +309,8 @@ def test_ux2_spectra_open_with_every_polymer_that_has_one(ux2_screen):
     assert spec["xMax"] < 1200                                            # eixo segue a curva, não a grade inteira
     assert spec["table"] == {"head": ["Polímero", "Protocolo", "Estado", "λ (nm)", "E (eV)", "f"], "first": ["P3HT", "TD-DFT teste/base"]}
     assert spec["origin"] == ["Gaussiana, FWHM 25 nm. Eixo ajustado aos estados com f ≥ 0,01. Só para visualização; não é previsão "
-                              "experimental. Descritores e CSV usam a janela de 250–1200 nm."]          # THEMIS: nota de origem
+                              "experimental. O λmax do resumo usa todos os estados; as colunas “na janela” dos descritores e do CSV usam só "
+                              "250–1200 nm e podem dar outro número nos tamanhos pequenos."]   # THEMIS: nota de origem; R7 (M7)
     assert ux2_screen["spectraOne"]["aria"].startswith("Espectros calculados de P3HT, N = 1")
 
 
