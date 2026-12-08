@@ -286,17 +286,25 @@ def test_r6_check_answered_by_ssh_failure_is_not_a_machine_answer(settings, pack
 
 
 class _Ssh255Conn(_Conn):
-    """O ssh cai no próprio início: sai 255 sem estourar o tempo."""
+    """O ssh cai no próprio início: sai 255 (ssh) ou -1 (paramiko, canal fechado sem status) sem estourar o tempo."""
+
+    def __init__(self, code: int = 255):
+        super().__init__()
+        self.code = code
 
     def run(self, command, timeout=120):
         self.commands.append(command)
-        return 255, "", "ssh: connect to host maquina.exemplo port 22: Connection reset"
+        return self.code, "", "ssh: connect to host maquina.exemplo port 22: Connection reset"
 
 
-def test_r6_ssh_dropping_during_launch_is_unconfirmed_not_a_submission_failure(settings, package):
-    """Venustas (#51 r3): 255 no início não é "Falha na submissão": o comando pode ter rodado."""
+@pytest.mark.parametrize("code", [255, -1])
+@pytest.mark.parametrize("scheduler", ["none", "slurm", "pbs"])
+def test_r6_ssh_dropping_during_launch_is_unconfirmed_not_a_submission_failure(settings, package, code, scheduler):
+    """Venustas (#51 r3): 255 no início não é "Falha na submissão": o comando pode ter rodado. Censor (#53 r3): o -1 da
+    conexão por senha também, com e sem fila."""
+    env.save_profile(settings, {**env.get_profile(settings, "calc"), "scheduler": scheduler})
     with pytest.raises(env.RemoteError) as caught:
-        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_Ssh255Conn())
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_Ssh255Conn(code))
     msg = str(caught.value)
     assert msg.startswith("Não consegui confirmar o início em calc") and "maquina.exemplo" not in msg
 

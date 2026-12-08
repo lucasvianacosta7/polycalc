@@ -1561,7 +1561,9 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
                                  profile_name=cast(str, profile_name), log=log)
         # PID lido; se o início só foi confirmado pelo status (sem PID), "iniciado" — a tela continua acompanhando.
         job_id = (out.strip() or "iniciado") if code == 0 else None
-    if code == 255:  # Venustas (#51 r3): o ssh caiu no próprio início; o comando pode ter rodado
+    # Venustas (#51 r3): o ssh caiu no próprio início (255); Censor (#53 r3): na conexão por senha (paramiko) o canal
+    # fechado sem status de saída devolve -1. Nos dois casos o comando pode ter rodado.
+    if code == 255 or code < 0:
         raise env.RemoteError(f"{UNCONFIRMED_START} em {profile_name}: o pacote foi copiado, mas a conexão caiu durante o "
                               "início e o cálculo pode estar rodando. Confira antes de enviar de novo, para não rodar "
                               "duas vezes.")

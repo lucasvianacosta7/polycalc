@@ -868,7 +868,28 @@ def test_r6_recovered_queued_job_without_a_number_is_not_followed_blindly(world)
     world["conn"].status, world["conn"].squeue, world["conn"].sacct = "running\n", "", ""
     with pytest.raises(ServiceError) as caught:
         service.refresh_remote(world["db"], world["settings"], uid)
-    assert caught.value.code == "JOB_NOT_FOUND" and pipeline_row(world, uid)["status"] == "failed"
+    row = pipeline_row(world, uid)   # Censor (#53 r3): com a marca, segue "não confirmado" (o job pode estar rodando)
+    assert caught.value.code == "JOB_NOT_FOUND" and row["status"] == "failed"
+    assert row["errors"][0].startswith("Não consegui confirmar o início")
+
+
+def test_r6_not_started_without_a_queue_is_recorded_and_clears_the_folder(world):
+    """Censor (#53 r3): sem fila e sem status, a máquina respondeu que não começou: a resposta fica gravada, sem a marca
+    de "não confirmado", e a pasta sai (a tela mostra "não começou", com o caminho para calcular de novo)."""
+    from polycalc.pipeline import service
+    from polycalc.services.errors import ServiceError
+
+    _, uid = remote_pipeline(world)
+    env.save_profile(world["settings"], {**PROFILE, "scheduler": "none"})
+    _mark_send_failed(world, uid, keep_dir=True)
+    world["conn"].status = ""
+    with pytest.raises(ServiceError) as caught:
+        service.refresh_remote(world["db"], world["settings"], uid)
+    row = pipeline_row(world, uid)
+    assert caught.value.code == "NOT_STARTED" and row["status"] == "failed" and row["errors"] == [str(caught.value)]
+    assert not row["errors"][0].startswith("Não consegui confirmar o início")
+    with world["db"].session() as s:
+        assert s.query(PipelineRun).filter_by(uid=uid).one().remote_dir is None
 
 
 def test_r6_definitive_send_failure_is_not_recovered(world):
