@@ -67,7 +67,7 @@ export function lastSendState(pipes, projectUid) {
   }
   if (last.mode === "remote" && last.remote_job_id && REMOTE_LIVE.includes(last.status)) {
     return { ...base, kind: "remote", title: "Acompanhar o cálculo",
-      note: "O cálculo está no computador de cálculo; os resultados aparecem aqui quando ele terminar." };
+      note: "O cálculo está no computador de cálculo. Para trazer os resultados, abra o envio e deixe a janela aberta: o PolyCalc só confere o andamento por ela." };
   }
   if (last.status === "failed") {
     return { ...base, kind: "failed", title: "O último cálculo falhou", note: "Abra a execução para ver o motivo e o que fazer." };

@@ -117,6 +117,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Telas (R7): o visor "Arquivos do pacote" esconde caminhos, usuário e endereço nas saídas dos programas (só na
+  tela; o arquivo não muda); as pontas da unidade também se escolhem pelo teclado (Tab, Enter ou espaço), com dica de
+  onde ficam e aviso quando uma delas está num CH₃ de unidade com anel; "1 unidade" no singular; a janela e o resumo
+  dizem que o andamento remoto só é conferido com o envio aberto.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):
   - "Atualizar andamento" também numa execução marcada "Falhou" no envio, junto do aviso. O PolyCalc confere na máquina:
     se o pacote está lá e começou, a execução volta a ser acompanhada e os resultados vêm sem enviar de novo; se não
