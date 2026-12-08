@@ -9,7 +9,7 @@ import { viewLight } from "./light.js";
 import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
   logViewer, presentationMode,
-  badge, closeModal, debounce, fmt, fmtDate, h, helpTip, hidePaths, legend, moleculeViewer, mount, openModal, parseNList,
+  badge, closeModal, debounce, fmt, fmtDate, h, helpTip, hideJson, hidePaths, legend, moleculeViewer, mount, openModal, parseNList,
   spectrumChart, table, toast,
 } from "./ui.js";
 
@@ -1006,8 +1006,8 @@ async function showRun(uid) {
     h("div", { class: "grid two", style: { marginTop: "12px" } },
       h("div", {}, h("h3", {}, "Proveniência"), h("dl", { class: "kv" },
         h("dt", {}, "Protocolo"), h("dd", { class: "mono small" }, r.protocol_signature || "—"),
-        h("dt", {}, "Software"), h("dd", {}, JSON.stringify(r.software)),
-        h("dt", {}, "Parâmetros"), h("dd", { class: "mono small" }, hidePaths(JSON.stringify(r.parameters))),
+        h("dt", {}, "Software"), h("dd", {}, hideJson(r.software)),
+        h("dt", {}, "Parâmetros"), h("dd", { class: "mono small" }, hideJson(r.parameters)),
         // R5 (privacidade): só o fim do caminho; o começo traz o nome do usuário da máquina (capturas para artigo).
         h("dt", {}, "Pasta"), h("dd", { class: "mono small" }, hidePaths(r.source_dir) || "—"))),
       h("div", {}, h("h3", {}, "Arquivos"), table([
@@ -1016,7 +1016,7 @@ async function showRun(uid) {
         { label: "SHA-256", render: (f) => h("span", { class: "mono small", title: f.sha256 || "" }, (f.sha256 || "").slice(0, 12)) },
       ], r.files, { empty: "Sem arquivos (cálculo interno)." }))),
     r.metadata && Object.keys(r.metadata).length ? h("details", { class: "advanced" }, h("summary", {}, "Metadados extraídos das saídas"),
-      h("pre", { class: "log" }, hidePaths(JSON.stringify(r.metadata, null, 2)))) : null,
+      h("pre", { class: "log" }, hideJson(r.metadata, 2))) : null,
     spectrumHost,
     h("h3", { style: { marginTop: "14px" } }, `Resultados (${r.results.length})`), resultsTable,
   );

@@ -179,23 +179,34 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
     }) : h("div", { class: "log-line log-time" }, "(sem mensagens)"));
 }
 
-// Privacidade nas telas (R5, Nexus): capturas de tela vão para figuras de artigo. Caminho absoluto (com /Users/<nome>
-// ou /home/<usuário>) vira "…/" + as duas últimas partes; usuário@host vira "<usuário>@<computador de cálculo>". Só
-// exibição: o dado gravado não muda. Exige início de palavra e duas barras, para não pegar unidades como Eh/bohr ou 1/N.
-const ABS_PATH = /(^|[\s"'(=:,\[])((?:~|[A-Za-z]:)?(?:[/\\][^\s"'()<>,;:[\]/\\]+){2,})/g;
-const USER_AT_HOST = /\b[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\b/g;
+// Privacidade nas telas (R5, Nexus): capturas de tela vão para figuras de artigo. Só exibição: o dado gravado não muda.
+// - /Users/<nome>, /home/<usuário> e C:\Users\<nome> (mesmo com espaço no nome) somem;
+// - um caminho com a pasta do pacote (PIPE-…) aparece dali em diante; outro caminho vira só o nome do arquivo ou "…";
+// - usuário@host vira texto neutro.
+// Não pega unidades (Eh/bohr, 1/N), nem SMILES: "(" e "[" não abrem caminho e [C@H] não é usuário@host. Regex lineares
+// (Custos, #48: \b inicial no usuário@host era quadrático).
+const HOME_DIR = /(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\][^/\\\n"'<>]*/gi;
+const SEG = "[^\\s\"'()<>,;:[\\]/\\\\]+";
+const ABS_PATH = new RegExp(`(^|[\\s"'=:,])((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
+const USER_AT_HOST = /(?<![A-Za-z0-9._\[@-])[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*/g;
+function shortPath(p) {
+  const parts = p.split(/[/\\]/).filter((x) => x && x !== "…" && x !== "~" && !/^[A-Za-z]:$/.test(x));
+  const pkg = parts.findIndex((x) => /^PIPE-/.test(x));
+  if (pkg >= 0) return `…/${parts.slice(pkg).join("/")}`;
+  const last = parts.at(-1) || "";
+  return /\.[A-Za-z0-9]{1,8}$/.test(last) ? `…/${last}` : "…";
+}
 export function hidePaths(text) {
   if (text == null) return text;
   return String(text)
-    .replace(ABS_PATH, (_m, lead, p) => {
-      let parts = p.split(/[/\\]/).filter(Boolean);
-      const home = parts.findIndex((x) => /^(Users|home)$/i.test(x));
-      if (home >= 0) parts = parts.slice(home + 2);   // tira /Users/<nome> e /home/<usuário>
-      else if (/^(~|[A-Za-z]:)$/.test(parts[0])) parts = parts.slice(1);
-      const tail = parts.length > 2 ? parts.slice(-2) : parts.length === 2 && home >= 0 ? parts : [];
-      return `${lead}…${tail.length ? "/" + tail.join("/") : ""}`;
-    })
+    .replace(HOME_DIR, "…")
+    .replace(ABS_PATH, (_m, lead, p) => lead + shortPath(p))
     .replace(USER_AT_HOST, "<usuário>@<computador de cálculo>");
+}
+// Objeto para a tela (Parâmetros, Metadados): esconde valor por valor, antes de serializar (o JSON dobra as barras do
+// Windows) e sem tocar em SMILES, onde "/" é ligação dupla (Venustas, #48 r1).
+export function hideJson(obj, space) {
+  return JSON.stringify(obj, (k, v) => (typeof v === "string" && !/smiles/i.test(k) ? hidePaths(v) : v), space);
 }
 
 export function fmt(value, digits = 4) {

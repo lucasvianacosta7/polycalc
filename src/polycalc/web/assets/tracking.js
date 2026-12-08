@@ -1,7 +1,7 @@
 // Aba "Acompanhamento" do projeto (E18): planos de trabalho do pesquisador, com o status de cada cálculo lido do
 // banco (execuções importadas e pipelines em andamento), barra de progresso, falhas com detalhes e tarefas à mão.
 import { api } from "./api.js";
-import { closeModal, h, helpTip, mount, openModal, parseDate, parseNList, toast } from "./ui.js";
+import { closeModal, h, helpTip, hidePaths, mount, openModal, parseDate, parseNList, toast } from "./ui.js";
 import { showPipeline } from "./pipeline.js";
 
 const STATUS = {
@@ -40,8 +40,8 @@ function cellDetail(c, row, item, ctx) {
     h("p", {}, h("span", { class: `stage-chip ${c.status}` }, STATUS[c.status][1]), " ", STATUS[c.status][0],
       c.stage_status ? h("span", { class: "muted small" }, ` (etapa no pipeline: ${c.stage_status})`) : null,
       c.at ? h("span", { class: "muted small" }, ` · ${parseDate(c.at).toLocaleString("pt-BR")}`) : null),
-    (c.errors || []).length ? h("div", {}, h("h3", {}, "Erros"), c.errors.map((e) => h("div", { class: "callout fail" }, e))) : null,
-    (c.warnings || []).length ? h("div", {}, h("h3", {}, "Ressalvas"), c.warnings.map((w) => h("div", { class: "callout warn" }, w))) : null,
+    (c.errors || []).length ? h("div", {}, h("h3", {}, "Erros"), c.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e)))) : null,
+    (c.warnings || []).length ? h("div", {}, h("h3", {}, "Ressalvas"), c.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))) : null,
     c.status === "not_started" ? h("p", { class: "muted" }, c.oligomer_uid
       ? "Ainda não há execução nem pipeline para este cálculo."
       : `O oligômero N = ${c.n} de ${row.polymer} (${VARIANT[item.variant]}) ainda não foi gerado.`) : null,

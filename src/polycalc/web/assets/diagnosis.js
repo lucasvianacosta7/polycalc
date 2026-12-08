@@ -1,7 +1,7 @@
 // Diagnóstico de uma execução com falha e reenvio com correção (E17). Mostra o que deu errado, a prova (linhas da
 // saída), o que a correção automática muda e o que fica para o pesquisador. A IA só é consultada no clique.
 import { api } from "./api.js";
-import { h, mount, toast } from "./ui.js";
+import { h, hidePaths, mount, toast } from "./ui.js";
 
 const FAILED = ["failed", "completed_with_warnings"];
 
@@ -20,7 +20,7 @@ function item(d) {
       h("span", { class: "small" }, d.auto ? "correção automática" : "decisão sua")),
     h("div", { class: "small muted" }, where(d)),
     h("p", { class: "small" }, d.explanation),
-    h("pre", { class: "code" }, d.evidence),
+    h("pre", { class: "code" }, hidePaths(d.evidence)),
     h("p", { class: "small" }, h("strong", {}, "O que fazer: "), d.fix),
     manualRefs(d.manual));
 }

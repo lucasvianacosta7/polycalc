@@ -16,20 +16,33 @@ import pytest
 
 ASSETS = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
 CASES = {
-    "/Users/fulano/PolyCalc-local/data/pipelines/PIPE-AB/P_N3/01_xtb": "…/P_N3/01_xtb",
-    "cd: /home/ana/runs/PIPE-X: No such file": "cd: …/runs/PIPE-X: No such file",
-    "/scratch/ana/PIPE-1/P_N3/01_xtb": "…/P_N3/01_xtb",
+    "/Users/fulano/PolyCalc-local/data/pipelines/PIPE-AB/P_N3/01_xtb": "…/PIPE-AB/P_N3/01_xtb",
+    "/Users/Ana Souza/PolyCalc-local/data/PIPE-9/P_N1": "…/PIPE-9/P_N1",           # nome com espaço
+    "cd: /home/ana/runs/PIPE-X: No such file": "cd: …/PIPE-X: No such file",
+    # Venustas (#48 r1): pasta de cluster com o usuário no meio — só da pasta do pacote em diante
+    "/scratch/ana/PIPE-1/P_N3/01_xtb": "…/PIPE-1/P_N3/01_xtb",
+    "/scratch/proj/ana/PIPE-ABC123": "…/PIPE-ABC123",
+    "/scratch/ana/dados": "…",
+    "/scratch/ana/dados/saida.out": "…/saida.out",
     "/home/ana": "…",
     "/home/ana/x": "…",
-    "~/PolyCalc-local/data/x/y": "…/x/y",
-    '{"program_call": "/home/ana/bin/xtb geom.xyz"}': '{"program_call": "…/bin/xtb geom.xyz"}',
+    "~/PolyCalc-local/data/x/y": "…",
+    "C:\\Users\\Ana Souza\\xtb\\xtb.exe": "…/xtb.exe",
     "Conectando a ana@hpc.exemplo.br": "Conectando a <usuário>@<computador de cálculo>",
-    # o que não é caminho absoluto fica como está
+    # o que não é caminho nem usuário@host fica como está (Censor, #48 r1: SMILES com / e @)
+    "c1ccc(/C=C/c2ccc(Br)cc2)cc1": "c1ccc(/C=C/c2ccc(Br)cc2)cc1",
+    "F/C=C/F": "F/C=C/F",
+    "N[C@@H](C)C(=O)O e [C@H](F)Cl": "N[C@@H](C)C(=O)O e [C@H](F)Cl",
     "Eh/bohr": "Eh/bohr",
     "λ (1/N)": "λ (1/N)",
+    "B3LYP/def2-SVP": "B3LYP/def2-SVP",
+    "https://exemplo.org/a/b": "https://exemplo.org/a/b",
     "xtb geom.xyz --opt": "xtb geom.xyz --opt",
     "/sk": "/sk",
 }
+JSON_IN = {"exe": "C:\\Users\\ana\\xtb\\xtb.exe", "smiles": "[*:1]c1ccc(/C=C/c2ccc([*:2])cc2)cc1",
+           "dir": "/scratch/ana/PIPE-1/P_N1", "n": 3}
+JSON_OUT = {"exe": "…/xtb.exe", "smiles": "[*:1]c1ccc(/C=C/c2ccc([*:2])cc2)cc1", "dir": "…/PIPE-1/P_N1", "n": 3}
 
 
 def test_hide_paths_shortens_absolute_paths_and_user_at_host(tmp_path):
@@ -39,11 +52,18 @@ def test_hide_paths_shortens_absolute_paths_and_user_at_host(tmp_path):
     script = tmp_path / "hp.mjs"
     script.write_text(
         "globalThis.document = { addEventListener() {} };\n"
-        f"const {{ hidePaths }} = await import({json.dumps((ASSETS / 'ui.js').as_uri())});\n"
+        f"const {{ hidePaths, hideJson }} = await import({json.dumps((ASSETS / 'ui.js').as_uri())});\n"
         f"const cases = {json.dumps(list(CASES))};\n"
-        "console.log(JSON.stringify(cases.map((c) => hidePaths(c))));\n", encoding="utf-8")
-    got = json.loads(subprocess.run([node, str(script)], capture_output=True, text=True, check=True, timeout=60).stdout)
-    assert dict(zip(CASES, got)) == CASES
+        f"const obj = {json.dumps(JSON_IN)};\n"
+        "const big = (unit) => unit.repeat(Math.ceil(100000 / unit.length));\n"
+        "const slow = ['a.a.', '/a', 'a@', '/Users/x', '[C@H]'].map((u) => { const t0 = performance.now(); hidePaths(big(u));"
+        " return performance.now() - t0; });\n"
+        "console.log(JSON.stringify({ got: cases.map((c) => hidePaths(c)), json: JSON.parse(hideJson(obj)), slow }));\n",
+        encoding="utf-8")
+    out = json.loads(subprocess.run([node, str(script)], capture_output=True, text=True, check=True, timeout=60).stdout)
+    assert dict(zip(CASES, out["got"])) == CASES
+    assert out["json"] == JSON_OUT          # valor por valor: barras do Windows não dobram, SMILES intacto
+    assert max(out["slow"]) < 500, out["slow"]   # Custos (#48 r1): 100 kB em tempo linear (antes, 16 s)
 
 
 def _show_run() -> str:
@@ -54,8 +74,10 @@ def _show_run() -> str:
 
 def test_run_sheet_passes_folder_files_metadata_and_warnings_through_hide_paths():
     body = _show_run()
-    for field in ("r.source_dir", "f.original_path)", "r.metadata", "r.parameters"):
+    for field in ("r.source_dir", "f.original_path)"):
         assert re.search(r"hidePaths\([^;]*" + re.escape(field), body), field
+    for field in ("hideJson(r.metadata", "hideJson(r.parameters", "hideJson(r.software"):
+        assert field in body, field
     assert "hidePaths(e)" in body and "hidePaths(w)" in body
     assert "title: f.original_path" not in body
 
