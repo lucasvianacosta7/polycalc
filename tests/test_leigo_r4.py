@@ -131,8 +131,14 @@ def test_r6_card_names_ip_ea_states_the_f_cut_and_what_was_calculated(r4_screen)
     assert "energia para tirar um elétron menos a energia ganha ao pôr um" in items[3]
     assert "1º estado com f ≥ 0,01" in items[4]
     assert r4_screen["card"]["calcLine"] == [
-        "O que foi calculado: C15H14S3 (3 unidades) · cadeias laterais alquílicas trocadas por CH3 · pontas da cadeia com H"
-        " · em gás (sem solvente) · xTB + sTDA-xTB."]
+        "O que foi calculado: C15H14S3 (3 unidades) · cadeias laterais alquílicas, se houver, trocadas por CH3 · pontas da"
+        " cadeia com H · níveis em gás (sem solvente) · espectro com solvente implícito ALPB (chloroform) · xTB + sTDA-xTB."]
+
+
+def test_r6_calculated_line_states_whose_phase_it_is(r4_screen):
+    same, only_levels = r4_screen["phases"]
+    assert same == "O que foi calculado: 2 unidades · em gás (sem solvente)."
+    assert only_levels == "O que foi calculado: 2 unidades · níveis em gás (sem solvente)."
 
 
 def test_r4_item3_card_lists_one_two_and_three_units_and_explains_the_limit(r4_screen):

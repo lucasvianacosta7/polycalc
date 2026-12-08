@@ -133,15 +133,23 @@ export function transitionShares(contributions) {
 }
 // R6 (E-4): o resumo diz que molécula foi calculada: fórmula e tamanho, cadeias laterais, pontas, fase e métodos.
 // Só o que o estudo registrou (oligômero e parâmetros da execução); o que falta não aparece.
-const VARIANT_TEXT = { truncated: "cadeias laterais alquílicas trocadas por CH3", truncated_h: "cadeias laterais alquílicas trocadas por H",
-  full: "cadeias laterais completas" };
+// Venustas (#55 r1): "se houver" (um polímero sem cadeia lateral também é "truncated").
+const VARIANT_TEXT = { truncated: "cadeias laterais alquílicas, se houver, trocadas por CH3",
+  truncated_h: "cadeias laterais alquílicas, se houver, trocadas por H", full: "cadeias laterais completas" };
 const ENDS_TEXT = { hydrogen: "pontas da cadeia com H" };
-export function calculatedLine({ n, formula = null, variant = null, ends = null, prm = null, methods = [] }) {
+// Fase de uma execução pelos parâmetros dela; null quando a etapa não registra solvatação (não se afirma o que não se sabe).
+function phaseOf(prm) {
+  if (!prm || !("solvation" in prm)) return null;
+  const solv = String(prm.solvation || "none");
+  return solv === "none" ? "em gás (sem solvente)"
+    : `com solvente implícito ${solv.toUpperCase()}${prm.solvent ? ` (${hidePaths(String(prm.solvent))})` : ""}`;
+}
+// Venustas (#55 r1): a fase vem das duas execuções (níveis e espectro); diferentes ou só uma conhecida, diz de qual é.
+export function calculatedLine({ n, formula = null, variant = null, ends = null, prm = null, specPrm = null, methods = [] }) {
   const parts = [formula ? `${formula} (${units(n)})` : units(n), VARIANT_TEXT[variant], ENDS_TEXT[ends]];
-  if (prm) {
-    const solv = String(prm.solvation || "none");
-    parts.push(solv === "none" ? "em gás (sem solvente)" : `com solvente implícito ${solv.toUpperCase()}${prm.solvent ? ` (${prm.solvent})` : ""}`);
-  }
+  const lv = phaseOf(prm), sp = phaseOf(specPrm);
+  if (lv && sp && lv === sp) parts.push(lv);
+  else parts.push(lv ? `níveis ${lv}` : null, sp ? `espectro ${sp}` : null);
   const used = [...new Set(methods.filter(Boolean))];
   if (used.length) parts.push(used.join(" + "));
   return `O que foi calculado: ${parts.filter(Boolean).join(" · ")}.`;
@@ -171,15 +179,15 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
   // E-4: oligômero (fórmula, variante, pontas) e parâmetros da execução dos níveis (fase), lidos uma vez por tamanho.
   let oligomers = null;
   const infoCache = new Map();
-  const calcInfo = (polymer, n, levels) => {
-    const key = `${polymer}|${n}|${levels?.run_uid || ""}`;
+  const runOf = (uid) => (uid ? api.get(`/api/runs/${encodeURIComponent(uid)}`).catch(() => null) : null);
+  const calcInfo = (polymer, n, levels, spec) => {
+    const key = `${polymer}|${n}|${levels?.run_uid || ""}|${spec?.run_uid || ""}`;
     if (!infoCache.has(key)) {
       oligomers ??= api.get(`${base}/oligomers`).catch(() => []);
-      infoCache.set(key, Promise.all([oligomers,
-        levels?.run_uid ? api.get(`/api/runs/${levels.run_uid}`).catch(() => null) : null]).then(([list, run]) => {
+      infoCache.set(key, Promise.all([oligomers, runOf(levels?.run_uid), runOf(spec?.run_uid)]).then(([list, run, specRun]) => {
         const o = (list || []).find((x) => x.polymer === polymer && x.n_units === n && (!variant || x.variant === variant));
         return { formula: o?.formula || null, variant: o?.variant || variant || null, ends: o?.end_group_treatment || null,
-          prm: run?.parameters || null };
+          prm: run?.parameters || null, specPrm: specRun?.parameters || null };
       }));
     }
     return infoCache.get(key);
@@ -190,7 +198,7 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
     const { levels, spec, peak } = cur;
     const chart = spec ? spectrumChart(spec) : null;
     // Casas fixas no cartão (R2, T11): "-8,00 eV" ao lado de "-5,43 eV", não "-8 eV".
-    const info = await calcInfo(a.polymer, a.n, levels);
+    const info = await calcInfo(a.polymer, a.n, levels, spec);
     const value = (v, digits) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(digits).replace(".", ","));
     const line = (name, v, unit, meaning) => h("div", { class: "answer-item" },
       h("span", { class: "k" }, name), h("span", { class: "v" }, value(v, unit === "nm" ? 0 : 2), v === null || v === undefined ? null : h("span", { class: "u" }, ` ${unit}`)),
@@ -236,8 +244,8 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
         line("Absorve mais em λmax", peak?.wavelength_nm, "nm", peak
           ? `onde esta cadeia de ${units(a.n)} mais absorve: a transição mais forte entre todos os estados calculados, sem limite de faixa (${spec.label})${peak.wavelength_nm < 400 ? "; ultravioleta, fora do visível" : ""}`
           : `sem espectro com ${units(a.n)}`),
-        line(homoName, levels?.homo, "eV", xtbLevels ? "menos a energia para tirar um elétron (é de onde ele sai)" : "de onde o elétron sai"),
-        line(lumoName, levels?.lumo, "eV", xtbLevels ? "menos a energia ganha ao pôr um elétron (é para onde ele vai)" : "para onde ele vai"),
+        line(homoName, levels?.homo, "eV", xtbLevels ? "o negativo da energia para tirar um elétron (é de onde ele sai)" : "de onde o elétron sai"),
+        line(lumoName, levels?.lumo, "eV", xtbLevels ? "o negativo da energia ganha ao pôr um elétron (é para onde ele vai)" : "para onde ele vai"),
         // R6 (E-16): a frase antiga ("menos a para pôr um") ficava truncada.
         line(gapName, levels?.gap, "eV", xtbLevels ? "energia para tirar um elétron menos a energia ganha ao pôr um" : "diferença de energia entre os dois"),
         // R5 (menor 1): quando a 1ª permitida é o próprio pico, "não é o pico" ficaria falso.

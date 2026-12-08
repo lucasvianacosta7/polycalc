@@ -63,6 +63,7 @@ const spectrum = (n) => {
       { state: 4, energy_eV: 1239.84193 / (c - 40), wavelength_nm: c - 40, oscillator_strength: 0.1 }] };
 };
 let CONV_N = [1, 2, 3];
+const SPEC_PRM = { method: "stda", solvation: "alpb", solvent: "chloroform" };
 function route(url) {
   const u = new URL(url, "http://x"); const q = Object.fromEntries(u.searchParams);
   if (u.pathname.endsWith("/overview")) {
@@ -81,6 +82,8 @@ function route(url) {
     return [1, 2, 3].map((n) => ({ polymer: "Polímero 1", variant: "truncated", n_units: n, formula: `C${5 * n}H${4 * n + 2}S${n}`, end_group_treatment: "hydrogen" }));
   }
   if (u.pathname.startsWith("/api/runs/RUN-X")) return { parameters: { method: "gfn2", solvation: "none" } };
+  // sTDA: a fase do espectro vem da execução dele; aqui com solvente, para a linha dizer de qual etapa é cada fase.
+  if (u.pathname.startsWith("/api/runs/RUN-S")) return { parameters: SPEC_PRM };
   if (u.pathname.endsWith("/spectra")) return { polymer: q.polymer, n_units: Number(q.n_units), series: [spectrum(Number(q.n_units))] };
   if (u.pathname.endsWith("/convergence")) {
     const pts = CONV_N.map((n) => ({ n, value: 1239.84193 / (LAMBDA[n] || 420 + n) }));
@@ -102,11 +105,14 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap, transitionShares } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares, calculatedLine } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
 const { spectrumChart } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
 const out = {};
+// Venustas (#55 r1): fase igual nas duas etapas diz uma vez; sTDA sem registro de solvatação não ganha fase inventada.
+out.phases = [calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { solvation: "none" } }),
+  calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { method: "stda" } })];
 
 // 1) Cartão: abre em 3 unidades (default_n), com os dois gaps lado a lado e a tabela por tamanho.
 const body = new Element("div");

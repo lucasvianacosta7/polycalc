@@ -148,7 +148,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - a tabela por tamanho ganha as colunas HOMO e LUMO;
   - o gap óptico diz o corte ("1º estado com f ≥ 0,01");
   - a frase do gap fundamental foi corrigida;
-  - uma linha nova diz o que foi calculado: fórmula e tamanho, cadeias laterais, pontas, fase e métodos.
+  - uma linha nova diz o que foi calculado: fórmula e tamanho, cadeias laterais (se houver), pontas, fase (dos níveis e
+    do espectro, dizendo de qual etapa é quando diferem) e métodos.
 - λmax com uma definição só (R6, E-2): o resumo diz que é a transição mais forte entre todos os estados calculados,
   sem limite de faixa. Na ficha do sTDA e do TD-DFT, as linhas "na janela" escrevem a faixa (250–1200 nm, a dos
   descritores) e a do λ traz o λmax desta execução pela mesma regra do resumo, dizendo se ele cai fora da janela. Com N = 1 a ficha dizia só
