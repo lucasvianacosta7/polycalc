@@ -1072,7 +1072,7 @@ export async function showPipeline(uid) {
     auto: "Se fechar a janela, o PolyCalc continua conferindo sozinho, a cada poucos minutos, e os resultados aparecem em Resultados.",
     stopped: "Com a janela fechada, o PolyCalc não está conferindo: ele parou depois de um erro. Para ele voltar, clique em Atualizar andamento.",
     off: "Se fechar a janela, o cálculo continua, mas o PolyCalc não confere sozinho: abra este envio de novo para ver o andamento.",
-    queue: "Se fechar a janela, o cálculo continua; o PolyCalc confere ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática estiverem ligados (Avançado → Ambiente).",
+    queue: "Se fechar a janela, o cálculo continua. Sem o e-mail da fila ou a consulta automática ligados (Avançado → Ambiente), o PolyCalc pode não ver sozinho que o cálculo terminou.",
   };
   // Venustas (#57 r2): sem o perfil, nem esta janela consegue conferir; a frase substitui o parágrafo inteiro.
   const WINDOW_NOPROFILE = "O cálculo pode continuar no computador de cálculo, mas o PolyCalc não consegue conferir: não encontrei o perfil usado no envio. Recrie o perfil com o mesmo nome (Avançado → Ambiente) e clique em Atualizar andamento.";

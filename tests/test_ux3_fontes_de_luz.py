@@ -146,8 +146,8 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     auto, queued, stopped, off = notes["auto"], notes["queue"], notes["stopped"], notes["off"]
     assert "confere o andamento sozinho" in auto and "aparecem aqui quando ele terminar" in auto
     # Venustas (#57 r1): com fila, e-mail e consulta podem estar desligados; e o envio pode já estar rodando.
-    # Censor (#57 r1): ao abrir, o PolyCalc confere uma vez, com fila ou sem.
-    assert "confere o andamento ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática" in queued
+    # Venustas (#57 r3): não promete a consulta da abertura (senha fora da memória, PolyCalc já aberto pelo ícone).
+    assert "Sem o e-mail da fila ou a consulta automática ligados" in queued and "ao ser aberto" not in queued
     assert "Atualizar andamento" in queued and "está na fila" not in queued
     assert stopped.startswith("O PolyCalc parou de acompanhar sozinho.") and "Atualizar andamento" in stopped
     # Venustas (#57 r2): perfil apagado e resultados por trazer têm frase própria, sem promessa

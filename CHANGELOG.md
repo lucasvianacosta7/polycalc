@@ -124,7 +124,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   reabrir o PolyCalc. Visão geral e Resultados se releem a cada 30 s (a lista deste computador, não a máquina) e se
   redesenham quando o envio termina ou quando a frase muda (o vigia parou). Uma consulta por envio de cada vez (janela
   e vigia juntos não baixam duas vezes). Com fila, o fim vem pelo e-mail do escalonador ou pela consulta automática de
-  Ambiente, se estiverem ligados, além da consulta ao abrir o PolyCalc, e a tela diz isso; a consulta automática passa
+  Ambiente, se estiverem ligados, além da consulta ao abrir o PolyCalc; a consulta automática passa
   a valer só para perfis com fila (sem fila, quem consulta é o seguimento, com as travas dele). Parado depois de um
   erro, ou sem vigia, a tela não promete seguir sozinho e manda clicar em Atualizar andamento; com o perfil apagado,
   diz que nada confere e pede para recriá-lo (antes dizia "na fila", e Atualizar andamento dava "Erro 500"); com os

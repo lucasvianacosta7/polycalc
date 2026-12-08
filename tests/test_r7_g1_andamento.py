@@ -286,7 +286,7 @@ def test_refresh_says_busy_instead_of_updated(world, monkeypatch):
     assert 'out?.busy ? "Já estou conferindo; o andamento aparece em instantes." : "Andamento atualizado."' in js
     assert "WINDOW_FOLLOW[p.follow] || WINDOW_FOLLOW.off" in js, "janela: a frase segue o mesmo campo do resumo"
     assert "Com a janela fechada, o PolyCalc não está conferindo: ele parou depois de um erro." in js
-    assert "o PolyCalc confere ao ser aberto e, depois, só se o e-mail da fila ou a consulta automática" in js
+    assert "Sem o e-mail da fila ou a consulta automática ligados (Avançado → Ambiente), o PolyCalc pode não ver sozinho" in js
     assert 'p.follow === "noprofile" ? h("p", { class: "small" }, WINDOW_NOPROFILE)' in js, "sem perfil: parágrafo próprio"
 
 
