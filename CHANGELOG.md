@@ -148,6 +148,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tela; o arquivo não muda); as pontas da unidade também se escolhem pelo teclado (Tab, Enter ou espaço), com dica de
   onde ficam e aviso quando uma delas está num CH₃ de unidade com anel; "1 unidade" no singular; a janela e o resumo
   dizem que o andamento remoto só é conferido com o envio aberto.
+- λmax nas tabelas (R7, M7): a aba Espectros e a montagem de dados dizem que o λmax do resumo (também no CSV baixado
+  dele) usa todos os estados e que as colunas terminadas em `_in_window`, das tabelas montadas em Dados, usam só
+  250–1200 nm, e que nos tamanhos pequenos os dois podem diferir. Em Dados, a nota só aparece quando o estudo tem
+  espectro. No XLSX, o dicionário de colunas ganha a descrição de cada uma (todas as `_in_window` com a faixa) e a
+  aba "sobre" ganha a linha `lambda_max`. Na lista de datasets exportados, um dataset cujo XLSX levou a faixa
+  (exportado a partir desta versão) traz, ao lado de "CSV · XLSX", o aviso "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre)." Nenhuma definição nem nome de coluna mudou.
 - Ambiente sem dados da conta à vista (R7, M5, privacidade): os perfis de computador de cálculo mostram só o nome,
   o tipo de acesso e se a pasta está definida; endereço, usuário, pasta remota e o e-mail lido aparecem com
   "mostrar endereço e pastas", e cada visita à tela começa oculta de novo. Com a caixa de e-mail ligada, o formulário

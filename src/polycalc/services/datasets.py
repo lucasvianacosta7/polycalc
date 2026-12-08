@@ -100,6 +100,44 @@ def available_protocols(s: Session, project_uid: str) -> dict:
     return {m: [{**v, "n_units": sorted(v["n_units"])} for v in sigs.values()] for m, sigs in out.items()}
 
 
+def _window_nm() -> tuple[int, int]:
+    """Faixa fixa dos descritores ``*_in_window`` (parsers/spectra.py, DEFAULT_SETTINGS)."""
+    from ..parsers.spectra import DEFAULT_SETTINGS
+
+    return int(DEFAULT_SETTINGS.wavelength_min_nm), int(DEFAULT_SETTINGS.wavelength_max_nm)
+
+
+# Venustas (#61 r1): colunas de espectro que não estão no registro dos módulos (o registro tem só as de energia, λ e f).
+_SPECTRUM_EXTRA = {
+    "n_states_in_window": "Número de estados na janela {lo}–{hi} nm",
+    "strongest_state_in_window": "Número do estado da transição mais intensa na janela {lo}–{hi} nm",
+    "first_allowed_state": "Número do estado da 1ª transição com f ≥ {f}",
+}
+
+
+def _output_label(module: str, key: str) -> str | None:
+    """Descrição da coluna no dicionário do XLSX (a do registro dos módulos; R7, M7: diz a faixa das colunas "na janela")."""
+    spec = MODULES.get(module)
+    label = next((o.label for o in spec.outputs if o.key == key), None) if spec else None
+    if label is None and module in ("stda", "tddft") and key in _SPECTRUM_EXTRA:
+        from ..parsers.spectra import DEFAULT_SETTINGS
+
+        lo, hi = _window_nm()
+        label = _SPECTRUM_EXTRA[key].format(lo=lo, hi=hi, f=f"{DEFAULT_SETTINGS.oscillator_threshold:g}".replace(".", ","))
+    if label is None and key.endswith("_in_window"):   # Censor (#61 r1): toda coluna na janela diz a faixa
+        lo, hi = _window_nm()
+        label = f"Só estados na janela {lo}–{hi} nm"
+    return label
+
+
+def window_note() -> str:
+    """R7 (M7): o λmax tem duas leituras no PolyCalc. As colunas ``*_in_window`` são descritores da janela fixa de
+    parsers/spectra.py; o resumo e a Convergência com N usam a transição mais forte entre todos os estados."""
+    lo, hi = _window_nm()
+    return (f"Colunas que terminam em _in_window: só estados entre {lo} e {hi} nm. O λmax do resumo e da Convergência com N usa a "
+            "transição mais forte entre todos os estados; nos tamanhos pequenos os dois podem diferir.")
+
+
 def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
     """Monta o DataFrame + dicionário de colunas + proveniência + relatório."""
 
@@ -245,7 +283,8 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
             col_name[key] = f"{prefix}{bare}"
             feature_columns.append(col_name[key])
             columns.append({"column": col_name[key], "kind": "feature", "module": module, "key": key,
-                            "unit": units.get(key), "n_units": n if mode == "polymer" else None,
+                            "unit": units.get(key), "description": _output_label(module, key),
+                            "n_units": n if mode == "polymer" else None,
                             "conformer_scope": CONFORMER_SINGLE_LABEL if key in CONFORMER_SENSITIVE_KEYS else None})
 
         meta_cols = [f"{prefix}run_uid", f"{prefix}status"]
@@ -426,6 +465,9 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
             "campo": "dependencia_conformacional",
             "valor": f"{scope['label']} (não são médias de ensemble): " + ", ".join(scope["columns"]),
         })
+    if any(str(c).endswith("_in_window") for c in built["data"].columns):
+        meta_rows.append({"campo": "lambda_max", "valor": window_note()})
+        built["report"]["window_note"] = True  # a tela só avisa da faixa quando ela está mesmo neste XLSX
     meta = pd.DataFrame(meta_rows)
     # Escrita atômica (NFR-CONF-3): os dois arquivos vão para *.tmp e só ganham o nome final no fim.
     try:
