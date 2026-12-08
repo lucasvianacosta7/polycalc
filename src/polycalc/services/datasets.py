@@ -44,6 +44,13 @@ from .structures import get_project, safe_name
 
 DESCRIPTOR_MODULES = ("rdkit", "mordred")
 VALID_RUN_STATUS = ("completed", "completed_with_warnings")
+
+
+def release_reason(run_metadata: dict) -> str | None:
+    """Motivo da liberação à mão de uma geometria reprovada no portão de frequências; segue com o dado exportado."""
+    reasons = [str(release["reason"]) for gate in run_metadata.get("gates") or []
+               if isinstance(release := (gate.get("checks") or {}).get("freq_release"), dict) and release.get("reason")]
+    return " | ".join(reasons) or None
 CONFORMER_SINGLE_LABEL = "confôrmero único"
 CONFORMER_SENSITIVE_KEYS = frozenset({
     "dipole_Debye",
@@ -326,6 +333,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                     "protocol": run.protocol_signature, "software": json.dumps(run.software, ensure_ascii=False),
                     "parameters": json.dumps(run.parameters, ensure_ascii=False), "source_dir": run.source_dir,
                     "warnings": " | ".join(run.warnings or []),
+                    "geometry_release_reason": release_reason(meta_run),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 }
                 for res in by_run.get(run.id, []):

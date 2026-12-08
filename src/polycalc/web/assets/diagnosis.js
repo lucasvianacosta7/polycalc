@@ -14,7 +14,31 @@ function change(c) {
     h("strong", {}, String(c.after)));
 }
 
-function item(d) {
+// Geometria reprovada no portão de frequências: o pesquisador pode liberá-la, só com motivo escrito. O motivo fica no
+// cálculo, no manifesto e na exportação; a etapa roda de novo reaproveitando o que já foi calculado.
+const REASON_MIN = 10;
+
+function releaseForm(d, p, reopen) {
+  if (!d.releasable) return null;
+  const reason = h("textarea", { rows: 3, maxlength: 500, "aria-label": "Motivo da liberação",
+    placeholder: "Por que esta geometria segue mesmo com o modo imaginário (obrigatório)" });
+  const go = h("button", { type: "button", class: "secondary", disabled: true, onclick: async (e) => {
+    e.target.disabled = true;
+    try {
+      await api.post(`/api/pipeline/${p.uid}/release-geometry`, { mol_dir: d.mol_dir, stage: d.stage, reason: reason.value });
+      toast("Geometria liberada: a etapa e as seguintes rodam de novo, reaproveitando o que já foi calculado.");
+      reopen();
+    } catch (err) { toast(err.message, "error"); e.target.disabled = false; }
+  } }, "Liberar e seguir");
+  reason.addEventListener("input", () => { go.disabled = reason.value.trim().length < REASON_MIN; });
+  return h("details", { class: "advanced" }, h("summary", { class: "small" }, "Liberar esta geometria mesmo assim"),
+    h("p", { class: "small" }, "Use só quando o protocolo mantém esta geometria de propósito (por exemplo, depois de uma "
+      + "tentativa de reotimização). Vale só para este oligômero, esta etapa e estes modos. O motivo fica gravado no "
+      + "cálculo, no manifesto e na exportação."),
+    reason, h("div", { class: "row" }, go));
+}
+
+function item(d, p, reopen) {
   return h("div", { class: `callout ${d.auto ? "warn" : "fail"}` },
     h("div", { class: "row" }, h("strong", {}, d.title), h("span", { class: "spacer" }),
       h("span", { class: "small" }, d.auto ? "correção automática" : "decisão sua")),
@@ -22,6 +46,7 @@ function item(d) {
     h("p", { class: "small" }, d.explanation),
     h("pre", { class: "code" }, hidePaths(d.evidence)),
     h("p", { class: "small" }, h("strong", {}, "O que fazer: "), d.fix),
+    releaseForm(d, p, reopen),
     manualRefs(d.manual));
 }
 
@@ -67,7 +92,7 @@ export function diagnosisSection(p, reopen, { empty = null } = {}) {
     } }, "Pedir uma segunda opinião à IA");
     mount(host,
       h("h3", {}, "Diagnóstico"),
-      d.diagnoses.map(item),
+      d.diagnoses.map((x) => item(x, p, reopen)),
       plan.changes.length ? h("div", {}, h("p", { class: "small" }, "A correção muda:"), h("ul", { class: "small" }, plan.changes.map(change))) : null,
       h("p", { class: "small muted" },
         d.auto_fix ? `Reenvio automático: ${d.auto_left} restante(s) neste pipeline. Só entra sozinho o que não muda o resultado (convergência, memória, ciclos, tempo de fila).`

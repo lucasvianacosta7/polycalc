@@ -84,6 +84,19 @@ com pelo menos 15%) ou **outro**, com os átomos que mais se movem. O manifesto 
 os critérios dos programas: 5 cm⁻¹ no xtb (o corte com que ele grava `xtbhess.xyz`) e qualquer negativa no ORCA,
 com zero aceitas. O caráter só descreve o modo; quem aprova ou reprova é o limite.
 
+**Liberação à mão** (só com motivo escrito): quando o protocolo mantém de propósito uma geometria reprovada (por
+exemplo, depois de uma tentativa de reotimização), o diagnóstico oferece "Liberar esta geometria mesmo assim" naquele
+oligômero e naquela etapa (xTB ou DFT). O motivo é obrigatório (10 a 500 caracteres; quebras de linha viram espaço e
+caracteres de controle saem) e a liberação vale só para os mesmos modos imaginários: se outro cálculo der outros valores, a
+geometria volta a ser reprovada. A tentativa anterior vai para `tentativas/`, o PolyCalc grava
+`.polycalc_freq_release` na pasta da etapa e reenvia a etapa e as que tinham sido puladas. A etapa liberada
+reaproveita o que já foi calculado (a otimização e a hessiana do xTB, a saída do ORCA), sem rodar o programa de novo.
+O cálculo importado sai com aviso e o motivo nos metadados do portão (`checks.freq_release`); o manifesto ganha a
+coluna `liberacao_manual_motivo`, a exportação XLSX traz `geometry_release_reason` na planilha de proveniência e o
+histórico de reenvios registra a regra `freq_release`. Não há liberação por configuração nem em lote: a API
+(`POST /api/pipeline/{uid}/release-geometry` com `mol_dir`, `stage` e `reason`) só aceita a etapa que o portão
+reprovou com os valores lidos (não a que ficou sem frequências).
+
 ## Estágios 4 a 6: DFT, sTDA e TD-DFT
 
 - **DFT**: `Frequências até N` transforma `Opt` em `Opt Freq` para N pequeno. `Máx. ciclos da otimização` vira

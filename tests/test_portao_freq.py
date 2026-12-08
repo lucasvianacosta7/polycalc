@@ -346,11 +346,14 @@ def test_scripts_call_the_gate_with_the_stage_limits():
     xtb = {**cfg["stages"]["xtb"]["params"], "hessian_max_n": 4, "imag_tol_cm": 12.5, "imag_max_count": 2}
     body = inputs.xtb_stage_script(xtb)
     assert 'freq_gate "$hd/g98.out" g98 12.5 2 || exit 1' in body
-    assert body.index("rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log") < body.index('if [ "$N" -le 4 ]')
+    assert body.index("rm -f .polycalc_freq_gate polycalc_freq.log") < body.index('if [ "$N" -le 4 ]')
     assert 'freq_gate "$hd/g98.out" g98 5 0' in inputs.xtb_stage_script({**xtb, "imag_tol_cm": None, "imag_max_count": ""})
     off = inputs.xtb_stage_script({**xtb, "hessian_max_n": 0})
     assert 'freq_gate "' not in off, "sem análise vibracional, sem portão"
-    assert "rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log" in off, "registro antigo não sobra no reenvio"
+    assert "rm -f .polycalc_freq_gate polycalc_freq.log" in off and "rm -f .polycalc_hessian" in off, \
+        "registro antigo não sobra no reenvio"
+    # com a hessiana ligada, o registro dela só fica quando a geometria liberada à mão é reaproveitada
+    assert body.index('if [ "$reuse" != 1 ]; then') < body.index("rm -f .polycalc_hessian") < body.index("rm -f NOT_CONVERGED")
     dft = {**cfg["stages"]["dft"]["params"], "imag_tol_cm": 7, "imag_max_count": 1}
     script = inputs.orca_stage_script("dft", dft)
     assert "then freq_gate dft.out orca 7 1 || exit 1; fi" in script and "rm -f .polycalc_freq_gate polycalc_freq.log" in script

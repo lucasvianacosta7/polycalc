@@ -871,6 +871,7 @@ def _apply_gate(parsed: ParseResult, folder: Path, gate: dict) -> None:
     parsed.metadata.setdefault("gates", []).append(gate)
     for failure in gate["failures"]:
         parsed.errors.append(f"Portão {gate['gate']}: {failure}")
+    parsed.warnings.extend(f"Portão {gate['gate']}: {w}" for w in gate.get("warnings") or [])
     try:
         (folder / f"gate_{gate['gate'].replace('/', '')}.json").write_text(json.dumps(gate, indent=2, ensure_ascii=False))
     except OSError:
@@ -1351,6 +1352,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "tentativas": checks.get("attempts"), "hessiana": checks.get("hessian"),
                 "imaginarias_alem_da_tolerancia": checks.get("imaginary_count"),
                 "carater_modos_imaginarios": checks.get("imaginary_character"),
+                "liberacao_manual_motivo": (checks.get("freq_release") or {}).get("reason"),
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "scf_estavel": checks.get("scf_stable"),
                 "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
@@ -1899,6 +1901,8 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
     items = []
     for d in found:
         item = d.as_dict()
+        if d.rule == "freq_reject" and d.mol_dir and d.stage in RELEASE_STAGES:
+            item["releasable"] = _rejected_gate(root / d.mol_dir / inputs.STAGE_DIRS[d.stage]) is not None
         # Trechos dos manuais: as linhas de erro (em inglês, como nos manuais) pesam mais que o título.
         evidence = "\n".join(str(d.evidence).splitlines()[-8:])
         item["manual"] = excerpts_for(settings.home, d.stage, f"{evidence}\n{d.rule.replace('_', ' ')}",
@@ -1967,6 +1971,21 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
               "rules": sorted({d.rule for d in plan.fixed}), "manual": sorted({d.rule for d in plan.manual}),
               "changes": plan.changes, "rerun": rerun, "attempt": label}
     new["corrections"] = [*(new.get("corrections") or []), record]
+    what = "; ".join(f"{c['stage'] or 'fila'}: {c['param']} {c['before']} → {c['after']}" for c in plan.changes) \
+        or ("sem mudança de parâmetro (falha do nó)" if record["rules"] == ["node_failure"] else "sem mudança de parâmetro")
+    _resend(db, settings, uid, root=root, dirs=dirs, mode=mode, new=new, record=record, profile=profile,
+            profile_name=profile_name, project_id=project_id, runner=runner, conn=conn, ctx=ctx,
+            title=f"reenviado com correção{' automática' if auto else ''}",
+            body=f"{', '.join(record['rules'])}. {what}. Rodam de novo: {len(rerun)} etapa(s); a tentativa "
+                 f"anterior fica em {D.ATTEMPTS_DIR}/{label}.")
+    return {"retried": True, "record": record, "plan": plan.as_dict()}
+
+
+def _resend(db: Database, settings: Settings, uid: str, *, root: Path, dirs: dict, mode: str, new: dict, record: dict,
+            profile: dict, profile_name: str | None, project_id: int, runner: Runner | None, conn, ctx: JobContext | None,
+            title: str, body: str) -> None:
+    """Regrava o run.sh, avisa e reenvia só as etapas de ``record["rerun"]`` (já arquivadas e sem status)."""
+    rerun, label = record["rerun"], record["attempt"]
     charges = {m: new["stages"]["xtb"]["params"]["charge"] for m in dirs}
     _write_run_script(root, uid, mode, record["at"], new, list(dirs), charges)
     with db.session() as s:
@@ -1974,11 +1993,7 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
         pipe.config, pipe.errors, pipe.finished_at, pipe.status = new, [], None, "preparing"
         pipe.stage_status = read_stage_status(root, dirs, new)
         name, project_uid = pipe.name, s.get(Project, pipe.project_id).uid
-    what = "; ".join(f"{c['stage'] or 'fila'}: {c['param']} {c['before']} → {c['after']}" for c in plan.changes) \
-        or ("sem mudança de parâmetro (falha do nó)" if record["rules"] == ["node_failure"] else "sem mudança de parâmetro")
-    notify.add(settings, "retried", f"{name}: reenviado com correção{' automática' if auto else ''}",
-               f"{', '.join(record['rules'])}. {what}. Rodam de novo: {len(rerun)} etapa(s); a tentativa "
-               f"anterior fica em {D.ATTEMPTS_DIR}/{label}.",
+    notify.add(settings, "retried", f"{name}: {title}", body,
                project_uid=project_uid, pipeline_uid=uid, link=f"#/p/{project_uid}")
     if mode == "package":
         zip_path = shutil.make_archive(str(settings.home / "pipelines" / f"polycalc_{uid}"), "zip", root.parent, root.name)
@@ -2003,7 +2018,86 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
             atomic_write_text(root / f"submit_{scheduler}.sh",
                               inputs.submit_script(scheduler, uid, {**profile, **(new.get("resubmit") or {})}))
         _submit_remote(db, settings, uid, root, profile_name, ctx, conn=conn)
-    return {"retried": True, "record": record, "plan": plan.as_dict()}
+
+
+def _read_status(folder: Path) -> str:
+    f = folder / ".polycalc_status"
+    return f.read_text().strip() if f.is_file() else ""
+
+
+def _rejected_gate(folder: Path) -> dict | None:
+    """Registro do portão de frequências de uma etapa que falhou por reprovação (o que a liberação à mão aceita)."""
+    gate = folder / ".polycalc_freq_gate"
+    if _read_status(folder) != "failed" or not gate.is_file():
+        return None
+    raw = dict(line.split("=", 1) for line in gate.read_text(errors="replace").splitlines() if "=" in line)
+    return raw if raw.get("verdict", "").strip() == "reject" else None
+
+
+RELEASE_STAGES = ("xtb", "dft")
+RELEASE_REASON_MIN = 10
+RELEASE_REASON_MAX = 500
+
+
+def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str, stage: str, reason: str,
+                     runner: Runner | None = None, conn=None, ctx: JobContext | None = None) -> dict:
+    """Libera à mão a geometria que o portão de frequências reprovou, com motivo escrito, e segue o pipeline.
+
+    Vale para um oligômero e uma etapa, e só para os modos imaginários que o portão reprovou (o run.sh confere os
+    valores). Não há liberação por configuração. O motivo fica em ``.polycalc_freq_release``, no histórico de
+    reenvios, nos metadados do cálculo, no manifesto e na exportação. Rodam de novo a etapa (reaproveitando a
+    otimização e as frequências já feitas) e as que foram puladas por causa dela."""
+    import copy
+    import re
+
+    from . import diagnose as D
+
+    text = re.sub(r"\s+", " ", re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(reason or ""))).strip()
+    if len(text) < RELEASE_REASON_MIN:
+        raise ServiceError(f"Escreva o motivo da liberação (pelo menos {RELEASE_REASON_MIN} caracteres).",
+                           code="REASON_REQUIRED")
+    if len(text) > RELEASE_REASON_MAX:
+        raise ServiceError(f"O motivo passa de {RELEASE_REASON_MAX} caracteres.", code="REASON_TOO_LONG")
+    if stage not in RELEASE_STAGES:
+        raise ServiceError("Só a geometria das etapas xTB e DFT passa pelo portão de frequências.", code="BAD_STAGE")
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        if pipe.status not in ("failed", "completed_with_warnings"):
+            raise ServiceError("Só dá para liberar uma geometria de um pipeline que terminou com falha.", code="NOT_FAILED")
+        config, dirs, mode = copy.deepcopy(pipe.config), dict(pipe.molecule_dirs), pipe.mode
+        root, profile_name, project_id = Path(pipe.package_dir or "/nonexistent"), pipe.profile_name, pipe.project_id
+    if mol_dir not in dirs:
+        raise ServiceError("Oligômero desconhecido neste pipeline.", code="BAD_MOLECULE")
+    if not root.is_dir():
+        raise ServiceError("O pacote deste pipeline não está neste computador.")
+    folder = root / mol_dir / inputs.STAGE_DIRS[stage]
+    raw = _rejected_gate(folder)
+    if raw is None:
+        raise ServiceError("Esta etapa não tem uma geometria reprovada pelo portão de frequências.", code="NOT_REJECTED")
+    values = raw.get("imaginary_cm", "").strip()
+    profile = _profile(settings, profile_name)
+    stage_dir = f"{mol_dir}/{inputs.STAGE_DIRS[stage]}"
+    rerun = [stage_dir] + [f"{mol_dir}/{inputs.STAGE_DIRS[sid]}" for sid in inputs.RUN_ORDER
+                           if config["stages"][sid]["enabled"] and sid != stage
+                           and _read_status(root / mol_dir / inputs.STAGE_DIRS[sid]) == "skipped"]
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    label = f"{datetime.now():%Y-%m-%d_%H%M}_t{len(config.get('corrections') or []) + 1}"
+    D.archive_attempt(root, rerun, label)
+    atomic_write_text(folder / gates.RELEASE_FILE, f"at={at}\nimaginary_cm={values}\nreason={text}\n")
+    for item in rerun:
+        (root / item / ".polycalc_status").unlink(missing_ok=True)
+    (root / ".polycalc_status").unlink(missing_ok=True)
+    config.pop("scheduler_state", None)
+    record: dict[str, Any] = {"at": at, "auto": False, "rules": ["freq_release"], "manual": [], "changes": [],
+                              "rerun": rerun, "attempt": label,
+                              "release": {"mol_dir": mol_dir, "stage": stage, "imaginary_cm": values, "reason": text}}
+    config["corrections"] = [*(config.get("corrections") or []), record]
+    _resend(db, settings, uid, root=root, dirs=dirs, mode=mode, new=config, record=record, profile=profile,
+            profile_name=profile_name, project_id=project_id, runner=runner, conn=conn, ctx=ctx,
+            title=f"geometria liberada à mão ({mol_dir} · {stage})",
+            body=f"Motivo: {text}. Rodam de novo: {len(rerun)} etapa(s), reaproveitando o cálculo já feito; "
+                 f"a tentativa anterior fica em {D.ATTEMPTS_DIR}/{label}.")
+    return {"released": True, "record": record}
 
 
 def _auto_retry(db: Database, settings: Settings, uid: str, conn=None, ctx: JobContext | None = None) -> bool:

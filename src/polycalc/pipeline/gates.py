@@ -11,6 +11,8 @@ os da diretriz de 30/11/2026 e ficam fixos aqui, antes de ver os dados.
 Portão de frequências: o ``freq_gate`` do run.sh conta os modos imaginários além da tolerância e reprova a geometria
 acima do número aceito (os dois vêm do pacote de padrões; sem ele, o critério do programa). Reprovada, a etapa falha e
 a geometria não semeia as seguintes. Aqui ele só é lido de volta, com o caráter de cada modo (``chem.vibmode``).
+Uma geometria reprovada só segue liberada à mão no PolyCalc, por oligômero e etapa, com motivo escrito
+(``.polycalc_freq_release``): o cálculo sai com aviso e o motivo nos metadados, no manifesto e na exportação.
 - E (SCF): carga e multiplicidade lidas do output iguais às pedidas; SCF estável (quando a análise de estabilidade
   rodou); gap de Kohn–Sham positivo e diferente de 0,1 Eh exato.
 - F (espectro): terminação normal; raiz mais alta acima de 3,4 eV (365 nm).
@@ -53,6 +55,7 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     from ..chem.valence import check_valence
 
     failures: list[str] = []
+    warnings: list[str] = []
     checks: dict = {}
     main = _read(folder / "xtb.out")
     checks["converged"] = "GEOMETRY OPTIMIZATION CONVERGED" in main and not (folder / "NOT_CONVERGED").exists()
@@ -86,9 +89,9 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
             failures.append(f"fórmula mudou na otimização ({f_ref} → {f_opt})")
     hess = _read(folder / ".polycalc_hessian").strip()
     checks["hessian"] = hess or None
-    if not freq_gate(folder, checks, failures) and hess == "imaginary":
+    if not freq_gate(folder, checks, failures, warnings) and hess == "imaginary":
         failures.append("frequência imaginária depois da reotimização a partir da geometria distorcida")
-    return {"gate": "C", "passed": not failures, "failures": failures, "checks": checks}
+    return {"gate": "C", "passed": not failures, "failures": failures, "warnings": warnings, "checks": checks}
 
 
 FREQ_SOURCES = frozenset({"hess/g98.out", "hess2/g98.out", "dft.out"})  # as saídas que o freq_gate do run.sh lê
@@ -119,7 +122,26 @@ def read_freq_gate(folder: Path) -> dict | None:
             "imaginary_cm": values}
 
 
-def freq_gate(folder: Path, checks: dict, failures: list[str]) -> bool:
+RELEASE_FILE = ".polycalc_freq_release"
+
+
+def read_freq_release(folder: Path) -> dict | None:
+    """Liberação à mão de uma geometria reprovada (grava ``pipeline.service.release_geometry``)."""
+    text = _read(folder / RELEASE_FILE)
+    if not text:
+        return None
+    raw = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    values = []
+    for token in raw.get("imaginary_cm", "").split():
+        try:
+            values.append(float(token))
+        except ValueError:
+            pass
+    return {"reason": raw.get("reason", "").strip(), "at": raw.get("at", "").strip() or None,
+            "imaginary_cm": values}
+
+
+def freq_gate(folder: Path, checks: dict, failures: list[str], warnings: list[str] | None = None) -> bool:
     """Portão de frequências que liberou (ou não) a geometria: número, valores e caráter dos modos imaginários.
 
     Devolve False quando a etapa não tem o registro do portão (pacote anterior ou sem análise vibracional)."""
@@ -153,6 +175,17 @@ def freq_gate(folder: Path, checks: dict, failures: list[str]) -> bool:
         return True
     tol = vibmode.num(gate["tol_cm"] or 0.0)
     detail = "; ".join(vibmode.summary(m) for m in modes) or ", ".join(vibmode.num(v) for v in gate["imaginary_cm"])
+    if gate["verdict"] == "released":
+        release = read_freq_release(folder)
+        if release is None or not release["reason"] or release["imaginary_cm"] != gate["imaginary_cm"]:
+            failures.append("o run.sh liberou a geometria, mas a liberação à mão não tem motivo escrito ou valia para "
+                            "outros valores; sem ela, a geometria fica reprovada")
+            return True
+        checks["freq_release"] = release
+        if warnings is not None:
+            warnings.append(f"Geometria liberada à mão com {gate['count']} modo(s) imaginário(s) além de {tol} cm⁻¹ "
+                            f"({detail}). Motivo: {release['reason']}")
+        return True
     failures.append(f"{gate['count']} modo(s) imaginário(s) além de {tol} cm⁻¹ ({detail}); esta etapa aceita até "
                     f"{gate['max_count']}. A geometria não seguiu para as etapas seguintes")
     return True
@@ -250,10 +283,11 @@ def gate_dft(folder: Path, want_charge: int = 0, want_mult: int = 1) -> dict:
                 failures.append("a conectividade da geometria DFT difere da de entrada")
     imag = _orca_imaginary(text)
     checks["imaginary_modes"] = imag
-    if not freq_gate(folder, checks, failures) and imag:
+    warnings: list[str] = []
+    if not freq_gate(folder, checks, failures, warnings) and imag:
         failures.append(f"{imag} frequência(s) imaginária(s)")
     checks["walltime_s"] = orca_walltime_s(text)
-    return {"gate": "D", "passed": not failures, "failures": failures, "checks": checks}
+    return {"gate": "D", "passed": not failures, "failures": failures, "warnings": warnings, "checks": checks}
 
 
 def gate_tddft(folder: Path, states: list[dict], want_charge: int = 0, want_mult: int = 1) -> dict:

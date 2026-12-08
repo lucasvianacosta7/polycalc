@@ -192,10 +192,12 @@ def xtb_stage_script(prm: dict) -> str:
     arquivo NOT_CONVERGED. Cada tentativa fica em ``xtb_<i>.out``; ``xtb.out`` é a última (a que o PolyCalc lê).
     """
     lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", "ulimit -s unlimited 2>/dev/null || true",
-             _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz"),
-             "rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log"]
+             "rm -f .polycalc_freq_gate polycalc_freq.log"]
+    start = _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")
     if prm["method"] == "gxtb":
         lines += [
+            start,
+            "rm -f .polycalc_hessian",
             f'echo {int(prm["charge"])} > .CHRG',
             f'echo {int(prm["uhf"])} > .UHF',
             " ".join(['"$XTB" input.xyz --driver "$GXTB -grad -c xtbdriver.xyz" --opt', shlex.quote(prm["opt_level"]),
@@ -205,7 +207,18 @@ def xtb_stage_script(prm: dict) -> str:
         ]
         return "\n".join(lines)
     chrg = int(prm["charge"])
+    hess_max = int(prm.get("hessian_max_n") or 0)
+    hessian = hess_max > 0 and prm["method"] in ("gfn0", "gfn1", "gfn2", "gfnff", "gxtb_tblite")
     lines.append('N="$(cat ../.polycalc_n 2>/dev/null || echo 0)"')
+    if hessian:  # geometria liberada à mão: a otimização e a hessiana já feitas valem; não refaz
+        lines += [
+            "reuse=0",
+            "if [ -s .polycalc_freq_release ] && [ -s xtbopt.xyz ] && [ -s .polycalc_hessian ]; then",
+            '  reuse=1; echo "xTB: geometria liberada à mão; reaproveitando a otimização e a hessiana"',
+            "fi",
+            'if [ "$reuse" != 1 ]; then',
+        ]
+    lines += ["rm -f .polycalc_hessian", start]
     gfnff_min = int(prm.get("gfnff_preopt_min_n") or 0)
     if gfnff_min > 0 and prm["method"] != "gfnff":
         lines += [
@@ -231,11 +244,12 @@ def xtb_stage_script(prm: dict) -> str:
         'if [ "$ok" != 1 ]; then echo "xTB: otimização sem convergir após $(cat .polycalc_attempts) tentativa(s)"; exit 1; fi',
         "test -s xtbopt.xyz",
     ]
-    hess_max = int(prm.get("hessian_max_n") or 0)
-    if hess_max > 0 and prm["method"] in ("gfn0", "gfn1", "gfn2", "gfnff", "gxtb_tblite"):
+    if hessian:
         method_flags = " ".join(shlex.quote(t) for t in xtb_args({**prm, "solvation": "none", "extra_args": ""}, opt=False))
         lines += [
+            "fi",
             f'if [ "$N" -le {hess_max} ]; then',
+            ' if [ "$reuse" != 1 ]; then',
             "  rm -rf hess hess2; mkdir -p hess && cp xtbopt.xyz hess/input.xyz",
             f'  ( cd hess && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}',
             "  if [ -s hess/xtbhess.xyz ]; then",  # o xtb grava a geometria distorcida só quando há frequência imaginária
@@ -246,6 +260,7 @@ def xtb_stage_script(prm: dict) -> str:
             "      echo reoptimized > .polycalc_hessian",
             "    fi",
             "  else echo ok > .polycalc_hessian; fi",
+            " fi",
             # Portão de liberação: a geometria semeada é a do hess (ok/imaginary) ou a do hess2 (reoptimized)
             '  if [ "$(cat .polycalc_hessian)" = reoptimized ]; then hd=hess2; else hd=hess; fi',
             f'  freq_gate "$hd/g98.out" g98 {_imag_limits(prm, XTB_IMAG_TOL_CM)} || exit 1',  # o set -e não vale aqui
@@ -578,9 +593,15 @@ def orca_stage_script(stage: str, prm: dict) -> str:
     check = "test -s dft.xyz || test -s dft.out" if stage == "dft" else "grep -q 'ABSORPTION SPECTRUM' tddft.out"
     start = _start_geometry(prm, "dft.xyz", geom, "geom.xyz") if stage == "dft" else f"cp {geom} geom.xyz"
     keep = " ".join(f'"$w"/{pattern}' for pattern in ORCA_KEEP)
+    reuse = [  # geometria liberada à mão: a otimização e as frequências já feitas valem; não refaz o DFT
+        f"if [ -s .polycalc_freq_release ] && grep -q 'ORCA TERMINATED NORMALLY' {name}.out 2>/dev/null; then",
+        '  echo "DFT: geometria liberada à mão; reaproveitando a saída do ORCA"',
+        "else",
+    ] if stage == "dft" else []
     return "\n".join([
-        start,
         *(["rm -f .polycalc_freq_gate polycalc_freq.log"] if stage == "dft" else []),
+        *reuse,
+        start,
         'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
         f'  rm -rf "$w"; mkdir -p "$w" && cp {name}.inp geom.xyz "$w"/',
@@ -590,6 +611,7 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         "else",
         f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err {BUSY_OR_FAIL}',
         "fi",
+        *(["fi"] if reuse else []),
         # o set -e não vale dentro da função da etapa: cada conferência sai sozinha, e o portão só roda depois do término normal
         f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out || exit 1", f"{check} || exit 1",
         *([f"if grep -qiE '^!(.*[[:space:]])?(num)?freq([[:space:]]|$)' {name}.inp; then freq_gate {name}.out orca "
@@ -644,8 +666,16 @@ freq_gate() {{   # $1 = saída com as frequências, $2 = formato (g98 | orca), $
   fi
   printf 'source=%s\\ntol_cm=%s\\nmax_count=%s\\ncount=%s\\nimaginary_cm=%s\\n' "$src" "$tol" "$maxn" "$n" "$v" > .polycalc_freq_gate
   if [ "$n" -le "$maxn" ]; then echo "verdict=pass" >> .polycalc_freq_gate; return 0; fi
+  if [ -s .polycalc_freq_release ]; then  # liberação à mão (PolyCalc, com motivo): vale só para os mesmos valores
+    if [ "$(sed -n 's/^imaginary_cm=//p' .polycalc_freq_release)" = "$v" ]; then
+      echo "verdict=released" >> .polycalc_freq_gate
+      echo "POLYCALC_FREQ_RELEASED: $n modo(s) imaginário(s) além de $tol cm-1 ($v); geometria liberada à mão, motivo em .polycalc_freq_release." | tee polycalc_freq.log
+      return 0
+    fi
+    echo "POLYCALC_FREQ_REJECT: a liberação à mão valia para outros valores; estes não foram liberados." | tee polycalc_freq.log
+  fi
   echo "verdict=reject" >> .polycalc_freq_gate
-  echo "POLYCALC_FREQ_REJECT: $n modo(s) imaginário(s) além de $tol cm-1 ($v); esta etapa aceita até $maxn. A geometria não seguiu para as etapas seguintes." | tee polycalc_freq.log
+  echo "POLYCALC_FREQ_REJECT: $n modo(s) imaginário(s) além de $tol cm-1 ($v); esta etapa aceita até $maxn. A geometria não seguiu para as etapas seguintes." | tee -a polycalc_freq.log
   return 1
 }}
 
