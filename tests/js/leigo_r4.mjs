@@ -74,8 +74,13 @@ function route(url) {
   }
   if (u.pathname.endsWith("/levels")) {
     const n = Number(q.n_units);
-    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", homo: -6.0, lumo: -6.0 + GAP[n], gap: GAP[n], origin: {} }] }], missing: [] };
+    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", run_uid: `RUN-X${n}`, homo: -6.0, lumo: -6.0 + GAP[n], gap: GAP[n], origin: {} }] }], missing: [] };
   }
+  // R6 (E-4): oligômeros do estudo e parâmetros da execução dos níveis. Dados sintéticos.
+  if (u.pathname.endsWith("/oligomers")) {
+    return [1, 2, 3].map((n) => ({ polymer: "Polímero 1", variant: "truncated", n_units: n, formula: `C${5 * n}H${4 * n + 2}S${n}`, end_group_treatment: "hydrogen" }));
+  }
+  if (u.pathname.startsWith("/api/runs/RUN-X")) return { parameters: { method: "gfn2", solvation: "none" } };
   if (u.pathname.endsWith("/spectra")) return { polymer: q.polymer, n_units: Number(q.n_units), series: [spectrum(Number(q.n_units))] };
   if (u.pathname.endsWith("/convergence")) {
     const pts = CONV_N.map((n) => ({ n, value: 1239.84193 / (LAMBDA[n] || 420 + n) }));
@@ -112,6 +117,7 @@ const sizes = find(card, (e) => has(e, "answer-sizes"))[0];
 out.card = {
   items: find(card, (e) => has(e, "answer-item")).map((e) => e.textContent),
   explain: find(card, (e) => e.tagName === "p" && e.textContent.startsWith("O gap fundamental")).map((e) => e.textContent),
+  calcLine: find(card, (e) => e.tagName === "p" && has(e, "calc-line")).map((e) => e.textContent),
   sizeHead: sizes ? find(sizes, (e) => e.tagName === "th").map((e) => e.textContent) : [],
   sizeRows: sizes ? find(sizes, (e) => e.tagName === "tr").slice(1).map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent)) : [],
   limit: sizes ? find(sizes, (e) => e.getAttribute("role") === "note").map((e) => e.textContent)[0] : null,

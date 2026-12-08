@@ -131,6 +131,21 @@ export function transitionShares(contributions) {
   for (let k = 0; k < missing && k < order.length; k += 1) shares[order[k][1]] += 1;
   return { total, rest: list.length ? Math.max(0, 100 - target) : 0, shares };
 }
+// R6 (E-4): o resumo diz que molécula foi calculada: fórmula e tamanho, cadeias laterais, pontas, fase e métodos.
+// Só o que o estudo registrou (oligômero e parâmetros da execução); o que falta não aparece.
+const VARIANT_TEXT = { truncated: "cadeias laterais alquílicas trocadas por CH3", truncated_h: "cadeias laterais alquílicas trocadas por H",
+  full: "cadeias laterais completas" };
+const ENDS_TEXT = { hydrogen: "pontas da cadeia com H" };
+export function calculatedLine({ n, formula = null, variant = null, ends = null, prm = null, methods = [] }) {
+  const parts = [formula ? `${formula} (${units(n)})` : units(n), VARIANT_TEXT[variant], ENDS_TEXT[ends]];
+  if (prm) {
+    const solv = String(prm.solvation || "none");
+    parts.push(solv === "none" ? "em gás (sem solvente)" : `com solvente implícito ${solv.toUpperCase()}${prm.solvent ? ` (${prm.solvent})` : ""}`);
+  }
+  const used = [...new Set(methods.filter(Boolean))];
+  if (used.length) parts.push(used.join(" + "));
+  return `O que foi calculado: ${parts.filter(Boolean).join(" · ")}.`;
+}
 export const safeFileName = (name) => String(name).replace(/[^\p{L}\p{N}_.-]+/gu, "_");
 
 export function answerCard({ base, ov, variant, onConvergence = null }) {
@@ -153,12 +168,29 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
     }
     return cache.get(key);
   };
+  // E-4: oligômero (fórmula, variante, pontas) e parâmetros da execução dos níveis (fase), lidos uma vez por tamanho.
+  let oligomers = null;
+  const infoCache = new Map();
+  const calcInfo = (polymer, n, levels) => {
+    const key = `${polymer}|${n}|${levels?.run_uid || ""}`;
+    if (!infoCache.has(key)) {
+      oligomers ??= api.get(`${base}/oligomers`).catch(() => []);
+      infoCache.set(key, Promise.all([oligomers,
+        levels?.run_uid ? api.get(`/api/runs/${levels.run_uid}`).catch(() => null) : null]).then(([list, run]) => {
+        const o = (list || []).find((x) => x.polymer === polymer && x.n_units === n && (!variant || x.variant === variant));
+        return { formula: o?.formula || null, variant: o?.variant || variant || null, ends: o?.end_group_treatment || null,
+          prm: run?.parameters || null };
+      }));
+    }
+    return infoCache.get(key);
+  };
   async function draw() {
     const sizes = ov.n_units.slice(0, 6);
     const [cur, ...bySize] = await Promise.all([read(a.polymer, a.n), ...sizes.map((n) => read(a.polymer, n))]);
     const { levels, spec, peak } = cur;
     const chart = spec ? spectrumChart(spec) : null;
     // Casas fixas no cartão (R2, T11): "-8,00 eV" ao lado de "-5,43 eV", não "-8 eV".
+    const info = await calcInfo(a.polymer, a.n, levels);
     const value = (v, digits) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(digits).replace(".", ","));
     const line = (name, v, unit, meaning) => h("div", { class: "answer-item" },
       h("span", { class: "k" }, name), h("span", { class: "v" }, value(v, unit === "nm" ? 0 : 2), v === null || v === undefined ? null : h("span", { class: "u" }, ` ${unit}`)),
@@ -166,9 +198,13 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
     const xtbLevels = levels?.module === "xtb";
     const gapName = !levels || xtbLevels ? "Gap fundamental (IP − EA)" : "Gap HOMO–LUMO";
     const eOpt = opticalGap(spec);
+    // R6 (E-1): no xTB o resumo usa −IP e −EA; o nome do cartão diz isso antes do "HOMO"/"LUMO" (a ficha tem os orbitais).
+    const homoName = xtbLevels ? "−IP (HOMO)" : "HOMO";
+    const lumoName = xtbLevels ? "−EA (LUMO)" : "LUMO";
+    const threshold = String(Number.isFinite(spec?.threshold) ? spec.threshold : 0.01).replace(".", ",");
     const rows = [
-      ["λmax", peak?.wavelength_nm, "nm", spec?.label], ["HOMO", levels?.homo, "eV", levels?.label],
-      ["LUMO", levels?.lumo, "eV", levels?.label], [gapName, levels?.gap, "eV", levels?.label],
+      ["λmax", peak?.wavelength_nm, "nm", spec?.label], [homoName, levels?.homo, "eV", levels?.label],
+      [lumoName, levels?.lumo, "eV", levels?.label], [gapName, levels?.gap, "eV", levels?.label],
       ["Gap óptico (1ª excitação permitida)", eOpt, "eV", spec?.label]];
     const csv = () => downloadBlob(new Blob(["\ufeff" + ["polimero,n_unidades,grandeza,valor,unidade,metodo",
       ...rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => [a.polymer, a.n, r[0], r[1], r[2], r[3] || ""]
@@ -185,6 +221,9 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
     const perSize = sizeRows.length ? h("div", { class: "answer-sizes" },
       table([{ label: "Tamanho", render: (r) => (r.n === a.n ? h("strong", {}, units(r.n)) : units(r.n)) },
         { label: "λmax (nm)", class: "num", render: (r) => value(r.peak?.wavelength_nm, 0) },
+        // R6 (E-8): HOMO e LUMO também por tamanho, com o mesmo nome do cartão.
+        { label: `${homoName}, eV`, class: "num", render: (r) => value(r.levels?.homo, 2) },
+        { label: `${lumoName}, eV`, class: "num", render: (r) => value(r.levels?.lumo, 2) },
         { label: "Gap óptico, eV", class: "num", render: (r) => value(opticalGap(r.spec), 2) },
         { label: `${gapName}, eV`, class: "num", render: (r) => value(r.levels?.gap, 2) }], sizeRows),
       h("p", { class: "small", role: "note", style: { margin: "6px 0 0" } }, sizeRows.length > 1
@@ -197,14 +236,18 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
         line("Absorve mais em λmax", peak?.wavelength_nm, "nm", peak
           ? `onde esta cadeia de ${units(a.n)} mais absorve: a transição mais forte entre todos os estados calculados, sem limite de faixa (${spec.label})${peak.wavelength_nm < 400 ? "; ultravioleta, fora do visível" : ""}`
           : `sem espectro com ${units(a.n)}`),
-        line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
-        line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
-        line(gapName, levels?.gap, "eV", xtbLevels ? "energia para tirar um elétron menos a para pôr um" : "diferença de energia entre os dois"),
+        line(homoName, levels?.homo, "eV", xtbLevels ? "menos a energia para tirar um elétron (é de onde ele sai)" : "de onde o elétron sai"),
+        line(lumoName, levels?.lumo, "eV", xtbLevels ? "menos a energia ganha ao pôr um elétron (é para onde ele vai)" : "para onde ele vai"),
+        // R6 (E-16): a frase antiga ("menos a para pôr um") ficava truncada.
+        line(gapName, levels?.gap, "eV", xtbLevels ? "energia para tirar um elétron menos a energia ganha ao pôr um" : "diferença de energia entre os dois"),
         // R5 (menor 1): quando a 1ª permitida é o próprio pico, "não é o pico" ficaria falso.
+        // R6 (E-6): o corte de f que define "absorve luz" aparece no texto.
         line("Gap óptico", eOpt, "eV", eOpt === null ? `sem espectro com ${units(a.n)}`
           : peak && Math.abs(energyOf(peak) - eOpt) < 0.005
-            ? "energia da 1ª transição que absorve luz; aqui coincide com o pico λmax, mas nem sempre coincide"
-            : "energia da 1ª transição que absorve luz (não é o pico λmax)")),
+            ? `energia do 1º estado com f ≥ ${threshold} (a 1ª transição que absorve luz); aqui coincide com o pico λmax, mas nem sempre coincide`
+            : `energia do 1º estado com f ≥ ${threshold} (a 1ª transição que absorve luz; não é o pico λmax)`)),
+      h("p", { class: "small calc-line", style: { margin: "6px 0 0" } },
+        calculatedLine({ n: a.n, ...info, methods: [levels?.label, spec?.label] })),
       levels || peak ? h("p", { class: "small", style: { margin: "6px 0 0" } },
         !levels || xtbLevels
           ? "O gap fundamental (IP − EA) e o gap óptico medem coisas diferentes: no fundamental o elétron sai da molécula; no óptico ele só sobe de nível, por isso o óptico costuma ser menor. Num espectro medido, o gap óptico costuma ser lido no início (borda) da absorção, não no pico."
