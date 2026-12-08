@@ -37,7 +37,8 @@ function releaseForm(d, p, reopen) {
   const hint = h("p", { id: `${id}-hint`, class: "small muted", "aria-live": "polite" });
   const sayHint = () => {
     const left = REASON_MIN - reason.value.trim().length;
-    hint.textContent = left > 0 ? `Escreva o motivo para liberar: faltam ${left} caractere${left > 1 ? "s" : ""}.` : "";
+    hint.textContent = left > 0
+      ? `Escreva o motivo para liberar: ${left > 1 ? `faltam ${left} caracteres` : "falta 1 caractere"}.` : "";
   };
   const go = h("button", { type: "button", class: "secondary", disabled: true, onclick: async (e) => {
     e.target.disabled = true;

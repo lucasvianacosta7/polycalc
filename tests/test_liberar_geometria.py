@@ -402,6 +402,7 @@ def test_screen_asks_for_the_reason_before_releasing():
                                "labelFor": "release-MOL_FICT_N1-xtb", "undo": True}, "rótulo visível ligado ao campo"
     assert out["hint"]["start"] == "Escreva o motivo para liberar: faltam 10 caracteres."
     assert out["hint"]["short"] == "Escreva o motivo para liberar: faltam 5 caracteres." and out["hint"]["long"] == ""
+    assert out["hint"]["one"] == "Escreva o motivo para liberar: falta 1 caractere."
     assert out["summary"] == ["Liberar esta geometria mesmo assim"]
     assert out["disabled"] == {"start": True, "short": True, "long": False}, "sem motivo de verdade, o botão não acende"
     assert out["afterError"] == {"disabled": False, "toast": "Sem motivo escrito", "role": "alert", "reopened": 0,
