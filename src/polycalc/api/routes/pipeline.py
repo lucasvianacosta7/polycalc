@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 
 from fastapi import APIRouter, File, Request, UploadFile
@@ -251,11 +253,16 @@ def delete_profile(name: str, request: Request):
 
 @router.post("/environment/profiles/{name}/test")
 def test_profile(name: str, request: Request):
+    # Custos (#62 r1): a falha do ssh ou do paramiko pode trazer usuário@host, IP e o comando inteiro; o aviso vai sem
+    # eles (scrub_remote, como na janela do envio) e o original fica no log local. O sucesso traz nome da máquina e
+    # caminho do escalonador: a tela só os mostra depois de "mostrar endereço e pastas".
+    profile: dict | None = None
     try:
         profile = env.get_profile(request.app.state.settings, name)
         code, out, err = env.connect(profile).run(SCHEDULER_ENV + "echo polycalc-ok && hostname && (command -v sbatch || command -v qsub || true)", timeout=30)
-    except (ValueError, env.RemoteError, OSError) as exc:
-        return {"ok": False, "message": str(exc)}
-    except Exception as exc:  # timeouts, autenticação
-        return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
-    return {"ok": code == 0 and "polycalc-ok" in out, "message": (out or err).strip()}
+    except Exception as exc:  # noqa: BLE001 - perfil, rede, timeouts, autenticação: tudo vira aviso
+        text = str(exc) if isinstance(exc, (ValueError, env.RemoteError, OSError)) else f"{type(exc).__name__}: {exc}"
+        logging.getLogger("polycalc.pipeline").warning("teste do perfil %s falhou: %s", name, exc)
+        return {"ok": False, "message": env.scrub_remote(text, profile) if profile else text}
+    ok = code == 0 and "polycalc-ok" in out
+    return {"ok": ok, "message": (out or err).strip() if ok else env.scrub_remote((out or err).strip(), profile)}

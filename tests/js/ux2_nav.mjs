@@ -214,10 +214,12 @@ function respond(url, method = "GET") {
   if (url.startsWith("/api/pipeline/preflight")) return { ok: true, errors: [], warnings: [], stage_tools: {} };
   if (url.startsWith("/api/pipeline?limit=")) return [PIPE_FAIL];
   if (url === "/api/pipeline/PIPE-SINT1/diagnosis") return { diagnoses: [], plan: { fixed: [], manual: [], changes: [] }, auto_fix: false, auto_left: 0, corrections: [] };
-  if (url === "/api/environment/tools") return { XTB: { label: "xTB", configured: "", default_binary: "xtb", found: false, resolved: "" } };
+  if (url === "/api/environment/tools") return ENV_PROFILES.length  // R7 (M5): com perfil, um programa com caminho na pasta pessoal
+    ? { XTB: { label: "xTB", configured: "/home/fulano/bin/xtb", default_binary: "xtb", found: true, resolved: "/home/fulano/bin/xtb" } }
+    : { XTB: { label: "xTB", configured: "", default_binary: "xtb", found: false, resolved: "" } };
   if (url === "/api/environment/profiles") return { paramiko: true, profiles: ENV_PROFILES };
   if (url === "/api/watch/schedule") return { enabled: false, first_fraction: 0.5, min_hours: 1, max_hours: 6 };
-  if (url === "/api/watch/mail") return ENV_PROFILES.length ? { configured: true, port: 993, user: "pessoa@exemplo.org", host: "imap.exemplo.org" } : { configured: false, port: 993 };
+  if (url === "/api/watch/mail") return ENV_PROFILES.length ? { configured: true, port: 993, user: "pessoa@example.org", host: "imap.example.org" } : { configured: false, port: 993 };
   if (url === "/api/manuals") return { manuals: [] };
   if (url === "/api/updates/program") return { current: "1.2.0", kind: "git", branch: "main", commit: "0000000", behind: 0, can_update: false, maintainer: true, message: "Em dia", settings: { auto: false } };
   if (url === "/api/environment/install-guide") return { os: "linux", systems: ["linux"], base: { linux: [] }, programs: [], cluster: "SSH" };
@@ -295,22 +297,44 @@ for (const hash of testHashes) {
     nextCard: find(appEl, (e) => String(e.className).includes("next-card")).map((e) => e.textContent),
   };
 }
-// R7 (M5, privacidade): Ambiente com um perfil fictício (RFC 2606/6761) oculta endereço, usuário, pasta e e-mail até
-// a pessoa clicar em "mostrar"; cada visita começa oculta de novo.
-ENV_PROFILES = [{ name: "calc", host: "calc.exemplo", port: 22, username: "usuario", auth: "key", scheduler: "none",
+// R7 (M5, privacidade): Ambiente com um perfil fictício (RFC 2606/6761: example.org, .test) oculta endereço, usuário,
+// pasta, e-mail e caminhos locais até a pessoa clicar em "mostrar"; cada visita começa oculta de novo.
+ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario", auth: "key", scheduler: "none",
   remote_dir: "/trabalho/usuario", unlocked: false }];
 {
-  const envText = async () => { globalThis.location.hash = "#/env"; await route(); await settle(); await settle(); return appEl.textContent; };
+  // O que se vê: texto fora de <details> fechado, valor dos campos (menos os em pontos) e dicas (title). Venustas e
+  // Custos (#62 r1): textContent sozinho não lê o valor de <input>, e o e-mail seguia à vista no formulário.
+  const visible = (el) => {
+    if (!(el instanceof Element)) return el.textContent || "";
+    const parts = [];
+    if (el.tagName === "input" && el.getAttribute("type") !== "password") parts.push(el.value || el.getAttribute("value") || "");
+    if (el.getAttribute("title")) parts.push(el.getAttribute("title"));
+    const closed = el.tagName === "details" && !el.open && el.getAttribute("open") === null;
+    for (const c of el.childNodes) if (!closed || (c instanceof Element && c.tagName === "summary")) parts.push(visible(c));
+    return parts.join(" ");
+  };
+  const envText = async () => { globalThis.location.hash = "#/env"; await route(); await settle(); await settle(); return visible(appEl); };
   const hidden = await envText();
+  const mailClosed = find(appEl, (e) => e.tagName === "details" && e.textContent.includes("Ver, alterar ou desligar")).some((e) => !e.open);
+  const updates = find(appEl, (e) => e.tagName === "h2").length;
   const toggle = find(appEl, (e) => e.tagName === "button" && e.textContent === "mostrar endereço e pastas")[0];
   for (const fn of toggle?.listeners?.click || []) await fn({ target: toggle });
   await settle(); await settle();
-  const shown = appEl.textContent;
+  const shown = visible(appEl);
+  const sameToggle = toggle.isConnected && toggle.textContent === "ocultar endereço e pastas" && toggle.getAttribute("aria-pressed") === null;
+  const updatesAfter = find(appEl, (e) => e.tagName === "h2").length;
   const again = await envText();
-  const has = (t) => ({ host: t.includes("calc.exemplo"), user: t.includes("usuario@"), dir: t.includes("/trabalho/usuario"),
-    mail: t.includes("pessoa@exemplo.org") });
-  results["env-m5"] = { hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle,
-    hint: hidden.includes("endereço oculto") && hidden.includes("definida") };
+  const has = (t) => ({ host: t.includes("calc.test"), user: t.includes("usuario@"), dir: t.includes("/trabalho/usuario"),
+    mail: t.includes("pessoa@example.org"), home: t.includes("/home/fulano") });
+  const { testMessage } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
+  const P = ENV_PROFILES[0];
+  const tests = {
+    ok: testMessage(P, { ok: true, message: "polycalc-ok\nno-login-7.test\n/opt/slurm/bin/sbatch" }),
+    fail: testMessage(P, { ok: false, message: "ssh: connect to host <computador de cálculo> port 22: Connection timed out" }),
+    changed: testMessage(P, { ok: false, message: "A chave do servidor <computador de cálculo> mudou desde a última conexão." }),
+  };
+  results["env-m5"] = { hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle, sameToggle, mailClosed,
+    keptPage: updatesAfter === updates, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
 }
 ENV_PROFILES = [];
 
