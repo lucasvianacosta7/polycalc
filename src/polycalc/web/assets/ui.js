@@ -186,9 +186,9 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
 // - caminho entre aspas (‘ ’, “ ”) também; entre parênteses, só os de pastas de cluster (/scratch, /work…);
 // - no fim do caminho fica só arquivo de extensão conhecida ou o programa (xtb, orca…), nunca um login "nome.sobrenome".
 // Não pega unidades (Eh/bohr, 1/N), nem SMILES: "[" não abre caminho, "(" só antes de /scratch… e [C@H] não é
-// usuário@host. Regex lineares
+// usuário@host; /users/ dentro de URL não é pasta pessoal. Regex lineares
 // (Custos, #48: \b inicial no usuário@host era quadrático).
-const HOME_DIR = /(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\](?:[^/\\\n"'<>:;,()=‘’“”]{1,64}(?=[/\\])|[^/\\\n"'<>:;,()=‘’“”]{1,64}$|[^/\\\s"'<>:;,()=‘’“”]+)/gi;
+const HOME_DIR = /(?<![A-Za-z0-9._-])(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\](?:[^/\\\n"'<>:;,()=‘’“”]{1,64}(?=[/\\])|[^/\\\n"'<>:;,()=‘’“”]{1,64}$|[^/\\\s"'<>:;,()=‘’“”]+)/gi;
 const SEG = "[^\\s\"'()<>,;:[\\]/\\\\‘’“”]+";
 const ABS_PATH = new RegExp(`(^|[\\s"'=:,‘“]|\\((?=/(?:scratch|prj|work|data|mnt)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
 const USER_AT_HOST = /(?<![A-Za-z0-9._\[@-])[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*/g;

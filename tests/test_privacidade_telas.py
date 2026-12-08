@@ -36,6 +36,10 @@ CASES = {
     "pacote (/scratch/ana/PIPE-1/P_N1) enviado": "pacote (…/PIPE-1/P_N1) enviado",
     "Não foi possível criar /home/ana: sem permissão. Libere espaço e tente de novo.":
         "Não foi possível criar …: sem permissão. Libere espaço e tente de novo.",
+    # Censor (#48 r3): parênteses fora da pasta pessoal, mensagem depois de /home/<usuário>, URL com /users/
+    "(/scratch/ana/PIPE-1/xtb.out)": "(…/PIPE-1/xtb.out)",
+    "cd: /home/ana: No such file or directory": "cd: …: No such file or directory",
+    "https://exemplo.org/users/ana/x": "https://exemplo.org/users/ana/x",
     # linha de comando: o programa continua legível
     "/opt/orca_6/orca job.inp": "…/orca job.inp",
     "/home/ana/bin/xtb geom.xyz --opt": "…/xtb geom.xyz --opt",
