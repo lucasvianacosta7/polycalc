@@ -100,12 +100,17 @@ const units = (n) => `${n} unidade${n > 1 ? "s" : ""}`;
 const csvSafe = (c) => (typeof c === "string" && /^[=+\-@]/.test(c) ? `'${c}` : String(c));
 export const ANSWER = { show: true };  // o teste da aba desliga para ler só os gráficos de baixo
 
-// Sprint leigo R4, item 1: gap óptico = energia da transição do λmax (E = hc/λ; hc = 1239,84193 eV·nm).
+// Sprint leigo R4, item 1: gap óptico = energia da 1ª excitação permitida (f ≥ limiar), não a do pico: o pico pode ser
+// uma transição mais alta (Venustas, #45 r1). E = hc/λ quando só há λ (hc = 1239,84193 eV·nm).
 export const HC_EV_NM = 1239.84193;
-export function opticalGap(peak) {
-  if (!peak) return null;
-  if (Number.isFinite(peak.energy_eV)) return peak.energy_eV;
-  return peak.wavelength_nm > 0 ? HC_EV_NM / peak.wavelength_nm : null;
+const energyOf = (st) => (Number.isFinite(st?.energy_eV) ? st.energy_eV : st?.wavelength_nm > 0 ? HC_EV_NM / st.wavelength_nm : null);
+export function firstAllowed(spec) {
+  const limit = Number.isFinite(spec?.threshold) ? spec.threshold : 0.01;
+  return (spec?.sticks || []).filter((st) => (st.oscillator_strength || 0) >= limit && energyOf(st) !== null)
+    .reduce((best, st) => (!best || energyOf(st) < energyOf(best) ? st : best), null);
+}
+export function opticalGap(spec) {
+  return energyOf(firstAllowed(spec));
 }
 // Nome de arquivo: troca só o que não é letra, número, "_", "." ou "-" (acentos ficam: "Polímero 1" → "Polímero_1").
 export const safeFileName = (name) => String(name).replace(/[^\p{L}\p{N}_.-]+/gu, "_");
@@ -125,7 +130,7 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
         api.get(`${base}/analysis/spectra?${q({ polymer })}`).catch(() => null)]).then(([lv, sp]) => {
         const levels = pickLevels(lv?.polymers?.find((p) => p.polymer === polymer)?.series || []);
         const spec = pickSpectrum(sp?.series || []);
-        return { levels, spec, peak: spec ? strongestState(spec.sticks) : null };
+        return { levels, spec, peak: spec ? strongestState(spec.sticks) : null };  // gap óptico: opticalGap(spec)
       }));
     }
     return cache.get(key);
@@ -142,11 +147,11 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
       h("span", { class: "small muted" }, meaning));
     const xtbLevels = levels?.module === "xtb";
     const gapName = !levels || xtbLevels ? "Gap fundamental (IP − EA)" : "Gap HOMO–LUMO";
-    const eOpt = opticalGap(peak);
+    const eOpt = opticalGap(spec);
     const rows = [
       ["λmax", peak?.wavelength_nm, "nm", spec?.label], ["HOMO", levels?.homo, "eV", levels?.label],
       ["LUMO", levels?.lumo, "eV", levels?.label], [gapName, levels?.gap, "eV", levels?.label],
-      ["Gap óptico (λmax)", eOpt, "eV", spec?.label]];
+      ["Gap óptico (1ª excitação permitida)", eOpt, "eV", spec?.label]];
     const csv = () => downloadBlob(new Blob(["\ufeff" + ["polimero,n_unidades,grandeza,valor,unidade,metodo",
       ...rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => [a.polymer, a.n, r[0], r[1], r[2], r[3] || ""]
         .map((c) => `"${csvSafe(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
@@ -162,8 +167,8 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
     const perSize = sizeRows.length ? h("div", { class: "answer-sizes" },
       table([{ label: "Tamanho", render: (r) => (r.n === a.n ? h("strong", {}, units(r.n)) : units(r.n)) },
         { label: "λmax (nm)", class: "num", render: (r) => value(r.peak?.wavelength_nm, 0) },
-        { label: "Gap óptico (eV)", class: "num", render: (r) => value(opticalGap(r.peak), 2) },
-        { label: `${gapName} (eV)`, class: "num", render: (r) => value(r.levels?.gap, 2) }], sizeRows),
+        { label: "Gap óptico, eV", class: "num", render: (r) => value(opticalGap(r.spec), 2) },
+        { label: `${gapName}, eV`, class: "num", render: (r) => value(r.levels?.gap, 2) }], sizeRows),
       h("p", { class: "small", role: "note", style: { margin: "6px 0 0" } }, sizeRows.length > 1
         ? "Os valores ainda mudam com o tamanho: são pedaços curtos, não o valor do polímero. A estimativa para a cadeia longa está em Convergência com N."
         : "Só um tamanho calculado: é um pedaço curto, não o valor do polímero. Para estimar a cadeia longa, calcule mais tamanhos (Convergência com N).",
@@ -177,11 +182,11 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
         line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
         line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
         line(gapName, levels?.gap, "eV", xtbLevels ? "energia para tirar um elétron menos a para pôr um" : "diferença de energia entre os dois"),
-        line("Gap óptico (λmax)", eOpt, "eV", peak ? "energia da luz no λmax: o gap que o espectro mostra" : `sem espectro com ${units(a.n)}`)),
+        line("Gap óptico", eOpt, "eV", eOpt !== null ? "energia da 1ª transição que absorve luz (não é o pico λmax)" : `sem espectro com ${units(a.n)}`)),
       levels || peak ? h("p", { class: "small", style: { margin: "6px 0 0" } },
         !levels || xtbLevels
-          ? "O gap fundamental (IP − EA) e o gap óptico medem coisas diferentes: no fundamental o elétron sai da molécula; no óptico ele só sobe de nível, por isso o óptico costuma ser menor. Para comparar com um espectro medido, use o gap óptico."
-          : "O gap HOMO–LUMO vem dos orbitais; o gap óptico vem do espectro. Para comparar com um espectro medido, use o gap óptico.") : null,
+          ? "O gap fundamental (IP − EA) e o gap óptico medem coisas diferentes: no fundamental o elétron sai da molécula; no óptico ele só sobe de nível, por isso o óptico costuma ser menor. Num espectro medido, o gap óptico costuma ser lido no início (borda) da absorção, não no pico."
+          : "O gap HOMO–LUMO vem dos orbitais; o gap óptico vem do espectro. Num espectro medido, o gap óptico costuma ser lido no início (borda) da absorção, não no pico.") : null,
       levels ? h("p", { class: "small muted", style: { margin: "6px 0 0" } }, xtbLevels
         ? `Níveis do ${levels.label}: no xTB, HOMO e LUMO são −IP e −EA verticais (energia para tirar e para pôr um elétron); não são orbitais de DFT.`
         : `Níveis do ${levels.label} (orbitais).`)
@@ -573,7 +578,7 @@ export async function tabAnalysis(project, body) {
       xyChart({ series, lines, xLabel: inv ? "1/N" : "Número de unidades (N)", yLabel: `${q.label} (eV)`,
         xDomain: inv ? [0, Math.max(1.02, ...series.flatMap((sr) => sr.points.map((p) => p.x)))] : undefined,
         ariaLabel: `${q.label} em função de ${inv ? "1/N" : "N"} — ${st.convLabel}, ${shown.length} polímeros` }),
-      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais tamanhos; o intercepto (1/N = 0) é a extrapolação para a cadeia longa (N → ∞). A faixa compara a reta com todos os tamanhos e a reta sem o menor N, e por isso pede ${ov.min_points + 1} tamanhos: o valor extrapolado depende da forma escolhida, então vale a faixa, não um número só.${lambda ? " λmax entra como energia (eV) porque é a energia que segue 1/N; a coluna em nm é a mesma conta convertida." : ""}`),
+      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais tamanhos; o intercepto (1/N = 0) é a extrapolação para a cadeia longa (N → ∞). A faixa compara a reta com todos os tamanhos e a reta sem o menor N, e por isso pede ${ov.min_points + 1} tamanhos: o valor extrapolado depende da forma escolhida, então vale a faixa, não um número só.${shown.some((r) => r.fit) && shown.every((r) => !r.range) ? " Sem a faixa (menos tamanhos que isso), leia N → ∞ como estimativa grosseira." : ""}${lambda ? " λmax entra como energia (eV) porque é a energia que segue 1/N; a coluna em nm é a mesma conta convertida." : ""}`),
       table([{ label: "Polímero", key: "polymer" }, { label: "Pontos", class: "num", render: (r) => r.points.length },
         { label: "N", render: (r) => r.points.map((p) => p.n).join(", ") },
         { label: "N → ∞ (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.intercept, 3) : "—") },

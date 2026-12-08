@@ -241,6 +241,9 @@ export async function viewPipeline(app, ctx) {
   // Sprint leigo R2, item 1: o nome nunca trava. Vem preenchido com o primeiro "Polímero N" livre entre os estudos
   // visíveis (editável); campo apagado usa o mesmo nome. Antes: "✓ Pronto" no passo 1 e Calcular travado no passo 3.
   const autoName = suggestName(projects);
+  // Venustas (#45 r1): rascunho de molécula já enviada não volta calado; começa vazio (SMILES, pontas e nome).
+  const fresh = !!(draft?.smiles && draft.smiles === draft.sent);
+  if (fresh) Object.assign(draft, { smiles: "", tail: null, head: null, name: "" });
   const state = {
     name: draft?.name || autoName, variant: draft?.variant || "full", smiles: draft?.smiles || "",
     tail: draft?.tail ?? null, head: draft?.head ?? null, mode: draft?.mode || "package", profile: draft?.profile || "",

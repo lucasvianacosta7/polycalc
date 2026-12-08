@@ -53,8 +53,13 @@ const GAP = { 1: 5.2, 2: 4.6, 3: 4.3 };
 const spectrum = (n) => {
   const c = LAMBDA[n], grid = Array.from({ length: 101 }, (_, i) => c - 50 + i);
   return { label: "sTDA-xTB", module: "stda", run_uid: `RUN-S${n}`, wavelength_nm: grid, intensity: grid.map((x) => 0.8 * Math.exp(-(((x - c) / 12) ** 2))),
-    window_nm: [c - 50, c + 50], n_states: 2, n_bright: 1, sticks: [{ state: 1, energy_eV: 1239.84193 / c, wavelength_nm: c, oscillator_strength: 0.8 },
-      { state: 2, energy_eV: 1239.84193 / (c - 40), wavelength_nm: c - 40, oscillator_strength: 0.1 }] };
+    // O pico (f = 0,8) não é a 1ª excitação permitida: antes dele vem um estado fraco, mas permitido (f = 0,05 ≥ 0,01),
+    // 60 nm mais longe (Venustas, #45 r1: o gap óptico é o dessa 1ª, não o do pico). E um estado escuro ainda antes.
+    window_nm: [c - 50, c + 80], n_states: 4, n_bright: 3, threshold: 0.01, sticks: [
+      { state: 1, energy_eV: 1239.84193 / (c + 70), wavelength_nm: c + 70, oscillator_strength: 0.001 },
+      { state: 2, energy_eV: 1239.84193 / (c + 60), wavelength_nm: c + 60, oscillator_strength: 0.05 },
+      { state: 3, energy_eV: 1239.84193 / c, wavelength_nm: c, oscillator_strength: 0.8 },
+      { state: 4, energy_eV: 1239.84193 / (c - 40), wavelength_nm: c - 40, oscillator_strength: 0.1 }] };
 };
 let CONV_N = [1, 2, 3];
 function route(url) {
@@ -148,7 +153,9 @@ out.spectrum = { x: texts.filter(([a, t]) => a === "middle" && /^\d+$/.test(t)).
 
 // 4) Nome de arquivo e gap óptico.
 out.names = [safeFileName("Polímero 1_N3_resultados.csv"), safeFileName("Açaí/ç?*_N1_espectro.png")];
-out.optical = [opticalGap({ wavelength_nm: 400 }), opticalGap({ energy_eV: 2.5, wavelength_nm: 400 }), opticalGap(null)];
+out.optical = [opticalGap({ sticks: [{ wavelength_nm: 400, oscillator_strength: 0.5 }] }),
+  opticalGap({ threshold: 0.2, sticks: [{ energy_eV: 2.0, wavelength_nm: 620, oscillator_strength: 0.1 }, { energy_eV: 2.5, wavelength_nm: 496, oscillator_strength: 0.5 }] }),
+  opticalGap(null), opticalGap({ sticks: [{ energy_eV: 2.0, oscillator_strength: 0.001 }] })];
 
 // 5) "Atenção" com motivo: aviso do centro de massa em 2 tamanhos, frase simples e o que afeta.
 const reason = warningReasons({ status: "completed_with_warnings", warnings: [], errors: [], run_warnings: [{ kind: "quad_origin",

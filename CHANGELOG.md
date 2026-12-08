@@ -112,6 +112,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Cartão de resultados: o gap óptico é a energia da 1ª excitação permitida (não a do pico λmax, que pode ser uma
+  transição mais alta). Convergência com N em λmax usa a transição mais forte entre todos os estados, como o cartão
+  (antes um tamanho com o pico abaixo de 250 nm sumia). Novo cálculo depois de enviar começa vazio.
 - Novo cálculo: o Nome vem preenchido com o primeiro "Polímero N" livre (editável) e nunca trava o Calcular; antes,
   com o Nome vazio, o passo 1 dizia "Pronto" e o passo 3 travava. Janela do cálculo aberta antes de o job existir:
   o botão "Atualizar andamento" aparece junto com a frase que manda clicar nele. Cartão de resultados com casas

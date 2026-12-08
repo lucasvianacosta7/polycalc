@@ -130,4 +130,11 @@ store.clear();
 localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])o1", name: "", sent: "[*:1]c1ccc([*:2])s1" }));
 await open();
 out.sent.changed = app.textContent.includes("Continuar o rascunho anterior?");
+// 5) Rascunho de molécula já enviada (Venustas, #45 r1): começa vazio, sem pergunta, com o nome automático.
+store.clear();
+localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])s1", sent: "[*:1]c1ccc([*:2])s1", name: "Meu material" }));
+name = await open();
+const smilesBox = walk(app).find((e) => e.tagName === "textarea" || (e.tagName === "input" && e.id === "pc-smiles"));
+out.sentDraft = { name: name?.value ?? null, smiles: smilesBox ? (smilesBox.value ?? "") : null,
+  banner: app.textContent.includes("Continuar o rascunho") };
 console.log(JSON.stringify({ ...out, errors }));

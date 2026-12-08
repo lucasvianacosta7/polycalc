@@ -112,16 +112,20 @@ def r4_screen() -> dict:
 def test_r4_item1_card_shows_fundamental_and_optical_gap_side_by_side(r4_screen):
     items = r4_screen["card"]["items"]
     assert items[3].startswith("Gap fundamental (IP − EA)4,30 eV")
-    assert items[4].startswith("Gap óptico (λmax)3,10 eV")                         # 1239,84193 / 400 nm
-    assert "o gap que o espectro mostra" in items[4]
-    assert r4_screen["card"]["explain"] and "use o gap óptico" in r4_screen["card"]["explain"][0]
-    assert r4_screen["optical"][:2] == [pytest.approx(1239.84193 / 400), 2.5] and r4_screen["optical"][2] is None
+    # Venustas (#45 r1): o gap óptico é a 1ª excitação permitida (460 nm → 2,70 eV), não o pico λmax (400 nm → 3,10 eV).
+    assert items[4].startswith("Gap óptico2,70 eV") and "não é o pico λmax" in items[4]
+    assert items[0].startswith("Absorve mais em λmax400 nm")
+    explain = r4_screen["card"]["explain"]
+    assert explain and "borda" in explain[0] and "não no pico" in explain[0]
+    assert r4_screen["optical"][:3] == [pytest.approx(1239.84193 / 400), 2.5, None]   # limiar do espectro respeitado
+    assert r4_screen["optical"][3] is None                                              # só estado escuro: sem gap óptico
 
 
 def test_r4_item3_card_lists_one_two_and_three_units_and_explains_the_limit(r4_screen):
     card = r4_screen["card"]
-    assert card["sizeHead"] == ["Tamanho", "λmax (nm)", "Gap óptico (eV)", "Gap fundamental (IP − EA) (eV)"]
-    assert [r[:2] for r in card["sizeRows"]] == [["1 unidade", "300"], ["2 unidades", "360"], ["3 unidades", "400"]]
+    assert card["sizeHead"] == ["Tamanho", "λmax (nm)", "Gap óptico, eV", "Gap fundamental (IP − EA), eV"]
+    assert [r[:3] for r in card["sizeRows"]] == [["1 unidade", "300", "3,44"], ["2 unidades", "360", "2,95"],
+                                                 ["3 unidades", "400", "2,70"]]
     assert "pedaços curtos, não o valor do polímero" in card["limit"] and "Abrir Convergência com N" in card["limit"]
 
 
@@ -166,3 +170,31 @@ def test_r4_item2_window_says_why_attention(r4_screen):
     assert r["role"] == "note" and r["details"] == 1
     assert r4_screen["reasonEmpty"].startswith("Por que “Atenção”:")
     assert r4_screen["reasonOk"] is None
+
+
+def test_r4_convergence_lambda_uses_the_card_definition_over_all_states(client, tmp_path):  # noqa: F811
+    """Venustas (#45 r1): um tamanho com o pico abaixo de 250 nm saía calado da Convergência em λmax (a energia vinha
+    do resumo na janela 250–1200 nm). Agora vale a transição mais forte entre todos os estados, a mesma do cartão."""
+    from polycalc.db import CalculationRun, ExcitedState, Oligomer, Project
+
+    from .test_api import new_project, seed
+
+    uid = new_project(client)
+    olig = seed(client, uid, "Teste", "truncated", {1: "C4H4S", 2: "C8H6S2", 3: "C12H8S3"})
+    peaks = {1: 220.0, 2: 300.0, 3: 340.0}                                            # nm, inventados; 220 < 250
+    db = client.app.state.db
+    with db.session() as s:
+        for n, lam in peaks.items():
+            oligo = s.query(Oligomer).filter_by(uid=olig[n]).one()
+            run = CalculationRun(oligomer_id=oligo.id, module="stda", mode="computed", status="completed")
+            s.add(run)
+            s.flush()
+            for i, (wl, f) in enumerate(((lam + 40, 0.05), (lam, 0.9), (lam - 30, 0.9)), start=1):  # empate: o de menor energia
+                s.add(ExcitedState(run_id=run.id, state=i, energy_eV=1239.84193 / wl, wavelength_nm=wl, oscillator_strength=f))
+    with db.session() as s:
+        project = s.query(Project).filter_by(uid=uid).one()
+        records = analysis.collect(s, project)
+    lmax = {r["n_units"]: r["quantities"]["e_lmax"]["value"] for r in records if "e_lmax" in r["quantities"]}
+    assert sorted(lmax) == [1, 2, 3]
+    for n, lam in peaks.items():
+        assert lmax[n] == pytest.approx(1239.84193 / lam, rel=1e-9)
