@@ -659,6 +659,8 @@ export async function viewPipeline(app, ctx) {
     else if (previewFailed) issues.push("Não consegui conferir a estrutura no passo 1. Volte a ele e clique em Tentar de novo.");
     else if (state.preview && !state.preview.valid) issues.push("SMILES inválido.");
     else if (state.preview?.kind === "monomer_smiles" && (state.tail === null || state.head === null)) issues.push("Selecione as duas pontas na estrutura.");
+    // Censor (#58 r3): unidade ou prévia de 2 unidades que não se monta não é aviso: o cálculo falharia com essas pontas.
+    else if (state.preview?.unit_error || (state.preview?.dimer && !state.preview.dimer.smiles)) issues.push("Não consegui montar a unidade com estas pontas no passo 1. Volte a ele e escolha outras pontas.");
     let res = { errors: [], warnings: [] };
     try { res = await api.post("/api/pipeline/preflight", payload()); } catch (err) { issues.push(err.message); }
     const errors = [...issues, ...res.errors.filter((e) => !(issues.length && /SMILES/.test(e)))];

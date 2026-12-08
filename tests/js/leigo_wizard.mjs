@@ -290,6 +290,34 @@ await setSmiles("c1ccsc1");
 rejectOld(); await settle(); await settle(); await settle();
 out.censor.staleError = { mine: textOf().includes("átomos 2 e 4"), oldError: textOf().includes("Falha antiga.") };
 previewFor = base;
+// Censor r3: Calcular depois de prévia que falhou (Tentar de novo / SMILES novo) e o texto "pode calcular" com falha do dímero
+const runB = () => walk(app).find((e) => e.tagName === "button" && /^(Gerar pacote|Calcular)$/.test(e.textContent));
+const at3 = async (fn) => { await fire(steps()[2].childNodes[0], "click"); await settle(); await settle(); const r = fn(); await fire(steps()[0].childNodes[0], "click"); await settle(); return r; };
+const look = () => ({ runOff: !!runB()?.disabled, podeCalcular: textOf().includes("Se já conferiu, pode calcular."),
+  issue: textOf().includes("Volte a ele e clique em Tentar de novo."), dimerMsg: textOf().includes("Não consegui montar a unidade") });
+out.censor3 = {};
+previewFor = base;
+await setSmiles("c1ccsc1");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+out.censor3.ok = await at3(look);
+previewFor = () => ({ __status: 500, error: { message: "Falha sintética." } });
+await fire(atom(1), "click"); await settle(); await settle();
+out.censor3.failed = await at3(look);
+previewFor = base;
+const rt = walk(app).find((e) => e.tagName === "button" && e.getAttribute("data-retry") === "preview");
+if (rt) { await fire(rt, "click"); await settle(); await settle(); }
+out.censor3.afterRetry = await at3(look);
+previewFor = () => ({ __status: 500, error: { message: "Falha sintética." } });
+await fire(atom(1), "click"); await settle(); await settle();
+previewFor = base;
+await setSmiles("c1ccoc1");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+out.censor3.afterNewSmiles = await at3(look);
+previewFor = (b) => ({ ...base(b), ...(b?.tail_idx != null && b?.head_idx != null ? { dimer: { smiles: null, message: "Falha sintética do dímero." }, ends_warning: null } : {}) });
+await setSmiles("DIMERO2");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+out.censor3.dimerFail = await at3(look);
+previewFor = base;
 globalThis.setTimeout = realTimeout;
 previewFor = null;
 console.log(JSON.stringify({ ...out, errors }));

@@ -126,7 +126,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (sem sugestão, o aviso diz como trocar); ponta pior que o melhor par do mesmo anel (posições vizinhas) traz um aviso
   sem números, com a sugestão em um clique; N ou S que liga unidades não é chamado de lateral. Com aviso, ou com a
   prévia ou a unidade que falhou, o passo 1 não diz "✓ Pronto" nem fica concluído, e o passo 3 manda conferir as
-  pontas (com a prévia que falhou, também "Tentar de novo" no passo 1). Não bloqueia: há unidades em que a escolha é
+  pontas (com a prévia que falhou, também "Tentar de novo" no passo 1; com a prévia que falhou ou a unidade que não
+  se monta, o Calcular fica desligado). Não bloqueia: há unidades em que a escolha é
   mesmo essa. A prévia só vale para o último SMILES digitado; erro ou campo vazio limpam a prévia antiga, e o desenho
   anterior não aceita clique enquanto a nova prévia não chega.
 - Telas (R7): o visor "Arquivos do pacote" esconde caminhos, usuário e endereço nas saídas dos programas (só na

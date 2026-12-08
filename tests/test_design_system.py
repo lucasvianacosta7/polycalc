@@ -752,3 +752,9 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert out["censor"]["continueOnWarn"] is True
     assert out["censor"]["sentWithOldAtom"] == 0 and out["censor"]["finalBadge"] is False
     assert out["censor"]["staleError"] == {"mine": True, "oldError": False}, "erro atrasado de um SMILES anterior é ignorado"
+    # Censor (#58 r3): o Calcular desativado pela prévia que falhou volta depois de "Tentar de novo" ou de outro SMILES;
+    # unidade que não se monta desativa o Calcular e o passo 3 não diz "pode calcular".
+    c3 = out["censor3"]
+    assert c3["failed"]["runOff"] is True and c3["failed"]["issue"] is True
+    assert c3["afterRetry"]["runOff"] is False and c3["afterNewSmiles"]["runOff"] is False
+    assert c3["dimerFail"] == {"runOff": True, "podeCalcular": False, "issue": False, "dimerMsg": True}
