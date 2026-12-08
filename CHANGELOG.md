@@ -128,6 +128,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - A resposta da máquina fica gravada na execução. Pacote ausente, recusa da fila ou parada sem fila viram "não
     começou", com o caminho para calcular de novo. Conexão que cai (ssh 255) na conferência ou no próprio início vira
     "não confirmado". Com fila, a execução recuperada só volta a ser acompanhada com o número do job.
+- Telas: caminho entre parênteses em qualquer pasta (/lustre, /gpfs…) também é encurtado; a dica de cada faixa em
+  Transições mostra a mesma porcentagem do rótulo.
 - Coleta padrão do computador de cálculo (R6): passa a trazer `quad.out`, `quad/input.xyz` e `xtb.err`. Sem eles, o
   quadrupolo na geometria centrada não valia em execução remota e o cálculo padrão voltava com o aviso de origem. O
   padrão com pasta (`quad/input.xyz`) casa o fim do caminho, então os outros `input.xyz` continuam lá. O texto do aviso

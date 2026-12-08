@@ -41,7 +41,16 @@ CASES = {
     "cd: /home/ana: No such file or directory": "cd: …: No such file or directory",
     "https://exemplo.org/users/ana/x": "https://exemplo.org/users/ana/x",
     # Venustas (#48 r7): home dentro de outra pasta ou colada a uma opção continua escondida
-    "(/gpfs/home/ana/job/x.out)": "(/gpfs…/job/x.out)",
+    "(/gpfs/home/ana/job/x.out)": "(…/x.out)",
+    # Censor (#48 r4): parênteses antes de outras pastas de cluster
+    "(/lustre/proj/ana/saida.out)": "(…/saida.out)",
+    "(/gpfs/ana/PIPE-2/P_N1)": "(…/PIPE-2/P_N1)",
+    "erro (/gpfs/ana/x)": "erro (…)",
+    # Venustas (#50 r1): "(" colado a texto ou a colchetes, antes de pasta de cluster
+    "open(/scratch/ana/x.out)": "open(…/x.out)",
+    "[(/scratch/ana/PIPE-1/P_N1)]": "[(…/PIPE-1/P_N1)]",
+    "{(/gpfs/ana/x)}": "{(…)}",
+    "CC(/C=C/C)C": "CC(/C=C/C)C",
     "`/nfs/home/ana/x.out`": "`/nfs…/x.out`",
     "-I/home/ana/include": "-I…/include",
     "[/export/home/ana/x]": "[/export…/x]",
@@ -128,3 +137,11 @@ def test_r6_job_messages_and_plan_notes_pass_through_hide_paths():
                          .replace("hidePaths(job.message || \"\")", ""))
     assert "hidePaths(item.message)" in (ASSETS / "tracking.js").read_text(encoding="utf-8")
     assert "hidePaths(job.message)" in (ASSETS / "analysis.js").read_text(encoding="utf-8")
+
+
+def test_transition_bar_title_uses_the_same_share_as_the_label():
+    """Censor (#50 r1): a dica da faixa usa shares[i] (maiores restos), não Math.round do peso."""
+    text = (ASSETS / "analysis.js").read_text(encoding="utf-8")
+    start = text.index("async function drawTransitions(")
+    body = text[start:text.index("\n  }\n", start)]
+    assert "${shares[i]}% (orbitais" in body and "Math.round(100 * c.weight" not in body

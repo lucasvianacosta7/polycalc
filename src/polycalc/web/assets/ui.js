@@ -183,14 +183,16 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
 // - /Users/<nome>, /home/<usuário> e C:\Users\<nome> (mesmo com espaço no nome) somem;
 // - um caminho com a pasta do pacote (PIPE-…) aparece dali em diante; outro caminho vira só o nome do arquivo ou "…";
 // - usuário@host vira texto neutro.
-// - caminho entre aspas (‘ ’, “ ”) também; entre parênteses, só os de pastas de cluster (/scratch, /work…);
+// - caminho entre aspas (‘ ’, “ ”) ou parênteses também: o "(" abre caminho depois de espaço, aspas, "=", ":" ou ","
+//   (Censor, #48 r4) ou, colado a qualquer coisa, antes de uma pasta de cluster (/scratch, /lustre…: Venustas, #50);
+//   depois de um átomo e antes de outra coisa, como no SMILES C(/C=C/…), não;
 // - no fim do caminho fica só arquivo de extensão conhecida ou o programa (xtb, orca…), nunca um login "nome.sobrenome".
-// Não pega unidades (Eh/bohr, 1/N), nem SMILES: "[" não abre caminho, "(" só antes de /scratch… e [C@H] não é
+// Não pega unidades (Eh/bohr, 1/N), nem SMILES: "[" não abre caminho, "(" só depois de separador e [C@H] não é
 // usuário@host; /users/ dentro de URL (http/https) não é pasta pessoal, mas /gpfs/home/<usuário> é. Regex lineares
 // (Custos, #48: \b inicial no usuário@host era quadrático).
 const HOME_DIR = /(?<!https?:\/\/[^\s"'<>]{0,200})(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\](?:[^/\\\n"'<>:;,()=‘’“”]{1,64}(?=[/\\])|[^/\\\n"'<>:;,()=‘’“”]{1,64}$|[^/\\\s"'<>:;,()=‘’“”]+)/gi;
 const SEG = "[^\\s\"'()<>,;:[\\]/\\\\‘’“”]+";
-const ABS_PATH = new RegExp(`(^|[\\s"'=:,‘“]|\\((?=/(?:scratch|prj|work|data|mnt)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
+const ABS_PATH = new RegExp(`((?:^|[\\s"'=:,‘“])\\(?|\\((?=/(?:scratch|prj|work|data|mnt|lustre|gpfs|nfs|export|storage|projects?)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
 // R6 (Venustas): IP solto (ex.: "connect to host <IP> port 22") também some.
 // Censor (#51 r1): "(?!\.?\d)" aceita o ponto final da frase ("conectar a <IP>."); "1.2.3.4.5" continua de fora.
 const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/g;

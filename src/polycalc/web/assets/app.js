@@ -984,8 +984,8 @@ const XTB_ORBITAL_NOTE = {
   EA_eV: "afinidade eletrônica vertical; o resumo usa LUMO = −EA",
   fundamental_gap_eV: "gap fundamental IP − EA: é o gap do resumo",
 };
-// Só com IP e EA de fato calculados: sem --vipea o parser grava as duas linhas vazias (Venustas, #49 r1), e aí o resumo
-// usa os orbitais.
+// Só com IP e EA de fato calculados: sem --vipea o parser grava as duas linhas vazias (Venustas, #49 r1). No xTB o
+// resumo usa só −IP, −EA e IP − EA (services/analysis.py); sem eles o xTB não entra no resumo, e a nota não aparece.
 export function resultNote(module, key, results) {
   const has = (k) => results.some((x) => x.key === k && x.status === "ok" && Number.isFinite(x.value));
   return module === "xtb" && has("IP_eV") && has("EA_eV") ? XTB_ORBITAL_NOTE[key] || null : null;
