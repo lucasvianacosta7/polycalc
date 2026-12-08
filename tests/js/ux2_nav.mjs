@@ -328,8 +328,9 @@ const sendStates = {
   outroEstudo: lastSendState([pipe({ status: "failed", project_uid: "Q" })], "P"),
 };
 // R7 (G1): o texto do envio diz quem confere o andamento (sem fila: o PolyCalc, sozinho; com fila: e-mail ou reserva).
-const followNotes = [lastSendState([pipe({ status: "running", remote_job_id: "iniciado", auto_follow: true })], "P").note,
-  lastSendState([pipe({ status: "running", remote_job_id: "4242", auto_follow: false })], "P").note];
+// Venustas (#57 r1): parado e sem vigia também têm frase própria (campo follow da API).
+const followNotes = Object.fromEntries(["auto", "queue", "stopped", "off", undefined].map((follow) =>
+  [String(follow), lastSendState([pipe({ status: "running", remote_job_id: "4242", follow, auto_follow: follow === "auto" })], "P").note]));
 // R7 (G1): Visão geral e Resultados se releem enquanto o envio está no computador de cálculo e se redesenham quando ele
 // sai de "Acompanhar o cálculo"; com a janela do envio aberta, esperam ela fechar.
 const watch = await (async () => {

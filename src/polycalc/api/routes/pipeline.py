@@ -86,12 +86,29 @@ def list_pipelines(request: Request, limit: int = 30):
         rows = s.scalars(select(PipelineRun).where(PipelineRun.project_id.in_(visible))
                          .order_by(PipelineRun.created_at.desc()).limit(limit))
         follow = P.auto_follow_profiles(request.app.state.settings)
-        return [_with_follow(P.pipeline_dict(p), follow) for p in rows]
+        vigia = getattr(request.app.state, "watcher", None)
+        return [_with_follow(P.pipeline_dict(p), follow, vigia) for p in rows]
 
 
-def _with_follow(d: dict, follow: set[str]) -> dict:
-    """R7 (G1): ``auto_follow`` diz se o PolyCalc segue este envio sozinho (perfil sem fila). A tela escolhe o texto."""
-    return {**d, "auto_follow": d["mode"] == "remote" and d["profile_name"] in follow}
+def _with_follow(d: dict, follow: set[str], vigia) -> dict:
+    """R7 (G1): quem confere este envio, para a tela escolher o texto. ``follow``:
+
+    - ``auto``: perfil sem fila e o vigia o segue sozinho;
+    - ``stopped``: sem fila, mas o vigia parou depois de um erro (volta com Atualizar andamento);
+    - ``off``: sem fila e sem vigia (``POLYCALC_WATCH_SECONDS=0``): só a janela ou o botão conferem;
+    - ``queue``: com fila: e-mail da fila ou consulta automática, se estiverem ligados;
+    - ``None``: não é envio ao computador de cálculo.
+
+    ``auto_follow`` fica para quem só quer saber se o PolyCalc segue sozinho."""
+    if d["mode"] != "remote":
+        state = None
+    elif d["profile_name"] not in follow:
+        state = "queue"
+    elif vigia is None:
+        state = "off"
+    else:
+        state = "stopped" if vigia.is_stopped(d["uid"]) else "auto"
+    return {**d, "follow": state, "auto_follow": state == "auto"}
 
 
 @router.get("/pipeline/{uid}")
@@ -99,7 +116,8 @@ def get_pipeline(uid: str, request: Request):
     with request.app.state.db.session() as s:
         p = P.get_pipeline(s, uid)
         follow = P.auto_follow_profiles(request.app.state.settings)
-        return {**_with_follow(P.pipeline_dict(p), follow), "run_warnings": P.run_warnings(s, p)}
+        vigia = getattr(request.app.state, "watcher", None)
+        return {**_with_follow(P.pipeline_dict(p), follow, vigia), "run_warnings": P.run_warnings(s, p)}
 
 
 @router.post("/pipeline/{uid}/refresh")

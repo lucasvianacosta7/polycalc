@@ -142,9 +142,15 @@ def test_r6_overview_shows_the_last_send_instead_of_missing_results(nav):
 def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav):
     """R7 (G1): "os resultados aparecem aqui" ficava parado sem a janela do envio aberta. Sem fila, o servidor segue o
     envio sozinho e a tela se relê (a lista local, não a máquina) a cada 30 s; com fila, a frase diz quem confere."""
-    auto, queued = nav["followNotes"]
+    notes = nav["followNotes"]
+    auto, queued, stopped, off = notes["auto"], notes["queue"], notes["stopped"], notes["off"]
     assert "confere o andamento sozinho" in auto and "aparecem aqui quando ele terminar" in auto
-    assert "e-mail da fila" in queued and "Atualizar andamento" in queued and "sozinho" not in queued
+    # Venustas (#57 r1): com fila, e-mail e consulta podem estar desligados; e o envio pode já estar rodando
+    assert "só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados" in queued
+    assert "Atualizar andamento" in queued and "está na fila" not in queued
+    assert stopped.startswith("O PolyCalc parou de acompanhar sozinho.") and "Atualizar andamento" in stopped
+    assert "não confere sozinho" in off and "Atualizar andamento" in off
+    assert notes["undefined"] == off, "sem o campo: não promete seguir sozinho"
     w = nav["watch"]
     assert w["id"] == 77 and w["every"] == 30000 and w["intervals"] == 1
     assert w["whileRunning"] == 0, "rodando: não redesenha"

@@ -12,6 +12,7 @@ Segurança:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shlex
@@ -473,6 +474,24 @@ class ParamikoSSH:  # pragma: no cover - depende de paramiko
 
     def get_results(self, remote: str, local_parent: Path, level: str = "summary") -> int:
         return fetch_results(self, remote, local_parent, level)
+
+    def close(self) -> None:
+        """Custos (#57 r1): o paramiko não fecha sozinho; sem isto, cada consulta deixava uma sessão SSH e SFTP aberta."""
+        for part in (self.sftp, self.client):
+            try:
+                part.close()
+            except Exception:  # noqa: BLE001 - conexão já caída: nada a fechar
+                pass
+
+
+def close(conn) -> None:
+    """Fecha a conexão quando ela tem ``close`` (paramiko). O ssh do sistema fecha sozinho (ControlPersist)."""
+    closer = getattr(conn, "close", None)
+    if callable(closer):
+        try:
+            closer()
+        except Exception as exc:  # noqa: BLE001 - fechar não pode derrubar quem consultou
+            logging.getLogger("polycalc.pipeline").warning("falha ao fechar a conexão: %s", exc)
 
 
 def connect(profile: dict):

@@ -1720,7 +1720,17 @@ def _refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> di
         dirs, config, root = dict(pipe.molecule_dirs), pipe.config, Path(cast(str, pipe.package_dir))
         # Versões anteriores só gravavam a pasta remota depois do início: ela é a pasta-base do perfil + a do pacote.
         remote_dir = pipe.remote_dir or f"{str(profile['remote_dir']).rstrip('/')}/{root.name}"
-    conn = conn or env.connect(profile)
+    if conn is not None:  # conexão de quem chamou (vigia): quem abriu fecha
+        return _refresh_on(db, settings, uid, conn, profile, profile_name, recovering, remote_dir, dirs, config, root)
+    conn = env.connect(profile)
+    try:  # Custos (#57 r1): a janela consulta a cada 30 s; cada consulta fecha a conexão que abriu
+        return _refresh_on(db, settings, uid, conn, profile, profile_name, recovering, remote_dir, dirs, config, root)
+    finally:
+        env.close(conn)
+
+
+def _refresh_on(db: Database, settings: Settings, uid: str, conn, profile: dict, profile_name: str, recovering: bool,
+                remote_dir: str, dirs: dict, config: dict, root: Path) -> dict:
     if recovering:
         code, _out, _err = conn.run(f"test -d {shlex.quote(remote_dir)}")
         if code not in (0, 1):  # Venustas (#53 r1): 255 do ssh caído não é "pasta ausente"

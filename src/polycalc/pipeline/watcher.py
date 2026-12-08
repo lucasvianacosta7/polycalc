@@ -240,15 +240,18 @@ def check(db: Database, settings: Settings, uids: list[str], announce: bool = Tr
             for uid in group:  # aviso em português e sem host, como na janela (o texto do ssh pode citar usuário@host)
                 _report_error(db, settings, uid, env.status_error_message(exc, name), errors, announce)
             continue
-        for uid in group:
-            checked += 1
-            try:
-                service.refresh_remote(db, settings, uid, conn=conn)
-                _LAST_ERROR.pop(uid, None)
-            except Exception as exc:  # noqa: BLE001 - parsing, cluster: o vigia continua com os outros
-                text = str(exc) if isinstance(exc, env.RemoteError) else f"{type(exc).__name__}: {exc}"  # já traduzido
-                log.warning("vigia: erro original de %s: %s", uid, exc)  # o aviso vai sem pasta remota, usuário e host
-                _report_error(db, settings, uid, env.scrub_remote(text, profile), errors, announce)
+        try:
+            for uid in group:
+                checked += 1
+                try:
+                    service.refresh_remote(db, settings, uid, conn=conn)
+                    _LAST_ERROR.pop(uid, None)
+                except Exception as exc:  # noqa: BLE001 - parsing, cluster: o vigia continua com os outros
+                    text = str(exc) if isinstance(exc, env.RemoteError) else f"{type(exc).__name__}: {exc}"  # já traduzido
+                    log.warning("vigia: erro original de %s: %s", uid, exc)  # o aviso vai sem pasta remota, usuário e host
+                    _report_error(db, settings, uid, env.scrub_remote(text, profile), errors, announce)
+        finally:
+            env.close(conn)  # Custos (#57 r1): uma sessão por rodada, fechada no fim; antes ficava aberta até sair do app
     return {"checked": checked, "errors": errors}
 
 
@@ -300,13 +303,18 @@ class Watcher:
             self.stopped.pop(uid, None)
             self.follow_fails.pop(uid, None)
 
+    def is_stopped(self, uid: str) -> bool:
+        """Venustas (#57 r1): a tela não promete seguir sozinho um envio que o vigia parou de acompanhar."""
+        with self._lock:
+            return uid in self.stopped
+
     def following(self, now: datetime | None = None) -> list[str]:
         """Envios sem fila que já pedem nova consulta (R7, G1). Os parados por erro ficam de fora até ``resume``."""
         state = self.app.state
         now = now or datetime.now(timezone.utc)
         out = []
         for uid, job, prof, created in _pending_rows(state.db):
-            if uid in self.stopped or not job:
+            if self.is_stopped(uid) or not job:
                 continue  # sem job: o envio ainda está começando (ou ficou sem confirmação, que a janela trata)
             try:
                 if queued(env.get_profile(state.settings, prof)):

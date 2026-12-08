@@ -52,6 +52,14 @@ export const sendNotSent = (r) => r.mode === "remote" && r.status === "failed" &
 const REMOTE_LIVE = ["submitted", "running", "collecting"];
 
 // L-4: o que dizer onde antes aparecia "Ainda não há resultados: falta calcular" depois de um envio. Olha só a
+// R7 (G1): frase do resumo conforme quem confere o envio (campo ``follow`` da API, routes/pipeline.py: _with_follow).
+export const FOLLOW_NOTES = {
+  auto: "O cálculo está no computador de cálculo. O PolyCalc confere o andamento sozinho, a cada poucos minutos; os resultados aparecem aqui quando ele terminar.",
+  stopped: "O PolyCalc parou de acompanhar sozinho. Abra o envio e clique em Atualizar andamento.",
+  off: "O cálculo foi enviado ao computador de cálculo. O PolyCalc não confere sozinho; para ver o andamento, abra o envio e clique em Atualizar andamento.",
+  queue: "O cálculo foi enviado à fila do computador de cálculo. O PolyCalc só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados (Avançado → Ambiente); para ver agora, abra o envio e clique em Atualizar andamento.",
+};
+
 // execução mais recente do estudo; null quando ela não muda a mensagem (sem execução, pacote, concluída).
 export function lastSendState(pipes, projectUid) {
   const last = (pipes || []).filter((p) => p.project_uid === projectUid)
@@ -67,11 +75,9 @@ export function lastSendState(pipes, projectUid) {
   }
   if (last.mode === "remote" && last.remote_job_id && REMOTE_LIVE.includes(last.status)) {
     // R7 (G1): sem fila, o vigia do servidor segue o envio sozinho e esta tela se relê (app.js: watchSend). Com fila,
-    // o fim vem pelo e-mail do escalonador ou pela consulta automática de Ambiente: a frase não promete mais que isso.
-    return { ...base, kind: "remote", title: "Acompanhar o cálculo",
-      note: last.auto_follow
-        ? "O cálculo está no computador de cálculo. O PolyCalc confere o andamento sozinho, a cada poucos minutos; os resultados aparecem aqui quando ele terminar."
-        : "O cálculo está na fila do computador de cálculo. O PolyCalc confere quando chega o e-mail da fila ou na consulta automática (Avançado → Ambiente); para ver agora, abra o envio e clique em Atualizar andamento." };
+    // o fim vem pelo e-mail do escalonador ou pela consulta automática de Ambiente, se ligados: a frase não promete
+    // mais que isso (Venustas, #57 r1). Parado ou sem vigia, só o botão confere.
+    return { ...base, kind: "remote", title: "Acompanhar o cálculo", note: FOLLOW_NOTES[last.follow] || FOLLOW_NOTES.off };
   }
   if (last.status === "failed") {
     return { ...base, kind: "failed", title: "O último cálculo falhou", note: "Abra a execução para ver o motivo e o que fazer." };

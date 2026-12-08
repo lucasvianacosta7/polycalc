@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,6 +26,7 @@ from .test_watcher import PROFILE, FakeConn, notifications, pipeline_row, remote
 
 pytest.importorskip("rdkit")
 
+ASSETS = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
 NO_QUEUE = {**PROFILE, "scheduler": "none"}  # mesmo nome ("pbs1"), sem fila
 OFFLINE = "Computador de cálculo fora do ar: não consegui falar com pbs1 para ver o andamento."
 DENIED = "O computador de cálculo pbs1 recusou o acesso (chave ou senha). Confira o perfil em Ambiente; o cálculo continua lá."
@@ -134,10 +136,97 @@ def test_one_check_per_send_at_a_time(world, monkeypatch):
     assert service.refresh_remote(world["db"], world["settings"], uid) == {"overall": "running"}, "liberada depois"
 
 
-def test_screens_learn_whether_the_send_is_followed(world):
+def test_screens_learn_who_checks_the_send(world):
+    """Venustas (#57 r1): a tela só diz "confere sozinho" quando o vigia existe e não parou; parado, sem vigia e com
+    fila têm texto próprio."""
     c = world["client"]
     _, uid = remote_pipeline(world)
-    assert c.get(f"/api/pipeline/{uid}").json()["auto_follow"] is True
-    assert [p["auto_follow"] for p in c.get("/api/pipeline").json() if p["uid"] == uid] == [True]
+
+    def seen():
+        one = c.get(f"/api/pipeline/{uid}").json()
+        listed = [(p["follow"], p["auto_follow"]) for p in c.get("/api/pipeline").json() if p["uid"] == uid]
+        assert listed == [(one["follow"], one["auto_follow"])]
+        return one["follow"], one["auto_follow"]
+
+    assert seen() == ("off", False), "sem vigia (POLYCALC_WATCH_SECONDS=0): ninguém confere sozinho"
+    w = Watcher(world["app"], 60)
+    world["app"].state.watcher = w
+    assert seen() == ("auto", True)
+    w.stopped[uid] = DENIED
+    assert seen() == ("stopped", False), "parou depois da recusa: a tela não promete seguir sozinho"
+    w.resume(uid)
+    assert seen() == ("auto", True)
     env.save_profile(world["settings"], PROFILE)
-    assert c.get(f"/api/pipeline/{uid}").json()["auto_follow"] is False
+    assert seen() == ("queue", False)
+
+
+def test_refresh_says_busy_instead_of_updated(world, monkeypatch):
+    """Venustas (#57 r1): com o vigia consultando o mesmo envio, o botão não diz "Andamento atualizado."."""
+    _, uid = remote_pipeline(world)
+    w = Watcher(world["app"], 60)
+    world["app"].state.watcher = w
+    w.stopped[uid] = DENIED
+    monkeypatch.setattr(service, "refresh_remote", lambda db, settings, u: {"busy": True})
+    assert world["client"].post(f"/api/pipeline/{uid}/refresh").json() == {"busy": True}
+    assert w.is_stopped(uid), "ocupado não é sucesso: o seguimento não volta"
+    js = (ASSETS / "pipeline.js").read_text(encoding="utf-8")
+    assert 'out?.busy ? "Já estou conferindo; o andamento aparece em instantes." : "Andamento atualizado."' in js
+    assert "WINDOW_FOLLOW[p.follow] || WINDOW_FOLLOW.off" in js, "janela: a frase segue o mesmo campo do resumo"
+    assert "O PolyCalc parou de acompanhar sozinho com a janela fechada" in js
+    assert "só confere sozinho se o e-mail da fila ou a consulta automática estiverem ligados" in js
+
+
+class _Closing(FakeConn):
+    def __init__(self):
+        super().__init__()
+        self.closed = 0
+
+    def close(self):
+        self.closed += 1
+
+
+def test_each_check_closes_the_connection_it_opened(world, monkeypatch):
+    """Custos (#57 r1): o paramiko não fecha sozinho; cada rodada do vigia e cada consulta da janela fecham a conexão."""
+    _, uid = remote_pipeline(world)
+    opened: list[_Closing] = []
+
+    def connect(profile):
+        opened.append(_Closing())
+        return opened[-1]
+
+    monkeypatch.setattr(env, "connect", connect)
+    watcher.check(world["db"], world["settings"], [uid])
+    assert [c.closed for c in opened] == [1], "vigia: uma conexão por rodada, fechada"
+    service.refresh_remote(world["db"], world["settings"], uid)
+    assert [c.closed for c in opened] == [1, 1], "janela: a consulta fecha a conexão que abriu"
+    mine = _Closing()
+    service.refresh_remote(world["db"], world["settings"], uid, conn=mine)
+    assert mine.closed == 0 and len(opened) == 2, "conexão de quem chamou: quem abriu fecha"
+
+    def broken(*args, **kwargs):
+        raise env.RemoteError(OFFLINE)
+
+    monkeypatch.setattr(service, "_refresh_on", broken)
+    with pytest.raises(env.RemoteError):
+        service.refresh_remote(world["db"], world["settings"], uid)
+    watcher.check(world["db"], world["settings"], [uid], announce=False)
+    assert [c.closed for c in opened] == [1, 1, 1, 1], "com erro também fecha"
+
+
+def test_paramiko_close_closes_sftp_and_client_even_if_one_fails():
+    calls = []
+
+    class Part:
+        def __init__(self, name, fail=False):
+            self.name, self.fail = name, fail
+
+        def close(self):
+            calls.append(self.name)
+            if self.fail:
+                raise OSError("já caiu")
+
+    conn = object.__new__(env.ParamikoSSH)
+    conn.sftp, conn.client = Part("sftp", fail=True), Part("client")
+    env.close(conn)
+    assert calls == ["sftp", "client"]
+    env.close(FakeConn())  # ssh do sistema: sem close, nada a fazer
