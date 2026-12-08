@@ -137,3 +137,17 @@ def test_r6_overview_shows_the_last_send_instead_of_missing_results(nav):
                                  "antigoTempo": "unconfirmed",
                                  "rodando": "remote", "concluido": None, "outroEstudo": None}
     assert nav["sendStep"] == {"title": "Conferir o último envio", "open": "PIPE-1", "button": "Abrir o envio →"}
+
+
+def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav):
+    """R7 (G1): "os resultados aparecem aqui" ficava parado sem a janela do envio aberta. Sem fila, o servidor segue o
+    envio sozinho e a tela se relê (a lista local, não a máquina) a cada 30 s; com fila, a frase diz quem confere."""
+    auto, queued = nav["followNotes"]
+    assert "confere o andamento sozinho" in auto and "aparecem aqui quando ele terminar" in auto
+    assert "e-mail da fila" in queued and "Atualizar andamento" in queued and "sozinho" not in queued
+    w = nav["watch"]
+    assert w["id"] == 77 and w["every"] == 30000 and w["intervals"] == 1
+    assert w["whileRunning"] == 0, "rodando: não redesenha"
+    assert w["whileModal"] == 0, "janela do envio aberta: espera"
+    assert w["after"] == 1, "terminou: redesenha uma vez"
+    assert w["nothingToWatch"] is None, "sem envio no computador de cálculo: nenhum laço"

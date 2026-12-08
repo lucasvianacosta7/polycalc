@@ -234,7 +234,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -327,10 +327,34 @@ const sendStates = {
   concluido: lastSendState([pipe({ status: "completed", remote_job_id: "1" })], "P"),
   outroEstudo: lastSendState([pipe({ status: "failed", project_uid: "Q" })], "P"),
 };
+// R7 (G1): o texto do envio diz quem confere o andamento (sem fila: o PolyCalc, sozinho; com fila: e-mail ou reserva).
+const followNotes = [lastSendState([pipe({ status: "running", remote_job_id: "iniciado", auto_follow: true })], "P").note,
+  lastSendState([pipe({ status: "running", remote_job_id: "4242", auto_follow: false })], "P").note];
+// R7 (G1): Visão geral e Resultados se releem enquanto o envio está no computador de cálculo e se redesenham quando ele
+// sai de "Acompanhar o cálculo"; com a janela do envio aberta, esperam ela fechar.
+const watch = await (async () => {
+  const ticks = [], realInterval = globalThis.setInterval;
+  globalThis.setInterval = (fn, ms) => { ticks.push([fn, ms]); return 77; };
+  const running = [pipe({ status: "running", remote_job_id: "iniciado", auto_follow: true })];
+  let answer = running, redraws = 0;
+  const get = async () => answer;
+  const id = await watchSend("P", () => { redraws += 1; }, { get });
+  await ticks[0][0]();
+  const whileRunning = redraws;
+  answer = [pipe({ status: "completed", remote_job_id: "iniciado" })];
+  modalEl.hidden = false;
+  await ticks[0][0]();
+  const whileModal = redraws;
+  modalEl.hidden = true;
+  await ticks[0][0]();
+  const nothingToWatch = await watchSend("P", () => {}, { get: async () => [pipe({ status: "failed" })] });
+  globalThis.setInterval = realInterval;
+  return { id, every: ticks[0][1], whileRunning, whileModal, after: redraws, nothingToWatch, intervals: ticks.length };
+})();
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
 console.log(JSON.stringify({
-  tabMap, nextSteps, progress, sendStates, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
+  tabMap, nextSteps, progress, sendStates, followNotes, watch, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

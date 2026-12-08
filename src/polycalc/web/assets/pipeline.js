@@ -1100,7 +1100,9 @@ export async function showPipeline(uid) {
       isRemoteWaiting(p) ? (remoteStopped
         ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
         : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento. ",
-          "Se fechar a janela, o cálculo continua, mas os resultados só chegam quando você abrir este envio de novo.")) : null,
+          p.auto_follow  // R7 (G1): sem fila, o vigia do servidor continua com a janela fechada
+            ? "Se fechar a janela, o PolyCalc continua conferindo sozinho, a cada poucos minutos, e os resultados aparecem em Resultados."
+            : "Se fechar a janela, o cálculo continua; o PolyCalc confere quando chega o e-mail da fila ou na consulta automática (Avançado → Ambiente).")) : null,
       packageReady() || unsent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
       h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
         h("summary", {}, "Detalhes técnicos (etapas)"),

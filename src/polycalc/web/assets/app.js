@@ -474,6 +474,30 @@ async function viewProject(uid, id = "overview") {
     tracking: (p, b) => tabTracking(p, b, { showRun, poll: (fn, ms) => state.pollers.add(setInterval(fn, ms)) }),
     results: tabAnalysis, data: tabDatasets };
   await (views[sub || tab] || tabOverview)(project, body);
+  if (["overview", "results"].includes(sub || tab)) watchSend(project.uid, () => viewProject(uid, id));
+}
+
+// R7 (G1): Visão geral e Resultados diziam "os resultados aparecem aqui" e ficavam parados. Com um envio no computador
+// de cálculo, a tela relê a lista local a cada 30 s (o banco deste computador, não a máquina; quem consulta a máquina
+// é o vigia do servidor ou a janela do envio) e se redesenha quando o envio sai de "Acompanhar o cálculo". Com uma
+// janela aberta, espera ela fechar. A troca de rota limpa o laço (stopPollers).
+export const SEND_WATCH_MS = 30000;
+export async function watchSend(projectUid, redraw, { get = (u) => api.get(u), every = SEND_WATCH_MS } = {}) {
+  const read = () => get("/api/pipeline?limit=50").then((pipes) => lastSendState(pipes, projectUid)).catch(() => undefined);
+  const first = await read();
+  if (first?.kind !== "remote") return null;
+  const hash = location.hash;
+  const id = setInterval(async () => {
+    const now = await read();
+    if (now === undefined || (now?.kind === "remote" && now.uid === first.uid)) return;  // sem resposta ou igual
+    const modal = document.getElementById("modal");
+    if (modal && !modal.hidden) return;  // janela do envio aberta: redesenha depois
+    clearInterval(id);
+    state.pollers.delete(id);
+    if (location.hash === hash) redraw();
+  }, every);
+  state.pollers.add(id);
+  return id;
 }
 
 // UX v3: visão geral enxuta: um próximo passo (com botão grande), a trilha do estudo e as tarefas recentes.

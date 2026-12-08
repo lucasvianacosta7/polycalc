@@ -66,8 +66,12 @@ export function lastSendState(pipes, projectUid) {
     return { ...base, kind: "not_sent", title: "O último envio não começou", note: "Abra o envio para ver o motivo." };
   }
   if (last.mode === "remote" && last.remote_job_id && REMOTE_LIVE.includes(last.status)) {
+    // R7 (G1): sem fila, o vigia do servidor segue o envio sozinho e esta tela se relê (app.js: watchSend). Com fila,
+    // o fim vem pelo e-mail do escalonador ou pela consulta automática de Ambiente: a frase não promete mais que isso.
     return { ...base, kind: "remote", title: "Acompanhar o cálculo",
-      note: "O cálculo está no computador de cálculo. Para trazer os resultados, abra o envio e deixe a janela aberta: o PolyCalc só confere o andamento por ela." };
+      note: last.auto_follow
+        ? "O cálculo está no computador de cálculo. O PolyCalc confere o andamento sozinho, a cada poucos minutos; os resultados aparecem aqui quando ele terminar."
+        : "O cálculo está na fila do computador de cálculo. O PolyCalc confere quando chega o e-mail da fila ou na consulta automática (Avançado → Ambiente); para ver agora, abra o envio e clique em Atualizar andamento." };
   }
   if (last.status === "failed") {
     return { ...base, kind: "failed", title: "O último cálculo falhou", note: "Abra a execução para ver o motivo e o que fazer." };

@@ -85,22 +85,33 @@ def list_pipelines(request: Request, limit: int = 30):
         visible = access.visible_projects(user.user_uid if user else None).with_only_columns(Project.id)
         rows = s.scalars(select(PipelineRun).where(PipelineRun.project_id.in_(visible))
                          .order_by(PipelineRun.created_at.desc()).limit(limit))
-        return [P.pipeline_dict(p) for p in rows]
+        follow = P.auto_follow_profiles(request.app.state.settings)
+        return [_with_follow(P.pipeline_dict(p), follow) for p in rows]
+
+
+def _with_follow(d: dict, follow: set[str]) -> dict:
+    """R7 (G1): ``auto_follow`` diz se o PolyCalc segue este envio sozinho (perfil sem fila). A tela escolhe o texto."""
+    return {**d, "auto_follow": d["mode"] == "remote" and d["profile_name"] in follow}
 
 
 @router.get("/pipeline/{uid}")
 def get_pipeline(uid: str, request: Request):
     with request.app.state.db.session() as s:
         p = P.get_pipeline(s, uid)
-        return {**P.pipeline_dict(p), "run_warnings": P.run_warnings(s, p)}
+        follow = P.auto_follow_profiles(request.app.state.settings)
+        return {**_with_follow(P.pipeline_dict(p), follow), "run_warnings": P.run_warnings(s, p)}
 
 
 @router.post("/pipeline/{uid}/refresh")
 def refresh(uid: str, request: Request):
     try:
-        return P.refresh_remote(request.app.state.db, request.app.state.settings, uid)
+        out = P.refresh_remote(request.app.state.db, request.app.state.settings, uid)
     except env.RemoteError as exc:
         raise ServiceError(str(exc), code="REMOTE_ERROR") from exc
+    vigia = getattr(request.app.state, "watcher", None)
+    if vigia is not None and not out.get("busy"):
+        vigia.resume(uid)  # R7 (G1): atualizado à mão com sucesso, o seguimento automático volta
+    return out
 
 
 @router.get("/pipeline/{uid}/diagnosis")

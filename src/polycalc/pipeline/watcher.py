@@ -5,6 +5,9 @@ Quando o cluster é consultado:
 - quando chega o e-mail do Slurm/PBS daquele job (gatilho principal);
 - como reserva, se ligada em Ambiente: a primeira vez depois de uma fração do tempo pedido ao escalonador, e depois
   com intervalo que dobra até um teto (padrão: 50% do walltime, 2 h, até 12 h). Ligada por padrão só no Linux.
+- R7 (G1): computador de cálculo sem fila (sem e-mail de fim de job): o vigia segue o envio sozinho, com intervalo que
+  cresce com a idade do envio (um décimo dela, de 1 a 15 min). Para no primeiro erro que não seja "fora do ar" e depois
+  de 3 "fora do ar" seguidos, como a janela do envio; volta quando o andamento é atualizado à mão.
 Os pipelines do mesmo perfil são consultados com uma conexão só. O trabalho de verdade (ler status, baixar,
 importar, montar a tabela, avisar) está em ``service.refresh_remote``.
 """
@@ -33,6 +36,8 @@ FAIL_STATES = ("FAILED", "TIMEOUT", "CANCELLED", "OUT_OF_MEMORY", "NODE_FAIL", "
                "NOT_IN_QUEUE")
 PENDING = ("submitted", "running")
 MAIL_SECONDS = 60  # leitura da caixa de e-mail (IMAP, não o cluster)
+FOLLOW_MIN_S, FOLLOW_MAX_S = 60.0, 900.0  # envio sem fila (R7, G1): entre 1 e 15 min
+FOLLOW_TRIES = 3  # "fora do ar" seguidos antes de parar (a janela do envio usa o mesmo número)
 _LAST_ERROR: dict[str, str] = {}
 
 
@@ -98,6 +103,22 @@ def scheduler_state(conn, profile: dict, job_id: str | None) -> str | None:
 
 def is_failure(state: str | None) -> bool:
     return bool(state) and cast(str, state).split()[0] in FAIL_STATES
+
+
+def queued(profile: dict) -> bool:
+    """Perfil com escalonador (Slurm ou PBS). Sem fila, o run.sh roda direto na máquina e não há e-mail de fim de job."""
+    return (profile.get("scheduler") or "slurm") in ("slurm", "pbs")
+
+
+def follow_interval(age_s: float) -> float:
+    """Intervalo (s) entre consultas de um envio sem fila: um décimo da idade do envio, de 1 a 15 min. Um cálculo de
+    minutos é visto em minutos; um de horas não faz a máquina responder a cada minuto."""
+    return min(FOLLOW_MAX_S, max(FOLLOW_MIN_S, age_s / 10))
+
+
+def is_offline_message(message: str) -> bool:
+    """Erro que a janela também trata como passageiro (máquina ou rede fora do ar): vale tentar de novo."""
+    return message.startswith("Computador de cálculo fora do ar")
 
 
 # --------------------------------------------------------------------------- #
@@ -182,22 +203,26 @@ def _pending_rows(db: Database) -> list[tuple]:
         return [tuple(r) for r in rows]
 
 
-def _report_error(db: Database, settings: Settings, uid: str, message: str, errors: list) -> None:
-    errors.append({"pipeline_uid": uid, "error": message})
-    log.warning("vigia: falha ao consultar %s: %s", uid, message)
-    if _LAST_ERROR.get(uid) == message:  # o mesmo problema não vira um aviso por consulta
-        return
-    _LAST_ERROR[uid] = message
+def _notice(db: Database, settings: Settings, uid: str, title: str, message: str) -> None:
     with db.session() as s:
         p = s.query(PipelineRun).filter_by(uid=uid).one()
         name, project_uid = p.name, s.get(Project, p.project_id).uid
-    notify.add(settings, "watch_error", f"{name}: não consegui consultar o cluster",
-               f"{message.rstrip('.')}. Tento de novo na próxima consulta.", project_uid=project_uid, pipeline_uid=uid,
+    notify.add(settings, "watch_error", f"{name}: {title}", message, project_uid=project_uid, pipeline_uid=uid,
                link=f"#/p/{project_uid}")
 
 
-def check(db: Database, settings: Settings, uids: list[str]) -> dict:
-    """Consulta os pipelines dados, com uma conexão por perfil de cluster. Erro de um não impede os outros."""
+def _report_error(db: Database, settings: Settings, uid: str, message: str, errors: list, announce: bool = True) -> None:
+    errors.append({"pipeline_uid": uid, "error": message})
+    log.warning("vigia: falha ao consultar %s: %s", uid, message)
+    if not announce or _LAST_ERROR.get(uid) == message:  # o mesmo problema não vira um aviso por consulta
+        return
+    _LAST_ERROR[uid] = message
+    _notice(db, settings, uid, "não consegui consultar o cluster", f"{message.rstrip('.')}. Tento de novo na próxima consulta.")
+
+
+def check(db: Database, settings: Settings, uids: list[str], announce: bool = True) -> dict:
+    """Consulta os pipelines dados, com uma conexão por perfil de cluster. Erro de um não impede os outros.
+    ``announce=False``: quem chama decide o aviso (o seguimento sem fila só avisa quando para)."""
     profiles = {uid: prof for uid, _j, prof, _c in _pending_rows(db) if uid in set(uids)}
     by_profile: dict[str, list[str]] = {}
     for uid in uids:
@@ -213,7 +238,7 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
         except Exception as exc:  # noqa: BLE001 - perfil bloqueado, rede, chave
             log.warning("vigia: conexão com o perfil %s falhou: %s", name, exc)  # original só no log local
             for uid in group:  # aviso em português e sem host, como na janela (o texto do ssh pode citar usuário@host)
-                _report_error(db, settings, uid, env.status_error_message(exc, name), errors)
+                _report_error(db, settings, uid, env.status_error_message(exc, name), errors, announce)
             continue
         for uid in group:
             checked += 1
@@ -223,7 +248,7 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
             except Exception as exc:  # noqa: BLE001 - parsing, cluster: o vigia continua com os outros
                 text = str(exc) if isinstance(exc, env.RemoteError) else f"{type(exc).__name__}: {exc}"  # já traduzido
                 log.warning("vigia: erro original de %s: %s", uid, exc)  # o aviso vai sem pasta remota, usuário e host
-                _report_error(db, settings, uid, env.scrub_remote(text, profile), errors)
+                _report_error(db, settings, uid, env.scrub_remote(text, profile), errors, announce)
     return {"checked": checked, "errors": errors}
 
 
@@ -252,6 +277,11 @@ class Watcher:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="polycalc-watcher", daemon=True)
         self.history: dict[str, tuple[datetime, int]] = {}  # pipeline -> (última consulta, nº de consultas)
+        # R7 (G1): seguimento dos envios sem fila. Última consulta, "fora do ar" seguidos e o motivo de ter parado.
+        self.follow_last: dict[str, datetime] = {}
+        self.follow_fails: dict[str, int] = {}
+        self.stopped: dict[str, str] = {}
+        self._lock = threading.Lock()
 
     def start(self) -> None:
         self._thread.start()
@@ -263,6 +293,51 @@ class Watcher:
         now = datetime.now(timezone.utc)
         for uid in uids:
             self.history[uid] = (now, self.history.get(uid, (None, 0))[1] + 1)
+
+    def resume(self, uid: str) -> None:
+        """O andamento foi atualizado à mão com sucesso: o seguimento automático volta (como na janela do envio)."""
+        with self._lock:
+            self.stopped.pop(uid, None)
+            self.follow_fails.pop(uid, None)
+
+    def following(self, now: datetime | None = None) -> list[str]:
+        """Envios sem fila que já pedem nova consulta (R7, G1). Os parados por erro ficam de fora até ``resume``."""
+        state = self.app.state
+        now = now or datetime.now(timezone.utc)
+        out = []
+        for uid, job, prof, created in _pending_rows(state.db):
+            if uid in self.stopped or not job:
+                continue  # sem job: o envio ainda está começando (ou ficou sem confirmação, que a janela trata)
+            try:
+                if queued(env.get_profile(state.settings, prof)):
+                    continue  # com fila: e-mail do escalonador e consulta de reserva, como antes
+            except ValueError:
+                continue  # perfil apagado: a janela do envio explica
+            last = self.follow_last.get(uid, _aware(created))
+            if (now - last).total_seconds() >= follow_interval((now - _aware(created)).total_seconds()):
+                out.append(uid)
+        return out
+
+    def follow(self, uids: list[str]) -> None:
+        """Consulta os envios sem fila e aplica as travas da janela: para no 1º erro que não seja "fora do ar" e depois
+        de FOLLOW_TRIES "fora do ar" seguidos, com um aviso só (o de parar)."""
+        state = self.app.state
+        result = check(state.db, state.settings, uids, announce=False)
+        failed = {e["pipeline_uid"]: e["error"] for e in result["errors"]}
+        now = datetime.now(timezone.utc)
+        for uid in uids:
+            self.follow_last[uid] = now
+            message = failed.get(uid)
+            with self._lock:
+                if message is None:
+                    self.follow_fails.pop(uid, None)
+                    continue
+                self.follow_fails[uid] = self.follow_fails.get(uid, 0) + 1
+                if is_offline_message(message) and self.follow_fails[uid] < FOLLOW_TRIES:
+                    continue
+                self.stopped[uid] = message
+            _notice(state.db, state.settings, uid, "parei de acompanhar o cálculo sozinho",
+                    f"{message.rstrip('.')}. Para tentar de novo, abra o envio e clique em Atualizar andamento.")
 
     def due(self, now: datetime | None = None) -> list[str]:
         state = self.app.state
@@ -305,5 +380,8 @@ class Watcher:
                 if due:
                     check(state.db, state.settings, due)
                     self._record(due)
+                follow = self.following()
+                if follow:
+                    self.follow(follow)
             except Exception:  # noqa: BLE001
                 log.exception("vigia: rodada falhou")

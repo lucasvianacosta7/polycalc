@@ -117,6 +117,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Resultado que chega sozinho (R7, G1): num computador de cálculo sem fila, o PolyCalc segue o envio com a janela
+  fechada. O vigia consulta a máquina com intervalo que cresce com a idade do envio (um décimo dela, de 1 a 15 min),
+  baixa e importa quando termina. As travas são as da janela: para no primeiro erro que não seja "fora do ar" e
+  depois de 3 "fora do ar" seguidos, com um aviso só, e volta quando o andamento é atualizado à mão. Visão geral e
+  Resultados se releem a cada 30 s (a lista deste computador, não a máquina) e se redesenham quando o envio termina.
+  Uma consulta por envio de cada vez (janela e vigia juntos não baixam duas vezes). Com fila, nada muda: o fim vem
+  pelo e-mail do escalonador ou pela consulta automática de Ambiente, e a tela diz isso.
 - Telas (R7): o visor "Arquivos do pacote" esconde caminhos, usuário e endereço nas saídas dos programas (só na
   tela; o arquivo não muda); as pontas da unidade também se escolhem pelo teclado (Tab, Enter ou espaço), com dica de
   onde ficam e aviso quando uma delas está num CH₃ de unidade com anel; "1 unidade" no singular; a janela e o resumo

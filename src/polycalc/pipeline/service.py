@@ -9,6 +9,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import threading
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -90,6 +91,18 @@ def pipeline_dict(p: PipelineRun) -> dict:
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "finished_at": p.finished_at.isoformat() if p.finished_at else None,
     }
+
+
+def auto_follow_profiles(settings: Settings) -> set[str]:
+    """Perfis sem fila: o vigia segue os envios deles sozinho (R7, G1). Com fila, o fim vem pelo e-mail do escalonador
+    ou pela consulta de reserva de Ambiente; a tela diz qual dos dois vale."""
+    from .watcher import queued  # import tardio: o vigia usa este módulo
+
+    try:
+        profiles = env.list_profiles(settings)
+    except (OSError, ValueError):
+        return set()
+    return {str(p["name"]) for p in profiles if not queued(p)}
 
 
 def get_pipeline(s, uid: str) -> PipelineRun:
@@ -1594,11 +1607,30 @@ def _remote_status(conn, remote_dir: str, dirs: dict, config: dict) -> tuple[str
     return overall, status
 
 
+_REFRESHING: set[str] = set()
+_REFRESHING_LOCK = threading.Lock()
+
+
 def refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> dict:
     """Consulta o cluster; quando o pacote termina, baixa e importa os resultados. ``conn``: conexão já aberta (vigia).
 
     Falha de conexão ou de leitura vira ``RemoteError`` em português, sem usuário, host nem IP (a tela mostra o texto;
-    o original fica no log local)."""
+    o original fica no log local).
+
+    R7 (G1): com o vigia seguindo os envios sem fila, a janela aberta e o vigia podem consultar o mesmo envio ao mesmo
+    tempo. Uma consulta por envio: a segunda volta na hora com ``busy`` (a primeira baixa e importa uma vez só)."""
+    with _REFRESHING_LOCK:
+        if uid in _REFRESHING:
+            return {"busy": True}
+        _REFRESHING.add(uid)
+    try:
+        return _refresh_remote_scrubbed(db, settings, uid, conn)
+    finally:
+        with _REFRESHING_LOCK:
+            _REFRESHING.discard(uid)
+
+
+def _refresh_remote_scrubbed(db: Database, settings: Settings, uid: str, conn=None) -> dict:
     try:
         return _refresh_remote(db, settings, uid, conn)
     except (env.RemoteError, subprocess.TimeoutExpired, OSError) as exc:
