@@ -221,6 +221,9 @@ def test_r7_m_venustas_59_r1_send_state_follows_the_send_over_time(nav):
     assert "Cálculo no computador de cálculo" not in data["done"]
     assert "Cálculo concluído: recarregue a página para ver.Abrir o envio" in data["done"]
     assert "Envio não confirmado, pode estar rodando.Abrir o envio" in data["unconfirmed"]
+    # Venustas (#59 r3): reenvio com correção ("Preparando") não vira "Cálculo null"
+    assert "null" not in data["resend"]
+    assert "O envio mudou: recarregue a página para ver.Abrir o envio" in data["resend"]
     assert data["unconfirmed"].count("Rodar em Novo cálculo") == 1, "não confirmado: só o MD (fora do envio) manda rodar"
     assert data["done"].count("Rodar em Novo cálculo") == 1, "terminou: só o MD (fora do envio) manda rodar"
     assert data["kept"], "a aba não foi redesenhada: a caixa marcada é a mesma"

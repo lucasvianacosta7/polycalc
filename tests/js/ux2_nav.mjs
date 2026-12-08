@@ -397,6 +397,21 @@ globalThis.setInterval = realLiveInterval;
   await route();
   await settle(); await settle();
   livePages.dataLive.unconfirmed = appEl.textContent;
+  // Venustas (#59 r3): o reenvio com correção passa por "Preparando", que sendOutcome não traduz: nada de "Cálculo null".
+  PIPE_LIST = [LIVE, PIPE_FAIL];
+  const resendTicks = [];
+  globalThis.setInterval = (fn) => { resendTicks.push(fn); return 1; };
+  globalThis.location.hash = "#/p/PRJ-SINT1/data";
+  await route();
+  await settle(); await settle();
+  globalThis.setInterval = realLiveInterval;
+  PIPE_LIST = [{ ...LIVE, status: "collecting" }, PIPE_FAIL];
+  for (const fn of resendTicks) await fn();
+  await settle();
+  PIPE_LIST = [{ ...LIVE, status: "preparing" }, PIPE_FAIL];
+  for (const fn of resendTicks) await fn();
+  await settle();
+  livePages.dataLive.resend = appEl.textContent;
 }
 PIPE_LIST = [PIPE_FAIL]; JOBS = [];
 const { liveSendsCard, liveSendsBlock } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);

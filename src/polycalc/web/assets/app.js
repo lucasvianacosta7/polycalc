@@ -1132,7 +1132,7 @@ function missingResultLink(m, project, sends = [], pipes = [], ended = null) {
   const other = unsure || ended;
   if (other) {
     const text = unsure ? "Envio não confirmado, pode estar rodando." : other.status === "failed" ? "O cálculo falhou."
-      : `Cálculo ${sendOutcome(other)}: recarregue a página para ver.`;
+      : sendOutcome(other) ? `Cálculo ${sendOutcome(other)}: recarregue a página para ver.` : "O envio mudou: recarregue a página para ver.";
     return h("span", { class: "row small" }, text,
       h("button", { type: "button", class: "link small", "aria-label": `Abrir o envio: ${m.name}`, "data-focus": `send:${m.id}`,
         onclick: () => showPipeline(other.uid) }, "Abrir o envio"));
