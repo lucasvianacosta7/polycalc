@@ -18,6 +18,7 @@ Cada etapa grava ``.polycalc_status`` (running | completed | failed | skipped) e
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 from typing import cast
@@ -162,6 +163,28 @@ def _solvent_list(value) -> list[str]:
     return [x.strip().lower() for x in str(value or "").split(",") if re.fullmatch(r"[A-Za-z0-9]+", x.strip() or "-")]
 
 
+XTB_IMAG_TOL_CM = 5.0   # o corte do próprio xtb para gravar a geometria distorcida (xtbhess.xyz)
+ORCA_IMAG_TOL_CM = 0.0  # o ORCA marca como imaginária qualquer frequência negativa
+IMAG_TOL_MAX_CM = 1000.0  # teto do que chega ao run.sh (valor fora disso não é tolerância, é engano de digitação)
+IMAG_COUNT_MAX = 1000
+
+
+def _imag_limits(prm: dict, default_tol: float) -> str:
+    """Tolerância (cm⁻¹) e número de modos imaginários aceitos, do pacote de padrões; sem eles, o critério do programa."""
+    def finite(value) -> float | None:
+        try:
+            out = float(value)
+        except (TypeError, ValueError):
+            return None
+        return out if math.isfinite(out) else None
+
+    tol = finite(prm.get("imag_tol_cm"))
+    count = finite(prm.get("imag_max_count"))
+    tol = default_tol if tol is None else min(max(0.0, tol), IMAG_TOL_MAX_CM)
+    n = 0 if count is None else min(max(0, int(count)), IMAG_COUNT_MAX)
+    return f"{tol:g} {n}"
+
+
 def xtb_stage_script(prm: dict) -> str:
     """Etapa xTB: (GFN-FF antes, para N grande) → otimização com reinício até convergir → --ohess (N pequeno) → IP/EA.
 
@@ -169,7 +192,8 @@ def xtb_stage_script(prm: dict) -> str:
     arquivo NOT_CONVERGED. Cada tentativa fica em ``xtb_<i>.out``; ``xtb.out`` é a última (a que o PolyCalc lê).
     """
     lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", "ulimit -s unlimited 2>/dev/null || true",
-             _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")]
+             _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz"),
+             "rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log"]
     if prm["method"] == "gxtb":
         lines += [
             f'echo {int(prm["charge"])} > .CHRG',
@@ -222,6 +246,9 @@ def xtb_stage_script(prm: dict) -> str:
             "      echo reoptimized > .polycalc_hessian",
             "    fi",
             "  else echo ok > .polycalc_hessian; fi",
+            # Portão de liberação: a geometria semeada é a do hess (ok/imaginary) ou a do hess2 (reoptimized)
+            '  if [ "$(cat .polycalc_hessian)" = reoptimized ]; then hd=hess2; else hd=hess; fi',
+            f'  freq_gate "$hd/g98.out" g98 {_imag_limits(prm, XTB_IMAG_TOL_CM)} || exit 1',  # o set -e não vale aqui
             "fi",
         ]
     if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
@@ -553,6 +580,7 @@ def orca_stage_script(stage: str, prm: dict) -> str:
     keep = " ".join(f'"$w"/{pattern}' for pattern in ORCA_KEEP)
     return "\n".join([
         start,
+        *(["rm -f .polycalc_freq_gate polycalc_freq.log"] if stage == "dft" else []),
         'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
         f'  rm -rf "$w"; mkdir -p "$w" && cp {name}.inp geom.xyz "$w"/',
@@ -562,7 +590,10 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         "else",
         f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err {BUSY_OR_FAIL}',
         "fi",
-        f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out", check])
+        # o set -e não vale dentro da função da etapa: cada conferência sai sozinha, e o portão só roda depois do término normal
+        f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out || exit 1", f"{check} || exit 1",
+        *([f"if grep -qiE '^!(.*[[:space:]])?(num)?freq([[:space:]]|$)' {name}.inp; then freq_gate {name}.out orca "
+           f"{_imag_limits(prm, ORCA_IMAG_TOL_CM)} || exit 1; fi"] if stage == "dft" else [])])
 
 
 # --------------------------------------------------------------------------- #
@@ -581,6 +612,29 @@ DFTBPLUS="${{DFTBPLUS:-dftb+}}"
 ORCA="${{ORCA:-orca}}"   # o ORCA paralelo exige o caminho absoluto do executável
 ROOT="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
 echo "running" > "$ROOT/.polycalc_status"
+
+freq_gate() {{   # $1 = saída com as frequências, $2 = formato (g98 | orca), $3 = tolerância em cm-1, $4 = máximo aceito
+  local src="$1" fmt="$2" tol="$3" maxn="$4" b=0 n=0 v=""
+  # b = blocos de frequências achados (0 = saída sem frequências), n = modos além da tolerância, v = os valores;
+  # no ORCA vale o último bloco (o da geometria final)
+  if [ -s "$src" ]; then
+    read -r b n v <<< "$(LC_ALL=C awk -v f="$fmt" -v tol="$tol" '
+      f == "g98" && /Frequencies --/ {{ b++; for (i = 3; i <= NF; i++) if ($i + 0 < -tol) {{ n++; v = v " " $i }} }}
+      f == "orca" && /VIBRATIONAL FREQUENCIES/ {{ b++; n = 0; v = "" }}
+      f == "orca" && b && $1 ~ /^[0-9]+:$/ && $3 == "cm**-1" {{ if ($2 + 0 < -tol) {{ n++; v = v " " $2 }} }}
+      END {{ printf "%d %d%s\\n", b, n, v }}' "$src")"
+  fi
+  if [ "${{b:-0}}" = 0 ]; then
+    printf 'source=%s\\ntol_cm=%s\\nmax_count=%s\\ncount=\\nimaginary_cm=\\nverdict=missing\\n' "$src" "$tol" "$maxn" > .polycalc_freq_gate
+    echo "POLYCALC_FREQ_MISSING: a análise vibracional foi pedida, mas $src não tem as frequências. A geometria não seguiu para as etapas seguintes." | tee polycalc_freq.log
+    return 1
+  fi
+  printf 'source=%s\\ntol_cm=%s\\nmax_count=%s\\ncount=%s\\nimaginary_cm=%s\\n' "$src" "$tol" "$maxn" "$n" "$v" > .polycalc_freq_gate
+  if [ "$n" -le "$maxn" ]; then echo "verdict=pass" >> .polycalc_freq_gate; return 0; fi
+  echo "verdict=reject" >> .polycalc_freq_gate
+  echo "POLYCALC_FREQ_REJECT: $n modo(s) imaginário(s) além de $tol cm-1 ($v); esta etapa aceita até $maxn. A geometria não seguiu para as etapas seguintes." | tee polycalc_freq.log
+  return 1
+}}
 
 run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requisitos, $4 = função
   local mol="$1" dir="$2" deps="$3" fn="$4"

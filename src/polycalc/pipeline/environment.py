@@ -347,13 +347,16 @@ FETCH_PATTERNS = {
                 # R6 (Venustas): o quadrupolo na geometria centrada (#46) é lido de quad.out e conferido em
                 # quad/input.xyz; o motivo de não ter centrado fica no xtb.err. Sem os três, o cálculo remoto padrão
                 # voltava com o aviso de origem.
-                "quad.out", "quad/input.xyz", "xtb.err"),
+                "quad.out", "quad/input.xyz", "xtb.err",
+                # Portão de frequências: o caráter de cada modo imaginário é lido da saída da hessiana do xtb.
+                "g98.out"),
     "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
                   "*.hsd", "*.trj", "*.json"),
     "full": None,
 }
 # Só depois de uma falha (E17), e não é escolha do usuário: logs de erro do programa e do escalonador.
-DIAGNOSIS_PATTERNS = (".polycalc_status", "*.err", "*.log", "slurm-*.out", "pc-*.o*")
+# hess*/hess.out: onde o --ohess do xTB diz por que parou (SCC, memória); só vem depois de uma falha.
+DIAGNOSIS_PATTERNS = (".polycalc_status", "*.err", "*.log", "slurm-*.out", "pc-*.o*", "hess/hess.out", "hess2/hess.out")
 RESULT_MAX_MB = 20
 
 

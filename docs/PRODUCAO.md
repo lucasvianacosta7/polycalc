@@ -63,16 +63,33 @@ energia, a diferença syn − anti e a partida preferida. Os outros N registram 
 | GFN-FF antes, a partir de N | otimização GFN-FF antes do método escolhido, em cadeias longas |
 | Frequências (--ohess) até N | `--ohess tight`; com frequência imaginária, reotimiza a partir de `xtbhess.xyz` |
 | IP/EA também em solvente (ALPB) | repete o `--vipea` com ALPB na mesma geometria, que continua em gás |
+| Portão de frequências: tolerância / imaginárias aceitas | ver abaixo; os valores do laboratório vêm do pacote de padrões local |
 
 **Portão C**: a mensagem `GEOMETRY OPTIMIZATION CONVERGED` precisa estar na última tentativa, sem o arquivo
-`NOT_CONVERGED`. Também exige gap positivo, fórmula e conectividade preservadas e nenhuma frequência imaginária
-restante. Ficam registrados o gradiente final, os ciclos, as tentativas e o tempo de parede.
+`NOT_CONVERGED`. Também exige gap positivo, fórmula e conectividade preservadas e passar no portão de frequências
+(quando o `--ohess` roda). Ficam registrados o gradiente final, os ciclos, as tentativas e o tempo de parede.
+
+**Portão de frequências** (xTB com `--ohess`, DFT com `Opt Freq`): o `run.sh` conta os modos imaginários com módulo
+acima da tolerância e reprova a geometria quando passam do número aceito, ou quando a saída não tem as frequências.
+Reprovada, a etapa falha, as etapas que usariam a geometria ficam como puladas e o diagnóstico mostra "Geometria
+reprovada no portão de frequências" (sem correção automática: reenviar igual dá o mesmo resultado). Sem frequências na
+saída, o diagnóstico mostra "Frequências não gravadas", a menos que outra regra explique a parada do programa (memória,
+SCF, SCC do `--ohess`): aí vale a correção dessa regra. No DFT, o portão só roda depois do término normal do ORCA. O
+caráter usa o deslocamento cartesiano de cada átomo (o das saídas), não o ponderado pela massa. O cálculo
+importado traz o número, os valores e o caráter de cada modo: **rotação de metila** (metade ou mais do deslocamento
+nos CH₃), **torção entre anéis** (metade ou mais nos anéis, repartida entre dois sistemas de anéis ou mais, cada um
+com pelo menos 15%) ou **outro**, com os átomos que mais se movem. O manifesto ganha as colunas
+`imaginarias_alem_da_tolerancia` e `carater_modos_imaginarios`. Os dois limites são parâmetros da etapa
+(`xtb.imag_tol_cm`, `xtb.imag_max_count`, `dft.imag_tol_cm`, `dft.imag_max_count`); sem o pacote de padrões, valem
+os critérios dos programas: 5 cm⁻¹ no xtb (o corte com que ele grava `xtbhess.xyz`) e qualquer negativa no ORCA,
+com zero aceitas. O caráter só descreve o modo; quem aprova ou reprova é o limite.
 
 ## Estágios 4 a 6: DFT, sTDA e TD-DFT
 
 - **DFT**: `Frequências até N` transforma `Opt` em `Opt Freq` para N pequeno. `Máx. ciclos da otimização` vira
   `%geom MaxIter`. Também é possível ligar a base auxiliar e a análise de estabilidade.
-  **Portão D**: `THE OPTIMIZATION HAS CONVERGED`, terminação normal, conectividade preservada e zero imaginárias.
+  **Portão D**: `THE OPTIMIZATION HAS CONVERGED`, terminação normal, conectividade preservada e, com `Freq`, o portão
+  de frequências (acima).
 - **sTDA**: o método `os dois` roda sTDA e sTD-DFT (`-rpa`) sobre a mesma função de onda e importa dois cálculos.
 - **TD-DFT**: base auxiliar (ex.: `def2/J`), estabilidade do SCF (`STABPerform`) e NTO (`DoNTO`, `NTOStates`).
   `Cadeia maior a partir de N` troca a base e o número de raízes a partir daquele N. `Modo` também oferece sTDA e
