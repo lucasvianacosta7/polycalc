@@ -157,7 +157,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (também do .zip), não entra como resultado importado: o aviso diz quais etapas ficaram sem o arquivo, o diagnóstico
   mostra "Etapa terminou sem resultado" e o botão "Tentar de novo" roda só essas etapas, sem mudar parâmetros. Se nada
   além da geometria inicial voltou, o pipeline fica "Falhou". Os avisos de ocupado e sem resultado da tentativa
-  anterior são apagados antes de a etapa rodar de novo. No `run.ps1` (Windows), a varredura torsional, que só roda no
+  anterior são apagados antes de a etapa rodar de novo. A frase das etapas sem resultado vale só para a última
+  importação (sai quando a etapa dá certo) e, com o pacote ainda por terminar, manda rodar o `run.sh` outra vez e
+  trazer a pasta ou o .zip de volta. No `run.ps1` (Windows), a varredura torsional, que só roda no
   `run.sh`, fica marcada como não aplicável.
 - Depois de enviar (R7, M4): o passo 3 segue o estado real do que foi pedido, relido a cada 3 s enquanto ele pode
   mudar (a cada 30 s depois de "Enviado", até terminar ou falhar): "Enviando…", "✓ Enviado ao computador de cálculo"

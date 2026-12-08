@@ -1099,15 +1099,21 @@ def _release_stage(folder: Path, was: str) -> None:
     (folder / ".polycalc_status").write_text("failed\n")
 
 
-def no_result_message(stages: list[str]) -> str:
-    return (f"{len(stages)} etapa(s) ficaram sem o arquivo de resultado ({', '.join(stages[:6])}"
-            f"{', …' if len(stages) > 6 else ''}). Elas não contam como concluídas. Para rodar de novo, abra este "
-            "cálculo e veja o Diagnóstico.")
+NO_RESULT_MARK = "etapa(s) ficaram sem o arquivo de resultado ("
+
+
+def no_result_message(stages: list[str], package_pending: bool = False) -> str:
+    """``package_pending``: pacote ainda com etapas por rodar ("falta calcular"); ali o Diagnóstico não aparece."""
+    again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
+             else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
+    return (f"{len(stages)} {NO_RESULT_MARK}{', '.join(stages[:6])}"
+            f"{', …' if len(stages) > 6 else ''}). Elas não contam como concluídas. {again}")
 
 
 def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
     """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado."""
-    message = no_result_message(result["no_result"]) if result.get("no_result") else None
+    message = (no_result_message(result["no_result"], package_pending=result.get("status") == "ready")
+               if result.get("no_result") else None)
     if result.get("status") == "failed":
         finalize(db, settings, uid, failure=message)
     else:
@@ -1143,6 +1149,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 continue
             if rerun is not None and f"{mol_dir}/{inputs.STAGE_DIRS[sid]}" not in rerun:
                 problems += status[mol_dir].get(sid) in ("failed", "skipped")
+                if status[mol_dir].get(sid) == "failed" and \
+                        (root / mol_dir / inputs.STAGE_DIRS[sid] / inputs.NO_RESULT_LOG).is_file():
+                    no_result.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")  # segue sem resultado
                 continue
             folder = root / mol_dir / inputs.STAGE_DIRS[sid]
             if (folder / ".not_applicable").is_file():
@@ -1240,11 +1249,14 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         pipe.run_uids = [*already, *new_runs]
         if series_bond_alerts:
             pipe.warnings = [*(pipe.warnings or []), *(f"{a['stage']}: {a['message']}" for a in series_bond_alerts)]
-        if no_result:
-            pipe.errors = [*(pipe.errors or []), no_result_message(no_result)]
         # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
         # o passo de trazer resultados); só vira concluído quando nada falta.
         missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
+        # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora).
+        errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e)]
+        if no_result:
+            errors.append(no_result_message(no_result, package_pending=mode == "package" and bool(missing)))
+        pipe.errors = errors
         if mode == "package" and missing:
             pipe.status = "ready"
         elif no_result and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
@@ -1264,7 +1276,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     except Exception as exc:  # noqa: BLE001
         logging.getLogger("polycalc.pipeline").warning("manifesto_calculos.csv não foi gravado: %s", exc)
     if announce:
-        finalize(db, settings, uid)
+        _finish(db, settings, uid, result)
     return result
 
 

@@ -242,13 +242,41 @@ def test_stage_the_run_script_marked_without_result_is_not_an_imported_result(tm
     assert again["no_result"] == [f"{next(iter(dirs))} · {P.NO_RESULT_NAME['xtb']}"] and again["imported"] == []
 
 
+# Etapa boa de mentira: a geometria da pré-otimização como resultado (a leitura vem da fixture clean_xtb_reader).
+GOOD_XTB = 'cp "$(dirname "$1")/00_ff/geom.xyz" "$1/xtbopt.xyz"; echo completed > "$1/.polycalc_status"\n'
+BAD_XTB = {"pending": 'echo pending > "$2/.polycalc_status"\n',
+           "marked": ('echo failed > "$2/.polycalc_status"; echo "POLYCALC_NO_RESULT: sem xtbopt.xyz." '
+                      '> "$2/polycalc_no_result.log"\n')}
+
+
+@pytest.fixture
+def clean_xtb_reader(monkeypatch):
+    """Leitura limpa da etapa xTB boa: sem ela, o cálculo bom sairia "failed" (não há xtb.out) e esconderia se a etapa
+    sem resultado conta como problema (Censor r2)."""
+    from polycalc.parsers.common import ParseResult
+
+    def read(sid, folder, **_kw):
+        parsed = ParseResult(module=sid)
+        parsed.add("total_energy_Eh", -10.0, "Eh", source_file="xtb.out")
+        return parsed, {"opt_xyz": folder / "xtbopt.xyz"}, None
+
+    monkeypatch.setattr(P, "_parse_stage", read)
+
+
+def _run_status(db, run_uid: str) -> str:
+    from polycalc.db import CalculationRun
+
+    with db.session() as s:
+        return s.query(CalculationRun).filter_by(uid=run_uid).one().status
+
+
 @pytest.mark.rdkit
 @requires_bash
-def test_partial_result_is_completed_with_warnings_and_names_only_the_missing_stage(tmp_path):
-    """Censor 1: um oligômero com resultado e outro sem; o pipeline não sai "completed"."""
-    run_sh = ("#!/usr/bin/env bash\nset -- */01_xtb\n"
-              'cp "$(dirname "$1")/00_ff/geom.xyz" "$1/xtbopt.xyz"; echo completed > "$1/.polycalc_status"\n'
-              'echo pending > "$2/.polycalc_status"\nexit 0\n')
+@pytest.mark.parametrize("bad_state", ["pending", "marked"])
+def test_partial_result_is_completed_with_warnings_and_names_only_the_missing_stage(tmp_path, bad_state,
+                                                                                    clean_xtb_reader):
+    """Censor 1 (r1 e r2): a etapa boa sai "completed"; só a sem resultado faz o pipeline não sair "completed"."""
+    run_sh = f"#!/usr/bin/env bash\nset -- */01_xtb\n{GOOD_XTB}{BAD_XTB[bad_state]}exit 0\n"
     settings, db, uid, root, dirs, config, ctx = _local(tmp_path, run_sh, n_units=(1, 2))
     good, bad = sorted(dirs)
     with db.session() as s:
@@ -257,8 +285,9 @@ def test_partial_result_is_completed_with_warnings_and_names_only_the_missing_st
     with db.session() as s:
         pipe = s.query(PipelineRun).filter_by(uid=uid).one()
         status, errors, runs = pipe.status, list(pipe.errors or []), list(pipe.run_uids or [])
-    assert outcome == status == "completed_with_warnings"
     assert len(runs) == len(before) + 1, "a etapa boa entra"
+    assert _run_status(db, runs[-1]) == "completed", "o aviso vem só da etapa sem resultado"
+    assert outcome == status == "completed_with_warnings"
     message = next(e for e in errors if "sem o arquivo de resultado" in e)
     assert f"{bad} · " in message and f"{good} · " not in message
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
@@ -321,3 +350,86 @@ def test_diagnosis_button_says_try_again_when_nothing_is_fixed():
                                     timeout=60).stdout)
     assert out == {"no_result": "Tentar de novo", "busy_no_result": "Tentar de novo",
                    "no_result_scf": "Corrigir e reenviar", "with_manual": "Corrigir o que dá e reenviar"}
+
+
+
+# ---------------------------------------------------------------- rodada 3 (Venustas r2: pacote trazido de volta)
+
+def _brought_back(tmp_path, run_sh: str, n_units=(1,)):
+    """Pacote rodado "lá fora" (o run.sh de mentira roda aqui) e trazido de volta: modo pacote, sem fim de job."""
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, run_sh, n_units=n_units)
+    with db.session() as s:
+        s.query(PipelineRun).filter_by(uid=uid).one().mode = "package"
+    subprocess.run(["bash", "run.sh"], cwd=root, check=True, capture_output=True)
+    return settings, db, uid, root, dirs
+
+
+def _errors(db, uid) -> list[str]:
+    with db.session() as s:
+        return list(s.query(PipelineRun).filter_by(uid=uid).one().errors or [])
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_package_brought_back_with_nothing_warns_that_it_failed(tmp_path):
+    settings, db, uid, root, dirs = _brought_back(tmp_path, f"#!/usr/bin/env bash\n{MARK_FAILED}exit 0\n")
+    assert P.import_results(db, settings, uid, root)["status"] == "failed"
+    notes = notify._read(settings)
+    assert [n["kind"] for n in notes] == ["failed"], notes
+    assert "1 etapa(s) ficaram sem o arquivo de resultado" in notes[0]["message"]
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_package_brought_back_in_part_says_what_is_missing(tmp_path, clean_xtb_reader):
+    run_sh = f"#!/usr/bin/env bash\nset -- */01_xtb\n{GOOD_XTB}{BAD_XTB['marked']}exit 0\n"
+    settings, db, uid, root, dirs = _brought_back(tmp_path, run_sh, n_units=(1, 2))
+    assert P.import_results(db, settings, uid, root)["status"] == "completed_with_warnings"
+    finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
+    assert len(finished) == 1 and finished[0]["message"].startswith("1 etapa(s) ficaram sem o arquivo de resultado")
+    assert "veja o Diagnóstico" in finished[0]["message"]
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_package_still_to_run_points_to_run_sh_not_to_the_diagnosis(tmp_path):
+    """Com etapa ainda por rodar, o cálculo fica "falta calcular": o Diagnóstico não aparece ali."""
+    run_sh = f"#!/usr/bin/env bash\nset -- */01_xtb\n{BAD_XTB['marked'].replace('$2', '$1')}exit 0\n"
+    settings, db, uid, root, dirs = _brought_back(tmp_path, run_sh, n_units=(1, 2))
+    assert P.import_results(db, settings, uid, root)["status"] == "ready"
+    message = next(e for e in _errors(db, uid) if "sem o arquivo de resultado" in e)
+    assert message.endswith("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta.")
+    assert "Diagnóstico" not in message
+    finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
+    assert finished and "rode `bash run.sh` outra vez" in finished[-1]["message"]
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_no_result_message_does_not_pile_up_and_leaves_when_the_stage_works(tmp_path, clean_xtb_reader):
+    settings, db, uid, root, dirs = _brought_back(tmp_path, f"#!/usr/bin/env bash\n{MARK_FAILED}exit 0\n")
+    for _ in range(2):
+        P.import_results(db, settings, uid, root, announce=False)
+    assert sum("sem o arquivo de resultado" in e for e in _errors(db, uid)) == 1
+    with db.session() as s:
+        s.query(PipelineRun).filter_by(uid=uid).one().errors = [*_errors(db, uid), "outro erro"]
+    (root / "run.sh").write_text(f"#!/usr/bin/env bash\nset -- */01_xtb\n{GOOD_XTB}exit 0\n")
+    subprocess.run(["bash", "run.sh"], cwd=root, check=True, capture_output=True)
+    (root / next(iter(dirs)) / "01_xtb" / inputs.NO_RESULT_LOG).unlink()   # o run.sh real apaga ao rodar de novo
+    assert P.import_results(db, settings, uid, root, announce=False)["no_result"] == []
+    assert _errors(db, uid) == ["outro erro"], "a frase sai; os outros erros ficam"
+
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_stage_left_out_of_a_resend_still_shows_it_has_no_result(tmp_path):
+    """A frase de uma importação anterior sai; a etapa que não rodou de novo e segue sem resultado continua nela."""
+    settings, db, uid, root, dirs = _brought_back(tmp_path, f"#!/usr/bin/env bash\n{MARK_FAILED}exit 0\n")
+    P.import_results(db, settings, uid, root, announce=False)
+    with db.session() as s:
+        pipe = s.query(PipelineRun).filter_by(uid=uid).one()
+        pipe.config = {**pipe.config, "corrections": [{"rerun": []}]}   # reenvio que não incluiu esta etapa
+    again = P.import_results(db, settings, uid, root, announce=False)
+    assert again["no_result"] == [f"{next(iter(dirs))} · {P.NO_RESULT_NAME['xtb']}"]
+    assert sum("sem o arquivo de resultado" in e for e in _errors(db, uid)) == 1
