@@ -34,3 +34,43 @@ export function stateLabel(status) {
   if (!state) return String(status);
   return STATE_LABEL[state] || EXTRA_LABEL[state] || String(status);
 }
+
+// ---------------------------------------------------------------------------
+// Estado do envio ao computador de cálculo (R6). Um lugar só para a janela da execução, a Visão geral e Resultados.
+// ---------------------------------------------------------------------------
+
+// Envio cujo início ficou sem resposta (fila ou conferência): o cálculo pode estar rodando. Censor (#51 r2, #53 r1): só
+// as mensagens de service._launch que começam por "Não consegui confirmar o início" contam; um sbatch recusado depois
+// da cópia é falha comum. Versões anteriores gravavam a exceção crua (TimeoutExpired): também conta.
+export const UNCONFIRMED_START = "Não consegui confirmar o início";
+export const sendUnconfirmed = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id
+  && (r.errors || []).some((e) => String(e).startsWith(UNCONFIRMED_START) || /^TimeoutExpired\b/.test(e));
+// Envio que falhou antes de o pacote ser copiado: nada rodou nem está na fila.
+export const sendNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !r.remote_dir
+  && !sendUnconfirmed(r);
+const REMOTE_LIVE = ["submitted", "running", "collecting"];
+
+// L-4: o que dizer onde antes aparecia "Ainda não há resultados: falta calcular" depois de um envio. Olha só a
+// execução mais recente do estudo; null quando ela não muda a mensagem (sem execução, pacote, concluída).
+export function lastSendState(pipes, projectUid) {
+  const last = (pipes || []).filter((p) => p.project_uid === projectUid)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  if (!last) return null;
+  const base = { uid: last.uid, name: last.name };
+  if (sendUnconfirmed(last)) {
+    return { ...base, kind: "unconfirmed", title: "Conferir o último envio",
+      note: "O pacote foi para o computador de cálculo, mas o início não foi confirmado: o cálculo pode estar rodando. Abra o envio e clique em Atualizar andamento antes de enviar de novo." };
+  }
+  if (sendNotSent(last)) {
+    return { ...base, kind: "not_sent", title: "O último envio não foi feito",
+      note: "O pacote não chegou ao computador de cálculo. Abra o envio para ver o motivo." };
+  }
+  if (last.mode === "remote" && last.remote_job_id && REMOTE_LIVE.includes(last.status)) {
+    return { ...base, kind: "remote", title: "Acompanhar o cálculo",
+      note: "O cálculo está no computador de cálculo; os resultados aparecem aqui quando ele terminar." };
+  }
+  if (last.status === "failed") {
+    return { ...base, kind: "failed", title: "O último cálculo falhou", note: "Abra a execução para ver o motivo e o que fazer." };
+  }
+  return null;
+}

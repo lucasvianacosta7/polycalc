@@ -128,3 +128,12 @@ def test_light_route_and_overview_next_step(nav):
     assert nav["nextSteps"] == {"semUnidade": "#/p/P/new-unit", "semOligomero": "#/p/P/oligomers", "semCalculo": "#/",
                                 "rodando": "#/p/P/tracking", "comResultado": "#/p/P/results",
                                 "soPacote": "#/"}  # sprint leigo: geometria e descritores não contam como resultado
+
+
+def test_r6_overview_shows_the_last_send_instead_of_missing_results(nav):
+    """L-4 (R6): depois de um envio sem resultado, a Visão geral (e Resultados) dizem o estado do envio e abrem a
+    execução, em vez de "falta calcular", que mandava enviar de novo um cálculo que podia estar rodando."""
+    assert nav["sendStates"] == {"semPasta": "not_sent", "comPasta": "unconfirmed", "recusado": "failed",
+                                 "antigoTempo": "unconfirmed",
+                                 "rodando": "remote", "concluido": None, "outroEstudo": None}
+    assert nav["sendStep"] == {"title": "Conferir o último envio", "open": "PIPE-1", "button": "Abrir o envio →"}

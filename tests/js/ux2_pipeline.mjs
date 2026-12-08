@@ -257,5 +257,12 @@ out.r6 = {
   // Censor (#51 r2): sbatch recusado depois da cópia é falha definitiva: nem "não enviado" nem "pode estar rodando".
   refused: await failedSend("/pasta/remota/PIPE-TESTE", ["Falha na submissão: sbatch: error: invalid partition"]),
 };
+// R6 (L-3, L-5, L-6): execução gravada por versão anterior (erro cru do ssh, sem pasta remota). A janela traduz o erro,
+// trata como "não confirmado" e põe "Atualizar andamento" junto do aviso.
+out.r6.legacy = await failedSend(null, ["TimeoutExpired: Command 'ssh exemplo' timed out after 120 seconds"]);
+out.r6.legacy.plainError = modalBody.textContent.includes("não respondeu em 2 minutos ao início do cálculo");
+out.r6.legacy.button = find(modalBody, (e) => e.tagName === "button" && e.textContent.includes("Atualizar andamento")).length;
+out.r6.copiedButton = (await failedSend("/pasta/remota/PIPE-TESTE", ["Não consegui confirmar o início em calc: sem resposta"]),
+  find(modalBody, (e) => e.tagName === "button" && e.textContent.includes("Atualizar andamento")).length);
 pipeErrors = [];
 console.log(JSON.stringify(out));

@@ -1401,9 +1401,25 @@ def task_pipeline(db: Database, settings: Settings):
             # Mensagens já escritas para a pessoa (serviço, envio) vão sem o nome da classe; erro inesperado mantém.
             text = str(exc) if isinstance(exc, (ServiceError, env.RemoteError)) else f"{type(exc).__name__}: {exc}"
             _set(db, uid, status="failed", errors=[text], finished_at=utcnow())
+            _notify_start_failure(db, settings, uid, text)
             raise
 
     return run
+
+
+def _notify_start_failure(db: Database, settings: Settings, uid: str, text: str) -> None:
+    """R6 (L-11): a falha antes de o cálculo começar (montar o pacote, enviar) também vira aviso; antes a central dizia
+    "Nenhum aviso" ao lado de "Falhou". O texto passa pelo mesmo filtro do vigia (sem pasta remota, usuário e host)."""
+    try:
+        with db.session() as s:
+            pipe = get_pipeline(s, uid)
+            name, mode, profile_name = pipe.name, pipe.mode, pipe.profile_name
+            project_uid = s.get(Project, pipe.project_id).uid
+        title = f"{name}: problema no envio ao computador de cálculo" if mode == "remote" else f"{name}: o cálculo parou com erro"
+        notify.add(settings, "failed", title, env.scrub_remote(text, _profile(settings, profile_name)),
+                   project_uid=project_uid, pipeline_uid=uid, link=f"#/p/{project_uid}")
+    except Exception:  # noqa: BLE001 - o aviso é um extra; a falha já está gravada na execução
+        logging.getLogger("polycalc.pipeline").warning("aviso da falha de %s não gravado", uid, exc_info=True)
 
 
 def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
@@ -1586,14 +1602,85 @@ def refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> dic
         raise env.RemoteError(env.status_error_message(exc, name)) from exc
 
 
+UNCONFIRMED_START = "Não consegui confirmar o início"  # começo das mensagens de _launch sem resposta (a tela usa o mesmo)
+
+
+def _unconfirmed_send(pipe: PipelineRun) -> bool:
+    """Envio cujo início ficou sem resposta: o pacote pode estar no computador de cálculo e o cálculo, rodando (R6).
+    Censor (#53 r1): só as mensagens de início sem resposta (e a exceção crua das versões anteriores); uma recusa da
+    fila é falha comum e não é "recuperada"."""
+    return (pipe.mode == "remote" and pipe.status == "failed" and not pipe.remote_job_id and bool(pipe.package_dir)
+            and any(str(e).startswith((UNCONFIRMED_START, "TimeoutExpired")) for e in pipe.errors or []))
+
+
+def _queued_job_id(conn, profile: dict, uid: str) -> str | None:
+    """Número do job na fila pelo nome que o submit_*.sh dá (Censor, #53 r1): sem ele, o vigia não vê o job morrer."""
+    scheduler = profile.get("scheduler") or "slurm"
+    if scheduler == "slurm":
+        name = shlex.quote(f"polycalc-{uid}")
+        commands = [f"{inputs.SCHEDULER_ENV}squeue -h -n {name} -o %i", f"{inputs.SCHEDULER_ENV}sacct -n -X --name {name} -o JobID"]
+    elif scheduler == "pbs":
+        commands = [f"{inputs.SCHEDULER_ENV}qselect -N {shlex.quote(f'pc-{uid[-8:]}')}"]
+    else:
+        return None
+    for command in commands:
+        code, out, _err = conn.run(command)
+        ids = [w.strip() for w in out.split() if w.strip()] if code == 0 else []
+        if ids:
+            return ids[-1]  # o mais recente
+    return None
+
+
+def _recover_send(db: Database, uid: str, remote_dir: str, overall: str, profile: dict, profile_name: str,
+                  job_id: str | None = None) -> None:
+    """R6 (L-5, L-6): execução marcada "Falhou" no envio. Se o pacote está lá e começou, ela volta a ser acompanhada sem
+    enviar de novo; se não está ou não começou, continua "Falhou" e a mensagem diz o que a máquina respondeu."""
+    if overall == "missing":
+        raise ServiceError(f"O pacote não está em {profile_name}: este cálculo não foi enviado. Para tentar de novo, "
+                           "volte a Novo cálculo e clique em Calcular.", code="NOT_SENT")
+    if overall == "pending":
+        _set(db, uid, remote_dir=remote_dir)
+        if (profile.get("scheduler") or "slurm") in ("slurm", "pbs"):
+            raise ServiceError(f"O pacote está em {profile_name}, mas o cálculo ainda não começou. Se o job entrou na "
+                               "fila, ele começa sozinho: confira a fila (squeue ou qstat) antes de enviar de novo e "
+                               "clique em Atualizar andamento mais tarde.", code="NOT_STARTED")
+        raise ServiceError(f"O pacote está em {profile_name}, mas o cálculo não começou. Para tentar de novo, volte a "
+                           "Novo cálculo e clique em Calcular.", code="NOT_STARTED")
+    queued = (profile.get("scheduler") or "slurm") in ("slurm", "pbs")
+    if queued and not job_id and overall != "completed":
+        # Com fila e sem o número, o vigia não veria o job morrer (walltime, memória): fica "Falhou", com o motivo.
+        _set(db, uid, remote_dir=remote_dir)
+        raise ServiceError(f"O cálculo começou em {profile_name}, mas não achei o job na fila para acompanhar. Confira a "
+                           "fila (squeue ou qstat); quando ele terminar, clique em Atualizar andamento de novo.",
+                           code="JOB_NOT_FOUND")
+    # Começou: volta a ser acompanhada. Sem fila (ou já concluído), "iniciado", como no início confirmado pelo status.
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.remote_dir, pipe.remote_job_id, pipe.errors, pipe.finished_at = remote_dir, job_id or "iniciado", [], None
+    logging.getLogger("polycalc.pipeline").info("envio de %s recuperado: o pacote começou no computador de cálculo", uid)
+
+
 def _refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> dict:
     with db.session() as s:
         pipe = get_pipeline(s, uid)
-        if pipe.mode != "remote" or not pipe.remote_dir:
+        recovering = _unconfirmed_send(pipe)
+        if pipe.mode != "remote" or not (pipe.remote_dir or recovering):
             raise ServiceError("Este pipeline não foi submetido a um cluster.")
-        profile = env.get_profile(settings, cast(str, pipe.profile_name))
-        remote_dir, dirs, config, root = pipe.remote_dir, dict(pipe.molecule_dirs), pipe.config, Path(cast(str, pipe.package_dir))
+        if pipe.status == "failed" and not pipe.remote_job_id and not recovering:
+            # Falha definitiva antes de virar job (ex.: fila recusou): nada a acompanhar; não volta a "enviado".
+            raise ServiceError("Este cálculo falhou antes de começar no computador de cálculo; não há o que acompanhar. "
+                               "Para tentar de novo, volte a Novo cálculo e clique em Calcular.", code="NOT_STARTED")
+        profile_name = cast(str, pipe.profile_name)
+        profile = env.get_profile(settings, profile_name)
+        dirs, config, root = dict(pipe.molecule_dirs), pipe.config, Path(cast(str, pipe.package_dir))
+        # Versões anteriores só gravavam a pasta remota depois do início: ela é a pasta-base do perfil + a do pacote.
+        remote_dir = pipe.remote_dir or f"{str(profile['remote_dir']).rstrip('/')}/{root.name}"
     conn = conn or env.connect(profile)
+    if recovering:
+        code, _out, _err = conn.run(f"test -d {shlex.quote(remote_dir)}")
+        overall = "missing" if code else _remote_status(conn, remote_dir, dirs, config)[0]
+        job_id = _queued_job_id(conn, profile, uid) if overall in ("running", "completed") else None
+        _recover_send(db, uid, remote_dir, overall, profile, profile_name, job_id)
     overall, status = _remote_status(conn, remote_dir, dirs, config)
     _set(db, uid, stage_status=status, status="running" if overall == "running" else "submitted")
     if overall != "completed":

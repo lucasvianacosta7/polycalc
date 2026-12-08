@@ -1,5 +1,5 @@
 // Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
-import { stateLabel } from "./states.js";
+import { sendNotSent, sendUnconfirmed, stateLabel } from "./states.js";
 import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
@@ -897,15 +897,10 @@ const MOL_MAX_H = 280;
 // Pacote gerado e ainda não rodado: "falta calcular" (o estado "ready" seria lido como concluído). Mesma regra na barra
 // de execuções e na janela do pipeline.
 const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
-// Envio ao computador de cálculo que falhou antes de virar job e antes de o pacote ser copiado: nada rodou nem está na
-// fila. R6 (condição da Venustas no #51): com o pacote copiado (remote_dir) e o início sem confirmação, o cálculo pode
-// estar rodando; aí a tela diz "não confirmado", nunca "não foi enviado".
-// Censor (#51 r2): só as duas falhas de início sem resposta (fila ou conferência) são "não confirmado"; elas começam por
-// UNCONFIRMED_START (service._launch). Um sbatch recusado depois da cópia é falha definitiva: nem uma coisa nem outra.
-const UNCONFIRMED_START = "Não consegui confirmar o início";
-const isNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !r.remote_dir;
-const isUnconfirmed = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id
-  && (r.errors || []).some((e) => String(e).startsWith(UNCONFIRMED_START));
+// R6 (condição da Venustas no #51): com o pacote copiado e o início sem confirmação, o cálculo pode estar rodando; aí a
+// tela diz "não confirmado", nunca "não foi enviado". As regras ficam em states.js (também usadas na Visão geral).
+const isNotSent = sendNotSent;
+const isUnconfirmed = sendUnconfirmed;
 const unsentLabel = (r) => isNotSent(r) ? "não enviado" : isUnconfirmed(r) ? "não confirmado" : null;
 // Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
 const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
@@ -1060,6 +1055,19 @@ export async function showPipeline(uid) {
   // recusada — repetir a cada 30 s pode fazer a máquina bloquear este servidor) e depois de 3 "fora do ar" seguidos.
   let remoteFails = 0;
   let remoteStopped = null;
+  // R6 (L-6): o mesmo botão no rodapé (job acompanhado) e junto do aviso de envio sem confirmação. Na execução que
+  // estava "Falhou", a resposta da máquina (pacote ausente, ainda não começou) vem no aviso e a janela é relida.
+  const refreshButton = () => h("button", { class: "secondary", onclick: async (e) => {
+    e.target.disabled = true;
+    try { await api.post(`/api/pipeline/${uid}/refresh`); toast("Andamento atualizado."); showPipeline(uid); }
+    catch (err) { toast(hidePaths(err.message), "error"); if (isUnconfirmed(p)) showPipeline(uid); }
+    e.target.disabled = false;
+  } }, "↻ Atualizar andamento");
+  // R6 (L-3): erro gravado por versão anterior (exceção crua do ssh, com o comando) vira frase; o original fica recolhido.
+  const errorCallout = (e) => /^TimeoutExpired\b/.test(e)
+    ? h("div", { class: "callout fail" }, "O computador de cálculo não respondeu em 2 minutos ao início do cálculo.",
+      h("details", {}, h("summary", { class: "small" }, "Detalhe técnico"), h("p", { class: "small mono" }, hidePaths(e))))
+    : h("div", { class: "callout fail" }, hidePaths(e));
   function drawLive() {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
@@ -1068,12 +1076,15 @@ export async function showPipeline(uid) {
     const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent) : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
-      [...p.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
+      [...p.errors.map(errorCallout), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
       warningReasons(p),
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
-      isUnconfirmed(p) ? h("p", { class: "small" }, "O pacote foi copiado para o computador de cálculo, mas não consegui ",
-        "confirmar se o cálculo começou: ele pode estar rodando. Antes de enviar de novo, confira, para não rodar duas vezes.") : null,
+      isUnconfirmed(p) ? h("div", { class: "callout warn", role: "note" },
+        h("p", { style: { margin: 0 } }, "O pacote foi para o computador de cálculo, mas não consegui confirmar se o cálculo ",
+          "começou: ele pode estar rodando. Antes de enviar de novo, clique em Atualizar andamento. Se ele estiver rodando ",
+          "ou já tiver terminado, volta a ser acompanhado aqui e os resultados vêm sem enviar de novo."),
+        h("div", { class: "row", style: { marginTop: "8px" } }, refreshButton())) : null,
       isRemoteWaiting(p) ? (remoteStopped
         ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
         : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.")) : null,
@@ -1095,14 +1106,10 @@ export async function showPipeline(uid) {
       drawnPackage = pkg;
       drawPackage();
     }
-    const canRefresh = p.mode === "remote" && !!p.remote_job_id;
+    const canRefresh = p.mode === "remote" && !!p.remote_job_id;  // sem job, o botão fica junto do aviso (acima)
     if (drawnRefresh !== canRefresh) {
       drawnRefresh = canRefresh;
-      mount(refreshHost, canRefresh ? h("button", { class: "secondary", onclick: async (e) => {
-        e.target.disabled = true;
-        try { await api.post(`/api/pipeline/${uid}/refresh`); toast("Andamento atualizado."); showPipeline(uid); } catch (err) { toast(err.message, "error"); }
-        e.target.disabled = false;
-      } }, "↻ Atualizar andamento") : null);
+      mount(refreshHost, canRefresh ? refreshButton() : null);
     }
     const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${unsent}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
