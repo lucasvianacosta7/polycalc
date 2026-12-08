@@ -47,6 +47,8 @@ QUANTITIES = {
     "lumo": {"label": "LUMO", "unit": "eV"},
     "gap": {"label": "Gap (DFT: HOMO–LUMO; xTB: IP−EA)", "unit": "eV"},
     "e_opt": {"label": "1ª excitação permitida", "unit": "eV"},
+    # Sprint leigo R4: λmax do cartão (transição mais forte na janela), em energia, para a Convergência com N.
+    "e_lmax": {"label": "λmax (energia da transição mais forte)", "unit": "eV"},
 }
 # Grandeza calculada → propriedade experimental usada no diagrama de níveis.
 EXPERIMENTAL_FOR = {"homo": "HOMO_eV", "lumo": "LUMO_eV", "gap": "Eg_eV"}
@@ -70,7 +72,17 @@ def quantities_of(module: str, values: dict) -> dict:
         put("gap", values.get("gap_eV"), "LUMO − HOMO (ORCA)")
     if module in ("stda", "tddft"):
         put("e_opt", values.get("first_allowed_energy_eV"), "primeira excitação com força de oscilador acima do limite")
+        put("e_lmax", values.get("strongest_energy_eV_in_window"), "transição mais forte na janela do espectro (λmax)")
     return out
+
+
+def strongest_state(states):
+    """Estado de maior força do oscilador (empate: o de menor energia), entre os que têm energia e λ finitos."""
+    valid = [st for st in states or [] if _finite(st.energy_eV) and _finite(st.wavelength_nm) and st.wavelength_nm > 0
+             and _finite(st.oscillator_strength)]
+    if not valid:
+        return None
+    return max(sorted(valid, key=lambda st: st.energy_eV), key=lambda st: st.oscillator_strength)
 
 
 def short_label(module: str, signature: str | None, geometry: str | None) -> str:
@@ -208,13 +220,20 @@ def collect(s: Session, project: Project) -> list[dict]:
         geometry = (run.parameters or {}).get("geometry")
         label = short_label(run.module, run.protocol_signature, geometry)
         values = {r.key: r.value for r in run.results}
+        quantities = quantities_of(run.module, values)
+        strongest = strongest_state(run.states)
+        if run.module in ("stda", "tddft") and strongest is not None:
+            # Venustas (#45 r1): a mesma definição do cartão (todos os estados), não a janela 250–1200 nm do resumo:
+            # um tamanho com o pico abaixo de 250 nm sumia calado da Convergência com N.
+            quantities["e_lmax"] = {"value": float(strongest.energy_eV),
+                                    "origin": "transição mais forte entre todos os estados (λmax do cartão)"}
         check = (run.run_metadata or {}).get("structure_check") or {}
         latest[(oligomer.id, label)] = {
             "structure_match": check.get("match") if check.get("checked") else None,
             "polymer": monomer.name, "variant": monomer.variant, "n_units": oligomer.n_units, "module": run.module,
             "label": label, "protocol": run.protocol_signature, "geometry": geometry, "run_uid": run.uid,
             "oligomer_uid": oligomer.uid, "status": run.status, "n_states": len(run.states),
-            "quantities": quantities_of(run.module, values),
+            "quantities": quantities,
         }
     return sorted(latest.values(), key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
 

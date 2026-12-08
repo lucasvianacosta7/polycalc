@@ -684,7 +684,8 @@ button.side-pane, button.plan-card { color: var(--text); }
 .tr-row { padding: 6px 0; border-top: 1px solid var(--border); }
 .tr-f { position: relative; height: 16px; background: var(--surface-2); border-radius: 4px; }
 .tr-f span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
-.tr-f em { position: absolute; right: 4px; top: 0; font-size: 11px; font-style: normal; color: var(--text); font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.tr-f em { position: absolute; right: 2px; top: 1px; font-size: 11px; line-height: 14px; font-style: normal; color: var(--text); font-family: var(--sans); font-variant-numeric: tabular-nums;
+  background: var(--surface); padding: 0 4px; border-radius: 3px; }  /* R4: o número tem fundo próprio, legível sobre a barra cheia */
 .tr-stack { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 .tr-stack span { display: block; height: 100%; border-right: 1px solid var(--surface); }
 .pc-0 { background: var(--series-1); } .pc-1 { background: var(--series-2); } .pc-2 { background: var(--series-3); }
@@ -932,3 +933,5 @@ details.more[open] > summary { margin-bottom: 8px; }
 .answer-item .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .answer-item .u { font-size: 14px; font-weight: 400; color: var(--muted); }
 .answer-chart { margin-top: 12px; }
+.answer-sizes { margin-top: 10px; }
+.answer-sizes table { width: auto; }

@@ -241,12 +241,18 @@ export async function viewPipeline(app, ctx) {
   // Sprint leigo R2, item 1: o nome nunca trava. Vem preenchido com o primeiro "Polímero N" livre entre os estudos
   // visíveis (editável); campo apagado usa o mesmo nome. Antes: "✓ Pronto" no passo 1 e Calcular travado no passo 3.
   const autoName = suggestName(projects);
+  // Venustas (#45 r1): rascunho de molécula já enviada não volta calado; começa vazio (SMILES, pontas e nome).
+  const fresh = !!(draft?.smiles && draft.smiles === draft.sent);
+  if (fresh) Object.assign(draft, { smiles: "", tail: null, head: null, name: "" });
   const state = {
     name: draft?.name || autoName, variant: draft?.variant || "full", smiles: draft?.smiles || "",
     tail: draft?.tail ?? null, head: draft?.head ?? null, mode: draft?.mode || "package", profile: draft?.profile || "",
     project: draft?.project || "", all: false, expanded: new Set(), help: new Set(), preview: null,
     modeChosen: !!draft?.modeChosen,  // sprint leigo, item 2: sem escolha explícita, o PolyCalc decide onde rodar
+    sent: draft?.sent || null,  // R4, item 5: SMILES já enviado; o rascunho dele não é oferecido de novo
   };
+  // R4, item 5: o visto só aparece num passo que a pessoa já abriu (antes "Etapas" vinha com visto sem visita).
+  const visited = new Set([1]);
   const nameOf = () => state.name.trim() || autoName;
   // O nome automático não vai para o rascunho: na próxima molécula ele é sugerido de novo ("Polímero 2"), em vez de
   // voltar "Polímero 1" e bater no estudo que já existe (Censor, #44 r1).
@@ -594,6 +600,9 @@ export async function viewPipeline(app, ctx) {
     chargeHost.hidden = !res.formal_charge;
   }, 350);
 
+  // R4, item 5: depois do envio, o rascunho guarda que este SMILES já foi; ao reabrir, não pergunta "Continuar o
+  // rascunho?" de um cálculo feito. Mudou o SMILES depois, volta a ser rascunho.
+  const markSent = () => { state.sent = state.smiles || null; persist(); };
   runBtn.addEventListener("click", async () => {
     mount(submitErrHost);
     runBtn.disabled = true;
@@ -603,10 +612,12 @@ export async function viewPipeline(app, ctx) {
           mode: state.mode, profile: state.profile || null, config });
         toast(`${out.created.length} pipeline(s) iniciado(s)` + (out.failed.length ? `; ${out.failed.length} com problema: ${out.failed.map((f) => `${f.name} (${f.reason})`).join(" · ")}` : "."),
           out.failed.length ? "error" : undefined);
+        if (out.created.length) markSent();
         drawRuns();
         return;
       }
       const res = await api.post("/api/pipeline", payload());
+      markSent();
       toast(`Pipeline ${res.uid} iniciado.`);
       drawRuns();
       showPipeline(res.uid);
@@ -686,6 +697,7 @@ export async function viewPipeline(app, ctx) {
   const titles = {};
   function go(n) {
     state.step = n;
+    visited.add(n);
     for (const [k, pane] of Object.entries(panes)) pane.hidden = Number(k) !== n;
     drawFlow(lastReady);
     if (n === 3) drawSummary();
@@ -698,7 +710,7 @@ export async function viewPipeline(app, ctx) {
     lastReady = ready;
     const unitOk = unitReady() || state.all;
     const enabled = schema.stages.filter((sg) => config.stages[sg.id]?.enabled && !sg.always_on).length;
-    const done = { 1: unitOk, 2: unitOk && enabled > 0, 3: false };
+    const done = { 1: unitOk, 2: visited.has(2) && unitOk && enabled > 0, 3: false };
     mount(stepsHost, STEPS.map(([n, label]) => {
       const cur = n === state.step;
       return h("li", { class: cur ? "cur" : done[n] ? "done" : "" },
@@ -789,7 +801,7 @@ export async function viewPipeline(app, ctx) {
   const title = (n, text) => (titles[n] = h("h2", { class: "wz-title", tabindex: "-1", id: `wz-t${n}` }, text));
   // Sprint leigo R1, item 6: o Novo cálculo não abre em silêncio com o anterior; pergunta se continua o rascunho.
   // O nome automático não vai para o rascunho (#44): sem nome digitado, a pergunta não fala de "sem nome".
-  const draftLabel = draft?.smiles ? (draft.name || "").trim() : null;
+  const draftLabel = draft?.smiles && draft.smiles !== draft.sent ? (draft.name || "").trim() : null;
   const draftAsk = draftLabel !== null ? h("div", { class: "callout", role: "status", style: { marginBottom: "12px" } },
     h("span", {}, draftLabel ? `Continuar o rascunho de ${draftLabel}?` : "Continuar o rascunho anterior?"), " ",
     h("button", { type: "button", class: "secondary small", onclick: () => draftAsk.remove() }, "Continuar"), " ",
@@ -988,6 +1000,25 @@ export function plainProgress(p, stages) {
     running && stages.every((sid) => sid === "ff" || FIRST_USE_STAGES.includes(sid)) ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);
 }
 
+// Sprint leigo R4, item 2: "Atenção" diz por quê. Cada motivo em frase simples, onde aconteceu e o que afeta; o texto
+// gravado fica em "Detalhe técnico". Sem motivo nas execuções, diz que tudo foi calculado e onde olhar.
+export function warningReasons(p) {
+  if (p.status !== "completed_with_warnings") return null;
+  const reasons = p.run_warnings || [];
+  if (!reasons.length) {
+    return p.warnings.length || p.errors.length ? null : h("div", { class: "callout warn", role: "note" },
+      h("strong", {}, "Por que “Atenção”: "), "o cálculo terminou com um aviso. Veja os detalhes técnicos abaixo.");
+  }
+  return h("div", { class: "callout warn warn-reasons", role: "note" },
+    h("strong", {}, "Por que “Atenção”:"),
+    h("ul", { class: "small", style: { margin: "6px 0 0", paddingLeft: "20px" } }, reasons.map((r) => h("li", {},
+      r.text, r.where?.length ? h("span", { class: "muted" }, ` (${r.where.join("; ")})`) : null,
+      r.affects ? h("div", {}, r.affects) : null,
+      r.fix ? h("div", { class: "muted" }, r.fix) : null,
+      r.kind !== "other" && r.details?.length ? h("details", {}, h("summary", {}, "Detalhe técnico"),
+        r.details.map((d) => h("div", { class: "mono" }, d))) : null))));
+}
+
 export async function showPipeline(uid) {
   clearTimeout(pipelineTimer);
   pipelineTimer = null;
@@ -1026,6 +1057,7 @@ export async function showPipeline(uid) {
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+      warningReasons(p),
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
       isRemoteWaiting(p) ? (remoteStopped

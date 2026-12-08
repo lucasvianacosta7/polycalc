@@ -60,6 +60,7 @@ export function legend(items) {
     h("i", { class: `swatch ${item.cls}${item.dashed ? " dashed" : ""}`, "aria-hidden": "true" }), item.label)));
 }
 
+let clipSeq = 0;
 // Gráfico x–y genérico. series: [{label, cls, points:[{x, y, title}], line, markers, dashed}];
 // lines: [{cls, x1, y1, x2, y2, dashed, title}] em coordenadas de dado; diagonal: reta y = x.
 export function xyChart({ series, lines = [], xLabel, yLabel, logX = false, logY = false, diagonal = false,
@@ -73,8 +74,13 @@ export function xyChart({ series, lines = [], xLabel, yLabel, logX = false, logY
     svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, "Sem dados para este gráfico."));
     return svg;
   }
-  let xd = xDomain || [Math.min(...all.map((p) => p.x)), Math.max(...all.map((p) => p.x))];
-  let yd = yDomain || [Math.min(...all.map((p) => p.y)), Math.max(...all.map((p) => p.y))];
+  // Sprint leigo R4, item 3: as retas (ex.: ajuste em 1/N até o intercepto) entram no domínio, para não saírem do
+  // gráfico; o que ainda passar da área é cortado pelo clipPath.
+  const lineYs = lines.flatMap((ln) => [ln.y1, ln.y2]).filter((v) => Number.isFinite(v) && (!logY || v > 0));
+  const lineXs = lines.flatMap((ln) => [ln.x1, ln.x2]).filter((v) => Number.isFinite(v) && (!logX || v > 0));
+  const xs = [...all.map((p) => p.x), ...lineXs], ys = [...all.map((p) => p.y), ...lineYs];
+  let xd = xDomain || [Math.min(...xs), Math.max(...xs)];
+  let yd = yDomain || [Math.min(...ys), Math.max(...ys)];
   if (diagonal) { const lo = Math.min(xd[0], yd[0]), hi = Math.max(xd[1], yd[1]); xd = [lo, hi]; yd = [lo, hi]; }
   if (!xDomain) xd = padDomain(xd, logX);
   if (!yDomain) yd = padDomain(yd, logY);
@@ -107,8 +113,10 @@ export function xyChart({ series, lines = [], xLabel, yLabel, logX = false, logY
   if (diagonal) {
     svg.append(s("line", { class: "identity", x1: X(xd[0]), y1: Y(xd[0]), x2: X(xd[1]), y2: Y(xd[1]) }, s("title", {}, "y = x")));
   }
+  const clipId = `plot-${++clipSeq}`;
+  svg.append(s("clipPath", { id: clipId }, s("rect", { x: pad.l, y: pad.t, width: width - pad.l - pad.r, height: height - pad.t - pad.b })));
   for (const ln of lines) {
-    svg.append(s("line", { class: `line ${ln.cls}${ln.dashed ? " dashed" : ""}`, x1: X(ln.x1), y1: Y(ln.y1), x2: X(ln.x2), y2: Y(ln.y2) },
+    svg.append(s("line", { "clip-path": `url(#${clipId})`, class: `line ${ln.cls}${ln.dashed ? " dashed" : ""}`, x1: X(ln.x1), y1: Y(ln.y1), x2: X(ln.x2), y2: Y(ln.y2) },
       ln.title ? s("title", {}, ln.title) : null));
   }
   for (const sr of series) {

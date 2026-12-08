@@ -121,4 +121,20 @@ localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])s1",
 name = await open();
 const text = app.textContent;
 out.reopen = { value: name?.value ?? null, banner: text.includes("Continuar o rascunho anterior?"), semNome: text.includes("sem nome") };
+// 5) Sprint leigo R4: rascunho de um SMILES já enviado não é oferecido de novo; outro SMILES no rascunho, sim.
+store.clear();
+localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])s1", name: "", sent: "[*:1]c1ccc([*:2])s1" }));
+await open();
+out.sent = { banner: app.textContent.includes("Continuar o rascunho") };
+store.clear();
+localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])o1", name: "", sent: "[*:1]c1ccc([*:2])s1" }));
+await open();
+out.sent.changed = app.textContent.includes("Continuar o rascunho anterior?");
+// 5) Rascunho de molécula já enviada (Venustas, #45 r1): começa vazio, sem pergunta, com o nome automático.
+store.clear();
+localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])s1", sent: "[*:1]c1ccc([*:2])s1", name: "Meu material" }));
+name = await open();
+const smilesBox = walk(app).find((e) => e.tagName === "textarea" || (e.tagName === "input" && e.id === "pc-smiles"));
+out.sentDraft = { name: name?.value ?? null, smiles: smilesBox ? (smilesBox.value ?? "") : null,
+  banner: app.textContent.includes("Continuar o rascunho") };
 console.log(JSON.stringify({ ...out, errors }));

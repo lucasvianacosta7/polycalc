@@ -91,7 +91,8 @@ def list_pipelines(request: Request, limit: int = 30):
 @router.get("/pipeline/{uid}")
 def get_pipeline(uid: str, request: Request):
     with request.app.state.db.session() as s:
-        return P.pipeline_dict(P.get_pipeline(s, uid))
+        p = P.get_pipeline(s, uid)
+        return {**P.pipeline_dict(p), "run_warnings": P.run_warnings(s, p)}
 
 
 @router.post("/pipeline/{uid}/refresh")
