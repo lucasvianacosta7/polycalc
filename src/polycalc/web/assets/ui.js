@@ -380,6 +380,18 @@ export function moleculeViewer(depiction, { selectable = [], selection = {}, onP
       s("title", {}, interactive && !selectableSet.has(atom.idx) ? `${title} — não pode receber conexão` : title));
     if (interactive && onPick) {
       circle.addEventListener("click", () => { if (selectableSet.has(atom.idx)) onPick(atom.idx); });
+      if (selectableSet.has(atom.idx)) {
+        // R7 (acessibilidade): a escolha das pontas também pelo teclado (Tab até o átomo, Enter ou espaço).
+        circle.setAttribute("tabindex", "0");
+        circle.setAttribute("role", "button");
+        circle.setAttribute("data-focus", `atom:${atom.idx}`);
+        circle.setAttribute("aria-label", `Átomo ${title}${marked ? `, marcado como ${cls === "tail" ? "cauda" : "cabeça"}` : ""}`);
+        circle.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          onPick(atom.idx);
+        });
+      }
     }
     overlay.append(circle);
     if (marked) {

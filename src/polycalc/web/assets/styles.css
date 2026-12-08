@@ -301,6 +301,7 @@ td.smiles { font-family: var(--sans); font-variant-numeric: tabular-nums; font-s
 .mol-viewer .overlay circle.tail { fill: color-mix(in srgb, var(--tail) 8%, transparent); stroke: var(--tail); stroke-width: 2; }
 .mol-viewer .overlay circle.head { fill: color-mix(in srgb, var(--head) 8%, transparent); stroke: var(--head); stroke-width: 2; }
 .mol-viewer .overlay circle.disabled { cursor: not-allowed; }
+.mol-viewer .overlay circle:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3.5; fill: color-mix(in srgb, var(--accent) 22%, transparent); }
 .mol-viewer .overlay .tag { pointer-events: none; }
 .mol-viewer .overlay .tag line { stroke-width: 1; }
 .mol-viewer .overlay .tag rect { fill: var(--mol-bg); stroke-width: 1.25; }

@@ -234,7 +234,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -329,6 +329,48 @@ const sendStates = {
   concluido: lastSendState([pipe({ status: "completed", remote_job_id: "1" })], "P"),
   outroEstudo: lastSendState([pipe({ status: "failed", project_uid: "Q" })], "P"),
 };
+// R7 (G1): o texto do envio diz quem confere o andamento (sem fila: o PolyCalc, sozinho; com fila: e-mail ou reserva).
+// Venustas (#57 r1): parado e sem vigia também têm frase própria (campo follow da API).
+const followNotes = Object.fromEntries(["auto", "queue", "stopped", "off", "noprofile", undefined].map((follow) =>
+  [String(follow), lastSendState([pipe({ status: "running", remote_job_id: "4242", follow, auto_follow: follow === "auto" })], "P").note]));
+// Venustas (#57 r2): a rede caiu ao trazer os resultados: a frase não promete conferir sozinho.
+followNotes.collecting = lastSendState([pipe({ status: "collecting", remote_job_id: "4242", follow: "auto", auto_follow: true })], "P").note;
+// R7 (G1): Visão geral e Resultados se releem enquanto o envio está no computador de cálculo e se redesenham quando ele
+// sai de "Acompanhar o cálculo"; com a janela do envio aberta, esperam ela fechar.
+const watch = await (async () => {
+  const ticks = [], cleared = [], realInterval = globalThis.setInterval, realClear = globalThis.clearInterval;
+  globalThis.setInterval = (fn, ms) => { ticks.push([fn, ms]); return 77; };
+  globalThis.clearInterval = (i) => { cleared.push(i); };  // Censor (#57 r1): o laço para quando o envio sai
+  const running = [pipe({ status: "running", remote_job_id: "iniciado", follow: "auto", auto_follow: true })];
+  let answer = running, redraws = 0;
+  const get = async () => answer;
+  const id = await watchSend("P", () => { redraws += 1; }, { get });
+  await ticks[0][0]();
+  const whileRunning = redraws;
+  // Venustas (#57 r2): o vigia parou (auto -> stopped): a frase muda e a tela se redesenha, sem esperar o fim.
+  let stopRedraws = 0;
+  const stopTicks = ticks.length;
+  answer = running;
+  await watchSend("P", () => { stopRedraws += 1; }, { get });
+  answer = [pipe({ status: "running", remote_job_id: "iniciado", follow: "stopped", auto_follow: false })];
+  await ticks[stopTicks][0]();
+  answer = running;
+  answer = [pipe({ status: "completed", remote_job_id: "iniciado" })];
+  modalEl.hidden = false;
+  await ticks[0][0]();
+  const whileModal = redraws;
+  modalEl.hidden = true;
+  await ticks[0][0]();
+  const nothingToWatch = await watchSend("P", () => {}, { get: async () => [pipe({ status: "failed" })] });
+  // Censor (#57 r1): trocar de tela durante a 1ª leitura não deixa um laço que redesenha o estudo antigo.
+  const before = ticks.length, hashBefore = globalThis.location.hash;
+  const movedAway = await watchSend("P", () => {}, { get: async () => { globalThis.location.hash = "#/outra"; return running; } });
+  globalThis.location.hash = hashBefore;
+  globalThis.setInterval = realInterval;
+  globalThis.clearInterval = realClear;
+  return { id, every: ticks[0][1], whileRunning, whileModal, after: redraws, nothingToWatch, intervals: stopTicks,
+    stopRedraws, cleared, movedAway, movedLoops: ticks.length - before };
+})();
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
 // R7 (M7), Venustas (#61 r1): a nota do λmax em Dados só aparece quando o estudo tem espectro (sTDA ou TD-DFT).
@@ -358,7 +400,7 @@ for (const [k, report, config] of [["sem", {}], ["com", { window_note: true }], 
 DATASETS = [];
 console.log(JSON.stringify({
   dataNote, xlsxNote, xlsxRow,
-  tabMap, nextSteps, progress, sendStates, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
+  tabMap, nextSteps, progress, sendStates, followNotes, watch, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });
