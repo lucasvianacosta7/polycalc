@@ -151,7 +151,9 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     assert "Atualizar andamento" in queued and "está na fila" not in queued
     assert "O PolyCalc parou de acompanhar sozinho." in stopped and "Atualizar andamento" in stopped
     # Venustas (#59 r1): a frase começa pelo rótulo do envio, o mesmo da tarefa (com fila e já rodando: "Calculando")
-    assert all(n.startswith("Calculando no computador de cálculo. O PolyCalc") for n in (auto, queued, stopped, off))
+    assert all(n.startswith("Calculando no computador de cálculo. O PolyCalc") for n in (auto, stopped, off))
+    # #57 r3 (Venustas): com fila, a cauda é a frase aprovada, depois do mesmo rótulo
+    assert queued.startswith("Calculando no computador de cálculo. Sem o e-mail da fila ou a consulta automática ligados")
     # Venustas (#57 r2): perfil apagado e resultados por trazer têm frase própria, sem promessa
     assert notes["noprofile"].startswith("Calculando no computador de cálculo. O PolyCalc não está conferindo este cálculo")
     assert notes["collecting"].startswith("Trazendo resultados. O cálculo terminou; se esta mensagem não mudar")
