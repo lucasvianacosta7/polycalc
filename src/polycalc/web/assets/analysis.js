@@ -100,39 +100,74 @@ const units = (n) => `${n} unidade${n > 1 ? "s" : ""}`;
 const csvSafe = (c) => (typeof c === "string" && /^[=+\-@]/.test(c) ? `'${c}` : String(c));
 export const ANSWER = { show: true };  // o teste da aba desliga para ler só os gráficos de baixo
 
-export function answerCard({ base, ov, variant }) {
+// Sprint leigo R4, item 1: gap óptico = energia da transição do λmax (E = hc/λ; hc = 1239,84193 eV·nm).
+export const HC_EV_NM = 1239.84193;
+export function opticalGap(peak) {
+  if (!peak) return null;
+  if (Number.isFinite(peak.energy_eV)) return peak.energy_eV;
+  return peak.wavelength_nm > 0 ? HC_EV_NM / peak.wavelength_nm : null;
+}
+// Nome de arquivo: troca só o que não é letra, número, "_", "." ou "-" (acentos ficam: "Polímero 1" → "Polímero_1").
+export const safeFileName = (name) => String(name).replace(/[^\p{L}\p{N}_.-]+/gu, "_");
+
+export function answerCard({ base, ov, variant, onConvergence = null }) {
   const polymers = ov.polymers || [];
   if (!polymers.length || !(ov.n_units || []).length) return null;
   const host = h("section", { class: "card answer", "aria-label": "Resultados em resumo" });
   const a = { polymer: polymers[0], n: ov.default_n ?? ov.n_units[0] };
+  const cache = new Map();  // "polímero|N" → leitura dos níveis e do espectro (trocar de N não relê o que já veio)
+  const read = (polymer, n) => {
+    const key = `${polymer}|${n}`;
+    if (!cache.has(key)) {
+      const q = (extra) => query({ n_units: n, variant, ...extra });
+      cache.set(key, Promise.all([
+        api.get(`${base}/analysis/levels?${q({ polymers: polymer })}`).catch(() => null),
+        api.get(`${base}/analysis/spectra?${q({ polymer })}`).catch(() => null)]).then(([lv, sp]) => {
+        const levels = pickLevels(lv?.polymers?.find((p) => p.polymer === polymer)?.series || []);
+        const spec = pickSpectrum(sp?.series || []);
+        return { levels, spec, peak: spec ? strongestState(spec.sticks) : null };
+      }));
+    }
+    return cache.get(key);
+  };
   async function draw() {
-    const q = (extra) => query({ n_units: a.n, variant, ...extra });
-    const [lv, sp] = await Promise.all([
-      api.get(`${base}/analysis/levels?${q({ polymers: a.polymer })}`).catch(() => null),
-      api.get(`${base}/analysis/spectra?${q({ polymer: a.polymer })}`).catch(() => null)]);
-    const levels = pickLevels(lv?.polymers?.find((p) => p.polymer === a.polymer)?.series || []);
-    const spec = pickSpectrum(sp?.series || []);
-    const peak = spec ? strongestState(spec.sticks) : null;
+    const sizes = ov.n_units.slice(0, 6);
+    const [cur, ...bySize] = await Promise.all([read(a.polymer, a.n), ...sizes.map((n) => read(a.polymer, n))]);
+    const { levels, spec, peak } = cur;
     const chart = spec ? spectrumChart(spec) : null;
     // Casas fixas no cartão (R2, T11): "-8,00 eV" ao lado de "-5,43 eV", não "-8 eV".
     const value = (v, digits) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(digits).replace(".", ","));
     const line = (name, v, unit, meaning) => h("div", { class: "answer-item" },
       h("span", { class: "k" }, name), h("span", { class: "v" }, value(v, unit === "nm" ? 0 : 2), v === null || v === undefined ? null : h("span", { class: "u" }, ` ${unit}`)),
       h("span", { class: "small muted" }, meaning));
+    const xtbLevels = levels?.module === "xtb";
+    const gapName = !levels || xtbLevels ? "Gap fundamental (IP − EA)" : "Gap HOMO–LUMO";
+    const eOpt = opticalGap(peak);
     const rows = [
       ["λmax", peak?.wavelength_nm, "nm", spec?.label], ["HOMO", levels?.homo, "eV", levels?.label],
-      ["LUMO", levels?.lumo, "eV", levels?.label], ["Gap", levels?.gap, "eV", levels?.label]];
+      ["LUMO", levels?.lumo, "eV", levels?.label], [gapName, levels?.gap, "eV", levels?.label],
+      ["Gap óptico (λmax)", eOpt, "eV", spec?.label]];
     const csv = () => downloadBlob(new Blob(["\ufeff" + ["polimero,n_unidades,grandeza,valor,unidade,metodo",
       ...rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => [a.polymer, a.n, r[0], r[1], r[2], r[3] || ""]
         .map((c) => `"${csvSafe(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
-    `${a.polymer}_N${a.n}_resultados.csv`.replace(/[^\w.-]+/g, "_"));
-    const png = () => chart && downloadSvgAsPng(chart, `${a.polymer}_N${a.n}_espectro.png`.replace(/[^\w.-]+/g, "_")).catch(() => toast("Não deu para gerar a imagem.", "error"));
+    safeFileName(`${a.polymer}_N${a.n}_resultados.csv`));
+    const png = () => chart && downloadSvgAsPng(chart, safeFileName(`${a.polymer}_N${a.n}_espectro.png`)).catch(() => toast("Não deu para gerar a imagem.", "error"));
     const nChips = h("div", { class: "seg small", role: "group", "aria-label": "Tamanho da cadeia" },
       ov.n_units.map((n) => h("button", { type: "button", class: n === a.n ? "on" : "", "aria-pressed": String(n === a.n),
         onclick: () => { a.n = n; draw(); } }, units(n))));
     const pick = polymers.length > 1 ? h("select", { "aria-label": "Polímero", style: { width: "auto" },
       onchange: (e) => { a.polymer = e.target.value; draw(); } }, polymers.map((p) => h("option", { value: p, selected: p === a.polymer }, p))) : null;
-    const xtbLevels = levels?.module === "xtb";
+    // Sprint leigo R4, item 3: os tamanhos lado a lado, com o limite numa frase (pedaços curtos, não o polímero).
+    const sizeRows = sizes.map((n, i) => ({ n, ...bySize[i] })).filter((r) => r.peak || r.levels);
+    const perSize = sizeRows.length ? h("div", { class: "answer-sizes" },
+      table([{ label: "Tamanho", render: (r) => (r.n === a.n ? h("strong", {}, units(r.n)) : units(r.n)) },
+        { label: "λmax (nm)", class: "num", render: (r) => value(r.peak?.wavelength_nm, 0) },
+        { label: "Gap óptico (eV)", class: "num", render: (r) => value(opticalGap(r.peak), 2) },
+        { label: `${gapName} (eV)`, class: "num", render: (r) => value(r.levels?.gap, 2) }], sizeRows),
+      h("p", { class: "small", role: "note", style: { margin: "6px 0 0" } }, sizeRows.length > 1
+        ? "Os valores ainda mudam com o tamanho: são pedaços curtos, não o valor do polímero. A estimativa para a cadeia longa está em Convergência com N."
+        : "Só um tamanho calculado: é um pedaço curto, não o valor do polímero. Para estimar a cadeia longa, calcule mais tamanhos (Convergência com N).",
+      onConvergence ? [" ", h("button", { type: "button", class: "link small", onclick: () => onConvergence() }, "Abrir Convergência com N")] : null)) : null;
     mount(host,
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, `${a.polymer} · resultados`), pick, h("span", { class: "spacer" }), nChips),
       h("div", { class: "answer-grid" },
@@ -141,13 +176,17 @@ export function answerCard({ base, ov, variant }) {
           : `sem espectro com ${units(a.n)}`),
         line("HOMO", levels?.homo, "eV", "de onde o elétron sai"),
         line("LUMO", levels?.lumo, "eV", "para onde ele vai"),
-        line("Gap", levels?.gap, "eV", "diferença de energia entre os dois")),
-      peak ? h("p", { class: "small muted", style: { margin: "6px 0 0" } },
-        "A cadeia longa (o polímero) absorve em λ maior que estes pedaços curtos; veja a tendência em Convergência com N.") : null,
+        line(gapName, levels?.gap, "eV", xtbLevels ? "energia para tirar um elétron menos a para pôr um" : "diferença de energia entre os dois"),
+        line("Gap óptico (λmax)", eOpt, "eV", peak ? "energia da luz no λmax: o gap que o espectro mostra" : `sem espectro com ${units(a.n)}`)),
+      levels || peak ? h("p", { class: "small", style: { margin: "6px 0 0" } },
+        !levels || xtbLevels
+          ? "O gap fundamental (IP − EA) e o gap óptico medem coisas diferentes: no fundamental o elétron sai da molécula; no óptico ele só sobe de nível, por isso o óptico costuma ser menor. Para comparar com um espectro medido, use o gap óptico."
+          : "O gap HOMO–LUMO vem dos orbitais; o gap óptico vem do espectro. Para comparar com um espectro medido, use o gap óptico.") : null,
       levels ? h("p", { class: "small muted", style: { margin: "6px 0 0" } }, xtbLevels
-        ? `Níveis do ${levels.label}: no xTB, HOMO e LUMO são −IP e −EA verticais (energia para tirar e para pôr um elétron) e o gap é IP − EA (gap fundamental, maior que o gap óptico do espectro); não são orbitais de DFT.`
+        ? `Níveis do ${levels.label}: no xTB, HOMO e LUMO são −IP e −EA verticais (energia para tirar e para pôr um elétron); não são orbitais de DFT.`
         : `Níveis do ${levels.label} (orbitais).`)
         : h("p", { class: "small muted", style: { margin: "6px 0 0" } }, `Sem HOMO/LUMO com ${units(a.n)}.`),
+      perSize,
       h("div", { class: "row", style: { marginTop: "10px" } },
         h("button", { type: "button", class: "secondary small", disabled: !chart, onclick: png }, "Baixar figura (PNG)"),
         h("button", { type: "button", class: "secondary small", onclick: csv }, "Baixar tabela (CSV)")),
@@ -179,7 +218,7 @@ export async function tabAnalysis(project, body) {
     sub: "levels", n: null,
     variant: ov.variants.length === 1 ? ov.variants[0] : (ov.variants.includes("truncated") ? "truncated" : ov.variants[0]),
     quantity: "homo", fwhm: 25, normalize: true, xAxis: "inv", polymer: null, showExp: true,
-    levelLabels: null, x: null, y: null, convLabel: null, convPolymer: "", expKey: null,
+    levelLabels: null, x: null, y: null, convLabel: null, convPolymer: "", convQuantity: null, expKey: null,
     showExpCurves: true,
     polymers: null,  // E22: polímeros nos gráficos (null = todos)
     specAll: true, specLabel: null,  // UX v2: espectro abre com todos os polímeros que têm espectro, um protocolo por vez
@@ -496,23 +535,37 @@ export async function tabAnalysis(project, body) {
   }
 
   async function drawConvergence() {
+    // Sprint leigo R4, item 3: abre no λmax (energia da transição mais forte), a pergunta do leigo; a grandeza daqui é
+    // só desta sub-aba (as outras continuam em HOMO).
     const allowed = Object.keys(ov.quantities).filter((q) => withQ(q).length);
-    if (!allowed.includes(st.quantity)) st.quantity = allowed[0];
-    const labels = withQ(st.quantity);
+    if (!allowed.includes(st.convQuantity)) st.convQuantity = allowed.includes("e_lmax") ? "e_lmax" : allowed[0];
+    const quantity = st.convQuantity;
+    const lambda = quantity === "e_lmax";
+    const labels = withQ(quantity);
     if (!labels.includes(st.convLabel)) st.convLabel = labels.slice().sort((a, b) => ov.labels.find((l) => l.label === b).n_units.length - ov.labels.find((l) => l.label === a).n_units.length)[0];
-    const data = await api.get(`${base}/analysis/convergence?${query({ quantity: st.quantity, label: st.convLabel, variant: st.variant , polymers: polyParam()})}`);
+    const data = await api.get(`${base}/analysis/convergence?${query({ quantity, label: st.convLabel, variant: st.variant , polymers: polyParam()})}`);
     const shown = data.polymers.filter((p) => !st.convPolymer || p.polymer === st.convPolymer);
     const inv = st.xAxis === "inv";
     const series = shown.map((p, i) => ({ label: p.polymer, cls: seriesClass(i), line: !inv,
-      points: p.points.map((pt) => ({ x: inv ? 1 / pt.n : pt.n, y: pt.value, title: `${p.polymer}, N = ${pt.n}: ${fmtNumber(pt.value, 3)} eV` })) }));
-    const lines = inv ? shown.filter((p) => p.fit).map((p, i) => {
+      points: p.points.map((pt) => ({ x: inv ? 1 / pt.n : pt.n, y: pt.value, title: `${p.polymer}, N = ${pt.n}: ${fmtNumber(pt.value, 3)} eV${lambda ? ` (${fmtNumber(HC_EV_NM / pt.value, 0)} nm)` : ""}` })) }));
+    const lines = inv ? shown.filter((p) => p.fit).map((p) => {
       const xMax = Math.max(...p.points.map((pt) => 1 / pt.n));
       return { cls: seriesClass(shown.indexOf(p)), dashed: true, x1: 0, y1: p.fit.intercept, x2: xMax, y2: p.fit.intercept + p.fit.slope * xMax,
-        title: `${p.polymer}: N → ∞ = ${fmtNumber(p.fit.intercept, 3)} eV (R² = ${fmtNumber(p.fit.r2, 3)}, ${p.fit.n} pontos)`, i };
+        title: `${p.polymer}: N → ∞ = ${fmtNumber(p.fit.intercept, 3)} eV (R² = ${fmtNumber(p.fit.r2, 3)}, ${p.fit.n} pontos)` };
     }) : [];
-    const q = st.quantity === "gap" && /^(xTB|g-xTB)\b/.test(st.convLabel || "") ? { ...ov.quantities.gap, label: "Gap fundamental (IP−EA)" } : ov.quantities[st.quantity];
+    const q = quantity === "gap" && /^(xTB|g-xTB)\b/.test(st.convLabel || "") ? { ...ov.quantities.gap, label: "Gap fundamental (IP−EA)" } : ov.quantities[quantity];
+    const nm = (eV) => (eV > 0 ? fmtNumber(HC_EV_NM / eV, 0) : "—");
+    // A faixa nunca fica "—" sem dizer por quê: com 3 tamanhos há reta, mas a faixa (reta sem o menor N) pede 4.
+    const rangeText = (r) => {
+      if (r.range) {
+        const [lo, hi] = r.range;
+        return lambda ? `${fmtNumber(lo, 2)}–${fmtNumber(hi, 2)} eV (${nm(hi)}–${nm(lo)} nm)` : `${fmtNumber(lo, 2)}–${fmtNumber(hi, 2)}`;
+      }
+      return `a faixa precisa de ${ov.min_points + 1} tamanhos (há ${r.points.length})`;
+    };
+    const quantityPick = picker("Grandeza", allowed.map((k) => [k, ov.quantities[k].label]), quantity, (v) => { st.convQuantity = v; draw(); });
     return [
-      h("div", { class: "analysis-controls" }, quantityPicker(allowed),
+      h("div", { class: "analysis-controls" }, quantityPick,
         picker("Protocolo", labels.map((l) => [l, l]), st.convLabel, (v) => { st.convLabel = v; draw(); }),
         picker("Eixo x", [["inv", "1/N (com reta ajustada)"], ["n", "N"]], st.xAxis, (v) => { st.xAxis = v; draw(); }),
         picker("Polímero", [["", "todos"], ...data.polymers.map((p) => [p.polymer, p.polymer])], st.convPolymer, (v) => { st.convPolymer = v; draw(); }), variantPicker()),
@@ -520,14 +573,15 @@ export async function tabAnalysis(project, body) {
       xyChart({ series, lines, xLabel: inv ? "1/N" : "Número de unidades (N)", yLabel: `${q.label} (eV)`,
         xDomain: inv ? [0, Math.max(1.02, ...series.flatMap((sr) => sr.points.map((p) => p.x)))] : undefined,
         ariaLabel: `${q.label} em função de ${inv ? "1/N" : "N"} — ${st.convLabel}, ${shown.length} polímeros` }),
-      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais pontos; o intercepto é a extrapolação para a cadeia longa (N → ∞). Com menos pontos a reta não é calculada. A faixa compara a reta com todos os pontos e a reta sem o menor N: o valor extrapolado depende da forma escolhida, por isso vale a faixa, não um número só.`),
+      h("p", { class: "origin-note" }, `Reta ajustada em 1/N só com ${ov.min_points} ou mais tamanhos; o intercepto (1/N = 0) é a extrapolação para a cadeia longa (N → ∞). A faixa compara a reta com todos os tamanhos e a reta sem o menor N, e por isso pede ${ov.min_points + 1} tamanhos: o valor extrapolado depende da forma escolhida, então vale a faixa, não um número só.${lambda ? " λmax entra como energia (eV) porque é a energia que segue 1/N; a coluna em nm é a mesma conta convertida." : ""}`),
       table([{ label: "Polímero", key: "polymer" }, { label: "Pontos", class: "num", render: (r) => r.points.length },
         { label: "N", render: (r) => r.points.map((p) => p.n).join(", ") },
         { label: "N → ∞ (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.intercept, 3) : "—") },
-        { label: "Faixa N → ∞ (eV)", class: "num", render: (r) => (r.range ? `${fmtNumber(r.range[0], 2)}–${fmtNumber(r.range[1], 2)}` : "—") },
+        lambda ? { label: "N → ∞ (nm)", class: "num", render: (r) => (r.fit ? nm(r.fit.intercept) : "—") } : null,
+        { label: lambda ? "Faixa N → ∞" : "Faixa N → ∞ (eV)", render: rangeText },
         { label: "Inclinação (eV)", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.slope, 3) : "—") },
         { label: "R²", class: "num", render: (r) => (r.fit ? fmtNumber(r.fit.r2, 4) : "—") },
-        { label: "Observação", render: (r) => r.reason || "" }], shown, { empty: "Sem pontos para este protocolo." }),
+        { label: "Observação", render: (r) => r.reason || "" }].filter(Boolean), shown, { empty: "Sem pontos para este protocolo." }),
     ];
   }
 
@@ -655,7 +709,7 @@ export async function tabAnalysis(project, body) {
   const refusedNote = ov.renames_refused?.length
     ? h("div", { class: "callout warn ops", role: "note" }, `Renomeação recusada em series_ocultas.json (a série fica com o nome original): ${ov.renames_refused.join("; ")}.`)
     : null;
-  mount(body, h("div", { class: "stack" }, ANSWER.show ? answerCard({ base, ov, variant: st.variant }) : null, coverageStrip(ov), mismatch, hiddenNote, refusedNote, nav, host));
+  mount(body, h("div", { class: "stack" }, ANSWER.show ? answerCard({ base, ov, variant: st.variant, onConvergence: () => { st.sub = "convergence"; draw(); nav.scrollIntoView?.({ block: "start" }); } }) : null, coverageStrip(ov), mismatch, hiddenNote, refusedNote, nav, host));
   await draw();
 }
 

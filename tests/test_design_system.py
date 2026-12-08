@@ -669,3 +669,4 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert out["fresh"]["value"] == "Polímero 2"                     # "Polímero 1" já é um estudo visível
     assert out["typed"]["draft"] == "Meu material" and out["auto"]["draft"] == ""
     assert out["reopen"] == {"value": "Polímero 2", "banner": True, "semNome": False}
+    assert out["sent"] == {"banner": False, "changed": True}   # R4, item 5: rascunho de cálculo já enviado não volta

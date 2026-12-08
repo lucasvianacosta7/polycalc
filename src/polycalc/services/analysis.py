@@ -47,6 +47,8 @@ QUANTITIES = {
     "lumo": {"label": "LUMO", "unit": "eV"},
     "gap": {"label": "Gap (DFT: HOMO–LUMO; xTB: IP−EA)", "unit": "eV"},
     "e_opt": {"label": "1ª excitação permitida", "unit": "eV"},
+    # Sprint leigo R4: λmax do cartão (transição mais forte na janela), em energia, para a Convergência com N.
+    "e_lmax": {"label": "λmax (energia da transição mais forte)", "unit": "eV"},
 }
 # Grandeza calculada → propriedade experimental usada no diagrama de níveis.
 EXPERIMENTAL_FOR = {"homo": "HOMO_eV", "lumo": "LUMO_eV", "gap": "Eg_eV"}
@@ -70,6 +72,7 @@ def quantities_of(module: str, values: dict) -> dict:
         put("gap", values.get("gap_eV"), "LUMO − HOMO (ORCA)")
     if module in ("stda", "tddft"):
         put("e_opt", values.get("first_allowed_energy_eV"), "primeira excitação com força de oscilador acima do limite")
+        put("e_lmax", values.get("strongest_energy_eV_in_window"), "transição mais forte na janela do espectro (λmax)")
     return out
 
 

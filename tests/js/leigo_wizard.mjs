@@ -121,4 +121,13 @@ localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])s1",
 name = await open();
 const text = app.textContent;
 out.reopen = { value: name?.value ?? null, banner: text.includes("Continuar o rascunho anterior?"), semNome: text.includes("sem nome") };
+// 5) Sprint leigo R4: rascunho de um SMILES já enviado não é oferecido de novo; outro SMILES no rascunho, sim.
+store.clear();
+localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])s1", name: "", sent: "[*:1]c1ccc([*:2])s1" }));
+await open();
+out.sent = { banner: app.textContent.includes("Continuar o rascunho") };
+store.clear();
+localStorage.setItem(draftKey(), JSON.stringify({ smiles: "[*:1]c1ccc([*:2])o1", name: "", sent: "[*:1]c1ccc([*:2])s1" }));
+await open();
+out.sent.changed = app.textContent.includes("Continuar o rascunho anterior?");
 console.log(JSON.stringify({ ...out, errors }));

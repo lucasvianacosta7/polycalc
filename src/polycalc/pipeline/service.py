@@ -99,6 +99,49 @@ def get_pipeline(s, uid: str) -> PipelineRun:
     return p
 
 
+# Sprint leigo R4, item 2: o selo "Atenção" diz o motivo. Avisos conhecidos ganham frase simples e o que afetam; os
+# outros aparecem como foram gravados. O texto original vem junto (detalhe técnico).
+QUAD_ORIGIN_PLAIN = {
+    "kind": "quad_origin",
+    "text": "A geometria final do xTB ficou com o centro de massa fora da origem.",
+    "affects": "Afeta só o quadrupolo (uma grandeza extra da tabela de features). λmax, espectro, HOMO, LUMO e gap não mudam.",
+    "fix": "Para não ver este aviso, ligue “Quadrupolo na geometria centrada” nas opções do xTB.",
+}
+
+
+MODULE_NAME = {"xtb": "xTB", "stda": "sTDA", "dft": "DFT", "tddft": "TD-DFT", "dftb": "DFTB+", "ff": "geometria", "md": "MD"}
+
+
+def plain_warning(text: str) -> dict:
+    """Frase simples para um aviso gravado numa execução (o original fica em ``detail``)."""
+    if "centro de massa" in text and "quadrupolo" in text:
+        return {**QUAD_ORIGIN_PLAIN, "detail": text}
+    return {"kind": "other", "text": text, "affects": None, "fix": None, "detail": text}
+
+
+def run_warnings(s, p: PipelineRun) -> list[dict]:
+    """Avisos das execuções deste pipeline, agrupados pela frase simples: [{text, affects, fix, where: [...], details}]."""
+    from ..db import CalculationRun
+
+    uids = list(p.run_uids or [])
+    if not uids:
+        return []
+    groups: dict[str, dict] = {}
+    rows = s.execute(select(CalculationRun, Oligomer.n_units).join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+                     .where(CalculationRun.uid.in_(uids)).order_by(Oligomer.n_units, CalculationRun.module))
+    for run, n_units in rows:
+        for raw in run.warnings or []:
+            item = plain_warning(str(raw))
+            g = groups.setdefault(item["text"], {**item, "where": [], "details": []})
+            g.pop("detail", None)
+            place = f"{MODULE_NAME.get(run.module, run.module)} · {n_units} unidade{'s' if n_units != 1 else ''}"
+            if place not in g["where"]:
+                g["where"].append(place)
+            if item["detail"] not in g["details"]:
+                g["details"].append(item["detail"])
+    return list(groups.values())
+
+
 # --------------------------------------------------------------------------- #
 # Início
 # --------------------------------------------------------------------------- #

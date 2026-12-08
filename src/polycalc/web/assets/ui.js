@@ -369,8 +369,19 @@ export const PURPOSE = "Cole o SMILES de uma unidade do seu polímero e descubra
 // Gráfico de espectro (curva alargada + barras dos estados)
 // ---------------------------------------------------------------------------
 
+// Passo "redondo" (1, 2, 2,5, 5 × 10^k) que dá pelo menos `min` marcas num intervalo de largura `span`.
+export function spectrumTickStep(span, min = 4) {
+  if (!(span > 0)) return 1;
+  let step = 10 ** Math.ceil(Math.log10(span));
+  for (let guard = 0; guard < 40 && span / step < min; guard += 1) {
+    const mag = 10 ** Math.floor(Math.log10(step) + 1e-9), lead = Number((step / mag).toPrecision(3));
+    step = lead === 1 ? mag / 2 : lead === 5 ? mag * 2.5 : lead === 2.5 ? mag * 2 : mag;
+  }
+  return Number(step.toPrecision(6));
+}
+
 export function spectrumChart(spectrum, { width = 760, height = 260 } = {}) {
-  const pad = { l: 46, r: 12, t: 12, b: 34 };
+  const pad = { l: 56, r: 12, t: 12, b: 34 };
   const xs = spectrum.wavelength_nm;
   const ys = spectrum.intensity;
   const sticks = spectrum.sticks || [];
@@ -382,12 +393,21 @@ export function spectrumChart(spectrum, { width = 760, height = 260 } = {}) {
   const svg = s("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Espectro calculado" });
   svg.append(s("line", { class: "axis", x1: pad.l, y1: height - pad.b, x2: width - pad.r, y2: height - pad.b }));
   svg.append(s("line", { class: "axis", x1: pad.l, y1: pad.t, x2: pad.l, y2: height - pad.b }));
-  for (let x = Math.ceil(xMin / 100) * 100; x <= xMax; x += 100) {
+  // Sprint leigo R4, item 4: pelo menos 4 marcas numeradas no eixo x (antes, 100 em 100 nm: numa janela estreita só
+  // aparecia "200"), micro-ticks na metade do passo e o eixo y numerado em f.
+  const step = spectrumTickStep(xMax - xMin);
+  for (let x = Math.ceil(xMin / step) * step; x <= xMax; x += step) {
     svg.append(s("line", { class: "axis", x1: X(x), y1: height - pad.b, x2: X(x), y2: height - pad.b + 4 }));
     svg.append(s("text", { x: X(x), y: height - pad.b + 16, "text-anchor": "middle" }, x));
   }
-  for (let x = Math.ceil(xMin / 50) * 50; x <= xMax; x += 50) {   // v1.2: micro-ticks a cada 50 nm entre as marcas de 100 nm
-    if (x % 100 !== 0) svg.append(s("line", { class: "tick-minor", x1: X(x), y1: height - pad.b, x2: X(x), y2: height - pad.b + 3 }));
+  for (let x = Math.ceil(xMin / (step / 2)) * (step / 2); x <= xMax; x += step / 2) {
+    if (x % step !== 0) svg.append(s("line", { class: "tick-minor", x1: X(x), y1: height - pad.b, x2: X(x), y2: height - pad.b + 3 }));
+  }
+  const yStep = spectrumTickStep(yMax, 3);
+  for (let i = 0; i * yStep <= yMax * (1 + 1e-9); i += 1) {
+    const y = Number((i * yStep).toPrecision(6));
+    svg.append(s("line", { class: "axis", x1: pad.l - 4, y1: Y(y), x2: pad.l, y2: Y(y) }));
+    svg.append(s("text", { x: pad.l - 6, y: Y(y) + 4, "text-anchor": "end" }, String(y).replace(".", ",")));
   }
   svg.append(s("text", { x: (width + pad.l) / 2, y: height - 4, "text-anchor": "middle" }, "comprimento de onda (nm)"));
   svg.append(s("text", { x: 12, y: (height - pad.b) / 2, transform: `rotate(-90 12 ${(height - pad.b) / 2})`, "text-anchor": "middle" }, "f / intensidade"));
@@ -416,10 +436,18 @@ export async function downloadSvgAsPng(svg, filename, { scale = 2 } = {}) {
   const width = box?.width || svg.clientWidth || 760, height = box?.height || svg.clientHeight || 260;
   const copy = svg.cloneNode(true);
   const from = [svg, ...svg.querySelectorAll("*")], to = [copy, ...copy.querySelectorAll("*")];
-  from.forEach((el, i) => {
-    const cs = getComputedStyle(el);
-    to[i].setAttribute("style", SVG_STYLE.map((k) => `${k}:${cs.getPropertyValue(k)}`).join(";"));
-  });
+  // Sprint leigo R4, item 4 (preferência da Venustas, #43): a figura sai sempre clara. Os estilos são lidos com o tema
+  // claro só durante a cópia (síncrono, sem pintura no meio) e o tema da tela volta em seguida.
+  const root = document.documentElement, theme = root?.dataset?.theme;
+  if (theme) delete root.dataset.theme;
+  let background;
+  try {
+    from.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      to[i].setAttribute("style", SVG_STYLE.map((k) => `${k}:${cs.getPropertyValue(k)}`).join(";"));
+    });
+    background = backgroundBehind(svg);
+  } finally { if (theme) root.dataset.theme = theme; }
   copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   copy.setAttribute("width", width);
   copy.setAttribute("height", height);
@@ -430,7 +458,7 @@ export async function downloadSvgAsPng(svg, filename, { scale = 2 } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = width * scale; canvas.height = height * scale;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = backgroundBehind(svg);  // fundo do tema: no escuro, rótulos claros sobre fundo branco sumiam
+  ctx.fillStyle = background;  // fundo claro do cartão (lido com o tema claro, como os rótulos)
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
