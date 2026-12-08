@@ -49,14 +49,15 @@ globalThis.sessionStorage = globalThis.localStorage;
 
 // ---- API falsa: "Polímero 1" com sTDA e xTB em N = 1, 2 e 3 (números inventados) ----
 const LAMBDA = { 1: 300, 2: 360, 3: 400 };
-let COINCIDE = false;  // R5: o estado fraco fica abaixo do limiar e a 1ª permitida passa a ser o pico
+let COINCIDE = false;
+let THRESHOLD = 0.01;  // Censor (#55 r1): o corte escrito no cartão vem do espectro, não de um 0,01 fixo  // R5: o estado fraco fica abaixo do limiar e a 1ª permitida passa a ser o pico
 const GAP = { 1: 5.2, 2: 4.6, 3: 4.3 };
 const spectrum = (n) => {
   const c = LAMBDA[n], grid = Array.from({ length: 101 }, (_, i) => c - 50 + i);
   return { label: "sTDA-xTB", module: "stda", run_uid: `RUN-S${n}`, wavelength_nm: grid, intensity: grid.map((x) => 0.8 * Math.exp(-(((x - c) / 12) ** 2))),
     // O pico (f = 0,8) não é a 1ª excitação permitida: antes dele vem um estado fraco, mas permitido (f = 0,05 ≥ 0,01),
     // 60 nm mais longe (Venustas, #45 r1: o gap óptico é o dessa 1ª, não o do pico). E um estado escuro ainda antes.
-    window_nm: [c - 50, c + 80], n_states: 4, n_bright: 3, threshold: 0.01, sticks: [
+    window_nm: [c - 50, c + 80], n_states: 4, n_bright: 3, threshold: THRESHOLD, sticks: [
       { state: 1, energy_eV: 1239.84193 / (c + 70), wavelength_nm: c + 70, oscillator_strength: 0.001 },
       { state: 2, energy_eV: 1239.84193 / (c + 60), wavelength_nm: c + 60, oscillator_strength: COINCIDE ? 0.005 : 0.05 },
       { state: 3, energy_eV: 1239.84193 / c, wavelength_nm: c, oscillator_strength: 0.8 },
@@ -112,7 +113,8 @@ const { warningReasons } = await imp("pipeline.js");
 const out = {};
 // Venustas (#55 r1): fase igual nas duas etapas diz uma vez; sTDA sem registro de solvatação não ganha fase inventada.
 out.phases = [calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { solvation: "none" } }),
-  calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { method: "stda" } })];
+  calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { method: "stda" } }),
+  calculatedLine({ n: 2, prm: { solvation: "cpcmx", solvent: "water" }, specPrm: { solvation: "cpcmx", solvent: "water" } })];
 
 // 1) Cartão: abre em 3 unidades (default_n), com os dois gaps lado a lado e a tabela por tamanho.
 const body = new Element("div");
@@ -183,6 +185,7 @@ out.shares = [transitionShares([{ weight: 0.5 }, { weight: 0.2 }, { weight: 0.1 
   transitionShares([{ weight: 0.285 }, { weight: 0.285 }, { weight: 0.425 }])];
 // 7) R5 (menor 1): quando a 1ª permitida é o próprio pico, o cartão diz que coincide (e que nem sempre coincide).
 COINCIDE = true;
+THRESHOLD = 0.02;
 const body2 = new Element("div");
 await tabAnalysis({ uid: "PRJ-R5" }, body2);
 await settle(); await settle();

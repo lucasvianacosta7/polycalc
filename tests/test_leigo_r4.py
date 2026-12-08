@@ -128,6 +128,7 @@ def test_r6_card_names_ip_ea_states_the_f_cut_and_what_was_calculated(r4_screen)
     "o que foi calculado": fórmula, cadeias laterais, pontas, fase e métodos)."""
     items = r4_screen["card"]["items"]
     assert items[1].startswith("−IP (HOMO)-6,00 eV") and items[2].startswith("−EA (LUMO)")
+    assert "o negativo da energia ganha ao pôr um elétron" in items[2]   # Censor (#55 r1): o sentido do −EA também
     assert "energia para tirar um elétron menos a energia ganha ao pôr um" in items[3]
     assert "1º estado com f ≥ 0,01" in items[4]
     assert r4_screen["card"]["calcLine"] == [
@@ -136,9 +137,10 @@ def test_r6_card_names_ip_ea_states_the_f_cut_and_what_was_calculated(r4_screen)
 
 
 def test_r6_calculated_line_states_whose_phase_it_is(r4_screen):
-    same, only_levels = r4_screen["phases"]
+    same, only_levels, cpcmx = r4_screen["phases"]
     assert same == "O que foi calculado: 2 unidades · em gás (sem solvente)."
     assert only_levels == "O que foi calculado: 2 unidades · níveis em gás (sem solvente)."
+    assert cpcmx == "O que foi calculado: 2 unidades · com solvente implícito CPCM-X (water)."   # Venustas (#55 r2)
 
 
 def test_r4_item3_card_lists_one_two_and_three_units_and_explains_the_limit(r4_screen):
@@ -237,3 +239,4 @@ def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
     assert r4_screen["coincide"].startswith("Gap óptico3,10 eV")
     assert "aqui coincide com o pico λmax, mas nem sempre coincide" in r4_screen["coincide"]
     assert "não é o pico" not in r4_screen["coincide"]
+    assert "1º estado com f ≥ 0,02" in r4_screen["coincide"]   # Censor (#55 r1): o corte vem do espectro (aqui 0,02)

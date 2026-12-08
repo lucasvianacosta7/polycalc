@@ -137,12 +137,13 @@ export function transitionShares(contributions) {
 const VARIANT_TEXT = { truncated: "cadeias laterais alquílicas, se houver, trocadas por CH3",
   truncated_h: "cadeias laterais alquílicas, se houver, trocadas por H", full: "cadeias laterais completas" };
 const ENDS_TEXT = { hydrogen: "pontas da cadeia com H" };
+const SOLVATION_NAME = { cpcmx: "CPCM-X" };  // Venustas (#55 r2): o nome do modelo tem hífen
 // Fase de uma execução pelos parâmetros dela; null quando a etapa não registra solvatação (não se afirma o que não se sabe).
 function phaseOf(prm) {
   if (!prm || !("solvation" in prm)) return null;
   const solv = String(prm.solvation || "none");
   return solv === "none" ? "em gás (sem solvente)"
-    : `com solvente implícito ${solv.toUpperCase()}${prm.solvent ? ` (${hidePaths(String(prm.solvent))})` : ""}`;
+    : `com solvente implícito ${SOLVATION_NAME[solv] || solv.toUpperCase()}${prm.solvent ? ` (${hidePaths(String(prm.solvent))})` : ""}`;
 }
 // Venustas (#55 r1): a fase vem das duas execuções (níveis e espectro); diferentes ou só uma conhecida, diz de qual é.
 export function calculatedLine({ n, formula = null, variant = null, ends = null, prm = null, specPrm = null, methods = [] }) {
