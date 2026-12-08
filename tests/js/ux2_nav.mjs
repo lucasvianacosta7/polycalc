@@ -234,7 +234,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -316,6 +316,14 @@ const nextSteps = {
 };
 console.log(JSON.stringify({
   tabMap, nextSteps, progress,
+  // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
+  resultNotes: (() => {
+    const ok = (key) => ({ key, status: "ok", value: 1.0 });
+    const vipea = [ok("HOMO_eV"), ok("IP_eV"), ok("EA_eV")];
+    const empty = [ok("HOMO_eV"), { key: "IP_eV", status: "missing", value: null }, { key: "EA_eV", status: "missing", value: null }];
+    return [resultNote("xtb", "HOMO_eV", vipea), resultNote("xtb", "hl_gap_eV", vipea), resultNote("xtb", "HOMO_eV", [ok("HOMO_eV")]),
+      resultNote("dft", "HOMO_eV", vipea), resultNote("xtb", "HOMO_eV", empty)];
+  })(),
   initialAdvancedOpen,
   results,
   aiAutoCalled: apiCalls.some((c) => c.includes("/ask-ai")),

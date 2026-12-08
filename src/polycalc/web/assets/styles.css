@@ -686,11 +686,12 @@ button.side-pane, button.plan-card { color: var(--text); }
 .tr-f span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .tr-f em { position: absolute; right: 2px; top: 1px; font-size: 11px; line-height: 14px; font-style: normal; color: var(--text); font-family: var(--sans); font-variant-numeric: tabular-nums;
   background: var(--surface); padding: 0 4px; border-radius: 3px; }  /* R4: o número tem fundo próprio, legível sobre a barra cheia */
-.tr-stack { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.tr-stack { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); }  /* R5: o trecho não listado (fundo) fica visível */
 .tr-stack span { display: block; height: 100%; border-right: 1px solid var(--surface); }
 .pc-0 { background: var(--series-1); } .pc-1 { background: var(--series-2); } .pc-2 { background: var(--series-3); }
 .pc-3 { background: var(--series-4); } .pc-4 { background: var(--muted); }
-.legend i.pc-0, .legend i.pc-1, .legend i.pc-2, .legend i.pc-3, .legend i.pc-4 { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.legend i.pc-rest { background: var(--surface-2); border: 1px solid var(--border); }
+.legend i.pc-0, .legend i.pc-1, .legend i.pc-2, .legend i.pc-3, .legend i.pc-4, .legend i.pc-rest { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
 @media (max-width: 900px) { .tr-head { display: none; } .tr-row { grid-template-columns: 1fr; } }
 
 /* Revisão de UX (2026-11-18) + visual v1.1 */

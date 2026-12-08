@@ -576,6 +576,14 @@ def test_png_background_follows_the_theme_and_refresh_toast_is_plain():
     assert "Cluster: ${" not in pipeline and 'toast("Andamento atualizado.")' in pipeline
 
 
+def test_r5_g1_xtb_run_sheet_says_orbital_levels_are_not_the_summary_values(ux2_nav):
+    homo, gap, no_vipea, dft, empty_vipea = ux2_nav["resultNotes"]
+    assert empty_vipea is None   # Venustas (#49 r1): sem --vipea o parser grava IP/EA vazios; aí não há nota
+    assert "não é o HOMO do resumo" in homo and "−IP" in homo
+    assert "não é o gap do resumo" in gap and "IP − EA" in gap
+    assert no_vipea is None and dft is None   # sem IP/EA o resumo usa os orbitais; DFT idem
+
+
 def test_leigo_r1_item3_plain_progress(ux2_nav):
     """Falha parcial diz o que ficou pronto; o tempo típico só aparece nas etapas rápidas do primeiro uso."""
     pr = ux2_nav["progress"]

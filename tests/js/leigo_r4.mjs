@@ -49,6 +49,7 @@ globalThis.sessionStorage = globalThis.localStorage;
 
 // ---- API falsa: "Polímero 1" com sTDA e xTB em N = 1, 2 e 3 (números inventados) ----
 const LAMBDA = { 1: 300, 2: 360, 3: 400 };
+let COINCIDE = false;  // R5: o estado fraco fica abaixo do limiar e a 1ª permitida passa a ser o pico
 const GAP = { 1: 5.2, 2: 4.6, 3: 4.3 };
 const spectrum = (n) => {
   const c = LAMBDA[n], grid = Array.from({ length: 101 }, (_, i) => c - 50 + i);
@@ -57,7 +58,7 @@ const spectrum = (n) => {
     // 60 nm mais longe (Venustas, #45 r1: o gap óptico é o dessa 1ª, não o do pico). E um estado escuro ainda antes.
     window_nm: [c - 50, c + 80], n_states: 4, n_bright: 3, threshold: 0.01, sticks: [
       { state: 1, energy_eV: 1239.84193 / (c + 70), wavelength_nm: c + 70, oscillator_strength: 0.001 },
-      { state: 2, energy_eV: 1239.84193 / (c + 60), wavelength_nm: c + 60, oscillator_strength: 0.05 },
+      { state: 2, energy_eV: 1239.84193 / (c + 60), wavelength_nm: c + 60, oscillator_strength: COINCIDE ? 0.005 : 0.05 },
       { state: 3, energy_eV: 1239.84193 / c, wavelength_nm: c, oscillator_strength: 0.8 },
       { state: 4, energy_eV: 1239.84193 / (c - 40), wavelength_nm: c - 40, oscillator_strength: 0.1 }] };
 };
@@ -96,7 +97,7 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
 const { spectrumChart } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
@@ -164,4 +165,15 @@ const reason = warningReasons({ status: "completed_with_warnings", warnings: [],
 out.reason = { text: reason.textContent, role: reason.getAttribute("role"), details: find(reason, (e) => e.tagName === "details").length };
 out.reasonEmpty = warningReasons({ status: "completed_with_warnings", warnings: [], errors: [], run_warnings: [] })?.textContent ?? null;
 out.reasonOk = warningReasons({ status: "completed", warnings: [], errors: [], run_warnings: [] });
+// 6) R5 (G2): porcentagens = peso × 100 e o resto; soma > 1 (arredondamento) normaliza.
+out.shares = [transitionShares([{ weight: 0.5 }, { weight: 0.2 }, { weight: 0.1 }]),
+  transitionShares([{ weight: 0.7 }, { weight: 0.35 }]), transitionShares([]),
+  transitionShares([{ weight: 0.285 }, { weight: 0.285 }, { weight: 0.425 }])];
+// 7) R5 (menor 1): quando a 1ª permitida é o próprio pico, o cartão diz que coincide (e que nem sempre coincide).
+COINCIDE = true;
+const body2 = new Element("div");
+await tabAnalysis({ uid: "PRJ-R5" }, body2);
+await settle(); await settle();
+const card2 = find(body2, (e) => e.tagName === "section" && has(e, "answer"))[0];
+out.coincide = find(card2, (e) => has(e, "answer-item")).map((e) => e.textContent)[4];
 console.log(JSON.stringify(out));

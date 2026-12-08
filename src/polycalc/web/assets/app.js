@@ -969,10 +969,30 @@ async function tabCalculations(project, body) {
       h("div", { style: { marginTop: "12px" } }, runsHost)));
 }
 
+// R5 (G1): no xTB com IP/EA, o resumo mostra HOMO = −IP, LUMO = −EA e gap fundamental = IP − EA; a ficha também traz
+// os níveis dos orbitais (HOMO_eV, LUMO_eV, hl_gap_eV), com outros números. Cada linha diz o que é e qual vai ao resumo.
+const XTB_ORBITAL_NOTE = {
+  HOMO_eV: "nível do orbital HOMO no xTB; não é o HOMO do resumo (lá, HOMO = −IP)",
+  LUMO_eV: "nível do orbital LUMO no xTB; não é o LUMO do resumo (lá, LUMO = −EA)",
+  hl_gap_eV: "diferença entre os orbitais HOMO e LUMO; não é o gap do resumo (lá, gap fundamental = IP − EA)",
+  IP_eV: "potencial de ionização vertical; o resumo usa HOMO = −IP",
+  EA_eV: "afinidade eletrônica vertical; o resumo usa LUMO = −EA",
+  fundamental_gap_eV: "gap fundamental IP − EA: é o gap do resumo",
+};
+// Só com IP e EA de fato calculados: sem --vipea o parser grava as duas linhas vazias (Venustas, #49 r1), e aí o resumo
+// usa os orbitais.
+export function resultNote(module, key, results) {
+  const has = (k) => results.some((x) => x.key === k && x.status === "ok" && Number.isFinite(x.value));
+  return module === "xtb" && has("IP_eV") && has("EA_eV") ? XTB_ORBITAL_NOTE[key] || null : null;
+}
+
 async function showRun(uid) {
   const r = await api.get(`/api/runs/${uid}`);
   const resultsTable = table([
-    { label: "Propriedade", render: (x) => h("span", { class: "mono small" }, x.key) },
+    { label: "Propriedade", render: (x) => {
+      const note = resultNote(r.module, x.key, r.results);
+      return h("span", {}, h("span", { class: "mono small" }, x.key), note ? h("span", { class: "small muted", style: { display: "block" } }, note) : null);
+    } },
     { label: "Valor", class: "num", render: (x) => fmt(x.value, 5) },
     { label: "Unidade", render: (x) => x.unit || "" },
     { label: "Status", render: (x) => x.status === "ok" ? "" : h("span", { class: "badge warn", title: `${x.reason_type || ""} ${x.reason || ""}` }, "ausente") },

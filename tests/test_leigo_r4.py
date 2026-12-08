@@ -41,6 +41,7 @@ def test_quad_origin_warning_has_a_plain_reason_and_says_what_it_affects(tmp_pat
     for quantity in ("λmax", "espectro", "HOMO", "LUMO", "gap"):
         assert quantity in plain["affects"]
     assert "Quadrupolo na geometria centrada" in plain["fix"]                       # a opção que existe no xTB
+    assert "não deu para centrar" in plain["fix"] and "xtb.err" in plain["fix"]   # #46 r2: opção ligada, sem centrar
     other = P.plain_warning("Ocupação fracionária no HOMO.")
     assert other == {"kind": "other", "text": "Ocupação fracionária no HOMO.", "affects": None, "fix": None,
                      "detail": "Ocupação fracionária no HOMO."}
@@ -198,3 +199,19 @@ def test_r4_convergence_lambda_uses_the_card_definition_over_all_states(client, 
     assert sorted(lmax) == [1, 2, 3]
     for n, lam in peaks.items():
         assert lmax[n] == pytest.approx(1239.84193 / lam, rel=1e-9)
+
+
+def test_r5_transition_shares_are_weight_times_100_with_the_rest(r4_screen):
+    """R5 (G2): pesos 0,5/0,2/0,1 (fictícios) mostram 50/20/10 % e 20 % não listado, não 63/25/13 reescalados."""
+    listed, over, empty, rounded = r4_screen["shares"]
+    assert listed == {"total": 1, "rest": 20, "shares": [50, 20, 10]}
+    assert over["shares"] == [67, 33] and over["rest"] == 0       # soma 1,05: normaliza, sem resto
+    assert empty == {"total": 1, "rest": 0, "shares": []}          # estado sem pares: nada, nem "resto 100 %"
+    assert sum(rounded["shares"]) + rounded["rest"] == 100          # maiores restos: 28,5 + 28,5 + 42,5 não vira 101 %
+
+
+def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
+    """R5 (menor 1): "(não é o pico λmax)" só quando não é; quando a 1ª permitida é o pico, o texto diz que coincide."""
+    assert r4_screen["coincide"].startswith("Gap óptico3,10 eV")
+    assert "aqui coincide com o pico λmax, mas nem sempre coincide" in r4_screen["coincide"]
+    assert "não é o pico" not in r4_screen["coincide"]
