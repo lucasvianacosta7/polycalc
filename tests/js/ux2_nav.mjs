@@ -206,8 +206,8 @@ function respond(url, method = "GET") {
   if (url === "/api/monomers/MON-SINT1") return MONOMER;
   if (url === "/api/projects/PRJ-SINT1/oligomers") return MONOMER.oligomers.map((o) => ({ ...o, polymer: MONOMER.name, variant: "full", warnings: [], inchikey_status: "ok" }));
   if (url === "/api/import-patterns") return Object.fromEntries(["", "xtb", "stda", "dft", "tddft"].map((m) => [m, { pattern: "*/*.out", expected_files: ["saida.out"] }]));
-  if (url === "/api/projects/PRJ-SINT1/datasets") return [];
-  if (url === "/api/projects/PRJ-SINT1/protocols") return {};
+  if (url === "/api/projects/PRJ-SINT1/datasets") return DATASETS;
+  if (url === "/api/projects/PRJ-SINT1/protocols") return PROTOCOLS;
   if (url.startsWith("/api/projects/PRJ-SINT1/tracking") || url === "/api/projects/PRJ-SINT1/plans/summary") return [];
   if (url === "/api/structures/preview") return { valid: false, error: { message: "preview sintético" } };
   if (url === "/api/pipeline/schema") return SCHEMA;
@@ -262,6 +262,8 @@ const testHashes = [
 ];
 
 const results = {};
+var PROTOCOLS = {};  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
+var DATASETS = [];  // R7 (M7, opção c do Nexus): datasets exportados (sintéticos)
 for (const hash of testHashes) {
   globalThis.location.hash = hash;
   await route();
@@ -371,7 +373,33 @@ const watch = await (async () => {
 })();
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
+// R7 (M7), Venustas (#61 r1): a nota do λmax em Dados só aparece quando o estudo tem espectro (sTDA ou TD-DFT).
+const dataNote = {};
+for (const [k, prot] of [["sem", {}], ["com", { stda: [{ protocol: "sTDA sintético", n_runs: 1, n_units: [1] }] }]]) {
+  PROTOCOLS = prot;
+  globalThis.location.hash = "#/p/PRJ-SINT1/data";
+  await route();
+  await settle(); await settle();
+  dataNote[k] = appEl.textContent.includes("as colunas terminadas em _in_window");
+}
+PROTOCOLS = {};
+// R7 (M7, opção c do Nexus): ao lado de "CSV · XLSX", o aviso de onde estão a faixa e o dicionário, só em dataset com espectro.
+const xlsxNote = {};
+const xlsxRow = {};  // Censor (#61 r3): a lista de datasets continua aparecendo em todos os casos (não quebra)
+const XLSX_NOTE = "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre).";
+for (const [k, report, config] of [["sem", {}], ["com", { window_note: true }], ["antigo", { n_rows: 2 }], ["semRelatorio", null],
+  ["semConfig", { window_note: true }, null], ["configVazia", {}, {}]]) {
+  DATASETS = [{ uid: "DS-SINT1", name: "sintético", n_rows: 2, n_columns: 3, created_at: "2026-12-01T10:00:00Z",
+    config: config === undefined ? { modules: [{ module: "stda" }] } : config, report }];
+  globalThis.location.hash = "#/p/PRJ-SINT1/datasets";
+  await route();
+  await settle(); await settle();
+  xlsxNote[k] = appEl.textContent.includes(XLSX_NOTE);
+  xlsxRow[k] = appEl.textContent.includes("DS-SINT1");
+}
+DATASETS = [];
 console.log(JSON.stringify({
+  dataNote, xlsxNote, xlsxRow,
   tabMap, nextSteps, progress, sendStates, followNotes, watch, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
