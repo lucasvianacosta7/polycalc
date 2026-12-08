@@ -148,6 +148,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - SMILES com erro de sintaxe (por exemplo, o nome do polímero no campo) explica o que é SMILES, com um exemplo;
   - a aba Cálculos começa pelo que está acontecendo (Tarefas), seguida de importar, Execuções e o catálogo; o
     exemplo de pasta não é uma pasta pessoal.
+- **Etapa sem arquivo de resultado não conta como concluída** (fila local e remota, Slurm/PBS). O `run.sh` só grava
+  "completed" quando o resultado da etapa existe (`xtbopt.xyz`, `stda_spectrum.dat`, `detailed.out`, `dft.out` com
+  término normal, `tddft.out` com o espectro, `xtb.trj`, `xtbscan.log` ou `.not_applicable`); código 0 sem ele vira
+  falha com o aviso `POLYCALC_NO_RESULT`. Na retomada, etapa marcada como concluída mas sem o resultado roda de novo.
+  Quando o job termina com etapas ainda "pending" ou "running", a importação as marca como falha sem resultado (antes
+  o pipeline saía como concluído, com zero resultados): o aviso diz quais etapas, o diagnóstico mostra "Etapa terminou
+  sem resultado" e Corrigir e reenviar roda só essas etapas, sem mudar parâmetros. Se nada voltou, o pipeline fica
+  "Falhou". Os avisos de ocupado e sem resultado da tentativa anterior são apagados antes de a etapa rodar de novo.
 - Depois de enviar (R7, M4): o passo 3 segue o estado real do que foi pedido, relido a cada 3 s enquanto ele pode
   mudar (a cada 30 s depois de "Enviado", até terminar ou falhar): "Enviando…", "✓ Enviado ao computador de cálculo"
   (com o job), "Calculando" (neste computador), "Gerando…", "✓ Pacote gerado", "Não confirmado" ou "Concluído", com o

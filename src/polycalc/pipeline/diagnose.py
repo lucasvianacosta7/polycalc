@@ -130,6 +130,12 @@ RULES: tuple[Rule, ...] = (
          "A geometria não foi usada nas etapas seguintes.",
          "Veja o fim dos arquivos .out e .err desta etapa (no xTB, os da pasta hess ou hess2) para saber por que o programa "
          "parou.", False, ("xtb", "dft")),
+    Rule("no_result", "Etapa terminou sem resultado", "fila",
+         r"POLYCALC_NO_RESULT",
+         "O job (ou o programa) terminou sem erro, mas esta etapa não deixou o arquivo de resultado. Ela não conta "
+         "como concluída: nada foi importado dela.",
+         "Roda a etapa de novo sem mudar nada; o que já terminou não roda de novo. Se voltar a acontecer, leia as "
+         "últimas linhas da saída da etapa.", True, None),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",
          "O executável (ou uma biblioteca dele) não está no PATH do nó.",
@@ -360,7 +366,7 @@ def plan(config: dict, diagnoses: list[Diagnosis], profile: dict | None = None) 
         if not d.auto:
             manual.append(d)
             continue
-        if d.rule in ("node_failure", "busy"):  # nada a corrigir: só reenviar
+        if d.rule in ("node_failure", "busy", "no_result"):  # nada a corrigir: só reenviar
             fixed.append(d)
             continue
         if d.rule == "walltime":
@@ -412,6 +418,8 @@ def reset_failed_stages(root: Path, mol_dirs, config: dict, dry_run: bool = Fals
             if f.is_file() and f.read_text().strip() in RERUN:
                 if not dry_run:
                     f.unlink()
+                    # Aviso da tentativa anterior (gravado aqui na importação): não pode reaparecer no próximo diagnóstico.
+                    (f.parent / inputs.NO_RESULT_LOG).unlink(missing_ok=True)
                 reset.append(f"{mol}/{inputs.STAGE_DIRS[sid]}")
     if reset and not dry_run:
         (Path(root) / ".polycalc_status").unlink(missing_ok=True)

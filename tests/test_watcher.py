@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,8 +42,15 @@ class FakeConn:
         pass
 
     def get_results(self, remote, local_parent, level="summary"):
+        """Como a busca de verdade, traz o status de cada etapa (``.polycalc_status``) que o cluster tem."""
         self.downloads.append(remote)
         self.levels.append(level)
+        for line in str(self.status).splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0].count("/") == 2:
+                target = Path(local_parent) / Path(remote).name / parts[0]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(parts[1] + "\n")
 
     def run(self, command, timeout=120):
         self.commands.append(command)
@@ -81,6 +89,15 @@ def remote_pipeline(world, name="FUR"):
                                               "config": cfg, "polymers": [{"name": name, "smiles": FUR}]}).json()
     assert out["created"], out
     return project, out["created"][0]["uid"]
+
+
+def finished(world, uid) -> str:
+    """Status do cluster com o run.sh no fim e a etapa xTB concluída em cada oligômero (o pacote terminou bem).
+
+    Só "completed" no pacote, sem o status das etapas, é o job que saiu sem resultado: não conta como sucesso."""
+    with world["db"].session() as s:
+        mols = list(s.query(PipelineRun).filter_by(uid=uid).one().molecule_dirs)
+    return "completed\n" + "".join(f"{m}/01_xtb/.polycalc_status completed\n" for m in mols)
 
 
 def pipeline_row(world, uid):
@@ -266,7 +283,7 @@ def test_ac16_11_mail_trigger_matches_pbs_job_by_number(pbs_world):
 
 def test_ac16_5_when_the_package_finishes_it_is_imported_a_table_is_built_and_the_user_is_told(world):
     project, uid = remote_pipeline(world)
-    world["conn"].status = "completed\n"
+    world["conn"].status = finished(world, uid)
     from polycalc.pipeline import service
 
     service.refresh_remote(world["db"], world["settings"], uid)
@@ -295,7 +312,7 @@ def test_ac16_5_notices_name_the_profile_and_folder_but_never_the_remote_path(wo
     """O caminho remoto traz o usuário do cluster; o aviso (tela, central e e-mail do vigia) diz só perfil e pasta."""
     _, uid = remote_pipeline(world)
     if ending == "completed":
-        world["conn"].status = "completed\n"
+        world["conn"].status = finished(world, uid)
     else:
         world["conn"].squeue, world["conn"].sacct = "", "TIMEOUT\n"
     from polycalc.pipeline import service
@@ -383,7 +400,7 @@ def test_ac16_6_tick_checks_only_pending_remote_pipelines_and_isolates_errors(wo
 
 def test_ac16_6_finished_pipelines_are_not_checked_again(world, monkeypatch):
     _, uid = remote_pipeline(world)
-    world["conn"].status = "completed\n"
+    world["conn"].status = finished(world, uid)
     from polycalc.pipeline import service
 
     service.refresh_remote(world["db"], world["settings"], uid)
@@ -397,7 +414,7 @@ def test_ac16_6_finished_pipelines_are_not_checked_again(world, monkeypatch):
 
 def test_ac16_7_notifications_can_be_marked_as_read_and_respect_project_visibility(world, settings):
     project, uid = remote_pipeline(world)
-    world["conn"].status = "completed\n"
+    world["conn"].status = finished(world, uid)
     from polycalc.pipeline import service
 
     service.refresh_remote(world["db"], world["settings"], uid)

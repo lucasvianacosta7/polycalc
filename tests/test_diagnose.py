@@ -281,6 +281,7 @@ def test_ac17_5_run_sh_skips_stages_already_completed(tmp_path):
     for sid in ("ff", "xtb"):
         (tmp_path / MOL / inputs.STAGE_DIRS[sid]).mkdir(parents=True)
         (tmp_path / MOL / inputs.STAGE_DIRS[sid] / ".polycalc_status").write_text("completed\n")
+    (tmp_path / MOL / "01_xtb" / "xtbopt.xyz").write_text("1\n\nH 0 0 0\n")   # concluída tem o resultado
     out = subprocess.run(["bash", "run.sh"], cwd=tmp_path, capture_output=True, text=True,
                          env={"PATH": "/usr/bin:/bin", "XTB": "/nao/existe"}).stdout
     assert "já concluída" in out

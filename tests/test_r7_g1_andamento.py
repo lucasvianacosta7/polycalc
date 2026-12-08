@@ -22,7 +22,7 @@ from polycalc.pipeline.watcher import Watcher
 from polycalc.runners import InlineRunner
 
 from .conftest import login
-from .test_watcher import PROFILE, FakeConn, notifications, pipeline_row, remote_pipeline
+from .test_watcher import PROFILE, FakeConn, finished, notifications, pipeline_row, remote_pipeline
 
 pytest.importorskip("rdkit")
 
@@ -69,7 +69,7 @@ def test_no_queue_send_is_followed_by_the_server_and_queued_send_is_not(world):
 
 def test_followed_send_is_imported_without_the_window(world):
     _, uid = remote_pipeline(world)
-    world["conn"].status = "completed\n"
+    world["conn"].status = finished(world, uid)
     w = Watcher(world["app"], 60)
     w.follow([uid])
     assert pipeline_row(world, uid)["status"] in ("completed", "completed_with_warnings", "failed")
