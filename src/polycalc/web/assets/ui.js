@@ -183,18 +183,25 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
 // - /Users/<nome>, /home/<usuário> e C:\Users\<nome> (mesmo com espaço no nome) somem;
 // - um caminho com a pasta do pacote (PIPE-…) aparece dali em diante; outro caminho vira só o nome do arquivo ou "…";
 // - usuário@host vira texto neutro.
-// Não pega unidades (Eh/bohr, 1/N), nem SMILES: "(" e "[" não abrem caminho e [C@H] não é usuário@host. Regex lineares
+// - caminho entre aspas (‘ ’, “ ”) também; entre parênteses, só os de pastas de cluster (/scratch, /work…);
+// - no fim do caminho fica só arquivo de extensão conhecida ou o programa (xtb, orca…), nunca um login "nome.sobrenome".
+// Não pega unidades (Eh/bohr, 1/N), nem SMILES: "[" não abre caminho, "(" só antes de /scratch… e [C@H] não é
+// usuário@host. Regex lineares
 // (Custos, #48: \b inicial no usuário@host era quadrático).
-const HOME_DIR = /(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\][^/\\\n"'<>]*/gi;
-const SEG = "[^\\s\"'()<>,;:[\\]/\\\\]+";
-const ABS_PATH = new RegExp(`(^|[\\s"'=:,])((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
+const HOME_DIR = /(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\](?:[^/\\\n"'<>:;,()=‘’“”]{1,64}(?=[/\\])|[^/\\\n"'<>:;,()=‘’“”]{1,64}$|[^/\\\s"'<>:;,()=‘’“”]+)/gi;
+const SEG = "[^\\s\"'()<>,;:[\\]/\\\\‘’“”]+";
+const ABS_PATH = new RegExp(`(^|[\\s"'=:,‘“]|\\((?=/(?:scratch|prj|work|data|mnt)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
 const USER_AT_HOST = /(?<![A-Za-z0-9._\[@-])[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*/g;
+// Só extensões de arquivo conhecidas: "ana.souza" (login nome.sobrenome) não é arquivo (Venustas, #48 r3).
+const FILE_EXT = /\.(out|log|err|inp|xyz|gbw|csv|json|txt|sh|cube|png|zip|molden|hess|engrad|opt|exe|py|dat|toml)$/i;
+const PROGRAMS = /^(xtb|stda|xtb4stda|orca|dftb\+|obabel|crest|python3?)(\.exe)?$/i;
 function shortPath(p) {
   const parts = p.split(/[/\\]/).filter((x) => x && x !== "…" && x !== "~" && !/^[A-Za-z]:$/.test(x));
   const pkg = parts.findIndex((x) => /^PIPE-/.test(x));
   if (pkg >= 0) return `…/${parts.slice(pkg).join("/")}`;
   const last = parts.at(-1) || "";
-  return /\.[A-Za-z0-9]{1,8}$/.test(last) ? `…/${last}` : "…";
+  if (PROGRAMS.test(last)) return `…/${last}`;  // linha de comando: o programa fica (Venustas, #48 r3)
+  return FILE_EXT.test(last) ? `…/${last}` : "…";
 }
 export function hidePaths(text) {
   if (text == null) return text;

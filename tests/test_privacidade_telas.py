@@ -28,10 +28,22 @@ CASES = {
     "/home/ana/x": "…",
     "~/PolyCalc-local/data/x/y": "…",
     "C:\\Users\\Ana Souza\\xtb\\xtb.exe": "…/xtb.exe",
+    # Venustas (#48 r3): login nome.sobrenome, caminho entre aspas ou parênteses, mensagem depois do caminho
+    "/scratch/proj/ana.souza": "…",
+    "mkdir: cannot create directory ‘/scratch/ana/polycalc’: Permission denied":
+        "mkdir: cannot create directory ‘…’: Permission denied",
+    "arquivo “/scratch/ana/x/saida.out” vazio": "arquivo “…/saida.out” vazio",
+    "pacote (/scratch/ana/PIPE-1/P_N1) enviado": "pacote (…/PIPE-1/P_N1) enviado",
+    "Não foi possível criar /home/ana: sem permissão. Libere espaço e tente de novo.":
+        "Não foi possível criar …: sem permissão. Libere espaço e tente de novo.",
+    # linha de comando: o programa continua legível
+    "/opt/orca_6/orca job.inp": "…/orca job.inp",
+    "/home/ana/bin/xtb geom.xyz --opt": "…/xtb geom.xyz --opt",
     "Conectando a ana@hpc.exemplo.br": "Conectando a <usuário>@<computador de cálculo>",
     # o que não é caminho nem usuário@host fica como está (Censor, #48 r1: SMILES com / e @)
     "c1ccc(/C=C/c2ccc(Br)cc2)cc1": "c1ccc(/C=C/c2ccc(Br)cc2)cc1",
     "F/C=C/F": "F/C=C/F",
+    "C(/C=C/c1ccccc1)Br": "C(/C=C/c1ccccc1)Br",
     "N[C@@H](C)C(=O)O e [C@H](F)Cl": "N[C@@H](C)C(=O)O e [C@H](F)Cl",
     "Eh/bohr": "Eh/bohr",
     "λ (1/N)": "λ (1/N)",
@@ -56,7 +68,7 @@ def test_hide_paths_shortens_absolute_paths_and_user_at_host(tmp_path):
         f"const cases = {json.dumps(list(CASES))};\n"
         f"const obj = {json.dumps(JSON_IN)};\n"
         "const big = (unit) => unit.repeat(Math.ceil(100000 / unit.length));\n"
-        "const slow = ['a.a.', '/a', 'a@', '/Users/x', '[C@H]'].map((u) => { const t0 = performance.now(); hidePaths(big(u));"
+        "const slow = ['a.a.', '/a', 'a@', '/Users/x', '[C@H]', '(/scratch/a', '‘/a', '/home/a b'].map((u) => { const t0 = performance.now(); hidePaths(big(u));"
         " return performance.now() - t0; });\n"
         "console.log(JSON.stringify({ got: cases.map((c) => hidePaths(c)), json: JSON.parse(hideJson(obj)), slow }));\n",
         encoding="utf-8")
