@@ -121,7 +121,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   o tipo de acesso e se a pasta está definida; endereço, usuário, pasta remota e o e-mail lido aparecem com
   "mostrar endereço e pastas", e cada visita à tela começa oculta de novo. Com a caixa de e-mail ligada, o formulário
   preenchido fica fechado em "Ver, alterar ou desligar". Caminhos de programas na pasta pessoal aparecem encurtados
-  (e o campo, em pontos) até pedir. O "testar" diz só "Conexão OK com <perfil> (fila: …)" ou a falha sem usuário e
+  (e o campo vazio, com a dica encurtada; também o que foi digitado e não salvo) até pedir, e o e-mail e o servidor
+  da caixa ligada não ficam nem no código da página. O "testar" diz só "Conexão OK com <perfil> (fila no perfil: …)" ou a falha sem usuário e
   endereço (o servidor tira os dois da mensagem; o original fica no log). O botão troca só esses trechos, sem
   redesenhar a tela nem perder o que foi digitado.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):

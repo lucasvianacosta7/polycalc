@@ -1304,12 +1304,11 @@ async function scheduleCard() {
     form);
 }
 
-async function mailCard(veiled) {
-  const st = await api.get("/api/watch/mail");
+async function mailCard(veiled, st) {
   const f = (name, label, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name, ...attrs }));
   const form = h("form", { class: "stack", autocomplete: "off" },
-    h("div", { class: "field-row" }, f("host", "Servidor IMAP", { required: true, placeholder: "imap.gmail.com", value: st.host || "" }),
-      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", { required: true, value: st.user || "" }),
+    h("div", { class: "field-row" }, f("host", "Servidor IMAP", st.configured ? { placeholder: "o atual (oculto)" } : { required: true, placeholder: "imap.gmail.com" }),
+      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", st.configured ? { placeholder: "o atual (oculto)" } : { required: true }),
       f("password", "Senha do e-mail", { type: "password", required: true, autocomplete: "new-password" })),
     h("div", { class: "row end" },
       st.configured ? h("button", { type: "button", class: "ghost", onclick: async () => { await api.del("/api/watch/mail"); toast("Leitura do e-mail desligada."); location.reload(); } }, "desligar") : null,
@@ -1317,7 +1316,7 @@ async function mailCard(veiled) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(form));
-    try { await api.post("/api/watch/mail", { ...d, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
+    try { await api.post("/api/watch/mail", { ...d, host: d.host || st.host, user: d.user || st.user, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
     catch (err) { toast(err.message, "error"); }
   });
   return h("div", { class: "card" }, h("h2", {}, "Aviso por e-mail do cluster"),
@@ -1334,7 +1333,7 @@ let envShown = false;
 // O texto que volta do teste traz nome da máquina, usuário ou pasta: inteiro só depois de "mostrar".
 export function testMessage(p, r) {
   if (envShown) return r.ok ? `Conexão OK: ${r.message}` : `Falhou: ${r.message}`;
-  if (r.ok) return `Conexão OK com ${p.name} (fila: ${{ slurm: "Slurm", pbs: "PBS", none: "sem fila" }[p.scheduler] || "Slurm"}).`;  // Custos (#62 r1)
+  if (r.ok) return `Conexão OK com ${p.name} (fila no perfil: ${{ slurm: "Slurm", pbs: "PBS", none: "sem fila" }[p.scheduler] || "Slurm"}).`;  // Custos (#62 r1)
   const msg = String(r.message || "");
   if (/mudou desde a última conexão|IDENTIFICATION HAS CHANGED/i.test(msg)) return `Falhou: a chave de ${p.name} mudou desde a última conexão. Pode ser um servidor falso: confirme com a administração da máquina antes de corrigir o known_hosts.`;
   if (/ainda não é conhecida|known_hosts|host key verification failed/i.test(msg)) return `Falhou: a chave de ${p.name} ainda não é conhecida neste computador. Confira a impressão digital com a administração da máquina antes de aceitar.`;
@@ -1349,19 +1348,26 @@ export async function viewEnvironment(app) {
   // O botão reescreve só os trechos ocultáveis: foco, campos digitados e o cartão de atualizações ficam como estão.
   const painters = [];
   const veiled = (draw) => { const el = h("span"); const paint = () => mount(el, draw()); painters.push(paint); paint(); return el; };
-  const [tools, prof] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles")]);
-  const inputs = {};
+  const [tools, prof, mail] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles"), api.get("/api/watch/mail")]);
+  const inputs = {}, kept = {};
   const toolRows = Object.entries(tools).filter(([k]) => k !== "LUMERICAL").map(([k, t]) => {
-    inputs[k] = h("input", { value: t.configured, placeholder: `${t.default_binary} (PATH)`, "aria-label": `Caminho do ${t.label}`, autocomplete: "off" });
-    // Caminho com pasta aparece como pontos até pedir; o valor do campo não muda (salvar grava o verdadeiro).
-    const paintInput = () => inputs[k].setAttribute("type", envShown || hidePaths(t.configured || "") === (t.configured || "") ? "text" : "password");
+    // Censor e Venustas (#62 r2): caminho com pasta pessoal fica fora do DOM até "mostrar" (só a dica encurtada), o
+    // salvo e também o digitado e não salvo; salvar com ele oculto grava o caminho guardado aqui.
+    let current = t.configured || "";
+    inputs[k] = h("input", { "aria-label": `Caminho do ${t.label}`, autocomplete: "off", oninput: (e) => { current = e.target.value; } });
+    kept[k] = () => current;
+    const paintInput = () => {
+      const masked = !envShown && hidePaths(current) !== current;
+      inputs[k].value = masked ? "" : current;
+      inputs[k].setAttribute("placeholder", masked ? `${hidePaths(current)} (oculto)` : `${t.default_binary} (PATH)`);
+    };
     painters.push(paintInput); paintInput();
     return h("tr", {}, h("td", {}, h("strong", {}, t.label)), h("td", {}, inputs[k]),
       h("td", {}, t.found ? h("span", { class: "badge completed", title: hidePaths(t.resolved) }, "encontrado") : h("span", { class: "badge warn" }, "não encontrado")),
       h("td", { class: "mono small muted" }, veiled(() => (envShown ? t.resolved || "" : hidePaths(t.resolved || "")))));
   });
   const saveBtn = h("button", { onclick: async () => {
-    const values = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]));
+    const values = Object.fromEntries(Object.keys(inputs).map((k) => [k, kept[k]()]));
     try { await api.put("/api/environment/tools", values); toast("Programas salvos."); viewEnvironment(app); }
     catch (err) { toast(err.message, "error"); }
   } }, "Salvar caminhos");
@@ -1374,7 +1380,7 @@ export async function viewEnvironment(app) {
       h("p", { class: "muted" }, "Perfis de acesso a clusters, programas para execução local e consulta automática."))),
     h("div", { class: "card" },
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Perfis de cluster"), h("span", { class: "spacer" }),
-        prof.profiles.length || hasPaths ? toggle : null,
+        prof.profiles.length || hasPaths || mail.configured ? toggle : null,
         h("button", { onclick: () => profileForm(null, () => viewEnvironment(app)) }, "+ novo perfil")),
       h("p", { class: "small muted" }, `Credenciais só na memória desta sessão (nada é gravado) · senha ou chave com frase ${prof.paramiko ? "disponível" : "requer 'paramiko'"}.`),
       prof.profiles.length ? h("div", { class: "table-wrap" }, h("table", {},
@@ -1398,7 +1404,7 @@ export async function viewEnvironment(app) {
         h("a", { href: "#/install" }, "Como instalar cada programa")),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Programa", "Caminho", "Status", "Resolvido"].map((c) => h("th", {}, c)))), h("tbody", {}, toolRows))),
       h("div", { class: "row end", style: { marginTop: "10px" } }, saveBtn)),
-    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard(veiled)),
+    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard(veiled, mail)),
     await manualsCard(app));
 }
 

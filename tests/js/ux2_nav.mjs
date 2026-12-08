@@ -219,15 +219,18 @@ function respond(url, method = "GET") {
     : { XTB: { label: "xTB", configured: "", default_binary: "xtb", found: false, resolved: "" } };
   if (url === "/api/environment/profiles") return { paramiko: true, profiles: ENV_PROFILES };
   if (url === "/api/watch/schedule") return { enabled: false, first_fraction: 0.5, min_hours: 1, max_hours: 6 };
-  if (url === "/api/watch/mail") return ENV_PROFILES.length ? { configured: true, port: 993, user: "pessoa@example.org", host: "imap.example.org" } : { configured: false, port: 993 };
+  if (url === "/api/watch/mail") return ENV_PROFILES.length || MAIL_ONLY ? { configured: true, port: 993, user: "pessoa@example.org", host: "imap.example.org" } : { configured: false, port: 993 };
   if (url === "/api/manuals") return { manuals: [] };
+  if (url === "/api/environment/tools" && method === "PUT") return {};
   if (url === "/api/updates/program") return { current: "1.2.0", kind: "git", branch: "main", commit: "0000000", behind: 0, can_update: false, maintainer: true, message: "Em dia", settings: { auto: false } };
   if (url === "/api/environment/install-guide") return { os: "linux", systems: ["linux"], base: { linux: [] }, programs: [], cluster: "SSH" };
   if (url === "/api/timing/summary") return { groups: [], n_samples: 0, min_samples: 5, min_sizes: 3 };
   throw new Error(`rota de API não prevista no teste: ${method} ${url}`);
 }
 
+const sent = {};
 globalThis.fetch = async (url, opts = {}) => {
+  if (opts.body) sent[`${opts.method} ${url}`] = JSON.parse(opts.body);
   const bodyObj = respond(url, opts.method || "GET");
   const text = JSON.stringify(bodyObj);
   return { status: 200, ok: true, text: async () => text, json: async () => JSON.parse(text) };
@@ -264,6 +267,7 @@ const testHashes = [
 ];
 
 let ENV_PROFILES = [];  // R7 (M5): trocado depois do laço principal
+let MAIL_ONLY = false;  // Censor (#62 r1): só a caixa de e-mail ligada, sem perfil nem caminho
 const results = {};
 for (const hash of testHashes) {
   globalThis.location.hash = hash;
@@ -308,22 +312,43 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
     if (!(el instanceof Element)) return el.textContent || "";
     const parts = [];
     if (el.tagName === "input" && el.getAttribute("type") !== "password") parts.push(el.value || el.getAttribute("value") || "");
-    if (el.getAttribute("title")) parts.push(el.getAttribute("title"));
+    for (const k of ["title", "aria-label", "alt"]) if (el.getAttribute(k)) parts.push(el.getAttribute(k));
     const closed = el.tagName === "details" && !el.open && el.getAttribute("open") === null;
     for (const c of el.childNodes) if (!closed || (c instanceof Element && c.tagName === "summary")) parts.push(visible(c));
     return parts.join(" ");
   };
+  // E o DOM inteiro (texto, atributos e value, inclusive dentro de <details> fechado e de campo em pontos).
+  const dom = (n) => [n.data ?? "", JSON.stringify(n.attributes ?? {}), String(n.value ?? ""), ...n.childNodes.map(dom)].join("\n");
   const envText = async () => { globalThis.location.hash = "#/env"; await route(); await settle(); await settle(); return visible(appEl); };
   const hidden = await envText();
+  const hiddenDom = dom(appEl);
+  const save = find(appEl, (e) => e.tagName === "button" && e.textContent === "Salvar caminhos")[0];
+  for (const fn of save?.listeners?.click || []) await fn({ target: save });
+  await settle(); await settle();
+  const savedHidden = sent["PUT /api/environment/tools"]?.XTB;
+  await envText();
   const mailClosed = find(appEl, (e) => e.tagName === "details" && e.textContent.includes("Ver, alterar ou desligar")).some((e) => !e.open);
   const updates = find(appEl, (e) => e.tagName === "h2").length;
   const toggle = find(appEl, (e) => e.tagName === "button" && e.textContent === "mostrar endereço e pastas")[0];
   for (const fn of toggle?.listeners?.click || []) await fn({ target: toggle });
   await settle(); await settle();
   const shown = visible(appEl);
+  const shownField = find(appEl, (e) => e.tagName === "input" && e.getAttribute("aria-label") === "Caminho do xTB")[0]?.value;
   const sameToggle = toggle.isConnected && toggle.textContent === "ocultar endereço e pastas" && toggle.getAttribute("aria-pressed") === null;
   const updatesAfter = find(appEl, (e) => e.tagName === "h2").length;
+  // Venustas (#62 r2): caminho digitado e não salvo também some ao ocultar; salvar oculto grava o digitado.
+  const xtbField = find(appEl, (e) => e.tagName === "input" && e.getAttribute("aria-label") === "Caminho do xTB")[0];
+  xtbField.value = "/home/fulano/outro/xtb";
+  for (const fn of xtbField.listeners?.input || []) await fn({ target: xtbField });
+  for (const fn of toggle.listeners?.click || []) await fn({ target: toggle });
+  await settle(); await settle();
+  const typedHidden = { dom: dom(appEl).includes("/home/fulano"), hint: xtbField.getAttribute("placeholder") };
+  const saveAgain = find(appEl, (e) => e.tagName === "button" && e.textContent === "Salvar caminhos")[0];
+  for (const fn of saveAgain?.listeners?.click || []) await fn({ target: saveAgain });
+  await settle(); await settle();
+  typedHidden.saved = sent["PUT /api/environment/tools"]?.XTB;
   const again = await envText();
+  const againDom = dom(appEl);
   const has = (t) => ({ host: t.includes("calc.test"), user: t.includes("usuario@"), dir: t.includes("/trabalho/usuario"),
     mail: t.includes("pessoa@example.org"), home: t.includes("/home/fulano") });
   const { testMessage } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
@@ -333,10 +358,26 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
     fail: testMessage(P, { ok: false, message: "ssh: connect to host <computador de cálculo> port 22: Connection timed out" }),
     changed: testMessage(P, { ok: false, message: "A chave do servidor <computador de cálculo> mudou desde a última conexão." }),
   };
+  // Censor (#62 r2): com a caixa ligada, os campos nascem vazios; digitar só a senha religa com os dados atuais.
+  const mailForm = find(appEl, (e) => e.tagName === "form" && find(e, (i) => i.getAttribute("name") === "password").length)[0];
+  find(mailForm, (e) => e.getAttribute("name") === "password")[0].value = "senha-ficticia";
+  const realFormData = globalThis.FormData;
+  globalThis.FormData = function (form) { return find(form, (e) => e.tagName === "input" && e.getAttribute("name")).map((e) => [e.getAttribute("name"), e.value ?? ""]); };
+  for (const fn of mailForm.listeners?.submit || []) await fn({ target: mailForm, preventDefault() {} });
+  globalThis.FormData = realFormData;
+  const mailSent = sent["POST /api/watch/mail"] || {};
+  const mailKept = { host: mailSent.host, user: mailSent.user };
   results["env-m5"] = { hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle, sameToggle, mailClosed,
-    keptPage: updatesAfter === updates, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
+    keptPage: updatesAfter === updates, typedHidden, imapDom: hiddenDom.includes("imap.example.org") || againDom.includes("imap.example.org"),
+    mailKept, hiddenDom: has(hiddenDom), againDom: has(againDom), savedHidden, shownField, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
 }
 ENV_PROFILES = [];
+MAIL_ONLY = true;
+{
+  globalThis.location.hash = "#/env"; await route(); await settle(); await settle();
+  results["env-m5"].mailOnlyToggle = find(appEl, (e) => e.tagName === "button" && e.textContent === "mostrar endereço e pastas").length === 1;
+}
+MAIL_ONLY = false;
 
 // Sprint leigo R1, item 3: andamento em frases (falha parcial diz o que ficou pronto; tempo típico só no caminho rápido).
 const { plainProgress } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);

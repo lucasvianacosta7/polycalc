@@ -27,10 +27,18 @@ def test_environment_hides_address_user_folder_and_mail_until_asked():
     assert m5["hidden"] == nothing, "ao abrir, nada da conta à vista"
     assert m5["shown"] == {"host": True, "user": True, "dir": True, "mail": True, "home": True}, "depois de pedir, tudo"
     assert m5["again"] == nothing, "voltar à tela oculta de novo"
+    assert m5["hiddenDom"] == nothing and m5["againDom"] == nothing, "oculto: nada da conta no DOM, nem em campo ou <details>"
+    assert m5["savedHidden"] == "/home/fulano/bin/xtb", "salvar com o caminho oculto grava o caminho de antes"
+    assert m5["shownField"] == "/home/fulano/bin/xtb", "depois de mostrar, o campo traz o caminho para editar"
+    assert m5["typedHidden"] == {"dom": False, "hint": "…/xtb (oculto)", "saved": "/home/fulano/outro/xtb"}, \
+        "Venustas (#62 r2): o digitado e não salvo também some ao ocultar, e salvar grava o digitado"
+    assert m5["imapDom"] is False, "Censor (#62 r2): o servidor do e-mail também fora do DOM"
+    assert m5["mailKept"] == {"host": "imap.example.org", "user": "pessoa@example.org"}, "só a senha religa com os dados atuais"
+    assert m5["mailOnlyToggle"], "Censor (#62 r1): com só o e-mail ligado, o botão aparece"
     assert m5["mailClosed"], "com a caixa ligada, o formulário preenchido fica fechado"
     assert m5["sameToggle"] and m5["keptPage"], "o botão troca só os trechos ocultáveis, sem redesenhar a tela"
     t = m5["tests"]
-    assert t["ok"] == "Conexão OK com calc (fila: sem fila)."
+    assert t["ok"] == "Conexão OK com calc (fila no perfil: sem fila)."
     assert t["fail"].startswith("Falhou: não consegui conectar com calc.") and "port 22" not in t["fail"]
     assert "mudou desde a última conexão" in t["changed"] and "servidor falso" in t["changed"], "o alerta não se perde"
 
@@ -54,6 +62,33 @@ def test_connection_test_failure_goes_without_user_and_host(settings, monkeypatc
         raise env.RemoteError("ssh fulano@calc.test: Permission denied (publickey) em /trabalho/fulano")
 
     monkeypatch.setattr(env, "connect", refuse)
+    app = create_app(settings, runner=InlineRunner(Database(settings.db_url)), hosts={"testserver"}, watch_interval=0)
+    with TestClient(app) as c:
+        login(c)
+        r = c.post("/api/environment/profiles/calc/test").json()
+    assert r["ok"] is False and "Permission denied" in r["message"]
+    assert "fulano" not in r["message"] and "calc.test" not in r["message"]
+
+
+def test_connection_test_nonzero_exit_goes_without_user_and_host(settings, monkeypatch):
+    """O ssh pode sair com código != 0 sem exceção; a saída de erro também vai sem usuário, host e pasta."""
+    from fastapi.testclient import TestClient
+
+    from polycalc.api import create_app
+    from polycalc.db import Database
+    from polycalc.pipeline import environment as env
+    from polycalc.runners import InlineRunner
+
+    from .conftest import login
+
+    env.save_profile(settings, {"name": "calc", "host": "calc.test", "port": 22, "username": "fulano", "auth": "key",
+                                "scheduler": "slurm", "remote_dir": "/trabalho/fulano"})
+
+    class Refused:
+        def run(self, cmd, timeout=None):
+            return 255, "", "fulano@calc.test: Permission denied (publickey) em /trabalho/fulano"
+
+    monkeypatch.setattr(env, "connect", lambda p: Refused())
     app = create_app(settings, runner=InlineRunner(Database(settings.db_url)), hosts={"testserver"}, watch_interval=0)
     with TestClient(app) as c:
         login(c)
