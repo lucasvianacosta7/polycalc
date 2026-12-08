@@ -239,6 +239,8 @@ def test_niveis_de_extracao_padrao_e_so_resumos():
     assert any("extração" in e for e in validate_config(config)[1])
     resumo, importantes = env.FETCH_PATTERNS["summary"], env.FETCH_PATTERNS["important"]
     assert "*.err" not in resumo and "*.err" in importantes and env.FETCH_PATTERNS["full"] is None
+    # R6: o quadrupolo na geometria centrada (#46) precisa destes três também na coleta padrão.
+    assert {"quad.out", "quad/input.xyz", "xtb.err"} <= set(resumo)
 
 
 def test_basis_has_no_neutral_default_anywhere(neutral_presets):
