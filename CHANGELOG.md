@@ -117,8 +117,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
-- Depois de enviar (R7, M4): o passo 3 diz "✓ Enviado" (ou "✓ Pacote gerado"), com o botão para acompanhar o envio
-  (ou abrir o pacote), e "Calcular" fica parado enquanto a molécula, as opções e o destino forem os mesmos. Antes,
+- Depois de enviar (R7, M4): o passo 3 segue o estado real do que foi pedido, relido a cada 3 s enquanto ele pode
+  mudar: "Enviando…", "✓ Enviado ao computador de cálculo" (com o job), "Calculando" (neste computador), "Gerando…",
+  "✓ Pacote gerado", "Não confirmado" ou "Concluído", com o botão para abrir o envio (ou o pacote). "Calcular" fica
+  parado enquanto a molécula, as opções, a variante e o destino forem os mesmos; volta quando o envio não começou ou
+  falhou, com o motivo no passo 3. No lote, o passo 3 diz quantos foram pedidos e quem ficou de fora. Antes,
   "✓ Pronto para executar" e "Calcular" ativo convidavam a mandar o mesmo cálculo de novo.
 - Um estado só do envio (R7, M1–M3): o envio no computador de cálculo tem o mesmo rótulo na janela, na lista
   Execuções, nas tarefas e nas abas do estudo: "No computador de cálculo" (sem fila), "Na fila do computador de

@@ -78,11 +78,20 @@ const errors = [];
 // molécula, volta "Calcular". Dados sintéticos; nenhuma janela de envio de verdade.
 const sentBodies = [];
 const REMOTE = process.argv[4] === "remote";  // computador de cálculo padrão (envio) ou só o pacote
+// Venustas e Censor (#60 r1): a execução enviada, como o servidor a devolve a cada releitura; o lote; erro no POST.
+let RUN = null;
+let BATCH = null;
+let FAIL_POST = false;
 function route(url, body) {
+  if (url === "/api/pipeline/PIPE-M4") return RUN ?? { __status: 500, error: { message: "sem execução" } };
+  if (url === "/api/pipeline/batch" && body) { sentBodies.push(body); return BATCH; }
   if (url === "/api/pipeline/schema") return schema;
   if (url === "/api/projects") return [{ uid: "PRJ-1", name: "Polímero 1" }];
   if (url === "/api/pipeline/preflight") return { errors: [], warnings: [] };
-  if (url === "/api/pipeline" && body) { sentBodies.push(body); return { uid: "PIPE-M4" }; }
+  if (url === "/api/pipeline" && body) {
+    sentBodies.push(body);
+    return FAIL_POST ? { __status: 500, error: { message: "Falha sintética do pedido." } } : { uid: "PIPE-M4" };
+  }
   if (url === "/api/structures/preview") {
     return { valid: true, kind: "wildcard_smiles", summary: { warnings: [] }, depiction: { svg: "", width: 10, height: 10, atoms: [] },
       repeat_unit: { template_smiles: body?.smiles || "", tail_atom_idx: 0, head_atom_idx: 1 } };
@@ -97,8 +106,10 @@ function route(url, body) {
   return {};
 }
 globalThis.fetch = async (url, opts = {}) => {
-  const b = JSON.stringify(route(String(url), opts.body ? JSON.parse(opts.body) : null));
-  return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) };
+  const r = route(String(url), opts.body ? JSON.parse(opts.body) : null);
+  const status = r?.__status || 200;
+  const b = JSON.stringify(r);
+  return { status, ok: status < 400, text: async () => b, json: async () => JSON.parse(b) };
 };
 const late = [];
 process.on("unhandledRejection", (err) => late.push(String(err)));  // a janela do envio (showPipeline) fica fora
@@ -114,17 +125,100 @@ const { viewPipeline } = await import(pathToFileURL(path.join(assets, "pipeline.
 const app = new Element("main"); app.root = true;
 await viewPipeline(app, { pollers: new Set() });
 await settle(); await settle();
-globalThis.setTimeout = (fn) => { fn(); return 0; };  // o debounce roda na hora
+// o debounce roda na hora; a releitura da execução enviada (3 s) e a da lista (2,5 s) esperam a vez do teste
+const polls = [];
+globalThis.setTimeout = (fn, ms) => { if (ms >= 1000) { polls.push(fn); return 0; } fn(); return 0; };
+const runPolls = async () => { const now = polls.splice(0); for (const fn of now) await fn(); await settle(); await settle(); };
 const smi = walk(app).find((e) => e.tagName === "textarea" || (e.tagName === "input" && e.id === "pc-smiles"));
-const runBtn = () => walk(app).find((e) => e.tagName === "button" && ["Calcular", "Enviado", "Gerar pacote", "Pacote gerado"].includes(e.textContent));
-smi.value = "[*:1]c1ccc([*:2])s1"; await fire(smi, "input"); await settle(); await settle();
-const out = { before: { text: runBtn()?.textContent, disabled: !!runBtn()?.disabled } };
-await fire(runBtn(), "click"); await settle(); await settle(); await settle();
+const LABELS = ["Calcular", "Enviado", "Gerar pacote", "Pacote gerado", "Enviando…", "Gerando…", "Não confirmado", "Pedido feito", "Concluído", "Calculando"];
+const runBtn = () => walk(app).find((e) => e.tagName === "button" && LABELS.includes(e.textContent));
+const btn = () => ({ text: runBtn()?.textContent, disabled: !!runBtn()?.disabled });
+const setSmiles = async (v) => { smi.value = v; await fire(smi, "input"); await settle(); await settle(); };
+const send = async () => { await fire(runBtn(), "click"); await settle(); await settle(); await settle(); };
+const has = (t) => app.textContent.includes(t);
+const openLink = () => walk(app).find((e) => e.getAttribute("data-focus") === "sent-open");
+await setSmiles("[*:1]c1ccc([*:2])s1");
+const out = { before: btn() };
+await send();
 out.sent = sentBodies.length;
-out.after = { text: runBtn()?.textContent, disabled: !!runBtn()?.disabled,
-  done: REMOTE ? app.textContent.includes("✓ Enviado.") && app.textContent.includes("Acompanhar o envio")
-    : app.textContent.includes("✓ Pacote gerado.") && app.textContent.includes("Abrir o pacote"),
-  pronto: app.textContent.includes("Pronto para executar") };
-smi.value = "[*:1]c1ccc([*:2])o1"; await fire(smi, "input"); await settle(); await settle();
-out.changed = { text: runBtn()?.textContent, disabled: !!runBtn()?.disabled, done: /✓ (Enviado|Pacote gerado)\./.test(app.textContent) };
+out.after = { ...btn(), pronto: has("Pronto para executar"), link: openLink()?.textContent ?? null,
+  focus: document.activeElement?.getAttribute?.("data-focus") ?? null,
+  msg: REMOTE ? has("Preparando o envio. O cálculo ainda não chegou ao computador de cálculo.") : has("Gerando o pacote.") };
+RUN = REMOTE ? { uid: "PIPE-M4", mode: "remote", status: "submitted", remote_job_id: "321", errors: [] }
+  : { uid: "PIPE-M4", mode: "package", status: "ready", errors: [] };
+await runPolls();
+out.settled = { ...btn(), msg: REMOTE ? has("✓ Enviado ao computador de cálculo.") : has("✓ Pacote gerado. Falta calcular: abra o pacote para baixar."),
+  polling: polls.some(Boolean) };
+// (b) trocar "Ao terminar, trazer para este PC" (só no envio) não deixa "Calcular" parado embaixo de "Enviado"
+if (REMOTE) {
+  const fetchSel = walk(app).find((e) => e.tagName === "select" && e.childNodes.some((o) => o.getAttribute?.("value") === "summary"));
+  const other = fetchSel.childNodes.map((o) => o.getAttribute("value")).find((v) => v !== "summary");
+  fetchSel.value = other; await fire(fetchSel, "change"); await settle(); await settle();
+  out.fetchChanged = { ...btn(), done: has("✓ Enviado ao computador de cálculo.") };
+  fetchSel.value = "summary"; await fire(fetchSel, "change"); await settle(); await settle();
+  out.fetchBack = btn();
+}
+// (a) uma opção do passo 2 (o que a pessoa quer saber) muda o cálculo: solta; voltar ao mesmo trava de novo
+const goal = walk(app).find((e) => e.tagName === "input" && e.getAttribute("type") === "checkbox"
+  && walk(app).some((g) => g.className?.includes?.("goals") && g.contains(e)));
+goal.checked = goal.getAttribute("checked") === null;  // o contrário do que a tela desenhou (atributo, no DOM mínimo)
+await fire(goal, "change"); await settle(); await settle();
+out.goalChanged = btn();
+goal.checked = !goal.checked; await fire(goal, "change"); await settle(); await settle();
+out.goalBack = btn();
+await setSmiles("[*:1]c1ccc([*:2])o1");
+out.changed = { ...btn(), done: /✓ (Enviado|Pacote gerado)/.test(app.textContent) };
+// falha certa depois do pedido: o botão volta e o texto diz o que houve
+RUN = null;
+await send();
+RUN = REMOTE ? { uid: "PIPE-M4", mode: "remote", status: "failed", remote_job_id: null, errors: ["Falha na submissão: recusado"] }
+  : { uid: "PIPE-M4", mode: "package", status: "failed", errors: ["Falha sintética"] };
+await runPolls();
+out.failed = { ...btn(), msg: REMOTE ? has("O último envio não começou. Abra o envio para ver o motivo; depois de corrigir, clique em Calcular.")
+  : has("O último cálculo falhou. Abra para ver o motivo antes de repetir."), enviado: has("✓ Enviado") };
+if (REMOTE) {  // sem confirmação: pode estar rodando; continua parado, sem "Enviado"
+  await setSmiles("[*:1]c1ccc([*:2])[nH]1");
+  RUN = null;
+  await send();
+  RUN = { uid: "PIPE-M4", mode: "remote", status: "failed", remote_job_id: null, errors: ["Não consegui confirmar o início em calc: sem resposta"] };
+  await runPolls();
+  out.unconfirmed = { ...btn(), msg: has("Envio não confirmado: o cálculo pode estar rodando."), enviado: has("✓ Enviado"), polling: polls.length > 0 };
+}
+// (d) erro no pedido: nada foi; "Calcular" ativo, sem "Enviado"
+await setSmiles("[*:1]c1ccc([*:2])cc1");
+FAIL_POST = true; RUN = null;
+await send();
+FAIL_POST = false;
+out.postError = { ...btn(), enviado: /✓ (Enviado|Pacote gerado)/.test(app.textContent), alert: has("Falha sintética do pedido.") };
+// (c) lote: texto fixo com quem ficou de fora; trocar "Remover cadeias laterais" solta o botão
+const allBox = walk(app).find((e) => e.tagName === "input" && e.getAttribute("type") === "checkbox"
+  && (e.parentNode?.textContent || "").includes("Aplicar a todos os polímeros"));
+const projectSel = walk(app).find((e) => e.tagName === "select" && e.childNodes.some((o) => o.getAttribute?.("value") === "PRJ-1"));
+projectSel.value = "PRJ-1"; await fire(projectSel, "change");
+allBox.checked = true; await fire(allBox, "change"); await settle(); await settle();
+BATCH = { created: [{ uid: "PIPE-A" }, { uid: "PIPE-B" }], failed: [{ name: "Polímero C", reason: "sem SMILES em /home/fulano/x" }] };
+await send();
+await fire(projectSel, "change"); await settle(); await settle();  // nova conferência depois do pedido (no navegador, o debounce vem depois)
+out.batch = { ...btn(), partial: has("2 de 3 pedidos. Ficaram de fora: Polímero C (sem SMILES em"), path: has("/home/fulano") };
+const capBox = walk(app).find((e) => e.tagName === "input" && e.getAttribute("type") === "checkbox"
+  && (e.parentNode?.textContent || "").includes("Remover cadeias laterais"));
+capBox.checked = !capBox.checked; await fire(capBox, "change"); await settle(); await settle();
+out.batchVariant = { ...btn(), partial: has("2 de 3 pedidos.") };
+capBox.checked = !capBox.checked; await fire(capBox, "change"); await settle(); await settle();
+BATCH = { created: [{ uid: "PIPE-A" }, { uid: "PIPE-B" }], failed: [] };
+await send();
+out.batchAll = { ...btn(), msg: REMOTE ? has("✓ 2 cálculos pedidos, um por polímero.") : has("✓ 2 pacotes pedidos, um por polímero.") };
+// A tabela inteira (Venustas, #60 r1), direto na função: botão, travado e se ainda relê.
+const { sentView } = await import(pathToFileURL(path.join(assets, "pipeline.js")).href);
+const view = (mode, run, extra = {}) => { const v = sentView({ mode, run, ...extra }); return [v.button ?? null, v.locked, !!v.poll, v.text]; };
+out.table = {
+  remotePreparing: view("remote", { status: "preparing", remote_job_id: null, mode: "remote", errors: [] }),
+  remoteJob: view("remote", { status: "running", remote_job_id: "321", mode: "remote", errors: [] }),
+  localRunning: view("local", { status: "running", mode: "local", errors: [] }),
+  localFailed: view("local", { status: "failed", mode: "local", errors: ["x"] }),
+  done: view("remote", { status: "completed", remote_job_id: "321", mode: "remote", errors: [] }),
+  doneWarn: view("local", { status: "completed_with_warnings", mode: "local", errors: [] }),
+  unread: view("remote", null, { readFailed: true }),
+  packagePreparing: view("package", { status: "preparing", mode: "package", errors: [] }),
+};
 console.log(JSON.stringify({ ...out, errors }));

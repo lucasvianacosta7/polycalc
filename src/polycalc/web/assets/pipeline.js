@@ -545,7 +545,7 @@ export async function viewPipeline(app, ctx) {
         h("a", { href: "#/env" }, "gerenciar")),
         profSummary,
         h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "small" }, "Ao terminar, trazer para este PC"),
-          h("select", { onchange: (e) => { config.fetch = e.target.value; state.modeChosen = true; persist(); drawMode(); } },
+          h("select", { onchange: (e) => { config.fetch = e.target.value; state.modeChosen = true; persist(); drawMode(); } },  // drawMode → recheck
             FETCH_OPTIONS.map(([v, l]) => h("option", { value: v, selected: v === (config.fetch || "summary") }, l)))),
         h("p", { class: "small muted" }, FETCH_OPTIONS.find(([v]) => v === (config.fetch || "summary"))[2]));
     }
@@ -562,7 +562,10 @@ export async function viewPipeline(app, ctx) {
     mount(modeHost, h("p", { class: "where-line", role: "status" }, whereLine(),
       state.modeChosen && where ? h("button", { type: "button", class: "link back-auto", onclick: () => { state.modeChosen = false; persist(); loadEnv().then(recheck); } }, "voltar ao automático") : null),
     others);
-    runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
+    // Censor e Venustas (#60 r1): trocar "trazer para este PC" ou desbloquear o perfil passa por aqui; sem recheck, o
+    // botão ficava "Calcular" desativado embaixo de "✓ Enviado".
+    if (!sentNow()) runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
+    recheck();
   }
 
   function payload() {
@@ -576,20 +579,43 @@ export async function viewPipeline(app, ctx) {
   }
 
   // R7 (M4): depois de enviar, "✓ Pronto para executar" e "Calcular" ativos convidavam a mandar o mesmo cálculo de
-  // novo. Guarda o que foi enviado (molécula, opções e destino); enquanto nada mudar, o passo 3 diz "Enviado".
-  let lastSent = null;
-  const sendSig = () => JSON.stringify([state.all, state.mode, state.profile || null, state.project || null, state.all ? config : payload()]);
+  // novo. Guarda o que foi enviado (molécula, opções, variante e destino); enquanto nada mudar, o passo 3 diz em que pé
+  // está o envio, lido do servidor (Venustas e Censor, #60 r1: antes dizia "Enviado" só porque o pedido foi aceito, e
+  // travava até um envio que não começou).
+  let lastSent = null;  // { uid, sig, mode, run, readFailed } ou, no lote, { sig, batch: { created, failed, pkg } }
+  let focusSent = false;
+  const sendSig = () => JSON.stringify([state.all, state.variant, state.mode, state.profile || null, state.project || null, state.all ? config : payload()]);
   const sentNow = () => !!lastSent && lastSent.sig === sendSig();
+  const sentLocked = () => sentNow() && sentView(lastSent).locked;
+  let sentTimer = null;
+  const stopFollow = () => { if (sentTimer !== null) { clearTimeout(sentTimer); ctx.pollers?.delete(sentTimer); sentTimer = null; } };
+  // Relê a execução enviada enquanto o resultado não é certo (e enquanto está "não confirmado", que muda com Atualizar
+  // andamento na janela). Lê o banco deste computador, não a máquina.
+  function followSent() {
+    stopFollow();
+    const sent = lastSent;
+    if (!sent?.uid || !sentView(sent).poll) return;
+    sentTimer = setTimeout(async () => {
+      ctx.pollers?.delete(sentTimer); sentTimer = null;
+      if (lastSent !== sent || runBtn.isConnected === false) return;
+      try { sent.run = await api.get(`/api/pipeline/${sent.uid}`); sent.readFailed = false; } catch { sent.readFailed = true; }
+      if (lastSent !== sent) return;
+      recheck();
+      followSent();
+    }, SENT_POLL_MS);
+    ctx.pollers?.add(sentTimer);
+  }
   const recheck = debounce(async () => {
     mount(submitErrHost);
     syncChargeConfirms();
     if (state.all) {  // lote: o servidor confere cada polímero; aqui só precisa do projeto
       chargeHost.hidden = false;
-      runBtn.disabled = !state.project || sentNow();
+      runBtn.disabled = !state.project || sentLocked();
       drawFlow(!!state.project);
       if (state.project && sentNow()) {  // R7 (M4): o lote acabou de ir
-        runBtn.textContent = "Enviado";
-        mount(checkHost, h("div", { class: "ok-line" }, "✓ Enviado: um pipeline por polímero. Acompanhe na lista Execuções."));
+        const view = sentView(lastSent);
+        runBtn.textContent = view.button;
+        mount(checkHost, sentNote(view));
         return;
       }
       runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
@@ -607,14 +633,15 @@ export async function viewPipeline(app, ctx) {
     const errors = [...issues, ...res.errors.filter((e) => !(issues.length && /SMILES/.test(e)))];
     runBtn.disabled = errors.length > 0;
     drawFlow(errors.length === 0);
-    if (!errors.length && sentNow()) {  // R7 (M4): o mesmo cálculo acabou de ir; o botão não convida a enviar de novo
-      runBtn.disabled = true;
-      runBtn.textContent = state.mode === "package" ? "Pacote gerado" : "Enviado";
-      const pkg = state.mode === "package";
-      mount(checkHost, h("div", { class: "ok-line" }, pkg ? "✓ Pacote gerado." : "✓ Enviado."),
-        h("p", { class: "small" }, pkg ? "Este pacote já foi gerado. Para baixar, abra o pacote; para gerar outro, mude a molécula ou as opções. "
-          : "Este cálculo já foi. Para ver o andamento, abra o envio; para calcular outra coisa, mude a molécula ou as opções. ",
-        lastSent.uid ? h("button", { type: "button", class: "link small", onclick: () => showPipeline(lastSent.uid) }, pkg ? "Abrir o pacote" : "Acompanhar o envio") : null));
+    if (!errors.length && sentNow()) {  // R7 (M4): o mesmo cálculo acabou de ir; o passo 3 diz em que pé ele está
+      const view = sentView(lastSent);
+      runBtn.disabled = view.locked;
+      runBtn.textContent = view.locked ? view.button : state.mode === "package" ? "Gerar pacote" : "Calcular";
+      mount(checkHost, sentNote(view, lastSent.uid, state.mode === "package"));
+      if (focusSent) {  // o botão parado perde o foco do teclado: ele vai para "Abrir o envio"
+        focusSent = false;
+        checkHost.querySelector?.('[data-focus="sent-open"]')?.focus();
+      }
       return;
     }
     runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
@@ -634,22 +661,29 @@ export async function viewPipeline(app, ctx) {
   runBtn.addEventListener("click", async () => {
     mount(submitErrHost);
     runBtn.disabled = true;
+    const sig = sendSig();  // Censor (#60 r1): o que vale é o pedido feito, não o que mudar durante a espera
+    const mode = state.mode;
     try {
       if (state.all) {
         const out = await api.post("/api/pipeline/batch", { project_uid: state.project, variant: state.variant,
-          mode: state.mode, profile: state.profile || null, config });
-        toast(`${out.created.length} pipeline(s) iniciado(s)` + (out.failed.length ? `; ${out.failed.length} com problema: ${out.failed.map((f) => `${f.name} (${f.reason})`).join(" · ")}` : "."),
-          out.failed.length ? "error" : undefined);
-        if (out.created.length) { markSent(); lastSent = { uid: null, sig: sendSig() }; recheck(); }
+          mode, profile: state.profile || null, config });
+        toast("Pedido recebido.", out.failed.length ? "error" : undefined);
+        if (out.created.length) {
+          markSent();
+          stopFollow();
+          lastSent = { sig, batch: { created: out.created.length, failed: out.failed, pkg: mode === "package" } };
+          recheck();
+        }
         drawRuns();
         return;
       }
-      const sig = sendSig();
       const res = await api.post("/api/pipeline", payload());
       markSent();
-      lastSent = { uid: res.uid, sig };
+      lastSent = { uid: res.uid, sig, mode, run: null, readFailed: false };
+      focusSent = true;
       recheck();
-      toast(`Pipeline ${res.uid} iniciado.`);
+      followSent();
+      toast("Pedido recebido.");
       drawRuns();
       showPipeline(res.uid);
     } catch (err) {
@@ -658,7 +692,7 @@ export async function viewPipeline(app, ctx) {
       const msg = `Não foi possível ${what}: ${Array.isArray(detail) ? detail.join(" · ") : err.message}`;
       mount(submitErrHost, h("div", { class: "callout fail", role: "alert" }, msg));
       toast(msg, "error");
-    } finally { runBtn.disabled = sentNow(); }
+    } finally { runBtn.disabled = sentLocked(); }
   });
 
   // ---------- execuções recentes ----------
@@ -926,6 +960,55 @@ export function methylEnd(pv, { tail, head }) {
   const atoms = pv.depiction?.atoms || [];
   if (!atoms.some((a) => a.is_aromatic)) return false;
   return atoms.some((a) => (a.idx === tail || a.idx === head) && !a.is_aromatic && a.total_hs === 3);
+}
+
+// R7 (M4), Venustas (#60 r1): o passo 3 depois do envio segue o estado real da execução enviada. ``locked``: o mesmo
+// cálculo não pode ser pedido de novo (está indo, foi, terminou ou pode estar rodando); ``poll``: o resultado ainda
+// pode mudar e a tela relê a execução. Falha certa ("não começou", falhou) solta o botão.
+const SENT_POLL_MS = 3000;
+export function sentView(sent) {
+  if (sent.batch) {
+    const { created, failed, pkg } = sent.batch;
+    const total = created + failed.length;
+    const text = failed.length
+      ? `${created} de ${total} pedidos. Ficaram de fora: ${failed.map((f) => `${f.name} (${hidePaths(String(f.reason))})`).join("; ")}. Para esses, desmarque Aplicar a todos e calcule um por vez; repetir o lote calcula de novo os que já foram.`
+      : pkg ? `✓ ${created} pacotes pedidos, um por polímero. Para ver e baixar cada um, clique em Execuções e avisos, no alto da tela.`
+        : `✓ ${created} cálculos pedidos, um por polímero. Para ver como cada um está, clique em Execuções e avisos, no alto da tela.`;
+    return { locked: true, button: "Pedido feito", tone: failed.length ? "warn" : "ok", text };
+  }
+  const r = sent.run;
+  const wait = (button, text) => ({ locked: true, poll: true, button, tone: "info", text });
+  const failedText = "O último cálculo falhou. Abra para ver o motivo antes de repetir.";
+  if (!r) {
+    if (sent.readFailed) return wait("Pedido feito", "Pedido recebido, mas não consegui ler o andamento. Abra o envio antes de enviar de novo.");
+    return sent.mode === "package" ? wait("Gerando…", "Gerando o pacote.")
+      : sent.mode === "local" ? wait("Calculando", "Cálculo pedido neste computador. Para calcular outra coisa, mude a molécula ou as opções.")
+        : wait("Enviando…", "Preparando o envio. O cálculo ainda não chegou ao computador de cálculo.");
+  }
+  if (r.status === "completed" || r.status === "completed_with_warnings") {
+    return { locked: true, button: "Concluído", tone: r.status === "completed" ? "ok" : "warn",
+      text: r.status === "completed" ? "✓ Cálculo concluído." : "Cálculo concluído com ressalva." };
+  }
+  if (sent.mode === "remote" && sendUnconfirmed(r)) {
+    return { ...wait("Não confirmado", "Envio não confirmado: o cálculo pode estar rodando. Abra o envio e clique em Atualizar andamento antes de enviar de novo."), tone: "warn" };
+  }
+  if (sent.mode === "remote" && sendNotSent(r)) {
+    return { locked: false, tone: "fail", text: "O último envio não começou. Abra o envio para ver o motivo; depois de corrigir, clique em Calcular." };
+  }
+  if (r.status === "failed") return { locked: false, tone: "fail", text: failedText };
+  if (sent.mode === "package") {
+    return r.status === "ready" ? { locked: true, button: "Pacote gerado", tone: "ok", text: "✓ Pacote gerado. Falta calcular: abra o pacote para baixar." }
+      : wait("Gerando…", "Gerando o pacote.");
+  }
+  if (sent.mode === "local") return wait("Calculando", "Cálculo pedido neste computador. Para calcular outra coisa, mude a molécula ou as opções.");
+  if (r.remote_job_id) return { locked: true, button: "Enviado", tone: "ok", text: "✓ Enviado ao computador de cálculo. Para calcular outra coisa, mude a molécula ou as opções." };
+  return wait("Enviando…", "Preparando o envio. O cálculo ainda não chegou ao computador de cálculo.");
+}
+function sentNote(view, uid = null, pkg = false) {
+  const open = uid ? h("button", { type: "button", class: "link small", "data-focus": "sent-open",
+    onclick: ((u) => () => showPipeline(u))(uid) }, pkg ? "Abrir o pacote" : "Abrir o envio") : null;
+  const cls = { ok: "ok-line", warn: "callout warn", fail: "callout fail", info: "small" }[view.tone];
+  return h("div", { class: cls, role: "status" }, view.text, open ? " " : null, open);
 }
 
 // Altura do desenho no passo 1 (CSS #sec-estrutura .svg-host svg): as plaquetas [*:n] crescem para caber nela.
