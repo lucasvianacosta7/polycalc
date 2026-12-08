@@ -448,6 +448,8 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
     stem = safe_name(f"{project.name}_{dataset.name}")
     csv_path = folder / f"{stem}.csv"
     xlsx_path = folder / f"{stem}.xlsx"
+    # R7 (M7, opção a do Nexus): as linhas da aba "sobre" também num arquivo irmão, para quem baixa só o CSV.
+    sobre_path = folder / f"{stem}.sobre.json"
 
     meta_rows = [
         {"campo": "dataset_uid", "valor": dataset.uid},
@@ -469,10 +471,11 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
         meta_rows.append({"campo": "lambda_max", "valor": window_note()})
         built["report"]["window_note"] = True  # a tela só avisa da faixa quando ela está mesmo neste XLSX
     meta = pd.DataFrame(meta_rows)
-    # Escrita atômica (NFR-CONF-3): os dois arquivos vão para *.tmp e só ganham o nome final no fim.
+    # Escrita atômica (NFR-CONF-3): os três arquivos vão para *.tmp e só ganham o nome final no fim.
     try:
-        with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx:
+        with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx, atomic_path(sobre_path) as tmp_sobre:
             built["data"].to_csv(tmp_csv, index=False, encoding="utf-8-sig", na_rep="")
+            tmp_sobre.write_text(json.dumps(meta_rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             writer = pd.ExcelWriter(tmp_xlsx, engine="openpyxl")
             try:
                 built["data"].to_excel(writer, sheet_name="dataset", index=False)
@@ -493,7 +496,7 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
 
     dataset.n_rows = int(len(built["data"]))
     dataset.n_columns = int(len(built["data"].columns))
-    dataset.files = {"csv": str(csv_path), "xlsx": str(xlsx_path)}
+    dataset.files = {"csv": str(csv_path), "xlsx": str(xlsx_path), "sobre": str(sobre_path)}
     dataset.report = built["report"]
     s.flush()
     return dataset

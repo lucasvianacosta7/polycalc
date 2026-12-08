@@ -112,7 +112,8 @@ A API é documentada automaticamente em `http://127.0.0.1:8765/docs`.
   openpyxl na versão atual); só valores de 17 algarismos perdem a última casa. Arredonde uma vez só, na hora de
   apresentar.
 - No XLSX exportado: `dataset`, `colunas` (dicionário com unidade e módulo), `proveniencia`
-  (execução de cada célula), `auditoria_features` e `sobre`.
+  (execução de cada célula), `auditoria_features` e `sobre`. As linhas da aba `sobre` (data, versão, configuração,
+  avisos e a faixa do λmax) também saem em `<nome>.sobre.json`, ao lado do CSV, para quem usa só o CSV.
 
 ## Testes
 

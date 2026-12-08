@@ -76,5 +76,6 @@ def download(uid: str, fmt: str, s: Session = Depends(get_session)):
     path = Path(dataset.files[fmt])
     if not path.is_file():
         raise NotFound("O arquivo exportado não existe mais no disco.")
-    media = "text/csv" if fmt == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    media = {"csv": "text/csv", "sobre": "application/json"}.get(
+        fmt, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return FileResponse(path, media_type=media, filename=path.name)
