@@ -143,6 +143,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   resposta; uma recusa da fila é falha comum. IP no fim da frase também some.
 - Privacidade (R6): mensagens das tarefas (Visão geral, Cálculos, varredura) e notas do plano passam pelo mesmo filtro
   das outras telas; IP solto também some.
+- Resumo dos resultados (R6, E-1, E-4, E-6, E-8, E-16):
+  - no xTB, os cartões se chamam "−IP (HOMO)" e "−EA (LUMO)";
+  - a tabela por tamanho ganha as colunas HOMO e LUMO;
+  - o gap óptico diz o corte ("1º estado com f ≥ 0,01");
+  - a frase do gap fundamental foi corrigida;
+  - uma linha nova diz o que foi calculado: fórmula e tamanho, cadeias laterais (se houver), pontas, fase (dos níveis e
+    do espectro, dizendo de qual etapa é quando diferem) e métodos.
 - λmax com uma definição só (R6, E-2): o resumo diz que é a transição mais forte entre todos os estados calculados,
   sem limite de faixa. Na ficha do sTDA e do TD-DFT, as linhas "na janela" escrevem a faixa (250–1200 nm, a dos
   descritores) e a do λ traz o λmax desta execução pela mesma regra do resumo, dizendo se ele cai fora da janela. Com N = 1 a ficha dizia só

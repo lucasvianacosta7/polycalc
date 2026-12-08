@@ -49,20 +49,22 @@ globalThis.sessionStorage = globalThis.localStorage;
 
 // ---- API falsa: "Polímero 1" com sTDA e xTB em N = 1, 2 e 3 (números inventados) ----
 const LAMBDA = { 1: 300, 2: 360, 3: 400 };
-let COINCIDE = false;  // R5: o estado fraco fica abaixo do limiar e a 1ª permitida passa a ser o pico
+let COINCIDE = false;
+let THRESHOLD = 0.01;  // Censor (#55 r1): o corte escrito no cartão vem do espectro, não de um 0,01 fixo  // R5: o estado fraco fica abaixo do limiar e a 1ª permitida passa a ser o pico
 const GAP = { 1: 5.2, 2: 4.6, 3: 4.3 };
 const spectrum = (n) => {
   const c = LAMBDA[n], grid = Array.from({ length: 101 }, (_, i) => c - 50 + i);
   return { label: "sTDA-xTB", module: "stda", run_uid: `RUN-S${n}`, wavelength_nm: grid, intensity: grid.map((x) => 0.8 * Math.exp(-(((x - c) / 12) ** 2))),
     // O pico (f = 0,8) não é a 1ª excitação permitida: antes dele vem um estado fraco, mas permitido (f = 0,05 ≥ 0,01),
     // 60 nm mais longe (Venustas, #45 r1: o gap óptico é o dessa 1ª, não o do pico). E um estado escuro ainda antes.
-    window_nm: [c - 50, c + 80], n_states: 4, n_bright: 3, threshold: 0.01, sticks: [
+    window_nm: [c - 50, c + 80], n_states: 4, n_bright: 3, threshold: THRESHOLD, sticks: [
       { state: 1, energy_eV: 1239.84193 / (c + 70), wavelength_nm: c + 70, oscillator_strength: 0.001 },
       { state: 2, energy_eV: 1239.84193 / (c + 60), wavelength_nm: c + 60, oscillator_strength: COINCIDE ? 0.005 : 0.05 },
       { state: 3, energy_eV: 1239.84193 / c, wavelength_nm: c, oscillator_strength: 0.8 },
       { state: 4, energy_eV: 1239.84193 / (c - 40), wavelength_nm: c - 40, oscillator_strength: 0.1 }] };
 };
 let CONV_N = [1, 2, 3];
+const SPEC_PRM = { method: "stda", solvation: "alpb", solvent: "chloroform" };
 function route(url) {
   const u = new URL(url, "http://x"); const q = Object.fromEntries(u.searchParams);
   if (u.pathname.endsWith("/overview")) {
@@ -74,8 +76,15 @@ function route(url) {
   }
   if (u.pathname.endsWith("/levels")) {
     const n = Number(q.n_units);
-    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", homo: -6.0, lumo: -6.0 + GAP[n], gap: GAP[n], origin: {} }] }], missing: [] };
+    return { n_units: n, polymers: [{ polymer: "Polímero 1", experimental: {}, series: [{ label: "xTB", module: "xtb", run_uid: `RUN-X${n}`, homo: -6.0, lumo: -6.0 + GAP[n], gap: GAP[n], origin: {} }] }], missing: [] };
   }
+  // R6 (E-4): oligômeros do estudo e parâmetros da execução dos níveis. Dados sintéticos.
+  if (u.pathname.endsWith("/oligomers")) {
+    return [1, 2, 3].map((n) => ({ polymer: "Polímero 1", variant: "truncated", n_units: n, formula: `C${5 * n}H${4 * n + 2}S${n}`, end_group_treatment: "hydrogen" }));
+  }
+  if (u.pathname.startsWith("/api/runs/RUN-X")) return { parameters: { method: "gfn2", solvation: "none" } };
+  // sTDA: a fase do espectro vem da execução dele; aqui com solvente, para a linha dizer de qual etapa é cada fase.
+  if (u.pathname.startsWith("/api/runs/RUN-S")) return { parameters: SPEC_PRM };
   if (u.pathname.endsWith("/spectra")) return { polymer: q.polymer, n_units: Number(q.n_units), series: [spectrum(Number(q.n_units))] };
   if (u.pathname.endsWith("/convergence")) {
     const pts = CONV_N.map((n) => ({ n, value: 1239.84193 / (LAMBDA[n] || 420 + n) }));
@@ -97,11 +106,15 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap, transitionShares } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares, calculatedLine } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
 const { spectrumChart } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
 const out = {};
+// Venustas (#55 r1): fase igual nas duas etapas diz uma vez; sTDA sem registro de solvatação não ganha fase inventada.
+out.phases = [calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { solvation: "none" } }),
+  calculatedLine({ n: 2, prm: { solvation: "none" }, specPrm: { method: "stda" } }),
+  calculatedLine({ n: 2, prm: { solvation: "cpcmx", solvent: "water" }, specPrm: { solvation: "cpcmx", solvent: "water" } })];
 
 // 1) Cartão: abre em 3 unidades (default_n), com os dois gaps lado a lado e a tabela por tamanho.
 const body = new Element("div");
@@ -112,6 +125,7 @@ const sizes = find(card, (e) => has(e, "answer-sizes"))[0];
 out.card = {
   items: find(card, (e) => has(e, "answer-item")).map((e) => e.textContent),
   explain: find(card, (e) => e.tagName === "p" && e.textContent.startsWith("O gap fundamental")).map((e) => e.textContent),
+  calcLine: find(card, (e) => e.tagName === "p" && has(e, "calc-line")).map((e) => e.textContent),
   sizeHead: sizes ? find(sizes, (e) => e.tagName === "th").map((e) => e.textContent) : [],
   sizeRows: sizes ? find(sizes, (e) => e.tagName === "tr").slice(1).map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent)) : [],
   limit: sizes ? find(sizes, (e) => e.getAttribute("role") === "note").map((e) => e.textContent)[0] : null,
@@ -171,6 +185,7 @@ out.shares = [transitionShares([{ weight: 0.5 }, { weight: 0.2 }, { weight: 0.1 
   transitionShares([{ weight: 0.285 }, { weight: 0.285 }, { weight: 0.425 }])];
 // 7) R5 (menor 1): quando a 1ª permitida é o próprio pico, o cartão diz que coincide (e que nem sempre coincide).
 COINCIDE = true;
+THRESHOLD = 0.02;
 const body2 = new Element("div");
 await tabAnalysis({ uid: "PRJ-R5" }, body2);
 await settle(); await settle();

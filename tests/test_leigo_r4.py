@@ -123,11 +123,34 @@ def test_r4_item1_card_shows_fundamental_and_optical_gap_side_by_side(r4_screen)
     assert r4_screen["optical"][3] is None                                              # só estado escuro: sem gap óptico
 
 
+def test_r6_card_names_ip_ea_states_the_f_cut_and_what_was_calculated(r4_screen):
+    """R6: E-1 (cartões −IP/−EA no xTB), E-6 (corte de f do gap óptico), E-16 (frase do gap fundamental) e E-4 (linha
+    "o que foi calculado": fórmula, cadeias laterais, pontas, fase e métodos)."""
+    items = r4_screen["card"]["items"]
+    assert items[1].startswith("−IP (HOMO)-6,00 eV") and items[2].startswith("−EA (LUMO)")
+    assert "o negativo da energia ganha ao pôr um elétron" in items[2]   # Censor (#55 r1): o sentido do −EA também
+    assert "energia para tirar um elétron menos a energia ganha ao pôr um" in items[3]
+    assert "1º estado com f ≥ 0,01" in items[4]
+    assert r4_screen["card"]["calcLine"] == [
+        "O que foi calculado: C15H14S3 (3 unidades) · cadeias laterais alquílicas, se houver, trocadas por CH3 · pontas da"
+        " cadeia com H · níveis em gás (sem solvente) · espectro com solvente implícito ALPB (chloroform) · xTB + sTDA-xTB."]
+
+
+def test_r6_calculated_line_states_whose_phase_it_is(r4_screen):
+    same, only_levels, cpcmx = r4_screen["phases"]
+    assert same == "O que foi calculado: 2 unidades · em gás (sem solvente)."
+    assert only_levels == "O que foi calculado: 2 unidades · níveis em gás (sem solvente)."
+    assert cpcmx == "O que foi calculado: 2 unidades · com solvente implícito CPCM-X (water)."   # Venustas (#55 r2)
+
+
 def test_r4_item3_card_lists_one_two_and_three_units_and_explains_the_limit(r4_screen):
     card = r4_screen["card"]
-    assert card["sizeHead"] == ["Tamanho", "λmax (nm)", "Gap óptico, eV", "Gap fundamental (IP − EA), eV"]
-    assert [r[:3] for r in card["sizeRows"]] == [["1 unidade", "300", "3,44"], ["2 unidades", "360", "2,95"],
-                                                 ["3 unidades", "400", "2,70"]]
+    # R6 (E-8): HOMO e LUMO por tamanho, com o nome do cartão (no xTB, −IP e −EA)
+    assert card["sizeHead"] == ["Tamanho", "λmax (nm)", "−IP (HOMO), eV", "−EA (LUMO), eV", "Gap óptico, eV",
+                                "Gap fundamental (IP − EA), eV"]
+    assert [[r[0], r[1], r[4]] for r in card["sizeRows"]] == [["1 unidade", "300", "3,44"], ["2 unidades", "360", "2,95"],
+                                                              ["3 unidades", "400", "2,70"]]
+    assert all(r[2] == "-6,00" for r in card["sizeRows"])
     assert "pedaços curtos, não o valor do polímero" in card["limit"] and "Abrir Convergência com N" in card["limit"]
 
 
@@ -216,3 +239,4 @@ def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
     assert r4_screen["coincide"].startswith("Gap óptico3,10 eV")
     assert "aqui coincide com o pico λmax, mas nem sempre coincide" in r4_screen["coincide"]
     assert "não é o pico" not in r4_screen["coincide"]
+    assert "1º estado com f ≥ 0,02" in r4_screen["coincide"]   # Censor (#55 r1): o corte vem do espectro (aqui 0,02)
