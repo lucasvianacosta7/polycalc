@@ -575,13 +575,24 @@ export async function viewPipeline(app, ctx) {
     };
   }
 
+  // R7 (M4): depois de enviar, "✓ Pronto para executar" e "Calcular" ativos convidavam a mandar o mesmo cálculo de
+  // novo. Guarda o que foi enviado (molécula, opções e destino); enquanto nada mudar, o passo 3 diz "Enviado".
+  let lastSent = null;
+  const sendSig = () => JSON.stringify([state.all, state.mode, state.profile || null, state.project || null, state.all ? config : payload()]);
+  const sentNow = () => !!lastSent && lastSent.sig === sendSig();
   const recheck = debounce(async () => {
     mount(submitErrHost);
     syncChargeConfirms();
     if (state.all) {  // lote: o servidor confere cada polímero; aqui só precisa do projeto
       chargeHost.hidden = false;
-      runBtn.disabled = !state.project;
+      runBtn.disabled = !state.project || sentNow();
       drawFlow(!!state.project);
+      if (state.project && sentNow()) {  // R7 (M4): o lote acabou de ir
+        runBtn.textContent = "Enviado";
+        mount(checkHost, h("div", { class: "ok-line" }, "✓ Enviado: um pipeline por polímero. Acompanhe na lista Execuções."));
+        return;
+      }
+      runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
       mount(checkHost, state.project
         ? h("div", { class: "ok-line" }, "✓ Um pipeline por polímero do projeto, na variante escolhida.")
         : h("ul", { class: "issues" }, h("li", {}, "Escolha um projeto.")));
@@ -596,6 +607,17 @@ export async function viewPipeline(app, ctx) {
     const errors = [...issues, ...res.errors.filter((e) => !(issues.length && /SMILES/.test(e)))];
     runBtn.disabled = errors.length > 0;
     drawFlow(errors.length === 0);
+    if (!errors.length && sentNow()) {  // R7 (M4): o mesmo cálculo acabou de ir; o botão não convida a enviar de novo
+      runBtn.disabled = true;
+      runBtn.textContent = state.mode === "package" ? "Pacote gerado" : "Enviado";
+      const pkg = state.mode === "package";
+      mount(checkHost, h("div", { class: "ok-line" }, pkg ? "✓ Pacote gerado." : "✓ Enviado."),
+        h("p", { class: "small" }, pkg ? "Este pacote já foi gerado. Para baixar, abra o pacote; para gerar outro, mude a molécula ou as opções. "
+          : "Este cálculo já foi. Para ver o andamento, abra o envio; para calcular outra coisa, mude a molécula ou as opções. ",
+        lastSent.uid ? h("button", { type: "button", class: "link small", onclick: () => showPipeline(lastSent.uid) }, pkg ? "Abrir o pacote" : "Acompanhar o envio") : null));
+      return;
+    }
+    runBtn.textContent = state.mode === "package" ? "Gerar pacote" : "Calcular";
     mount(checkHost,
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e))) : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
       // Onde o resultado fica: o estudo escolhido ou o seu estudo com o nome da molécula (o de outra pessoa não é usado).
@@ -618,12 +640,15 @@ export async function viewPipeline(app, ctx) {
           mode: state.mode, profile: state.profile || null, config });
         toast(`${out.created.length} pipeline(s) iniciado(s)` + (out.failed.length ? `; ${out.failed.length} com problema: ${out.failed.map((f) => `${f.name} (${f.reason})`).join(" · ")}` : "."),
           out.failed.length ? "error" : undefined);
-        if (out.created.length) markSent();
+        if (out.created.length) { markSent(); lastSent = { uid: null, sig: sendSig() }; recheck(); }
         drawRuns();
         return;
       }
+      const sig = sendSig();
       const res = await api.post("/api/pipeline", payload());
       markSent();
+      lastSent = { uid: res.uid, sig };
+      recheck();
       toast(`Pipeline ${res.uid} iniciado.`);
       drawRuns();
       showPipeline(res.uid);
@@ -633,7 +658,7 @@ export async function viewPipeline(app, ctx) {
       const msg = `Não foi possível ${what}: ${Array.isArray(detail) ? detail.join(" · ") : err.message}`;
       mount(submitErrHost, h("div", { class: "callout fail", role: "alert" }, msg));
       toast(msg, "error");
-    } finally { runBtn.disabled = false; }
+    } finally { runBtn.disabled = sentNow(); }
   });
 
   // ---------- execuções recentes ----------
