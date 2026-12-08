@@ -18,6 +18,7 @@ Cada etapa grava ``.polycalc_status`` (running | completed | failed | skipped) e
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 from typing import cast
@@ -164,15 +165,24 @@ def _solvent_list(value) -> list[str]:
 
 XTB_IMAG_TOL_CM = 5.0   # o corte do próprio xtb para gravar a geometria distorcida (xtbhess.xyz)
 ORCA_IMAG_TOL_CM = 0.0  # o ORCA marca como imaginária qualquer frequência negativa
+IMAG_TOL_MAX_CM = 1000.0  # teto do que chega ao run.sh (valor fora disso não é tolerância, é engano de digitação)
+IMAG_COUNT_MAX = 1000
 
 
 def _imag_limits(prm: dict, default_tol: float) -> str:
     """Tolerância (cm⁻¹) e número de modos imaginários aceitos, do pacote de padrões; sem eles, o critério do programa."""
-    tol = prm.get("imag_tol_cm")
-    count = prm.get("imag_max_count")
-    tol = default_tol if tol is None or tol == "" else max(0.0, float(tol))
-    count = 0 if count is None or count == "" else max(0, int(count))
-    return f"{tol:g} {count}"
+    def finite(value) -> float | None:
+        try:
+            out = float(value)
+        except (TypeError, ValueError):
+            return None
+        return out if math.isfinite(out) else None
+
+    tol = finite(prm.get("imag_tol_cm"))
+    count = finite(prm.get("imag_max_count"))
+    tol = default_tol if tol is None else min(max(0.0, tol), IMAG_TOL_MAX_CM)
+    n = 0 if count is None else min(max(0, int(count)), IMAG_COUNT_MAX)
+    return f"{tol:g} {n}"
 
 
 def xtb_stage_script(prm: dict) -> str:
@@ -182,7 +192,8 @@ def xtb_stage_script(prm: dict) -> str:
     arquivo NOT_CONVERGED. Cada tentativa fica em ``xtb_<i>.out``; ``xtb.out`` é a última (a que o PolyCalc lê).
     """
     lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", "ulimit -s unlimited 2>/dev/null || true",
-             _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")]
+             _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz"),
+             "rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log"]
     if prm["method"] == "gxtb":
         lines += [
             f'echo {int(prm["charge"])} > .CHRG',
@@ -224,7 +235,6 @@ def xtb_stage_script(prm: dict) -> str:
     if hess_max > 0 and prm["method"] in ("gfn0", "gfn1", "gfn2", "gfnff", "gxtb_tblite"):
         method_flags = " ".join(shlex.quote(t) for t in xtb_args({**prm, "solvation": "none", "extra_args": ""}, opt=False))
         lines += [
-            "rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log",
             f'if [ "$N" -le {hess_max} ]; then',
             "  rm -rf hess hess2; mkdir -p hess && cp xtbopt.xyz hess/input.xyz",
             f'  ( cd hess && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}',
@@ -580,8 +590,9 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         "else",
         f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err {BUSY_OR_FAIL}',
         "fi",
-        f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out", check,
-        *([f"if grep -qiE '^!.*[[:space:]]freq([[:space:]]|$)' {name}.inp; then freq_gate {name}.out orca "
+        # o set -e não vale dentro da função da etapa: cada conferência sai sozinha, e o portão só roda depois do término normal
+        f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out || exit 1", f"{check} || exit 1",
+        *([f"if grep -qiE '^!(.*[[:space:]])?(num)?freq([[:space:]]|$)' {name}.inp; then freq_gate {name}.out orca "
            f"{_imag_limits(prm, ORCA_IMAG_TOL_CM)} || exit 1; fi"] if stage == "dft" else [])])
 
 
@@ -603,20 +614,25 @@ ROOT="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
 echo "running" > "$ROOT/.polycalc_status"
 
 freq_gate() {{   # $1 = saída com as frequências, $2 = formato (g98 | orca), $3 = tolerância em cm-1, $4 = máximo aceito
-  local src="$1" fmt="$2" tol="$3" maxn="$4" v n
-  if [ ! -s "$src" ]; then
+  local src="$1" fmt="$2" tol="$3" maxn="$4" b=0 n=0 v=""
+  # b = blocos de frequências achados (0 = saída sem frequências), n = modos além da tolerância, v = os valores;
+  # no ORCA vale o último bloco (o da geometria final)
+  if [ -s "$src" ]; then
+    read -r b n v <<< "$(LC_ALL=C awk -v f="$fmt" -v tol="$tol" '
+      f == "g98" && /Frequencies --/ {{ b++; for (i = 3; i <= NF; i++) if ($i + 0 < -tol) {{ n++; v = v " " $i }} }}
+      f == "orca" && /VIBRATIONAL FREQUENCIES/ {{ b++; n = 0; v = "" }}
+      f == "orca" && b && $1 ~ /^[0-9]+:$/ && $3 == "cm**-1" {{ if ($2 + 0 < -tol) {{ n++; v = v " " $2 }} }}
+      END {{ printf "%d %d%s\\n", b, n, v }}' "$src")"
+  fi
+  if [ "${{b:-0}}" = 0 ]; then
     printf 'source=%s\\ntol_cm=%s\\nmax_count=%s\\ncount=\\nimaginary_cm=\\nverdict=missing\\n' "$src" "$tol" "$maxn" > .polycalc_freq_gate
-    echo "POLYCALC_FREQ_REJECT: a análise vibracional foi pedida, mas $src não tem as frequências. A geometria não segue para as etapas seguintes." | tee polycalc_freq.log
+    echo "POLYCALC_FREQ_MISSING: a análise vibracional foi pedida, mas $src não tem as frequências. A geometria não seguiu para as etapas seguintes." | tee polycalc_freq.log
     return 1
   fi
-  v="$(LC_ALL=C awk -v f="$fmt" -v tol="$tol" '
-    f == "g98" && /Frequencies --/ {{ for (i = 3; i <= NF; i++) if ($i + 0 < -tol) printf "%s ", $i }}
-    f == "orca" && $1 ~ /^[0-9]+:$/ && $3 == "cm**-1" {{ if ($2 + 0 < -tol) printf "%s ", $2 }}' "$src")"
-  v="${{v% }}"; n=$(echo $v | wc -w | tr -d ' ')
   printf 'source=%s\\ntol_cm=%s\\nmax_count=%s\\ncount=%s\\nimaginary_cm=%s\\n' "$src" "$tol" "$maxn" "$n" "$v" > .polycalc_freq_gate
   if [ "$n" -le "$maxn" ]; then echo "verdict=pass" >> .polycalc_freq_gate; return 0; fi
   echo "verdict=reject" >> .polycalc_freq_gate
-  echo "POLYCALC_FREQ_REJECT: $n modo(s) imaginário(s) além de $tol cm-1 ($v); o pacote de padrões aceita até $maxn. A geometria não segue para as etapas seguintes." | tee polycalc_freq.log
+  echo "POLYCALC_FREQ_REJECT: $n modo(s) imaginário(s) além de $tol cm-1 ($v); esta etapa aceita até $maxn. A geometria não seguiu para as etapas seguintes." | tee polycalc_freq.log
   return 1
 }}
 

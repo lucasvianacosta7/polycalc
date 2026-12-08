@@ -220,6 +220,8 @@ def methyl_groups(symbols: list[str], adj: list[set[int]]) -> list[tuple[int, ..
 # --------------------------------------------------------------------------- #
 
 def weights(disp: list[tuple[float, float, float]]) -> list[float]:
+    """Peso de cada átomo no modo: |deslocamento|² normalizado. Usa o deslocamento cartesiano das saídas (o g98.out e o
+    NORMAL MODES do ORCA), não o ponderado pela massa: o H de uma metila pesa pelo quanto se move, não pela massa."""
     sq = [dx * dx + dy * dy + dz * dz for dx, dy, dz in disp]
     total = sum(sq)
     return [w / total for w in sq] if total > 0 else [0.0] * len(sq)

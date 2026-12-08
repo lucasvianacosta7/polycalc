@@ -43,6 +43,9 @@ class Rule:
     context: int = 0                        # linhas seguintes que entram na evidência
 
 
+# Arquivos lidos em cada etapa quebrada; hess*/ é o --ohess do xTB (um SCC que não converge ali também tem correção)
+STAGE_LOGS = ("*.out", "*.err", "*.log", "hess*/hess.out", "hess*/hess.err")
+
 RULES: tuple[Rule, ...] = (
     Rule("orca_scf", "SCF do ORCA não convergiu", "scf",
          r"SCF NOT CONVERGED|wavefunction IS NOT (FULLY )?CONVERGED|The SCF did not converge",
@@ -115,10 +118,17 @@ RULES: tuple[Rule, ...] = (
          "Tenta de novo sem mudar nada; o que já terminou não roda de novo.", True, None),
     Rule("freq_reject", "Geometria reprovada no portão de frequências", "otimizacao",
          r"POLYCALC_FREQ_REJECT",
-         "A análise vibracional achou mais modos imaginários do que o pacote de padrões aceita (ou não gravou as "
-         "frequências). A geometria não foi usada nas etapas seguintes.",
-         "Veja no cálculo importado (Portão) o valor e o caráter de cada modo. Reenviar sem mudar nada dá o mesmo "
-         "resultado: parta de outra geometria ou revise a tolerância no pacote de padrões local.", False, ("xtb", "dft")),
+         "A análise de frequências achou mais modos imaginários do que esta etapa aceita. A geometria não foi usada nas "
+         "etapas seguintes.",
+         "Abra o cálculo importado: a mensagem que começa com “Portão C” (xTB) ou “Portão D” (DFT) mostra os valores e o "
+         "caráter de cada modo. Reenviar sem mudar nada dá o mesmo resultado: faça um novo cálculo partindo de outra "
+         "geometria ou, se o seu critério permitir, com outro limite em Avançado.", False, ("xtb", "dft")),
+    # Sem frequências na saída: o programa parou antes. Quando outra regra explica a parada (memória, SCF, SCC), ela vale.
+    Rule("freq_missing", "Frequências não gravadas", "otimizacao",
+         r"POLYCALC_FREQ_MISSING",
+         "A análise de frequências foi pedida, mas a saída não trouxe as frequências: o programa parou antes de gravá-las. "
+         "A geometria não foi usada nas etapas seguintes.",
+         "Veja o fim dos arquivos .out e .err desta etapa para saber por que o programa parou.", False, ("xtb", "dft")),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",
          "O executável (ou uma biblioteca dele) não está no PATH do nó.",
@@ -230,7 +240,7 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
     for (mol, sid), status in sorted(broken.items()):
         folder = root / mol / inputs.STAGE_DIRS[sid]
         hits = 0
-        for f in sorted(p for pattern in ("*.out", "*.err", "*.log") for p in folder.glob(pattern)):
+        for f in sorted(p for pattern in STAGE_LOGS for p in folder.glob(pattern)):
             text = _tail(f)
             for rule in RULES:
                 if rule.stages == () or (rule.stages is not None and sid not in rule.stages) or rule.id in job_level:
@@ -241,6 +251,10 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
                 if hit:
                     found.append(_make(rule, sid, mol, f.relative_to(root).as_posix(), hit[0], [sid], hit[1]))
                     hits += 1
+        if hits > 1:  # "frequências não gravadas" é consequência: a causa achada por outra regra decide
+            kept = [d for d in found if not (d.rule == "freq_missing" and d.stage == sid and d.mol_dir == mol)]
+            hits -= len(found) - len(kept)
+            found[:] = kept
         if not hits and not (status == "running" and job_level):
             file, tail = _last_lines(folder, root)
             found.append(_make(UNKNOWN, sid, mol, file, tail, [sid]))

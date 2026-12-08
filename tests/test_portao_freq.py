@@ -260,7 +260,7 @@ def test_rejected_geometry_says_how_many_which_values_and_what_moves(tmp_path):
     text = " ".join(gate["failures"])
     assert not gate["passed"]
     assert "1 modo(s) imaginário(s) além de 5,0 cm⁻¹" in text and "rotação de metila" in text
-    assert "aceita até 0" in text and "não seguiu para as etapas seguintes" in text
+    assert "esta etapa aceita até 0" in text and "não seguiu para as etapas seguintes" in text
     assert "reotimização" not in text, "o portão novo substitui a falha antiga, sem repetir"
     c = gate["checks"]
     assert c["imaginary_count"] == 1 and c["freq_gate"]["imaginary_cm"] == [-45.1234]
@@ -348,10 +348,15 @@ def test_scripts_call_the_gate_with_the_stage_limits():
     assert 'freq_gate "$hd/g98.out" g98 12.5 2 || exit 1' in body
     assert body.index("rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log") < body.index('if [ "$N" -le 4 ]')
     assert 'freq_gate "$hd/g98.out" g98 5 0' in inputs.xtb_stage_script({**xtb, "imag_tol_cm": None, "imag_max_count": ""})
-    assert "freq_gate" not in inputs.xtb_stage_script({**xtb, "hessian_max_n": 0}), "sem análise vibracional, sem portão"
+    off = inputs.xtb_stage_script({**xtb, "hessian_max_n": 0})
+    assert 'freq_gate "' not in off, "sem análise vibracional, sem portão"
+    assert "rm -f .polycalc_hessian .polycalc_freq_gate polycalc_freq.log" in off, "registro antigo não sobra no reenvio"
     dft = {**cfg["stages"]["dft"]["params"], "imag_tol_cm": 7, "imag_max_count": 1}
     script = inputs.orca_stage_script("dft", dft)
     assert "then freq_gate dft.out orca 7 1 || exit 1; fi" in script and "rm -f .polycalc_freq_gate polycalc_freq.log" in script
+    assert script.index("grep -q 'ORCA TERMINATED NORMALLY' dft.out || exit 1") < script.index("then freq_gate"), \
+        "portão só depois do término normal"
+    assert "test -s dft.xyz || test -s dft.out || exit 1" in script
     assert "freq_gate" not in inputs.orca_stage_script("tddft", cfg["stages"]["tddft"]["params"])
 
 
@@ -381,7 +386,8 @@ esac
 """
 
 
-def _package(tmp_path: Path, first: list[float], second: list[float] | None, tol, maxn) -> tuple[Path, str]:
+def _package(tmp_path: Path, first: list[float] | None, second: list[float] | None, tol, maxn,
+             fake_xtb: str = FAKE_XTB) -> tuple[Path, str]:
     syms, xyz = toluene_like()
     n = len(syms)
     fake = tmp_path / "fake"
@@ -394,7 +400,7 @@ def _package(tmp_path: Path, first: list[float], second: list[float] | None, tol
         if any(f < -5 for f in freqs):
             (fake / f"{name}.distorted").write_text("x")
     xtb = fake / "xtb"
-    xtb.write_text(FAKE_XTB)
+    xtb.write_text(fake_xtb)
     xtb.chmod(xtb.stat().st_mode | stat.S_IEXEC)
     root = tmp_path / "pkg"
     (root / "A_N1" / "00_ff").mkdir(parents=True)
@@ -555,3 +561,198 @@ def test_default_remote_fetch_brings_what_the_gate_reads(tmp_path):
     checks: dict = {}
     gates.freq_gate(got, checks, [])
     assert checks["imaginary_character"].startswith("-45,1 cm⁻¹: rotação de metila")
+
+
+# --------------------------------------------------------------------------- rodada 2 (Censor, Custos, Venustas)
+
+def _run_gate(tmp_path: Path, calls: str) -> str:
+    header = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora")
+    (tmp_path / "run.sh").write_text(header + 'cd "$ROOT"\n' + calls)
+    return subprocess.run(["bash", str(tmp_path / "run.sh")], capture_output=True, text=True, check=True).stdout
+
+
+@requires_bash
+def test_output_without_a_frequency_block_is_missing_not_a_pass(tmp_path):
+    """Censor 2 e M5: saída vazia ou sem o bloco de frequências não libera a geometria (antes dava count=0, pass)."""
+    syms, xyz = toluene_like()
+    (tmp_path / "vazio.out").write_text("")
+    (tmp_path / "sem_bloco.g98").write_text(g98_text(syms, xyz, []).split(" Frequencies --")[0])
+    (tmp_path / "sem_bloco.out").write_text("ORCA TERMINATED NORMALLY\n")
+    out = _run_gate(tmp_path, "for f in vazio.out:orca sem_bloco.g98:g98 sem_bloco.out:orca; do\n"
+                              '  freq_gate "${f%%:*}" "${f##*:}" 5 0 && echo "PASSOU ${f%%:*}"\n'
+                              '  grep -q verdict=missing .polycalc_freq_gate && echo "FALTOU ${f%%:*}"\ndone\n')
+    assert "PASSOU" not in out
+    assert all(f"FALTOU {name}" in out for name in ("vazio.out", "sem_bloco.g98", "sem_bloco.out")), out
+    assert "POLYCALC_FREQ_MISSING" in out and "POLYCALC_FREQ_REJECT" not in out, "falta de saída não é reprovação"
+
+
+@requires_bash
+def test_xtb_tolerance_boundary_passes(tmp_path):
+    """M1: −5,0 com tolerância 5 é ruído numérico (o xtb só grava o xtbhess.xyz abaixo de −5)."""
+    syms, xyz = toluene_like()
+    (tmp_path / "g98.out").write_text(g98_text(syms, xyz, [(-5.0, methyl_mode(len(syms))), (30.0, breathing_mode(syms))]))
+    out = _run_gate(tmp_path, "freq_gate g98.out g98 5 0 && echo PASSOU\nfreq_gate g98.out g98 4.9 0 || echo REPROVOU\n")
+    assert "PASSOU" in out and "REPROVOU" in out
+
+
+def test_orca_parser_and_gate_use_the_last_frequency_block(tmp_path):
+    """M22: com dois blocos (ex.: Freq na geometria intermediária e na final), vale o último."""
+    syms, xyz = biphenyl_like()
+    n3 = 3 * len(syms)
+    first = [0.0] * 6 + [-30.0] + [100.0 + i for i in range(n3 - 7)]
+    last = [0.0] * 6 + [12.0] + [100.0 + i for i in range(n3 - 7)]
+    text = orca_text(syms, xyz, first, {6: torsion_mode(len(syms))}) + orca_text(syms, xyz, last, {})
+    found = vibmode.parse_orca(text)
+    assert found is not None and min(m.freq_cm for m in found.modes) == 12.0
+    if os.name == "nt":
+        return
+    (tmp_path / "dft.out").write_text(text)
+    out = _run_gate(tmp_path, "freq_gate dft.out orca 0 0 && cat .polycalc_freq_gate\n")
+    assert "count=0\nimaginary_cm=\nverdict=pass" in out
+
+
+FAKE_ORCA = r"""#!/usr/bin/env bash
+# ORCA de mentira: "ok" grava a saída preparada; "memoria" falha como o ORCA sem %maxcore suficiente.
+case "$(cat "$FAKE_DIR/modo")" in
+  ok) cp geom.xyz dft.xyz; cat "$FAKE_DIR/dft.out"; echo "****ORCA TERMINATED NORMALLY****" ;;
+  memoria) echo "Error : not enough memory available!" >&2; exit 2 ;;
+esac
+"""
+
+
+def _orca_package(tmp_path: Path, mode: str, keywords: str, freqs: list[float] | None = None, maxn: int = 0):
+    syms, xyz = biphenyl_like()
+    fake = tmp_path / "fake"
+    fake.mkdir(parents=True)
+    (fake / "modo").write_text(mode)
+    if freqs is not None:
+        (fake / "dft.out").write_text(orca_text(syms, xyz, freqs, {6: torsion_mode(len(syms))}))
+    orca = fake / "orca"
+    orca.write_text(FAKE_ORCA)
+    orca.chmod(orca.stat().st_mode | stat.S_IEXEC)
+    root = tmp_path / "pkg"
+    xtb_dir = root / "A_N1" / inputs.STAGE_DIRS["xtb"]
+    dft_dir = root / "A_N1" / inputs.STAGE_DIRS["dft"]
+    xtb_dir.mkdir(parents=True)
+    dft_dir.mkdir()
+    (xtb_dir / ".polycalc_status").write_text("completed\n")
+    (xtb_dir / "xtbopt.xyz").write_text(f"{len(syms)}\nficticia\n" + "\n".join(
+        f"{s} {x:.4f} {y:.4f} {z:.4f}" for s, (x, y, z) in zip(syms, xyz)) + "\n")
+    (dft_dir / "dft.inp").write_text(f"{keywords}\n* xyzfile 0 1 geom.xyz\n")
+    (dft_dir / "polycalc_freq.log").write_text("POLYCALC_FREQ_REJECT: de um envio anterior\n")
+    cfg = default_config()
+    cfg["stages"]["dft"]["enabled"] = True
+    prm = {**cfg["stages"]["dft"]["params"], "imag_tol_cm": 0, "imag_max_count": maxn}
+    body = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora")
+    body += "stage_dft() {\n" + inputs._indent_stage(inputs.orca_stage_script("dft", prm)) + "\n}\n"
+    body += f'run_stage A_N1 {dft_dir.name} "{xtb_dir.name}" stage_dft\n'
+    (root / "run.sh").write_text(body)
+    env = {k: v for k, v in os.environ.items() if k != "POLYCALC_SCRATCH"}
+    out = subprocess.run(["bash", str(root / "run.sh")], capture_output=True, text=True, check=True,
+                         env={**env, "ORCA": str(orca), "FAKE_DIR": str(fake)})
+    return root, dft_dir, cfg, out.stdout
+
+
+@requires_bash
+def test_real_orca_stage_with_opt_freq_runs_the_gate(tmp_path):
+    """M11: a etapa DFT de verdade, com `! … Opt Freq`, reprova a imaginária e aceita com o limite do pacote."""
+    syms, _ = biphenyl_like()
+    n3 = 3 * len(syms)
+    freqs = [0.0] * 6 + [-30.0] + [100.0 + i for i in range(n3 - 7)]
+    root, stage, _cfg, stdout = _orca_package(tmp_path / "a", "ok", "! B3LYP def2-SVP Opt Freq", freqs)
+    assert (stage / ".polycalc_status").read_text().strip() == "failed", stdout
+    assert gates.read_freq_gate(stage)["verdict"] == "reject"
+    assert "torção entre anéis" in " ".join(gates.gate_dft(stage)["failures"])
+    root, stage, _cfg, stdout = _orca_package(tmp_path / "b", "ok", "!B3LYP def2-SVP Opt NumFreq", freqs, maxn=1)
+    assert (stage / ".polycalc_status").read_text().strip() == "completed", stdout
+    assert gates.read_freq_gate(stage)["verdict"] == "pass", "NumFreq e '!' colado também pedem o portão"
+
+
+@requires_bash
+def test_failed_orca_is_not_hidden_and_its_fix_stays_automatic(tmp_path):
+    """Censor 1: ORCA sem memória falha a etapa (com ou sem Freq), sem marcador do portão; a correção segue automática."""
+    for name, keywords in (("freq", "! B3LYP def2-SVP Opt Freq"), ("sem_freq", "! B3LYP def2-SVP Opt")):
+        root, stage, cfg, stdout = _orca_package(tmp_path / name, "memoria", keywords)
+        assert (stage / ".polycalc_status").read_text().strip() == "failed", (name, stdout)
+        assert not (stage / "polycalc_freq.log").exists() and not (stage / ".polycalc_freq_gate").exists(), name
+        found = D.diagnose(root, cfg)
+        assert [(d.rule, d.auto) for d in found] == [("orca_memory", True)], (name, found)
+        assert D.plan(cfg, found).can_auto, name
+    root, stage, _cfg, stdout = _orca_package(tmp_path / "ok_sem_freq", "ok", "! B3LYP def2-SVP Opt")
+    assert (stage / ".polycalc_status").read_text().strip() == "completed", stdout
+    assert not (stage / ".polycalc_freq_gate").exists(), "sem Freq, sem portão"
+
+
+FAKE_XTB_SCC = FAKE_XTB.replace('cp "$FAKE_DIR/$here.g98" g98.out', 'echo "   SCC is not converged"')
+
+
+@requires_bash
+def test_missing_frequencies_yield_to_the_real_cause(tmp_path):
+    """Censor 1b: o --ohess que parou no SCC deixa a etapa sem frequências; vale a regra do SCC, que tem correção."""
+    root, stdout = _package(tmp_path, None, None, tol=None, maxn=None, fake_xtb=FAKE_XTB_SCC)
+    stage = root / "A_N1" / "01_xtb"
+    assert (stage / ".polycalc_status").read_text().strip() == "failed", stdout
+    assert gates.read_freq_gate(stage)["verdict"] == "missing"
+    assert "POLYCALC_FREQ_MISSING" in (stage / "polycalc_freq.log").read_text()
+    found = D.diagnose(root, default_config())
+    assert [(d.rule, d.auto) for d in found] == [("xtb_scc", True)], found
+    assert D.plan(default_config(), found).can_auto
+    (stage / "hess" / "hess.out").write_text("terminou sem frequências\n")
+    found = D.diagnose(root, default_config())
+    assert [(d.rule, d.auto) for d in found] == [("freq_missing", False)], "sem outra causa, fica o aviso manual"
+
+
+def test_gate_reads_only_the_outputs_the_script_names(tmp_path):
+    """Custos C1: o registro vem de um pacote importado; fonte fora da lista ou atalho não é lida."""
+    folder = _xtb_stage(tmp_path)
+    (folder / "xtb.out").write_text((folder / "hess" / "g98.out").read_text())
+    for source in ("xtb.out", "../01_xtb/hess/g98.out", "/etc/hosts"):
+        _gate_file(folder, "reject", source)
+        checks: dict = {}
+        gates.freq_gate(folder, checks, [])
+        assert checks["freq_gate"]["modes"] == [], source
+    _gate_file(folder, "reject", "hess/g98.out")
+    checks = {}
+    gates.freq_gate(folder, checks, [])
+    assert checks["freq_gate"]["modes"], "a fonte de verdade continua lida"
+    if os.name == "nt":
+        return
+    real = tmp_path / "fora"
+    (folder / "hess").rename(real)
+    (folder / "hess").symlink_to(real, target_is_directory=True)
+    checks = {}
+    gates.freq_gate(folder, checks, [])
+    assert checks["freq_gate"]["modes"] == [], "pasta por atalho"
+
+
+def test_unreadable_modes_and_odd_numbers_do_not_break_the_import(tmp_path):
+    """Custos C2: modos ilegíveis viram uma nota; inf e nan no registro não viram número."""
+    folder = _xtb_stage(tmp_path)
+    g98 = folder / "hess" / "g98.out"
+    g98.write_text(g98.read_text().replace("Frequencies --", "Frequencies -- abc", 1))
+    _gate_file(folder, "reject", "hess/g98.out", count="inf", values="nan -45.1 inf", maxn="1e999")
+    failures: list[str] = []
+    checks: dict = {}
+    assert gates.freq_gate(folder, checks, failures)
+    record = checks["freq_gate"]
+    assert record["note"] == "não consegui ler os modos" and record["modes"] == []
+    assert record["count"] is None and record["max_count"] is None and record["imaginary_cm"] == [-45.1]
+    assert failures and "-45,1" in failures[0]
+
+
+def test_stage_limits_reaching_the_script_are_finite_and_bounded():
+    """Custos O1."""
+    assert inputs._imag_limits({"imag_tol_cm": "inf", "imag_max_count": "nan"}, 5.0) == "5 0"
+    assert inputs._imag_limits({"imag_tol_cm": 1e9, "imag_max_count": 1e12}, 0.0) == "1000 1000"
+    assert inputs._imag_limits({"imag_tol_cm": "abc", "imag_max_count": -3}, 0.0) == "0 0"
+    assert inputs._imag_limits({"imag_tol_cm": "2.5", "imag_max_count": "2"}, 0.0) == "2.5 2"
+
+
+def test_reject_texts_point_to_the_gate_message_and_advanced_limits():
+    """Venustas 2."""
+    rule = next(r for r in D.RULES if r.id == "freq_reject")
+    assert "“Portão C” (xTB) ou “Portão D” (DFT)" in rule.fix and "Avançado" in rule.fix
+    assert "pacote de padrões" not in rule.fix + rule.explanation
+    assert "esta etapa aceita até" in inputs.RUN_HEADER
+    assert "(limites em Avançado)" in _param("dft", "freq_max_n")["help"]
+    assert "“Frequências (--ohess) até N” maior que 0" in _param("xtb", "imag_tol_cm")["help"]

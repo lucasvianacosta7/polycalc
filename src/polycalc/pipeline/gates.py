@@ -18,6 +18,7 @@ a geometria não semeia as seguintes. Aqui ele só é lido de volta, com o cará
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -90,6 +91,9 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     return {"gate": "C", "passed": not failures, "failures": failures, "checks": checks}
 
 
+FREQ_SOURCES = frozenset({"hess/g98.out", "hess2/g98.out", "dft.out"})  # as saídas que o freq_gate do run.sh lê
+
+
 def read_freq_gate(folder: Path) -> dict | None:
     """``.polycalc_freq_gate`` que o ``freq_gate`` do run.sh grava (pacotes anteriores não têm)."""
     text = _read(folder / ".polycalc_freq_gate")
@@ -97,18 +101,17 @@ def read_freq_gate(folder: Path) -> dict | None:
         return None
     raw = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
-    def number(key: str) -> float | None:
+    def finite(token: str) -> float | None:
         try:
-            return float(raw.get(key, ""))
+            value = float(token)
         except ValueError:
             return None
+        return value if math.isfinite(value) else None
 
-    values = []
-    for token in raw.get("imaginary_cm", "").split():
-        try:
-            values.append(float(token))
-        except ValueError:
-            pass
+    def number(key: str) -> float | None:
+        return finite(raw.get(key, ""))
+
+    values = [v for v in (finite(t) for t in raw.get("imaginary_cm", "").split()) if v is not None]
     count = number("count")
     max_count = number("max_count")
     return {"verdict": raw.get("verdict", "").strip(), "source": raw.get("source", "").strip(), "tol_cm": number("tol_cm"),
@@ -125,13 +128,21 @@ def freq_gate(folder: Path, checks: dict, failures: list[str]) -> bool:
     gate = read_freq_gate(folder)
     if gate is None:
         return False
-    source = folder / gate["source"] if gate["source"] else None
+    # o registro vem de um pacote importado: só as saídas que o próprio run.sh aponta, dentro da etapa e sem atalho
+    source = folder / gate["source"] if gate["source"] in FREQ_SOURCES else None
     modes: list[dict] = []
-    if source is not None and source.is_file() and gate["tol_cm"] is not None:
-        text = _read(source)
-        found = vibmode.parse_g98(text) if source.name == "g98.out" else vibmode.parse_orca(text)
-        modes = vibmode.describe(found, -gate["tol_cm"])
+    unreadable = False
+    if (source is not None and not source.is_symlink() and not source.parent.is_symlink() and source.is_file()
+            and gate["tol_cm"] is not None):
+        try:
+            text = _read(source)
+            found = vibmode.parse_g98(text) if source.name == "g98.out" else vibmode.parse_orca(text)
+            modes = vibmode.describe(found, -gate["tol_cm"])
+        except (ValueError, IndexError, OverflowError, ZeroDivisionError):
+            modes, unreadable = [], True
     checks["freq_gate"] = {**gate, "modes": modes}
+    if unreadable:
+        checks["freq_gate"]["note"] = "não consegui ler os modos"
     checks["imaginary_count"] = gate["count"]
     checks["imaginary_character"] = "; ".join(vibmode.summary(m) for m in modes) or None
     if gate["verdict"] == "pass":
@@ -142,7 +153,7 @@ def freq_gate(folder: Path, checks: dict, failures: list[str]) -> bool:
         return True
     tol = vibmode.num(gate["tol_cm"] or 0.0)
     detail = "; ".join(vibmode.summary(m) for m in modes) or ", ".join(vibmode.num(v) for v in gate["imaginary_cm"])
-    failures.append(f"{gate['count']} modo(s) imaginário(s) além de {tol} cm⁻¹ ({detail}); o pacote de padrões aceita até "
+    failures.append(f"{gate['count']} modo(s) imaginário(s) além de {tol} cm⁻¹ ({detail}); esta etapa aceita até "
                     f"{gate['max_count']}. A geometria não seguiu para as etapas seguintes")
     return True
 

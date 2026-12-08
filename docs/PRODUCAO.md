@@ -72,7 +72,10 @@ energia, a diferença syn − anti e a partida preferida. Os outros N registram 
 **Portão de frequências** (xTB com `--ohess`, DFT com `Opt Freq`): o `run.sh` conta os modos imaginários com módulo
 acima da tolerância e reprova a geometria quando passam do número aceito, ou quando a saída não tem as frequências.
 Reprovada, a etapa falha, as etapas que usariam a geometria ficam como puladas e o diagnóstico mostra "Geometria
-reprovada no portão de frequências" (sem correção automática: reenviar igual dá o mesmo resultado). O cálculo
+reprovada no portão de frequências" (sem correção automática: reenviar igual dá o mesmo resultado). Sem frequências na
+saída, o diagnóstico mostra "Frequências não gravadas", a menos que outra regra explique a parada do programa (memória,
+SCF, SCC do `--ohess`): aí vale a correção dessa regra. No DFT, o portão só roda depois do término normal do ORCA. O
+caráter usa o deslocamento cartesiano de cada átomo (o das saídas), não o ponderado pela massa. O cálculo
 importado traz o número, os valores e o caráter de cada modo: **rotação de metila** (metade ou mais do deslocamento
 nos CH₃), **torção entre anéis** (metade ou mais nos anéis, repartida entre dois sistemas de anéis ou mais, cada um
 com pelo menos 15%) ou **outro**, com os átomos que mais se movem. O manifesto ganha as colunas
