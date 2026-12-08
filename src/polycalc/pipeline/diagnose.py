@@ -128,7 +128,8 @@ RULES: tuple[Rule, ...] = (
          r"POLYCALC_FREQ_MISSING",
          "A análise de frequências foi pedida, mas a saída não trouxe as frequências: o programa parou antes de gravá-las. "
          "A geometria não foi usada nas etapas seguintes.",
-         "Veja o fim dos arquivos .out e .err desta etapa para saber por que o programa parou.", False, ("xtb", "dft")),
+         "Veja o fim dos arquivos .out e .err desta etapa (no xTB, os da pasta hess ou hess2) para saber por que o programa "
+         "parou.", False, ("xtb", "dft")),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",
          "O executável (ou uma biblioteca dele) não está no PATH do nó.",

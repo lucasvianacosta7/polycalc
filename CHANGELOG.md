@@ -14,7 +14,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   segue para as etapas seguintes se o número de modos imaginários além da tolerância não passar do aceito. Os dois
   limites são parâmetros da etapa (o pacote de padrões local define os do laboratório; sem ele, o critério do
   programa). Reprovada, a etapa falha com o motivo, as dependentes ficam puladas e o diagnóstico explica. Saída sem
-  frequências não libera a geometria e não esconde a causa: memória, SCF ou SCC seguem com a correção automática.
+  frequências não libera a geometria e não esconde a causa: memória, SCF ou SCC seguem com a correção automática
+  (na fila remota, o `hess.out` do xTB volta com os logs de erro).
 - **Caráter do modo imaginário**: cada modo imaginário vem com os átomos que mais se movem e um rótulo (rotação de
   metila, torção entre anéis ou outro), no portão, na falha e no `manifesto_calculos.csv`.
 - **Modo apresentação** (`?apresentacao=1` no endereço; `?apresentacao=0` desliga; fica guardado no navegador):

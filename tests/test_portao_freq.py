@@ -702,6 +702,27 @@ def test_missing_frequencies_yield_to_the_real_cause(tmp_path):
     assert [(d.rule, d.auto) for d in found] == [("freq_missing", False)], "sem outra causa, fica o aviso manual"
 
 
+@requires_bash
+def test_remote_diagnosis_brings_the_hess_output_with_the_real_cause(tmp_path):
+    """Venustas r2: na fila remota, o hess.out (onde o --ohess diz por que parou) volta com os logs de erro."""
+    import shutil
+
+    from polycalc.pipeline import environment as env
+
+    if not (shutil.which("find") and shutil.which("tar")):
+        pytest.skip("find ou tar não encontrado")
+    root, stdout = _package(tmp_path, None, None, tol=None, maxn=None, fake_xtb=FAKE_XTB_SCC)
+    (root / "A_N1" / "01_xtb" / "hess" / "hessian").write_text("0.1\n")  # não é de diagnóstico
+    local = tmp_path / "local"
+    for level in ("summary", "diagnosis"):
+        env.fetch_results(_ShellConn(), str(root), local, level=level)
+    got = local / root.name
+    assert (got / "A_N1" / "01_xtb" / "hess" / "hess.out").is_file(), stdout
+    assert not (got / "A_N1" / "01_xtb" / "hess" / "hessian").exists()
+    found = D.diagnose(got, default_config())
+    assert [(d.rule, d.auto) for d in found] == [("xtb_scc", True)], found
+
+
 def test_gate_reads_only_the_outputs_the_script_names(tmp_path):
     """Custos C1: o registro vem de um pacote importado; fonte fora da lista ou atalho não é lida."""
     folder = _xtb_stage(tmp_path)

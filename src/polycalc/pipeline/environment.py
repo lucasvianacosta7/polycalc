@@ -355,7 +355,8 @@ FETCH_PATTERNS = {
     "full": None,
 }
 # Só depois de uma falha (E17), e não é escolha do usuário: logs de erro do programa e do escalonador.
-DIAGNOSIS_PATTERNS = (".polycalc_status", "*.err", "*.log", "slurm-*.out", "pc-*.o*")
+# hess*/hess.out: onde o --ohess do xTB diz por que parou (SCC, memória); só vem depois de uma falha.
+DIAGNOSIS_PATTERNS = (".polycalc_status", "*.err", "*.log", "slurm-*.out", "pc-*.o*", "hess/hess.out", "hess2/hess.out")
 RESULT_MAX_MB = 20
 
 

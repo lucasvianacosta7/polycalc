@@ -66,8 +66,8 @@ XTB_SOLVENTS = ["chloroform", "toluene", "thf", "ch2cl2", "benzene", "acetone", 
                 "dioxane", "dmf", "dmso", "ether", "ethylacetate", "furane", "hexadecane", "hexane", "methanol", "nitromethane",
                 "octanol", "phenol", "water"]
 
-H_IMAG_TOL = ("Modos imaginários com módulo até este valor contam como ruído numérico e não reprovam a geometria. Vale quando "
-              "a etapa roda frequências. O valor do laboratório vem do pacote de padrões local.")
+H_IMAG_TOL = ("Modos imaginários com módulo até este valor contam como ruído numérico e não reprovam a geometria. "
+              "O valor do laboratório vem do pacote de padrões local.")
 H_IMAG_COUNT = ("Quantos modos imaginários acima da tolerância a geometria pode ter e ainda seguir adiante. "
                 "Acima disso, a etapa falha, a geometria não é usada e o motivo aparece no cálculo, com o caráter de "
                 "cada modo (rotação de metila, torção entre anéis ou outro).")
