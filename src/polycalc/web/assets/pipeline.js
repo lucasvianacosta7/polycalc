@@ -1067,11 +1067,24 @@ export async function showPipeline(uid) {
   // recusada — repetir a cada 30 s pode fazer a máquina bloquear este servidor) e depois de 3 "fora do ar" seguidos.
   let remoteFails = 0;
   let remoteStopped = null;
+  // R7 (G1): o que acontece se a janela fechar, conforme o campo ``follow`` da API (Venustas, #57 r1).
+  const WINDOW_FOLLOW = {
+    auto: "Se fechar a janela, o PolyCalc continua conferindo sozinho, a cada poucos minutos, e os resultados aparecem em Resultados.",
+    stopped: "Com a janela fechada, o PolyCalc não está conferindo: ele parou depois de um erro. Para ele voltar, clique em Atualizar andamento.",
+    off: "Se fechar a janela, o cálculo continua, mas o PolyCalc não confere sozinho: abra este envio de novo para ver o andamento.",
+    queue: "Se fechar a janela, o cálculo continua. Sem o e-mail da fila ou a consulta automática ligados (Avançado → Ambiente), o PolyCalc pode não ver sozinho que o cálculo terminou.",
+  };
+  // Venustas (#57 r2): sem o perfil, nem esta janela consegue conferir; a frase substitui o parágrafo inteiro.
+  const WINDOW_NOPROFILE = "O cálculo pode continuar no computador de cálculo, mas o PolyCalc não consegue conferir: não encontrei o perfil usado no envio. Recrie o perfil com o mesmo nome (Avançado → Ambiente) e clique em Atualizar andamento.";
   // R6 (L-6): o mesmo botão no rodapé (job acompanhado) e junto do aviso de envio sem confirmação. Na execução que
   // estava "Falhou", a resposta da máquina (pacote ausente, ainda não começou) vem no aviso e a janela é relida.
   const refreshButton = () => h("button", { class: "secondary", onclick: async (e) => {
     e.target.disabled = true;
-    try { await api.post(`/api/pipeline/${uid}/refresh`); toast("Andamento atualizado."); showPipeline(uid); }
+    try {  // Venustas (#57 r1): o vigia já está consultando este envio; a resposta não traz andamento novo
+      const out = await api.post(`/api/pipeline/${uid}/refresh`);
+      toast(out?.busy ? "Já estou conferindo; o andamento aparece em instantes." : "Andamento atualizado.");
+      showPipeline(uid);
+    }
     catch (err) { toast(hidePaths(err.message), "error"); if (isUnconfirmed(p)) showPipeline(uid); }
     e.target.disabled = false;
   } }, "↻ Atualizar andamento");
@@ -1099,8 +1112,9 @@ export async function showPipeline(uid) {
         h("div", { class: "row", style: { marginTop: "8px" } }, refreshButton())) : null,
       isRemoteWaiting(p) ? (remoteStopped
         ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
+        : p.follow === "noprofile" ? h("p", { class: "small" }, WINDOW_NOPROFILE)
         : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento. ",
-          "Se fechar a janela, o cálculo continua, mas os resultados só chegam quando você abrir este envio de novo.")) : null,
+          WINDOW_FOLLOW[p.follow] || WINDOW_FOLLOW.off)) : null,  // R7 (G1): quem confere com a janela fechada
       packageReady() || unsent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
       h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
         h("summary", {}, "Detalhes técnicos (etapas)"),
