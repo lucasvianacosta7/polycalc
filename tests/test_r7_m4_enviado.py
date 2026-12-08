@@ -38,7 +38,7 @@ def test_step_three_follows_the_real_state_of_the_send(tmp_path, mode, going, bu
     assert out["before"] == {"text": idle, "disabled": False}
     assert out["sent"] == 1
     assert out["after"] == {"text": going, "disabled": True, "pronto": False, "link": link, "focus": "sent-open", "msg": True}
-    assert out["settled"] == {"text": busy, "disabled": True, "msg": True, "polling": False}, "chegou: para de reler"
+    assert out["settled"] == {"text": busy, "disabled": True, "msg": True, "polling": mode == "remote"}, "chegou; o envio relê devagar"
     assert out["goalChanged"] == {"text": idle, "disabled": False}, "mudou o que a pessoa quer saber: outro cálculo"
     assert out["goalBack"] == {"text": busy, "disabled": True}
     assert out["changed"] == {"text": idle, "disabled": False, "done": False}, "mudou a molécula: pode calcular de novo"
@@ -47,6 +47,8 @@ def test_step_three_follows_the_real_state_of_the_send(tmp_path, mode, going, bu
     assert out["batch"] == {"text": "Pedido feito", "disabled": True, "partial": True, "path": False}, "lote parcial diz quem ficou"
     assert out["batchVariant"] == {"text": idle, "disabled": False, "partial": False}, "outra variante: outro lote"
     assert out["batchAll"] == {"text": "Pedido feito", "disabled": True, "msg": True}
+    assert out["batchNone"] == {"text": idle, "disabled": False, "msg": True}, "Venustas (#60 r2): nenhum aceito, com o motivo"
+    assert out["batchOne"], "1 pedido, no singular"
 
 
 def test_remote_only_cases_fetch_option_and_unconfirmed_start(tmp_path):
@@ -54,11 +56,19 @@ def test_remote_only_cases_fetch_option_and_unconfirmed_start(tmp_path):
     assert out["fetchChanged"] == {"text": "Calcular", "disabled": False, "done": False}, "trazer para este PC: não prende"
     assert out["fetchBack"] == {"text": "Enviado", "disabled": True}
     assert out["unconfirmed"] == {"text": "Não confirmado", "disabled": True, "msg": True, "enviado": False, "polling": True}
+    assert out["doubleClick"] == 1, "Venustas (#60 r2): dois cliques com o pedido a caminho mandam um só"
+    assert out["quiet"] == {"sameNode": True, "preflights": 0}, "sem mudança: nada refeito, foco no mesmo link"
+    assert out["readDown"] == {"text": "Pedido feito", "disabled": True, "msg": True, "raw": False, "focus": "sent-open"}
+    assert out["jobFailed"] == {"enviado": {"text": "Enviado", "disabled": True}, "after": {"text": "Calcular", "disabled": False},
+                                "msg": True}, "Censor (#60 r2): job que falha depois de Enviado solta o botão"
+    assert out["retried"] == {"text": "Enviado", "disabled": True}, "Venustas (#60 r2): reenviado pela janela, trava de novo"
+    assert out["stoppedOnChange"] == 0, "Censor (#60 r2): mudou a molécula: para de reler"
+    assert out["resumed"]["disabled"] and out["resumed"]["reads"] >= 1, "voltou ao mesmo pedido: volta a reler"
     t = out["table"]
     assert t["remotePreparing"][:3] == ["Enviando…", True, True]
-    assert t["remoteJob"][:3] == ["Enviado", True, False]
+    assert t["remoteJob"][:3] == ["Enviado", True, True]
     assert t["localRunning"][:3] == ["Calculando", True, True]
-    assert t["localFailed"][:3] == [None, False, False]
+    assert t["localFailed"][:3] == [None, False, True]
     assert t["done"] == ["Concluído", True, False, "✓ Cálculo concluído."]
     assert t["doneWarn"] == ["Concluído", True, False, "Cálculo concluído com ressalva."]
     assert t["unread"][:3] == ["Pedido feito", True, True] and t["unread"][3].startswith("Pedido recebido, mas não consegui ler")

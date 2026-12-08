@@ -82,12 +82,14 @@ const REMOTE = process.argv[4] === "remote";  // computador de cálculo padrão 
 let RUN = null;
 let BATCH = null;
 let FAIL_POST = false;
+// Venustas e Censor (#60 r2): contagem de leituras e de conferências, conferência fora do ar e pedido que demora.
+let READS = 0, PREFLIGHTS = 0, PREFLIGHT_DOWN = false, holdPost = null;
 function route(url, body) {
-  if (url === "/api/pipeline/PIPE-M4") return RUN ?? { __status: 500, error: { message: "sem execução" } };
+  if (url === "/api/pipeline/PIPE-M4") { READS += 1; return RUN ?? { __status: 500, error: { message: "sem execução" } }; }
   if (url === "/api/pipeline/batch" && body) { sentBodies.push(body); return BATCH; }
   if (url === "/api/pipeline/schema") return schema;
   if (url === "/api/projects") return [{ uid: "PRJ-1", name: "Polímero 1" }];
-  if (url === "/api/pipeline/preflight") return { errors: [], warnings: [] };
+  if (url === "/api/pipeline/preflight") { PREFLIGHTS += 1; return { errors: [], warnings: [] }; }
   if (url === "/api/pipeline" && body) {
     sentBodies.push(body);
     return FAIL_POST ? { __status: 500, error: { message: "Falha sintética do pedido." } } : { uid: "PIPE-M4" };
@@ -106,6 +108,8 @@ function route(url, body) {
   return {};
 }
 globalThis.fetch = async (url, opts = {}) => {
+  if (PREFLIGHT_DOWN && String(url) === "/api/pipeline/preflight") throw new TypeError("Failed to fetch");
+  if (holdPost && String(url) === "/api/pipeline" && opts.body) await holdPost;
   const r = route(String(url), opts.body ? JSON.parse(opts.body) : null);
   const status = r?.__status || 200;
   const b = JSON.stringify(r);
@@ -190,6 +194,62 @@ FAIL_POST = true; RUN = null;
 await send();
 FAIL_POST = false;
 out.postError = { ...btn(), enviado: /✓ (Enviado|Pacote gerado)/.test(app.textContent), alert: has("Falha sintética do pedido.") };
+if (REMOTE) {
+  // Venustas (#60 r2, 1): dois cliques com o pedido ainda a caminho mandam um só.
+  await setSmiles("[*:1]c1ccc([*:2])c(F)c1");
+  RUN = null;
+  let release;
+  holdPost = new Promise((r) => { release = r; });
+  const before = sentBodies.length;
+  const first = fire(runBtn(), "click");
+  await settle();
+  runBtn().disabled = false;  // como a releitura antiga fazia: botão solto durante o pedido
+  await fire(runBtn(), "click");
+  release(); holdPost = null;
+  await first; await settle(); await settle();
+  out.doubleClick = sentBodies.length - before;
+  // Venustas (#60 r2, 2) e Censor (#60 r2, 1): o foco fica em "Abrir o envio" por dois ciclos; sem mudança, nada é
+  // refeito e nenhuma conferência roda.
+  RUN = { uid: "PIPE-M4", mode: "remote", status: "preparing", remote_job_id: null, errors: [] };
+  await runPolls();
+  openLink().focus();
+  const focused = document.activeElement;
+  const pre = PREFLIGHTS;
+  await runPolls(); await runPolls();
+  const projSel = walk(app).find((e) => e.tagName === "select" && e.childNodes.some((o) => o.getAttribute?.("value") === "PRJ-1"));
+  await fire(projSel, "change"); await settle(); await settle();  // conferência sem mudança: a nota não é refeita
+  out.quiet = { sameNode: document.activeElement === focused && openLink() === focused, preflights: PREFLIGHTS - pre };
+  // Venustas (#60 r2, 3): a leitura falha com a conferência fora do ar: texto de "não consegui ler", nunca o erro cru.
+  PREFLIGHT_DOWN = true; RUN = null;
+  await runPolls();
+  out.readDown = { ...btn(), msg: has("Pedido recebido, mas não consegui ler o andamento."), raw: has("Failed to fetch"),
+    focus: document.activeElement?.getAttribute?.("data-focus") ?? null };
+  PREFLIGHT_DOWN = false;
+  // Censor (#60 r2, 3): "Enviado" segue relendo devagar; o job que falha depois solta o botão.
+  RUN = { uid: "PIPE-M4", mode: "remote", status: "running", remote_job_id: "321", errors: [] };
+  await runPolls();
+  const enviado = btn();
+  RUN = { uid: "PIPE-M4", mode: "remote", status: "failed", remote_job_id: "321", errors: ["Job sintético falhou"] };
+  await runPolls();
+  out.jobFailed = { enviado, after: btn(), msg: has("O último cálculo falhou. Abra para ver o motivo antes de repetir.") };
+  // Venustas (#60 r2, 4): reenviado pela janela, a mesma execução volta a rodar: o passo 3 trava de novo (também
+  // depois de a pessoa ir a outra molécula e voltar).
+  await setSmiles("[*:1]c1ccc([*:2])c(Br)c1");
+  await runPolls();  // fora do pedido, a releitura para
+  await setSmiles("[*:1]c1ccc([*:2])c(F)c1");
+  RUN = { uid: "PIPE-M4", mode: "remote", status: "submitted", remote_job_id: "322", errors: [] };
+  await runPolls();
+  out.retried = btn();
+  // Censor (#60 r2, 2): mudou a molécula, a releitura para; voltar ao mesmo pedido retoma.
+  await setSmiles("[*:1]c1ccc([*:2])c(Cl)c1");
+  const reads = READS;
+  await runPolls(); await runPolls();
+  out.stoppedOnChange = READS - reads;
+  await setSmiles("[*:1]c1ccc([*:2])c(F)c1");
+  const back = READS;
+  await runPolls();
+  out.resumed = { ...btn(), reads: READS - back };
+}
 // (c) lote: texto fixo com quem ficou de fora; trocar "Remover cadeias laterais" solta o botão
 const allBox = walk(app).find((e) => e.tagName === "input" && e.getAttribute("type") === "checkbox"
   && (e.parentNode?.textContent || "").includes("Aplicar a todos os polímeros"));
@@ -208,6 +268,15 @@ capBox.checked = !capBox.checked; await fire(capBox, "change"); await settle(); 
 BATCH = { created: [{ uid: "PIPE-A" }, { uid: "PIPE-B" }], failed: [] };
 await send();
 out.batchAll = { ...btn(), msg: REMOTE ? has("✓ 2 cálculos pedidos, um por polímero.") : has("✓ 2 pacotes pedidos, um por polímero.") };
+// Venustas (#60 r2, 5): lote sem nenhum aceito diz o motivo; com um só, no singular.
+capBox.checked = !capBox.checked; await fire(capBox, "change"); await settle(); await settle();
+BATCH = { created: [], failed: [{ name: "Polímero C", reason: "sem SMILES" }] };
+await send();
+out.batchNone = { ...btn(), msg: has("Nenhum pedido foi feito. Ficaram de fora: Polímero C (sem SMILES).") };
+capBox.checked = !capBox.checked; await fire(capBox, "change"); await settle(); await settle();
+BATCH = { created: [{ uid: "PIPE-A" }], failed: [] };
+await send();
+out.batchOne = REMOTE ? has("✓ 1 cálculo pedido. Para ver como está") : has("✓ 1 pacote pedido. Para ver e baixar");
 // A tabela inteira (Venustas, #60 r1), direto na função: botão, travado e se ainda relê.
 const { sentView } = await import(pathToFileURL(path.join(assets, "pipeline.js")).href);
 const view = (mode, run, extra = {}) => { const v = sentView({ mode, run, ...extra }); return [v.button ?? null, v.locked, !!v.poll, v.text]; };
