@@ -74,16 +74,22 @@ globalThis.requestAnimationFrame = () => 0;
 
 const schema = JSON.parse(readFileSync(process.argv[3], "utf8"));
 const errors = [];
-function route(url) {
+let previewFor = null;  // R7 (G2): prévia sintética que responde conforme as pontas pedidas
+function route(url, body = null) {
   if (url === "/api/pipeline/schema") return schema;
   if (url === "/api/projects") return [{ uid: "PRJ-1", name: "Polímero 1" }];
-  if (url === "/api/structures/preview") return { valid: false, error: { message: "prévia fora deste teste" } };
+  if (url === "/api/pipeline/preflight") return { errors: [], warnings: [] };
+  if (url === "/api/structures/side-chains") {
+    const one = { depiction: { svg: "" }, formula: "C4H2S", n_heavy_atoms: 5 };
+    return { full: one, capped: one, capped_h: one, has_side_chains: false };
+  }
+  if (url === "/api/structures/preview") return previewFor ? previewFor(body) : { valid: false, error: { message: "prévia fora deste teste" } };
   if (url.startsWith("/api/environment/profiles")) return { profiles: [] };
   if (url.startsWith("/api/notifications") || url.startsWith("/api/pipeline?")) return [];
   return {};
 }
-globalThis.fetch = async (url) => {
-  const b = JSON.stringify(route(String(url)));
+globalThis.fetch = async (url, opts = {}) => {
+  const b = JSON.stringify(route(String(url), opts.body ? JSON.parse(opts.body) : null));
   return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) };
 };
 const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
@@ -149,4 +155,33 @@ const quadAfter = async (v, quad) => {
 };
 out.oldDraft = await quadAfter(5, false);
 out.newDraft = await quadAfter(6, false);
+// 7) R7 (G2): sugestão das pontas com botão, prévia com 2 unidades e aviso que tira o "✓ Pronto". Átomos inventados
+// (anel de 5 com um S); a resposta do servidor é sintética: o aviso vem quando as pontas não são as sugeridas.
+store.clear();
+const ring = { svg: "", width: 100, height: 40, atoms: [0, 1, 2, 3, 4].map((idx) => ({ idx, symbol: idx === 3 ? "S" : "C",
+  total_hs: idx === 3 ? 0 : 1, is_aromatic: true, x: idx * 20, y: 10, map_number: 0 })) };
+previewFor = (b) => ({ valid: true, kind: "monomer_smiles", summary: { warnings: [] }, selectable_atoms: [0, 1, 2, 4], depiction: ring,
+  suggested_ends: { tail: 2, head: 4 },
+  ...(b?.tail_idx != null && b?.head_idx != null ? { repeat_unit: { template_smiles: "[*:1]A[*:2]" }, dimer: { smiles: "AA" },
+    dimer_depiction: ring, ends_warning: [b.tail_idx, b.head_idx].sort().join() === "2,4" ? null : "AVISO-PONTAS" } : {}) });
+await open();
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn) => { fn(); return 0; };  // o debounce do SMILES roda na hora
+const smi = walk(app).find((e) => e.tagName === "textarea" || (e.tagName === "input" && e.id === "pc-smiles"));
+smi.value = "c1ccsc1"; await fire(smi, "input"); await settle(); await settle();
+const textOf = () => app.textContent;
+const statusText = () => walk(app).filter((e) => /Pronto para o próximo passo|Pontas definidas: confira/.test(e.textContent || "")
+  && !e.childNodes.some((c) => c instanceof Element)).map((e) => e.textContent);
+const useBtn = walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas");
+out.g2 = { suggestion: textOf().includes("Sugestão do PolyCalc: átomos 2 e 4"), button: !!useBtn, dimerBefore: textOf().includes("Prévia com 2 unidades") };
+if (useBtn) { await fire(useBtn, "click"); await settle(); await settle(); }
+out.g2.afterUse = { dimer: textOf().includes("Prévia com 2 unidades ligadas"), warn: textOf().includes("AVISO-PONTAS"),
+  status: statusText(), button: walk(app).some((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas") };
+// troca a cauda pelo átomo 1 (vizinho no anel): o servidor avisa e o passo deixa de dizer "✓ Pronto"
+const atom = (i) => walk(app).find((e) => e.tagName === "circle" && e.getAttribute("data-focus") === `atom:${i}`);
+await fire(atom(2), "click"); await settle(); await settle();
+await fire(atom(1), "click"); await settle(); await settle();
+out.g2.wrong = { warn: textOf().includes("AVISO-PONTAS"), status: statusText() };
+globalThis.setTimeout = realTimeout;
+previewFor = null;
 console.log(JSON.stringify({ ...out, errors }));

@@ -101,6 +101,53 @@ def selectable_atom_indices(mol: "Chem.Mol") -> list[int]:
     return [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() > 0 and a.GetTotalNumHs() >= 1]
 
 
+def _conjugated(atom) -> bool:
+    """Átomo da parte conjugada (anel aromático, ligação dupla ou tripla): por onde a cadeia principal de um polímero
+    conjugado costuma passar. Carbono sp3 (cadeia lateral alquílica, CH3) fica de fora."""
+    return atom.GetIsAromatic() or any(b.GetBondTypeAsDouble() > 1 for b in atom.GetBonds())
+
+
+def _ends_rank(mol: "Chem.Mol", dist, a: int, b: int) -> tuple[int, int]:
+    """Quanto mais afastadas as pontas na molécula, melhor; no empate, as que ficam ao lado de um heteroátomo do anel
+    (no tiofeno, no furano e no pirrol, as posições 2 e 5, por onde esses anéis costumam se ligar)."""
+    def hetero_neighbor(i: int) -> int:
+        atom = mol.GetAtomWithIdx(i)
+        return int(any(n.GetAtomicNum() not in (1, 6) and n.GetIsAromatic() for n in atom.GetNeighbors()))
+    return int(dist[a][b]), hetero_neighbor(a) + hetero_neighbor(b)
+
+
+def suggest_ends(mol: "Chem.Mol") -> tuple[int, int] | None:
+    """Pontas sugeridas para uma unidade sem wildcards (R7, G2): o par de átomos com H da parte conjugada mais afastado
+    na molécula. É só uma sugestão para conferir na prévia de 2 unidades; ``None`` sem parte conjugada com 2 átomos."""
+    require_rdkit()
+    candidates = [i for i in selectable_atom_indices(mol) if _conjugated(mol.GetAtomWithIdx(i))]
+    if len(candidates) < 2:
+        return None
+    dist = Chem.GetDistanceMatrix(mol)
+    pairs = [(a, b) for k, a in enumerate(candidates) for b in candidates[k + 1:]]
+    best = max(pairs, key=lambda ab: (_ends_rank(mol, dist, *ab), -ab[0], -ab[1]))
+    return best
+
+
+def ends_warning(mol: "Chem.Mol", tail_idx: int, head_idx: int) -> str | None:
+    """Aviso quando as pontas escolhidas parecem erradas (R7, G2): uma delas fora da parte conjugada (cadeia lateral,
+    CH3) havendo parte conjugada, ou as duas mais perto uma da outra que a sugestão (ex.: posições vizinhas no anel).
+    Não bloqueia: há unidades em que a escolha é mesmo essa."""
+    best = suggest_ends(mol)
+    if best is None:
+        return None
+    if not all(_conjugated(mol.GetAtomWithIdx(i)) for i in (tail_idx, head_idx)):
+        return ("Uma das pontas está fora da parte conjugada da unidade (anel ou ligação dupla), por exemplo numa "
+                "cadeia lateral. Em polímeros conjugados a ligação costuma passar pela parte conjugada: confira na "
+                "prévia de 2 unidades.")
+    dist = Chem.GetDistanceMatrix(mol)
+    if _ends_rank(mol, dist, tail_idx, head_idx) < _ends_rank(mol, dist, *best):
+        return ("Estas pontas ficam mais perto uma da outra que as sugeridas (átomos "
+                f"{best[0]} e {best[1]}). Em polímeros conjugados a ligação costuma atravessar a unidade de ponta a "
+                "ponta (no tiofeno, posições 2 e 5): confira na prévia de 2 unidades.")
+    return None
+
+
 def build_template_from_selection(monomer: "Chem.Mol", tail_idx: int, head_idx: int) -> "Chem.Mol":
     """Substitui um H do átomo ``tail_idx`` por ``[*:1]`` e um H de ``head_idx`` por ``[*:2]``."""
 

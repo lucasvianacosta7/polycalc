@@ -135,9 +135,11 @@ def preview_structure(smiles: str, tail_idx: int | None = None, head_idx: int | 
     from ..chem.depict import depict
     from ..chem.oligomer import build_oligomer
     from ..chem.repeat_unit import (
+        ends_warning,
         repeat_unit_from_selection,
         repeat_unit_from_wildcard_smiles,
         selectable_atom_indices,
+        suggest_ends,
     )
     from ..chem.structure import StructureError, parse_smiles, summarize
 
@@ -161,6 +163,8 @@ def preview_structure(smiles: str, tail_idx: int | None = None, head_idx: int | 
         else:
             out["kind"] = "monomer_smiles"
             out["selectable_atoms"] = selectable_atom_indices(mol)
+            best = suggest_ends(mol)  # R7 (G2): sugestão para conferir na prévia de 2 unidades
+            out["suggested_ends"] = {"tail": best[0], "head": best[1]} if best else None
             highlight = {}
             if tail_idx is not None:
                 highlight["tail"] = tail_idx
@@ -170,6 +174,7 @@ def preview_structure(smiles: str, tail_idx: int | None = None, head_idx: int | 
             if tail_idx is not None and head_idx is not None:
                 unit = repeat_unit_from_selection(smiles, tail_idx, head_idx)
                 out["repeat_unit"] = asdict(unit)
+                out["ends_warning"] = ends_warning(mol, tail_idx, head_idx)
     except StructureError as exc:
         out["unit_error"] = {"code": exc.code, "message": str(exc), "detail": exc.detail}
         return out

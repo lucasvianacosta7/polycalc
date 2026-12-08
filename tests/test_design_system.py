@@ -722,3 +722,9 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert out["oldDraft"] == {"quad": True, "vipea": False}
     assert out["newDraft"] == {"quad": False, "vipea": False}
     assert out["sent"] == {"banner": False, "changed": True}   # R4, item 5: rascunho de cálculo já enviado não volta
+    # R7 (G2): sugestão das pontas com botão; usada, aparece a prévia com 2 unidades e "✓ Pronto"; pontas vizinhas no
+    # anel trazem o aviso do servidor e o passo deixa de dizer "✓ Pronto".
+    g2 = out["g2"]
+    assert g2["suggestion"] and g2["button"] and not g2["dimerBefore"]
+    assert g2["afterUse"] == {"dimer": True, "warn": False, "status": ["✓ Pronto para o próximo passo"], "button": False}
+    assert g2["wrong"] == {"warn": True, "status": ["Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."]}

@@ -398,6 +398,25 @@ export async function viewPipeline(app, ctx) {
     refreshStructure();
   }
 
+  // R7 (G2): sugestão das pontas (servidor: as mais afastadas na parte conjugada) com um botão para usar, e a prévia
+  // com 2 unidades ligadas, para conferir por onde a ligação passa antes de seguir.
+  function suggestEnds(pv) {
+    const sug = pv.suggested_ends;
+    if (pv.kind === "wildcard_smiles" || !sug || (state.tail !== null && state.head !== null)) return null;
+    return h("div", { class: "row small", style: { marginTop: "6px" } },
+      h("span", {}, `Sugestão do PolyCalc: átomos ${sug.tail} e ${sug.head}, as pontas mais afastadas na parte conjugada (anel ou ligação dupla).`),
+      h("button", { type: "button", class: "secondary small", onclick: () => { state.tail = sug.tail; state.head = sug.head; persist(); refreshStructure(); } },
+        "Usar as pontas sugeridas"));
+  }
+  function dimerPreview(pv) {
+    if (!pv.repeat_unit || !pv.dimer) return null;
+    return h("div", { class: "dimer-preview", style: { marginTop: "8px" } },
+      h("strong", { class: "small" }, "Prévia com 2 unidades ligadas"),
+      h("p", { class: "small muted", style: { margin: "2px 0 4px" } }, "Confira se a ligação entre as unidades passa pela cadeia principal ou pelo anel, e não por uma cadeia lateral."),
+      pv.dimer.smiles && pv.dimer_depiction ? h("div", { class: "mol-scroll" }, moleculeViewer(pv.dimer_depiction, { maxHeight: 200 }))
+        : h("div", { class: "callout fail" }, pv.dimer.message || "Não consegui ligar duas unidades com estas pontas."));
+  }
+
   function renderStructure() {
     const pv = state.preview;
     if (!pv.valid) {
@@ -426,7 +445,11 @@ export async function viewPipeline(app, ctx) {
       pv.repeat_unit ? h("div", { class: "mono small muted template" }, pv.repeat_unit.template_smiles) : null,
       pv.kind !== "wildcard_smiles" && !(state.tail !== null && state.head !== null)
         ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "As pontas são os dois átomos por onde uma unidade se liga à vizinha, em geral na cadeia principal ou no anel, não na cadeia lateral.") : null,
-      methylEnd(pv, state) ? h("div", { class: "callout warn", role: "alert" }, "Confira as pontas: uma delas está num CH₃. Se for o fim de uma cadeia lateral, o polímero sai errado. Clique nela para desmarcar e escolha o átomo da cadeia principal.") : null,
+      suggestEnds(pv),
+      // R7 (G2): o aviso do servidor cobre a cadeia lateral e a posição errada no anel; o do CH₃ (#56) fica como reserva.
+      pv.ends_warning ? h("div", { class: "callout warn", role: "alert" }, pv.ends_warning)
+        : methylEnd(pv, state) ? h("div", { class: "callout warn", role: "alert" }, "Confira as pontas: uma delas está num CH₃. Se for o fim de uma cadeia lateral, o polímero sai errado. Clique nela para desmarcar e escolha o átomo da cadeia principal.") : null,
+      dimerPreview(pv),
       pv.unit_error ? h("div", { class: "callout fail" }, pv.unit_error.message) : null,
       (pv.summary?.warnings || []).length ? h("div", { class: "callout warn" }, pv.summary.warnings.join(" ")) : null);
     drawSideChains(pv);
@@ -725,8 +748,11 @@ export async function viewPipeline(app, ctx) {
           done[n] && !cur ? h("span", { class: "visually-hidden" }, " (concluído)") : null));
     }));
     toStages.disabled = !unitOk;
-    unitStatus.className = unitOk ? "small ok" : "small muted";
-    unitStatus.textContent = unitOk ? "✓ Pronto para o próximo passo" : unitMissing();
+    // R7 (G2): com aviso nas pontas, não diz "✓ Pronto" (o leigo seguia com o polímero ligado pela cadeia lateral).
+    const endsWarned = unitOk && !state.all && !!state.preview?.ends_warning;
+    unitStatus.className = endsWarned ? "small warn" : unitOk ? "small ok" : "small muted";
+    unitStatus.textContent = endsWarned ? "Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."
+      : unitOk ? "✓ Pronto para o próximo passo" : unitMissing();
   }
 
   // Sprint leigo R1, item 1: o passo 2 pergunta o que a pessoa quer saber; as etapas e os métodos ficam para o especialista.

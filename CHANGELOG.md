@@ -117,6 +117,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Pontas da unidade (R7, G2): no passo 1, o PolyCalc sugere as pontas (as mais afastadas na parte conjugada, anel ou
+  ligação dupla; no empate, as vizinhas de um heteroátomo do anel, como as posições 2 e 5 do tiofeno), com o botão
+  "Usar as pontas sugeridas", e mostra a prévia com 2 unidades ligadas. Pontas fora da parte conjugada (cadeia
+  lateral) ou mais perto que a sugestão (posições vizinhas no anel) trazem um aviso, e o passo deixa de dizer
+  "✓ Pronto". Não bloqueia: há unidades em que a escolha é mesmo essa.
 - Telas (R7): o visor "Arquivos do pacote" esconde caminhos, usuário e endereço nas saídas dos programas (só na
   tela; o arquivo não muda); as pontas da unidade também se escolhem pelo teclado (Tab, Enter ou espaço), com dica de
   onde ficam e aviso quando uma delas está num CH₃ de unidade com anel; "1 unidade" no singular; a janela e o resumo
