@@ -1087,9 +1087,45 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
     return import_results(db, settings, uid, root)
 
 
+NO_RESULT_NAME = {**MODULE_NAME, "scan": "varredura"}
+
+
+def _release_stage(folder: Path, was: str) -> None:
+    """Etapa sem resultado depois do fim do job: grava "failed" e o aviso que o diagnóstico reconhece (POLYCALC_NO_RESULT),
+    para que o reenvio a rode de novo; antes ela ficava "pending"/"running" e o pipeline saía como concluído."""
+    why = "nem começou" if was == "pending" else "começou e não terminou"
+    (folder / inputs.NO_RESULT_LOG).write_text(
+        f"POLYCALC_NO_RESULT: o job terminou, mas esta etapa {why} e não deixou o arquivo de resultado.\n")
+    (folder / ".polycalc_status").write_text("failed\n")
+
+
+NO_RESULT_MARK = "etapa(s) ficaram sem o arquivo de resultado ("
+
+
+def no_result_message(stages: list[str], package_pending: bool = False) -> str:
+    """``package_pending``: cálculo em modo pacote. Ali o Diagnóstico não serve: ele lê a pasta original do pacote, não
+    a que voltou (o .zip ou outra pasta), e o reenvio é recusado; o caminho é rodar o run.sh de novo e trazer de volta."""
+    again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
+             else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
+    return (f"{len(stages)} {NO_RESULT_MARK}{', '.join(stages[:6])}"
+            f"{', …' if len(stages) > 6 else ''}). Elas não contam como concluídas. {again}")
+
+
+def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
+    """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado."""
+    message = (no_result_message(result["no_result"], package_pending=result.get("mode") == "package")
+               if result.get("no_result") else None)
+    if result.get("status") == "failed":
+        finalize(db, settings, uid, failure=message)
+    else:
+        finalize(db, settings, uid, note=message)
+
+
 def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,
                    ctx: JobContext | None = None, announce: bool = True,
-                   *, xtb_gap_suspect_eV: float | None = None) -> dict:
+                   *, xtb_gap_suspect_eV: float | None = None, job_ended: bool = False) -> dict:
+    """Importa as etapas concluídas. ``job_ended``: o job já saiu (fila local ou remota); etapa que ainda está
+    "pending" ou "running" não rodou até o fim e vira falha sem resultado (``no_result``), nunca sucesso."""
     from ..chem import geometry_check as GC
     from ..db import CalculationRun
 
@@ -1105,6 +1141,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     # Depois de um reenvio (E17) só entram as etapas que rodaram de novo; as outras já foram importadas.
     rerun = ((config.get("corrections") or [{}])[-1]).get("rerun")
     new_runs, problems = [], 0
+    no_result: list[str] = []
     geom_warnings: list[str] = []
     series_ring_bonds: dict[str, list[dict[str, Any]]] = {}
     for mol_dir, ouid in dirs.items():
@@ -1113,9 +1150,23 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 continue
             if rerun is not None and f"{mol_dir}/{inputs.STAGE_DIRS[sid]}" not in rerun:
                 problems += status[mol_dir].get(sid) in ("failed", "skipped")
+                if status[mol_dir].get(sid) == "failed" and \
+                        (root / mol_dir / inputs.STAGE_DIRS[sid] / inputs.NO_RESULT_LOG).is_file():
+                    no_result.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")  # segue sem resultado
                 continue
             folder = root / mol_dir / inputs.STAGE_DIRS[sid]
             if (folder / ".not_applicable").is_file():
+                continue
+            if job_ended and status[mol_dir].get(sid) in ("pending", "running") and folder.is_dir():
+                _release_stage(folder, status[mol_dir][sid])
+                status[mol_dir][sid] = "failed"
+                no_result.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")
+                problems += 1
+                continue
+            if status[mol_dir].get(sid) == "failed" and (folder / inputs.NO_RESULT_LOG).is_file():
+                # O run.sh já marcou: saiu sem o arquivo de resultado. Não é resultado importado (nem em .zip).
+                no_result.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")
+                problems += 1
                 continue
             if status[mol_dir].get(sid) in ("pending", "running", "skipped") or not folder.is_dir():
                 if status[mol_dir].get(sid) == "skipped":
@@ -1202,13 +1253,20 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
         # o passo de trazer resultados); só vira concluído quando nada falta.
         missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
+        # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora).
+        errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e)]
+        if no_result:
+            errors.append(no_result_message(no_result, package_pending=mode == "package"))
+        pipe.errors = errors
         if mode == "package" and missing:
             pipe.status = "ready"
+        elif no_result and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
+            pipe.status, pipe.finished_at = "failed", utcnow()
         else:
             pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
             pipe.finished_at = utcnow()
         result: dict[str, Any] = {
-            "missing": missing,
+            "missing": missing, "no_result": no_result, "mode": mode,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
             "neighbor_bond_deltas": series_bond_alerts,
         }
@@ -1219,7 +1277,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     except Exception as exc:  # noqa: BLE001
         logging.getLogger("polycalc.pipeline").warning("manifesto_calculos.csv não foi gravado: %s", exc)
     if announce:
-        finalize(db, settings, uid)
+        _finish(db, settings, uid, result)
     return result
 
 
@@ -1309,7 +1367,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
 PARTIAL_NOT_FETCHED = "(e não consegui baixar os resultados parciais)"
 
 
-def finalize(db: Database, settings: Settings, uid: str, failure: str | None = None) -> None:
+def finalize(db: Database, settings: Settings, uid: str, failure: str | None = None, note: str | None = None) -> None:
     """Fim do pipeline: tabela consolidada do polímero e aviso (E16-S02). Nunca derruba a importação."""
     from ..modules.registry import MODULES
     from ..services import datasets as D
@@ -1350,7 +1408,8 @@ def finalize(db: Database, settings: Settings, uid: str, failure: str | None = N
         notify.add(settings, "failed", f"{name}: o cálculo falhou", f"{failure} {n_runs} resultado(s) importado(s).{table}{where}",
                    project_uid=project_uid, pipeline_uid=uid, link=link)
     else:
-        notify.add(settings, "finished", f"{name}: cálculos terminaram", f"{n_runs} resultado(s) importado(s).{table}{where}",
+        notify.add(settings, "finished", f"{name}: cálculos terminaram",
+                   f"{note + ' ' if note else ''}{n_runs} resultado(s) importado(s).{table}{where}",
                    project_uid=project_uid, pipeline_uid=uid, link=link)
 
 
@@ -1453,14 +1512,17 @@ def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
         _set(db, uid, stage_status=status)
         ctx.progress(done)
     log.close()
+    if proc.returncode:
+        ctx.log(f"{script} saiu com o código {proc.returncode}.")
     status = read_stage_status(root, dirs, config)
     _set(db, uid, stage_status=status, status="collecting")
-    result = import_results(db, settings, uid, root, ctx, announce=False)
-    if result["status"] != "completed" and _has_failures(status) and _auto_retry(db, settings, uid, ctx=ctx):
+    result = import_results(db, settings, uid, root, ctx, announce=False, job_ended=True)
+    if result["status"] != "completed" and (_has_failures(status) or result["no_result"]) \
+            and _auto_retry(db, settings, uid, ctx=ctx):
         with db.session() as s:  # o reenvio rodou aqui mesmo e já avisou o fim
             return "completed" if get_pipeline(s, uid).status == "completed" else "completed_with_warnings"
-    finalize(db, settings, uid)
-    return "completed_with_warnings" if result["status"] != "completed" else "completed"
+    _finish(db, settings, uid, result)
+    return {"completed": "completed", "failed": "failed"}.get(result["status"], "completed_with_warnings")
 
 
 def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) -> None:
@@ -1787,12 +1849,13 @@ def _refresh_on(db: Database, settings: Settings, uid: str, conn, profile: dict,
     if overall == "completed":
         _set(db, uid, status="collecting")
         conn.get_results(remote_dir, root.parent, config.get("fetch", "summary"))
-        if _has_failures(status):
+        if _has_failures(status) or any(v == "pending" for st in status.values() for sid, v in st.items() if sid != "ff"):
             _fetch_diagnosis(conn, remote_dir, root)
-        result = import_results(db, settings, uid, root, announce=False)
-        if result["status"] != "completed" and _has_failures(status) and _auto_retry(db, settings, uid, conn=conn):
+        result = import_results(db, settings, uid, root, announce=False, job_ended=True)
+        if result["status"] != "completed" and (_has_failures(status) or result["no_result"]) \
+                and _auto_retry(db, settings, uid, conn=conn):
             return {"overall": overall, "imported": result["imported"], "status": "submitted", "retried": True}
-        finalize(db, settings, uid)
+        _finish(db, settings, uid, result)
         return {"overall": overall, "imported": result["imported"], "status": result["status"]}
     return {"overall": overall, "status": "running" if overall == "running" else "submitted"}
 
@@ -1912,7 +1975,7 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
         pipe.stage_status = read_stage_status(root, dirs, new)
         name, project_uid = pipe.name, s.get(Project, pipe.project_id).uid
     what = "; ".join(f"{c['stage'] or 'fila'}: {c['param']} {c['before']} → {c['after']}" for c in plan.changes) \
-        or "sem mudança de parâmetro (falha do nó)"
+        or ("sem mudança de parâmetro (falha do nó)" if record["rules"] == ["node_failure"] else "sem mudança de parâmetro")
     notify.add(settings, "retried", f"{name}: reenviado com correção{' automática' if auto else ''}",
                f"{', '.join(record['rules'])}. {what}. Rodam de novo: {len(rerun)} etapa(s); a tentativa "
                f"anterior fica em {D.ATTEMPTS_DIR}/{label}.",

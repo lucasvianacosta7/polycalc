@@ -148,6 +148,19 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   - SMILES com erro de sintaxe (por exemplo, o nome do polímero no campo) explica o que é SMILES, com um exemplo;
   - a aba Cálculos começa pelo que está acontecendo (Tarefas), seguida de importar, Execuções e o catálogo; o
     exemplo de pasta não é uma pasta pessoal.
+- **Etapa sem arquivo de resultado não conta como concluída** (fila local e remota, Slurm/PBS). O `run.sh` só grava
+  "completed" quando o resultado da etapa existe (`xtbopt.xyz`, `stda_spectrum.dat`, `detailed.out`, `dft.out` com
+  término normal, `tddft.out` com o espectro, `xtb.trj`, `xtbscan.log` ou `.not_applicable`); código 0 sem ele vira
+  falha com o aviso `POLYCALC_NO_RESULT`. Na retomada, etapa marcada como concluída mas sem o resultado roda de novo.
+  Quando o job termina com etapas ainda "pending" ou "running", a importação as marca como falha sem resultado (antes
+  o pipeline saía como concluído, com zero resultados). Etapa sem resultado, marcada pelo `run.sh` ou na importação
+  (também do .zip), não entra como resultado importado: o aviso diz quais etapas ficaram sem o arquivo, o diagnóstico
+  mostra "Etapa terminou sem resultado" e o botão "Tentar de novo" roda só essas etapas, sem mudar parâmetros. Se nada
+  além da geometria inicial voltou, o pipeline fica "Falhou". Os avisos de ocupado e sem resultado da tentativa
+  anterior são apagados antes de a etapa rodar de novo. A frase das etapas sem resultado vale só para a última
+  importação (sai quando a etapa dá certo) e, com o pacote ainda por terminar, manda rodar o `run.sh` outra vez e
+  trazer a pasta ou o .zip de volta. No `run.ps1` (Windows), a varredura torsional, que só roda no
+  `run.sh`, fica marcada como não aplicável.
 - Depois de enviar (R7, M4): o passo 3 segue o estado real do que foi pedido, relido a cada 3 s enquanto ele pode
   mudar (a cada 30 s depois de "Enviado", até terminar ou falhar): "Enviando…", "✓ Enviado ao computador de cálculo"
   (com o job), "Calculando" (neste computador), "Gerando…", "✓ Pacote gerado", "Não confirmado" ou "Concluído", com o

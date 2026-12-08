@@ -600,6 +600,19 @@ def orca_stage_script(stage: str, prm: dict) -> str:
 # run.sh e submissão
 # --------------------------------------------------------------------------- #
 
+# Resultado que prova que a etapa rodou (nome para o aviso, conferência na pasta da etapa). O run_stage só grava
+# "completed" com ele: um programa que sai com código 0 sem o arquivo não conta como concluído (fica para rodar de novo).
+STAGE_RESULT = {
+    "xtb": ("xtbopt.xyz", "test -s xtbopt.xyz"),
+    "stda": ("stda_spectrum.dat", "test -s stda_spectrum.dat"),
+    "dftb": ("detailed.out", "test -s detailed.out"),
+    "dft": ("dft.out", "grep -q 'ORCA TERMINATED NORMALLY' dft.out"),
+    "tddft": ("tddft.out", "grep -q 'ABSORPTION SPECTRUM' tddft.out"),
+    "md": ("xtb.trj", "test -s xtb.trj"),
+    "scan": ("xtbscan.log", "test -e .not_applicable || test -s xtbscan.log"),
+}
+NO_RESULT_LOG = "polycalc_no_result.log"
+
 RUN_HEADER = '''#!/usr/bin/env bash
 # PolyCalc {version} — pacote {uid}
 # Gerado em {created}. Execute com:  bash run.sh
@@ -636,10 +649,14 @@ freq_gate() {{   # $1 = saída com as frequências, $2 = formato (g98 | orca), $
   return 1
 }}
 
-run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requisitos, $4 = função
-  local mol="$1" dir="$2" deps="$3" fn="$4"
+run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requisitos, $4 = função,
+                 # $5 = conferência do resultado (função), $6 = resultado esperado (para o aviso)
+  local mol="$1" dir="$2" deps="$3" fn="$4" check="${{5:-}}" want="${{6:-}}"
   if [ "$(cat "$ROOT/$mol/$dir/.polycalc_status" 2>/dev/null)" = "completed" ]; then
-    echo "[$mol] $dir: já concluída (retomada)"; return
+    if [ -z "$check" ] || ( cd "$ROOT/$mol/$dir" && $check ); then
+      echo "[$mol] $dir: já concluída (retomada)"; return
+    fi
+    echo "[$mol] $dir: marcada como concluída, mas sem $want; roda de novo"
   fi
   for dep in $deps; do
     if [ "$(cat "$ROOT/$mol/$dep/.polycalc_status" 2>/dev/null)" != "completed" ]; then
@@ -647,15 +664,20 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
     fi
   done
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
+  rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log"   # avisos da tentativa anterior
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
-  local t0; t0=$(date +%s)
+  local t0 rc=0; t0=$(date +%s)
   hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true
-  if ( cd "$ROOT/$mol/$dir" && set -e && $fn ); then
-    echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
+  ( cd "$ROOT/$mol/$dir" && set -e && $fn ) || rc=$?
+  echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
+  # Código 0 não basta: sem o arquivo de resultado a etapa não conta como concluída e fica para rodar de novo.
+  if [ "$rc" = 0 ] && [ -n "$check" ] && ! ( cd "$ROOT/$mol/$dir" && $check ); then
+    echo "POLYCALC_NO_RESULT: a etapa terminou sem erro, mas sem o resultado esperado ($want)." > "$ROOT/$mol/$dir/polycalc_no_result.log"
+    rc=1
+  fi
+  if [ "$rc" = 0 ]; then
     echo "completed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: concluída"
   else
-    local rc=$?
-    echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
     if [ "$rc" = 75 ]; then  # EX_TEMPFAIL: o programa esperou a vez no computador de cálculo e saiu sem rodar
       echo "POLYCALC_BUSY: computador de cálculo ocupado (código 75); esta etapa não rodou." > "$ROOT/$mol/$dir/polycalc_busy.log"
     fi
@@ -716,9 +738,11 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
         else:
             body = orca_stage_script(stage, prm)
         out.append(f"stage_{stage}() {{\n" + _indent_stage(body) + "\n}\n")
+        out.append(f"result_{stage}() {{ {STAGE_RESULT[stage][1]}; }}\n")
     out.append("for MOL in " + " ".join(shlex.quote(m) for m in molecule_dirs) + "; do")
     for stage in enabled:
-        out.append(f'  run_stage "$MOL" {STAGE_DIRS[stage]} "{deps[stage]}" stage_{stage}')
+        out.append(f'  run_stage "$MOL" {STAGE_DIRS[stage]} "{deps[stage]}" stage_{stage} result_{stage} '
+                   f'{shlex.quote(STAGE_RESULT[stage][0])}')
     out.append("done")
     out.append('echo "completed" > "$ROOT/.polycalc_status"')
     out.append('echo "PolyCalc: pacote concluído $(date \'+%F %T\')"')
