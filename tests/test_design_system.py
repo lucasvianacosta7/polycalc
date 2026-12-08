@@ -723,3 +723,39 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert out["oldDraft"] == {"quad": True, "vipea": False}
     assert out["newDraft"] == {"quad": False, "vipea": False}
     assert out["sent"] == {"banner": False, "changed": True}   # R4, item 5: rascunho de cálculo já enviado não volta
+    # R7 (G2): sugestão das pontas com botão; usada, aparece a prévia com 2 unidades e "✓ Pronto"; pontas vizinhas no
+    # anel trazem o aviso do servidor e o passo deixa de dizer "✓ Pronto".
+    g2 = out["g2"]
+    assert g2["suggestion"] and g2["button"] and not g2["dimerBefore"]
+    assert g2["afterUse"] == {"dimer": True, "warn": False, "status": ["✓ Pronto para o próximo passo"], "button": False}
+    assert g2["wrong"] == {"warn": True, "status": ["Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."]}
+    # Venustas (#58 r1): foco no "⇄ inverter" depois de usar a sugestão; o aviso traz a sugestão em um clique; com
+    # aviso, o passo 1 não fica concluído e o passo 3 manda conferir em vez de "✓ Pronto".
+    assert g2["focus"] == "swap"
+    assert g2["wrongMore"] == {"warnButton": True, "step1Done": False, "step3": True, "step3Pronto": False, "verPontas": True}
+    assert "Sugestão automática, confira: átomos ${sug.tail} e ${sug.head}, em anel ou ligação dupla ou tripla." in \
+        (WEB / "assets" / "pipeline.js").read_text(encoding="utf-8"), "Venustas (#58 r2): sem \"o par mais afastado\""
+    assert g2["fixed"] == {"warn": False, "status": ["✓ Pronto para o próximo passo"], "step1Done": True, "step3Pronto": True}
+    assert g2["stale"] == {"mine": True, "old": False}, "resposta atrasada de um SMILES anterior é ignorada"
+    pronto = "✓ Pronto para o próximo passo"
+    assert g2["failed"] == {"before": pronto, "status": "Não consegui conferir a estrutura. Mude o SMILES ou tente de novo.",
+                            "dimer": False, "continueOff": True}
+    assert g2["retry"] == {"issue": True, "pronto": False, "button": "Tentar de novo",
+                           "after": "Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."}, \
+        "Venustas (#58 r2): prévia falhou: passo 3 sem Pronto; Tentar de novo refaz a prévia (as pontas 2 e 1 avisam)"
+    assert g2["empty"] == {"before": pronto, "status": "Cole o SMILES da unidade.", "dimer": False, "continueOff": True}
+    assert g2["ambiguous"] is True
+    assert g2["methyl"] == {"warn": True, "status": "Pontas definidas: confira o aviso e a prévia com 2 unidades antes de seguir."}
+    assert g2["dimerFail"] == "Não consegui montar a unidade com estas pontas. Escolha outras."
+    assert g2["typing"] == {"before": pronto, "status": "Conferindo a estrutura…", "swap": False, "continueOff": True}
+    # Censor (#58 r2): com aviso, "Continuar" segue habilitado; clique no desenho antigo, com a prévia nova a caminho, é
+    # ignorado (nenhum pedido com o índice antigo, nenhuma ponta marcada na molécula nova).
+    assert out["censor"]["continueOnWarn"] is True
+    assert out["censor"]["sentWithOldAtom"] == 0 and out["censor"]["finalBadge"] is False
+    assert out["censor"]["staleError"] == {"mine": True, "oldError": False}, "erro atrasado de um SMILES anterior é ignorado"
+    # Censor (#58 r3): o Calcular desativado pela prévia que falhou volta depois de "Tentar de novo" ou de outro SMILES;
+    # unidade que não se monta desativa o Calcular e o passo 3 não diz "pode calcular".
+    c3 = out["censor3"]
+    assert c3["failed"]["runOff"] is True and c3["failed"]["issue"] is True
+    assert c3["afterRetry"]["runOff"] is False and c3["afterNewSmiles"]["runOff"] is False
+    assert c3["dimerFail"] == {"runOff": True, "podeCalcular": False, "issue": False, "dimerMsg": True}

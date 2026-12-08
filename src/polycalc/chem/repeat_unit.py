@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from typing import Any
 
 from ._rdkit import Chem, require_rdkit
 from .structure import StructureError, canonical_smiles, parse_smiles
@@ -99,6 +100,150 @@ def selectable_atom_indices(mol: "Chem.Mol") -> list[int]:
     """Átomos que podem receber um ponto de conexão: não-wildcard e com ≥ 1 hidrogênio."""
 
     return [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() > 0 and a.GetTotalNumHs() >= 1]
+
+
+def _conjugated(atom: "Chem.Atom") -> bool:
+    """Átomo da parte conjugada (anel aromático, ligação dupla ou tripla entre carbonos ou com nitrogênio): por onde a
+    cadeia principal de um polímero conjugado costuma passar. Carbono sp3 (cadeia lateral alquílica, CH3) e o carbono
+    de uma carbonila (C=O, C=S: aldeído, cetona), com o próprio O ou S, ficam de fora (Censor, #58 r1)."""
+    if atom.GetIsAromatic():
+        return True
+    return atom.GetAtomicNum() not in (8, 16) and any(
+        b.GetBondTypeAsDouble() > 1 and b.GetOtherAtom(atom).GetAtomicNum() not in (8, 16) for b in atom.GetBonds())
+
+
+def _ring_systems(mol: "Chem.Mol") -> list[set[int]]:
+    """Sistemas de anéis: anéis que dividem átomos viram um só (fluoreno, carbazol, EDOT, BDT)."""
+    systems: list[set[int]] = []
+    for ring in mol.GetRingInfo().AtomRings():
+        merged = set(ring)
+        for other in [s for s in systems if s & merged]:
+            merged |= other
+            systems.remove(other)
+        systems.append(merged)
+    return systems
+
+
+def _main_part(mol: "Chem.Mol") -> set[int] | None:
+    """A parte conjugada onde vale sugerir as pontas, ou ``None`` quando ela é ambígua (Venustas, #58 r1).
+
+    - Um sistema de anéis conjugado e nada conjugado fora dele: esse sistema (tiofeno com hexila, fluoreno com metilas).
+    - Nenhum anel conjugado: as ligações duplas ou triplas da cadeia (butadieno).
+    - Mais de um sistema de anéis conjugado, ou anel e outro grupo conjugado (vinila), ou N, O ou S com H ligado ao
+      anel (anilina, tiofenol): ``None``. Pela estrutura só não dá para saber qual é a cadeia principal e qual é a
+      lateral (3-feniltiofeno e bitiofeno, BDT com tienilas, 9,9-difenilfluoreno, N-fenilcarbazol)."""
+    conj = {a.GetIdx() for a in mol.GetAtoms() if _conjugated(a)}
+    rings = [rs for rs in _ring_systems(mol) if rs & conj]
+    loose = conj - set().union(*rings) if rings else conj
+    hetero = [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() in (7, 8, 16, 34) and a.GetTotalNumHs() >= 1
+              and not a.IsInRing() and any(n.GetIdx() in conj for n in a.GetNeighbors())]
+    if not rings:
+        return conj or None
+    if len(rings) > 1 or loose or hetero:
+        return None
+    return rings[0] & conj
+
+
+def _alpha_pairs(mol: "Chem.Mol") -> set[frozenset[int]]:
+    """Pares de posições ao lado do heteroátomo de um mesmo anel aromático de 5 membros (no tiofeno, no furano e no
+    pirrol, as posições 2 e 5, por onde esses anéis costumam se ligar). Calculado uma vez por molécula (Custos, #58
+    r2: antes, cada par varria todos os anéis)."""
+    out: set[frozenset[int]] = set()
+    for ring in mol.GetRingInfo().AtomRings():
+        if len(ring) != 5:
+            continue
+        for h in ring:
+            atom = mol.GetAtomWithIdx(h)
+            if atom.GetAtomicNum() == 6 or not atom.GetIsAromatic():
+                continue
+            side = [n.GetIdx() for n in atom.GetNeighbors() if n.GetIdx() in ring]
+            if len(side) == 2:
+                out.add(frozenset(side))
+    return out
+
+
+class _Ranker:
+    """Distâncias, simetria e pares α de uma molécula, calculados uma vez para todas as comparações de pontas."""
+
+    def __init__(self, mol: "Chem.Mol"):
+        self.mol = mol
+        self.dist = Chem.GetDistanceMatrix(mol)
+        self.sym = list(Chem.CanonicalRankAtoms(mol, breakTies=False))
+        self.alpha = _alpha_pairs(mol)
+
+    def rank(self, a: int, b: int) -> tuple[int, int, int, int]:
+        return _ends_rank(self.mol, self.dist, self.sym, a, b, self.alpha)
+
+    def best(self, candidates: list[int]) -> tuple[int, int] | None:
+        if len(candidates) < 2:
+            return None
+        pairs = [(a, b) for k, a in enumerate(candidates) for b in candidates[k + 1:]]
+        return max(pairs, key=lambda ab: (self.rank(*ab), -ab[0], -ab[1]))
+
+
+def _ends_rank(mol: "Chem.Mol", dist: Any, sym: list[int], a: int, b: int,
+               alpha: set[frozenset[int]]) -> tuple[int, int, int, int]:
+    """Ordem das pontas: as duas posições 2 e 5 de um anel aromático de 5 membros com heteroátomo; depois, quanto mais
+    afastadas na molécula (em ligações), melhor; no empate, as que ficam ao lado de um heteroátomo do anel e, por fim,
+    as equivalentes por simetria (fluoreno e carbazol: 2 e 7), para a sugestão não depender da ordem do SMILES."""
+    def hetero_neighbor(i: int) -> int:
+        atom = mol.GetAtomWithIdx(i)
+        return int(any(n.GetAtomicNum() not in (1, 6) and n.GetIsAromatic() for n in atom.GetNeighbors()))
+    return (int(frozenset((a, b)) in alpha), int(dist[a][b]), hetero_neighbor(a) + hetero_neighbor(b),
+            int(sym[a] == sym[b]))
+
+
+def suggest_ends(mol: "Chem.Mol") -> tuple[int, int] | None:
+    """Pontas sugeridas para uma unidade sem wildcards (R7, G2): na parte conjugada principal (``_main_part``), o par
+    de átomos com H mais bem colocado (``_ends_rank``). É só uma sugestão para conferir na prévia de 2 unidades;
+    ``None`` quando a parte principal é ambígua ou não tem 2 átomos com H."""
+    require_rdkit()
+    main = _main_part(mol)
+    if main is None:
+        return None
+    candidates = [i for i in selectable_atom_indices(mol) if i in main]
+    return _Ranker(mol).best(candidates) if len(candidates) >= 2 else None
+
+
+def ends_ambiguous(mol: "Chem.Mol") -> bool:
+    """A unidade tem mais de um anel ou grupo conjugado ligado: o PolyCalc não sugere pontas (a tela diz por quê)."""
+    require_rdkit()
+    return _main_part(mol) is None and any(_conjugated(a) for a in mol.GetAtoms())
+
+
+def _end_ok(mol: "Chem.Mol", idx: int) -> bool:
+    """Ponta na parte conjugada, ou N, O ou S ligado a ela (polianilina, PPS): nenhuma das duas é cadeia lateral."""
+    atom = mol.GetAtomWithIdx(idx)
+    return _conjugated(atom) or (atom.GetAtomicNum() in (7, 8, 16, 34)
+                                 and any(_conjugated(n) for n in atom.GetNeighbors()))
+
+
+def ends_warning(mol: "Chem.Mol", tail_idx: int, head_idx: int) -> str | None:
+    """Aviso quando as pontas escolhidas parecem erradas (R7, G2): uma delas fora de anel e de ligação múltipla
+    (cadeia lateral, CH3), ou as duas no mesmo anel em posições piores que as melhores desse anel (ex.: vizinhas).
+    Pontas em anéis diferentes não são comparadas (carbazol 3,6). Unidade ambígua (sem sugestão): só o aviso da cadeia
+    lateral, sem comparar posições. Não bloqueia: há unidades em que a escolha é mesmo essa."""
+    if not any(_conjugated(a) for a in mol.GetAtoms()):
+        return None
+    suggested = suggest_ends(mol)
+    if not all(_end_ok(mol, i) for i in (tail_idx, head_idx)):
+        # Venustas (#58 r2): sem sugestão não há botão no aviso; o texto diz como trocar.
+        how = "" if suggested else " Para trocar, clique na ponta marcada para desmarcar e escolha outro átomo."
+        return ("Uma das pontas está fora de anel e de ligação dupla ou tripla. Se ela for o fim de uma cadeia "
+                "lateral, o polímero sai errado. Confira na prévia de 2 unidades." + how)
+    if suggested is None:
+        return None
+    selectable = set(selectable_atom_indices(mol))
+    ranker = _Ranker(mol)
+    for ring in mol.GetRingInfo().AtomRings():
+        if tail_idx not in ring or head_idx not in ring:
+            continue
+        best = ranker.best([i for i in ring if i in selectable])
+        if best and ranker.rank(tail_idx, head_idx) < ranker.rank(*best):
+            # Venustas (#58 r2): sem números; o par do anel podia não ser o do botão (fluoreno, carbazol).
+            return ("Neste anel, a ligação costuma passar por outras posições. Sua escolha pode estar certa: confira "
+                    "na prévia de 2 unidades se a cadeia continua pelos átomos que você quer.")
+    return None
 
 
 def build_template_from_selection(monomer: "Chem.Mol", tail_idx: int, head_idx: int) -> "Chem.Mol":
