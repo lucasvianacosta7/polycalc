@@ -1103,7 +1103,8 @@ NO_RESULT_MARK = "etapa(s) ficaram sem o arquivo de resultado ("
 
 
 def no_result_message(stages: list[str], package_pending: bool = False) -> str:
-    """``package_pending``: pacote ainda com etapas por rodar ("falta calcular"); ali o Diagnóstico não aparece."""
+    """``package_pending``: cálculo em modo pacote. Ali o Diagnóstico não serve: ele lê a pasta original do pacote, não
+    a que voltou (o .zip ou outra pasta), e o reenvio é recusado; o caminho é rodar o run.sh de novo e trazer de volta."""
     again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
              else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
     return (f"{len(stages)} {NO_RESULT_MARK}{', '.join(stages[:6])}"
@@ -1112,7 +1113,7 @@ def no_result_message(stages: list[str], package_pending: bool = False) -> str:
 
 def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
     """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado."""
-    message = (no_result_message(result["no_result"], package_pending=result.get("status") == "ready")
+    message = (no_result_message(result["no_result"], package_pending=result.get("mode") == "package")
                if result.get("no_result") else None)
     if result.get("status") == "failed":
         finalize(db, settings, uid, failure=message)
@@ -1255,7 +1256,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora).
         errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e)]
         if no_result:
-            errors.append(no_result_message(no_result, package_pending=mode == "package" and bool(missing)))
+            errors.append(no_result_message(no_result, package_pending=mode == "package"))
         pipe.errors = errors
         if mode == "package" and missing:
             pipe.status = "ready"
@@ -1265,7 +1266,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
             pipe.finished_at = utcnow()
         result: dict[str, Any] = {
-            "missing": missing, "no_result": no_result,
+            "missing": missing, "no_result": no_result, "mode": mode,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
             "neighbor_bond_deltas": series_bond_alerts,
         }

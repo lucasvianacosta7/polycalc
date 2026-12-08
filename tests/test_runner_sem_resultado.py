@@ -377,6 +377,7 @@ def test_package_brought_back_with_nothing_warns_that_it_failed(tmp_path):
     notes = notify._read(settings)
     assert [n["kind"] for n in notes] == ["failed"], notes
     assert "1 etapa(s) ficaram sem o arquivo de resultado" in notes[0]["message"]
+    assert "rode `bash run.sh` outra vez" in notes[0]["message"] and "Diagnóstico" not in notes[0]["message"]
 
 
 @pytest.mark.rdkit
@@ -387,7 +388,10 @@ def test_package_brought_back_in_part_says_what_is_missing(tmp_path, clean_xtb_r
     assert P.import_results(db, settings, uid, root)["status"] == "completed_with_warnings"
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
     assert len(finished) == 1 and finished[0]["message"].startswith("1 etapa(s) ficaram sem o arquivo de resultado")
-    assert "veja o Diagnóstico" in finished[0]["message"]
+    assert "rode `bash run.sh` outra vez" in finished[0]["message"] and "Diagnóstico" not in finished[0]["message"], \
+        "o Diagnóstico não lê a pasta que voltou"
+    message = next(e for e in _errors(db, uid) if "sem o arquivo de resultado" in e)
+    assert "rode `bash run.sh` outra vez" in message and "Diagnóstico" not in message
 
 
 @pytest.mark.rdkit
