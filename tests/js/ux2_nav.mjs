@@ -207,7 +207,7 @@ function respond(url, method = "GET") {
   if (url === "/api/projects/PRJ-SINT1/oligomers") return MONOMER.oligomers.map((o) => ({ ...o, polymer: MONOMER.name, variant: "full", warnings: [], inchikey_status: "ok" }));
   if (url === "/api/import-patterns") return Object.fromEntries(["", "xtb", "stda", "dft", "tddft"].map((m) => [m, { pattern: "*/*.out", expected_files: ["saida.out"] }]));
   if (url === "/api/projects/PRJ-SINT1/datasets") return [];
-  if (url === "/api/projects/PRJ-SINT1/protocols") return {};
+  if (url === "/api/projects/PRJ-SINT1/protocols") return PROTOCOLS;
   if (url.startsWith("/api/projects/PRJ-SINT1/tracking") || url === "/api/projects/PRJ-SINT1/plans/summary") return [];
   if (url === "/api/structures/preview") return { valid: false, error: { message: "preview sintético" } };
   if (url === "/api/pipeline/schema") return SCHEMA;
@@ -262,6 +262,7 @@ const testHashes = [
 ];
 
 const results = {};
+var PROTOCOLS = {};  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
 for (const hash of testHashes) {
   globalThis.location.hash = hash;
   await route();
@@ -329,7 +330,18 @@ const sendStates = {
 };
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
+// R7 (M7), Venustas (#61 r1): a nota do λmax em Dados só aparece quando o estudo tem espectro (sTDA ou TD-DFT).
+const dataNote = {};
+for (const [k, prot] of [["sem", {}], ["com", { stda: [{ protocol: "sTDA sintético", n_runs: 1, n_units: [1] }] }]]) {
+  PROTOCOLS = prot;
+  globalThis.location.hash = "#/p/PRJ-SINT1/data";
+  await route();
+  await settle(); await settle();
+  dataNote[k] = appEl.textContent.includes("as colunas terminadas em _in_window");
+}
+PROTOCOLS = {};
 console.log(JSON.stringify({
+  dataNote,
   tabMap, nextSteps, progress, sendStates, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {

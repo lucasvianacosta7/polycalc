@@ -1213,9 +1213,10 @@ async function tabDatasets(project, body) {
           h("div", { class: "field", hidden: true }, h("label", {}, "N do InChIKey exportado"), identN)),
         h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Módulo / família"), h("th", { class: "n-col" }, "N"), h("th", {}, "Protocolo"))),
           h("tbody", {}, moduleRows.map((r) => r.row)))),
-        // R7 (M7): o λmax tem duas leituras; quem monta a tabela precisa saber qual vai em cada coluna.
-        usable.some((m) => ["stda", "tddft"].includes(m.id)) ? h("p", { class: "small muted" },
-          "Espectro (sTDA, TD-DFT): as colunas terminadas em _in_window usam só os estados entre 250 e 1200 nm. O λmax do resumo usa todos os estados; nos tamanhos pequenos os dois podem diferir.") : null,
+        // R7 (M7): o λmax tem duas leituras; quem monta a tabela precisa saber qual vai em cada coluna. Venustas (#61 r1):
+        // só quando o estudo tem espectro (protocols traz só módulos com execução válida no estudo).
+        ["stda", "tddft"].some((id) => (protocols[id] || []).length) ? h("p", { class: "small muted" },
+          "Espectro (sTDA, TD-DFT): as colunas terminadas em _in_window usam só os estados entre 250 e 1200 nm. O λmax do resumo (aba Resultados) usa todos os estados; nos tamanhos pequenos os dois podem diferir.") : null,
         h("label", { class: "check" }, clean, "Matriz limpa: remover colunas com ausências ou invariantes (regra do notebook; o relatório lista o que saiu)"),
         h("label", { class: "check" }, structCols, "Incluir SMILES e átomos de conexão"),
         h("div", { class: "field" }, h("label", {}, "Agrupar as linhas", helpTip("Por sistema: as linhas de um mesmo polímero ficam juntas (N = 1, 2, 3…). Por tamanho de cadeia: todos os polímeros com N = 1, depois N = 2… Muda só a ordem das linhas, não os valores.", "agrupar as linhas")), sortSel),

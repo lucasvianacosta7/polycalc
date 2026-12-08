@@ -117,9 +117,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
-- λmax nas tabelas (R7, M7): a aba Espectros e a montagem de dados dizem que o λmax do resumo usa todos os estados
-  e que as colunas "na janela" (`*_in_window`) dos descritores e do CSV usam só 250–1200 nm, e que nos tamanhos
-  pequenos os dois podem diferir. No XLSX, o dicionário de colunas ganha a descrição de cada uma (com a faixa) e a
+- λmax nas tabelas (R7, M7): a aba Espectros e a montagem de dados dizem que o λmax do resumo (também no CSV baixado
+  dele) usa todos os estados e que as colunas terminadas em `_in_window`, das tabelas montadas em Dados, usam só
+  250–1200 nm, e que nos tamanhos pequenos os dois podem diferir. Em Dados, a nota só aparece quando o estudo tem
+  espectro. No XLSX, o dicionário de colunas ganha a descrição de cada uma (todas as `_in_window` com a faixa) e a
   aba "sobre" ganha a linha `lambda_max`. Nenhuma definição nem nome de coluna mudou.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):
   - "Atualizar andamento" também numa execução marcada "Falhou" no envio, junto do aviso. O PolyCalc confere na máquina:

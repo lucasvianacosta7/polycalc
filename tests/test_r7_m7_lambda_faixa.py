@@ -60,4 +60,72 @@ def test_screens_say_which_lambda_max_each_place_uses():
     data = (assets / "app.js").read_text(encoding="utf-8")
     assert "Descritores e CSV usam a janela de 250–1200 nm." not in spectra   # dizia a faixa sem dizer que difere
     assert f"usam só {LO}–{HI} nm e podem dar outro número" in spectra
-    assert f"usam só os estados entre {LO} e {HI} nm. O λmax do resumo usa todos os estados" in data
+    assert f"usam só os estados entre {LO} e {HI} nm. O λmax do resumo (aba Resultados) usa todos os estados" in data
+    # Venustas (#61 r1): "na janela", "descritores" e "do CSV" confundiam; o CSV do resumo usa todos os estados
+    assert "“na janela” dos descritores e do CSV" not in spectra and "O λmax do resumo (também no CSV baixado dele)" in spectra
+
+
+def test_every_spectrum_column_in_the_dictionary_has_a_description():
+    """Venustas (#61 r1): toda coluna de resumo de espectro terminada em _in_window diz a faixa, também as duas que não
+    estão no registro dos módulos; o número do 1º estado permitido diz o limiar."""
+    from polycalc.parsers.spectra import SUMMARY_UNITS
+
+    for module in ("stda", "tddft"):
+        for key in [k for k in SUMMARY_UNITS if k.endswith("_in_window")]:
+            label = D._output_label(module, key)
+            assert label and f"{LO}–{HI} nm" in label, (module, key)
+        assert D._output_label(module, "first_allowed_state") == "Número do estado da 1ª transição com f ≥ 0,01"
+    assert D._output_label("stda", "n_states_in_window") == f"Número de estados na janela {LO}–{HI} nm"
+    assert D._output_label("xtb", "first_allowed_state") is None, "só nos módulos de espectro"
+    assert f"{LO}–{HI} nm" in D._output_label("stda", "coluna_futura_in_window"), "coluna nova na janela também diz a faixa"
+
+
+def test_dictionary_describes_every_window_column_with_the_range(tmp_path):
+    """Exportação real (sem trocar build_dataset): toda coluna *_in_window do dicionário diz a faixa. Estados fictícios."""
+    from polycalc.config import load_settings
+    from polycalc.db.migrate import ensure_schema
+    from polycalc.parsers.common import ParseResult
+    from polycalc.parsers.spectra import SUMMARY_UNITS, summarize_states
+    from polycalc.services import calculations as C
+    from polycalc.services import structures as S
+
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    states = [{"state": 1, "energy_eV": 6.0, "wavelength_nm": 206.6, "oscillator_strength": 0.9},
+              {"state": 2, "energy_eV": 3.0, "wavelength_nm": 413.3, "oscillator_strength": 0.1}]
+    with db.session() as s:
+        proj = S.create_project(s, {"name": "Sintético", "code": "SI1"})
+        mon = S.create_monomer(s, proj, name="Exemplo", smiles="[*:1]c1ccc([*:2])s1", variant="full")
+        olig = S.generate_oligomers(s, mon.templates[0], [1])[0]
+        pr = ParseResult(module="stda")
+        for key, value in summarize_states(states).items():
+            pr.add(key, value, SUMMARY_UNITS[key])
+        C.store_parse_result(s, settings, olig, pr, file_roles={}, parameters={}, software={"name": "stda", "version": "0"},
+                             source_dir=None, copy_files=False, job_uid=None, mode="imported")
+        ds = D.export_dataset(s, settings, proj.uid, "t", {"mode": "oligomer", "modules": [{"module": "stda"}]})
+        xlsx = ds.files["xlsx"]
+    cols = pd.read_excel(xlsx, sheet_name="colunas")
+    assert list(cols.columns)[:7] == ["column", "kind", "module", "key", "unit", "n_units", "conformer_scope"]
+    window = cols[cols["column"].str.endswith("_in_window")]
+    assert len(window) == 5 and all(f"{LO}–{HI} nm" in str(d) for d in window["description"])
+    assert set(window["description"]) >= {f"Número de estados na janela {LO}–{HI} nm",
+                                          f"Número do estado da transição mais intensa na janela {LO}–{HI} nm"}
+
+
+def test_data_note_only_when_the_study_has_a_spectrum():
+    """Venustas (#61 r1) e Censor (O1): a nota do λmax em Dados aparecia em qualquer estudo, até sem cálculo."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não encontrado")
+    root = Path(__file__).resolve().parent
+    out = subprocess.run([node, str(root / "js" / "ux2_nav.mjs"), str(root.parent / "src" / "polycalc" / "web")],
+                         capture_output=True, text=True, check=True, timeout=120)
+    assert json.loads(out.stdout)["dataNote"] == {"sem": False, "com": True}

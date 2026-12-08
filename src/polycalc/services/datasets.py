@@ -100,19 +100,41 @@ def available_protocols(s: Session, project_uid: str) -> dict:
     return {m: [{**v, "n_units": sorted(v["n_units"])} for v in sigs.values()] for m, sigs in out.items()}
 
 
+def _window_nm() -> tuple[int, int]:
+    """Faixa fixa dos descritores ``*_in_window`` (parsers/spectra.py, DEFAULT_SETTINGS)."""
+    from ..parsers.spectra import DEFAULT_SETTINGS
+
+    return int(DEFAULT_SETTINGS.wavelength_min_nm), int(DEFAULT_SETTINGS.wavelength_max_nm)
+
+
+# Venustas (#61 r1): colunas de espectro que não estão no registro dos módulos (o registro tem só as de energia, λ e f).
+_SPECTRUM_EXTRA = {
+    "n_states_in_window": "Número de estados na janela {lo}–{hi} nm",
+    "strongest_state_in_window": "Número do estado da transição mais intensa na janela {lo}–{hi} nm",
+    "first_allowed_state": "Número do estado da 1ª transição com f ≥ {f}",
+}
+
+
 def _output_label(module: str, key: str) -> str | None:
     """Descrição da coluna no dicionário do XLSX (a do registro dos módulos; R7, M7: diz a faixa das colunas "na janela")."""
     spec = MODULES.get(module)
-    return next((o.label for o in spec.outputs if o.key == key), None) if spec else None
+    label = next((o.label for o in spec.outputs if o.key == key), None) if spec else None
+    if label is None and module in ("stda", "tddft") and key in _SPECTRUM_EXTRA:
+        from ..parsers.spectra import DEFAULT_SETTINGS
+
+        lo, hi = _window_nm()
+        label = _SPECTRUM_EXTRA[key].format(lo=lo, hi=hi, f=f"{DEFAULT_SETTINGS.oscillator_threshold:g}".replace(".", ","))
+    if label is None and key.endswith("_in_window"):   # Censor (#61 r1): toda coluna na janela diz a faixa
+        lo, hi = _window_nm()
+        label = f"Só estados na janela {lo}–{hi} nm"
+    return label
 
 
 def window_note() -> str:
     """R7 (M7): o λmax tem duas leituras no PolyCalc. As colunas ``*_in_window`` são descritores da janela fixa de
     parsers/spectra.py; o resumo e a Convergência com N usam a transição mais forte entre todos os estados."""
-    from ..parsers.spectra import DEFAULT_SETTINGS
-
-    lo, hi = int(DEFAULT_SETTINGS.wavelength_min_nm), int(DEFAULT_SETTINGS.wavelength_max_nm)
-    return (f"Colunas *_in_window: só estados entre {lo} e {hi} nm. O λmax do resumo e da Convergência com N usa a "
+    lo, hi = _window_nm()
+    return (f"Colunas que terminam em _in_window: só estados entre {lo} e {hi} nm. O λmax do resumo e da Convergência com N usa a "
             "transição mais forte entre todos os estados; nos tamanhos pequenos os dois podem diferir.")
 
 
