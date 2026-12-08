@@ -104,6 +104,8 @@ export const ANSWER = { show: true };  // o teste da aba desliga para ler só os
 // Sprint leigo R4, item 1: gap óptico = energia da 1ª excitação permitida (f ≥ limiar), não a do pico: o pico pode ser
 // uma transição mais alta (Venustas, #45 r1). E = hc/λ quando só há λ (hc = 1239,84193 eV·nm).
 export const HC_EV_NM = 1239.84193;
+// R7 (L6): mesma leitura da nota do gráfico de níveis (−EA acima de zero no xTB).
+export const POSITIVE_LUMO_NOTE = "−EA (LUMO) acima de zero = EA negativa: neste nível de cálculo o elétron a mais não fica preso à molécula (ânion não ligado).";
 const energyOf = (st) => (Number.isFinite(st?.energy_eV) ? st.energy_eV : st?.wavelength_nm > 0 ? HC_EV_NM / st.wavelength_nm : null);
 export function firstAllowed(spec) {
   const limit = Number.isFinite(spec?.threshold) ? spec.threshold : 0.01;
@@ -235,6 +237,8 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
         { label: `${lumoName}, eV`, class: "num", render: (r) => value(r.levels?.lumo, 2) },
         { label: "Gap óptico, eV", class: "num", render: (r) => value(opticalGap(r.spec), 2) },
         { label: `${gapName}, eV`, class: "num", render: (r) => value(r.levels?.gap, 2) }], sizeRows),
+      // R7 (L6): a ressalva do LUMO acima de zero, que só aparecia no gráfico de níveis, também junto da tabela.
+      xtbLevels && sizeRows.some((r) => r.levels?.lumo > 0) ? h("p", { class: "small", role: "note", style: { margin: "6px 0 0" } }, POSITIVE_LUMO_NOTE) : null,
       h("p", { class: "small", role: "note", style: { margin: "6px 0 0" } }, sizeRows.length > 1
         ? "Os valores ainda mudam com o tamanho: são pedaços curtos, não o valor do polímero. A estimativa para a cadeia longa está em Convergência com N."
         : "Só um tamanho calculado: é um pedaço curto, não o valor do polímero. Para estimar a cadeia longa, calcule mais tamanhos (Convergência com N).",

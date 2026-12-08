@@ -23,6 +23,7 @@ def test_environment_hides_address_user_folder_and_mail_until_asked():
     m5 = json.loads(out.stdout)["results"]["env-m5"]
     nothing = {"host": False, "user": False, "dir": False, "mail": False, "home": False}
     assert m5["toggle"] and m5["hint"]
+    assert m5["noQueue"], "R7 (L3): perfil sem fila diz \"sem fila\", não \"none\""
     # Venustas e Custos (#62 r1): também o valor dos campos (formulário do e-mail, caminho dos programas) e as dicas
     assert m5["hidden"] == nothing, "ao abrir, nada da conta à vista"
     assert m5["shown"] == {"host": True, "user": True, "dir": True, "mail": True, "home": True}, "depois de pedir, tudo"

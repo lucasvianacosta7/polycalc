@@ -44,6 +44,7 @@ def test_step_three_follows_the_real_state_of_the_send(tmp_path, mode, going, bu
     assert out["changed"] == {"text": idle, "disabled": False, "done": False}, "mudou a molécula: pode calcular de novo"
     assert out["failed"] == {"text": idle, "disabled": False, "msg": True, "enviado": False}, "falha certa: botão volta"
     assert out["postError"] == {"text": idle, "disabled": False, "enviado": False, "alert": True}
+    assert "todos os polímeros do projeto escolhido · com as cadeias laterais · 1, 2 e 3 unidades" in out["batchSummary"]
     assert out["batch"] == {"text": "Pedido feito", "disabled": True, "partial": True, "path": False}, "lote parcial diz quem ficou"
     assert out["batchVariant"] == {"text": idle, "disabled": False, "partial": False}, "outra variante: outro lote"
     assert out["batchAll"] == {"text": "Pedido feito", "disabled": True, "msg": True}
@@ -76,3 +77,14 @@ def test_remote_only_cases_fetch_option_and_unconfirmed_start(tmp_path):
     assert t["doneWarn"] == ["Concluído", True, False, "Cálculo concluído com ressalva."]
     assert t["unread"][:3] == ["Pedido feito", True, True] and t["unread"][3].startswith("Pedido recebido, mas não consegui ler")
     assert t["packagePreparing"][:3] == ["Gerando…", True, True]
+
+
+@pytest.mark.parametrize("mode", ["remote", "package"])
+def test_r7_light_items_on_the_new_calculation_screen(tmp_path, mode):
+    """R7 (L1): o resumo do passo 3 mostra o SMILES e os tamanhos, sem "(RDKit, Mordred) (RDKit / Mordred)"; a caixa de
+    lote não repete a variante. (L3): o perfil sem fila aparece só pelo nome; o modo diz "computador de cálculo". (L7): o
+    erro de sintaxe explica o que é SMILES; outro erro, não."""
+    out = _run(tmp_path, mode)
+    assert out["l1"] == {"smiles": True, "sizes": True, "desc": True, "doubleParen": False, "batch": True}
+    assert out["l3"] == {"profile": ["calc"] if mode == "remote" else [], "modeLabel": True, "cluster": False}
+    assert out["l7"] == {"syntax": True, "other": False}

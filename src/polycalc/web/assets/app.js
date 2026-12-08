@@ -361,7 +361,7 @@ async function viewProjects() {
           h("span", { class: "spacer" }), h("span", { class: "muted small mono" }, p.uid)),
         p.purpose ? h("p", { class: "muted small", style: { margin: "4px 0 0" } }, p.purpose) : null,
         h("div", { class: "row small muted", style: { marginTop: "6px" } },
-          `${p.n_monomers} ${p.n_monomers === 1 ? "unidade" : "unidades"} · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
+          `${p.n_monomers} ${p.n_monomers === 1 ? "unidade" : "unidades"} · ${p.n_oligomers} ${p.n_oligomers === 1 ? "oligômero" : "oligômeros"} · ${p.n_datasets} ${p.n_datasets === 1 ? "dataset" : "datasets"}${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
       : h("div", { class: "empty" }, filter === "mine" ? "Você não tem estudos privados."
         : filter === "lab" ? "Nenhum estudo do laboratório." : "Nenhum estudo ainda. Crie o primeiro ao lado."));
   }
@@ -560,7 +560,7 @@ async function tabOverview(project, body) {
         : h("a", { class: "button primary big", href: next.href }, next.button)),
     h("ol", { class: "trail", "aria-label": "Andamento do estudo" },
       pill(project.n_monomers, project.n_monomers === 1 ? "unidade" : "unidades", project.n_monomers ? "done" : "now"), arrow(),
-      pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
+      pill(project.n_oligomers, project.n_oligomers === 1 ? "oligômero" : "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
       pill(next.total ? `${next.done}/${next.total}` : "—", "cálculos", next.done && next.done === next.total ? "done" : project.n_oligomers ? "now" : ""), arrow(),
       pill(next.done ? "✓" : "—", "resultados", next.done ? "done" : "")),
     h("div", { class: "card ops" },
@@ -922,7 +922,7 @@ async function tabCalculations(project, body) {
 
   // ---- formulário de importação ----
   const module = h("select", {}, ["xtb", "stda", "tddft", "dft"].map((id) => h("option", { value: id }, moduleName(id))));
-  const root = h("input", { placeholder: "/Users/…/results/results_xtb/…/xtb_results_truncated_gas" });
+  const root = h("input", { placeholder: "pasta com as saídas (caminho completo), ex.: ~/resultados/xtb" });  // R7 (L8): exemplo neutro, sem pasta de Mac
   const pattern = h("input", { value: patterns.xtb.pattern });
   const aliases = h("input", { placeholder: "ex.: PM-6=PM6" });
   const variant = h("select", {}, h("option", { value: "" }, "todas"), h("option", { value: "full" }, "full"), h("option", { value: "truncated" }, "truncated"));
@@ -1016,13 +1016,14 @@ async function tabCalculations(project, body) {
   // R7 (M2): o cálculo em andamento, antes das execuções já importadas. Venustas (#59 r1): o cartão e as tarefas se
   // releem sozinhos; o resto da aba (filtro, importação) fica como está.
   const tasksHost = h("div", {}, jobsTable(jobs.slice(0, 8), pipes));
+  // R7 (L8): primeiro o que está acontecendo (tarefas), depois importar e execuções; o catálogo de módulos vem por último.
   mount(body,
     liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => keepFocus(tasksHost, () => mount(tasksHost, jobsTable(jobs.slice(0, 8), all))) }),
-    h("h3", {}, "Módulos disponíveis"), catalog,
-    h("div", { class: "grid two", style: { marginTop: "18px" } }, importCard,
-      h("div", { class: "card" }, h("h2", {}, "Tarefas"), tasksHost)),
+    h("div", { class: "card" }, h("h2", {}, "Tarefas"), tasksHost),
+    importCard,  // antes das Execuções: os links "Importar resultados" caem nesta aba, e a lista não tem fim
     h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Execuções"), h("span", { class: "spacer" }), h("div", { style: { width: "220px" } }, moduleFilter)),
-      h("div", { style: { marginTop: "12px" } }, runsHost)));
+      h("div", { style: { marginTop: "12px" } }, runsHost)),
+    h("h3", {}, "Módulos disponíveis"), catalog);
 }
 
 // R5 (G1): no xTB com IP/EA, o resumo mostra HOMO = −IP, LUMO = −EA e gap fundamental = IP − EA; a ficha também traz

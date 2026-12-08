@@ -171,6 +171,21 @@ def test_r4_item4_spectrum_axes_are_numbered(r4_screen):
     assert sp["y"][0] == "0" and len(sp["y"]) >= 3
 
 
+def test_r7_l5_l6_spectrum_axis_and_positive_lumo_note(r4_screen):
+    """R7 (L5): o eixo y do espectro diz que é a força do oscilador, não "f / intensidade". (L6): com o LUMO do xTB
+    acima de zero, a tabela por tamanho traz a mesma ressalva do gráfico de níveis; abaixo de zero, nada."""
+    assert r4_screen["spectrum"]["yLabel"] == ["força do oscilador (f)"]
+    assert r4_screen["lumoNote"] == {"below": 0, "above": 1, "dftAbove": 0}, "no DFT, LUMO não é −EA: sem a ressalva"
+
+
+def test_r7_l4_folder_names_drop_accents_instead_of_turning_them_into_underscores():
+    from polycalc.services.structures import safe_name
+
+    assert safe_name("Polímero 1") == "Polimero_1"                 # antes: "Pol_mero_1"
+    assert safe_name("Açaí/ç?*") == "Acai_c" and safe_name("ñ-ü.x") == "n-u.x"
+    assert safe_name("αβγ") == "item" and safe_name("") == "item"
+
+
 def test_r4_item4_png_reads_the_styles_with_the_light_theme():
     src = (WEB / "assets" / "ui.js").read_text(encoding="utf-8")
     body = src[src.index("export async function downloadSvgAsPng"):src.index("export function downloadBlob")]

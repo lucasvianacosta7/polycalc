@@ -435,6 +435,10 @@ export function spectrumTickStep(span, min = 4) {
   return Number(step.toPrecision(6));
 }
 
+// R7 (L5): "f / intensidade" não dizia o que é f. As barras são a força do oscilador de cada estado e a curva é a soma
+// das gaussianas com essa altura (parsers/spectra.py: broadened_spectrum), na mesma escala.
+export const SPECTRUM_Y_LABEL = "força do oscilador (f)";
+
 export function spectrumChart(spectrum, { width = 760, height = 260 } = {}) {
   const pad = { l: 56, r: 12, t: 12, b: 34 };
   const xs = spectrum.wavelength_nm;
@@ -465,7 +469,7 @@ export function spectrumChart(spectrum, { width = 760, height = 260 } = {}) {
     svg.append(s("text", { x: pad.l - 6, y: Y(y) + 4, "text-anchor": "end" }, String(y).replace(".", ",")));
   }
   svg.append(s("text", { x: (width + pad.l) / 2, y: height - 4, "text-anchor": "middle" }, "comprimento de onda (nm)"));
-  svg.append(s("text", { x: 12, y: (height - pad.b) / 2, transform: `rotate(-90 12 ${(height - pad.b) / 2})`, "text-anchor": "middle" }, "f / intensidade"));
+  svg.append(s("text", { x: 12, y: (height - pad.b) / 2, transform: `rotate(-90 12 ${(height - pad.b) / 2})`, "text-anchor": "middle" }, SPECTRUM_Y_LABEL));
   for (const st of sticks) {
     svg.append(s("line", { class: "stick", x1: X(st.wavelength_nm), y1: Y(0), x2: X(st.wavelength_nm), y2: Y(st.oscillator_strength) },
       s("title", {}, `estado ${st.state}: ${st.wavelength_nm.toFixed(1)} nm, f = ${st.oscillator_strength}`)));

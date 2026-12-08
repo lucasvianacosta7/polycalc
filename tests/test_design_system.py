@@ -460,6 +460,21 @@ def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):
     assert no_server["refreshes"] == 3 and no_server["stopped"] and ux2_pipeline["remote"]["noServerText"]
 
 
+def test_r7_l2_l9_remote_send_hides_results_and_download_until_done(ux2_pipeline):
+    """R7 (L2): no envio ao computador de cálculo, o pacote e as execuções registradas existem antes do fim; "Ver
+    resultados" e "Baixar pacote" esperam o cálculo terminar (na janela e na lista). R7 (L9): concluído, sem
+    "Atualizar andamento"."""
+    l2 = ux2_pipeline["l2"]
+    busy = {"results": 0, "download": 0, "refresh": 1, "subtitle": True, "listResults": 0}
+    done = {"results": 1, "download": 1, "refresh": 0, "subtitle": True, "listResults": 1}  # L3: "nº", não "job"
+    assert {s: l2[s] for s in ("preparing", "submitted", "running", "collecting")} == dict.fromkeys(
+        ("preparing", "submitted", "running", "collecting"), busy), "todo estado do envio esconde os dois links"
+    # Censor (#64): a coleta também termina como "concluído com avisos", e a tela o trata como concluído.
+    assert l2["completed"] == done and l2["completed_with_warnings"] == done
+    # Censor (#64): com a janela aberta, o envio termina e o link aparece na leitura seguinte, sem reabrir a janela.
+    assert ux2_pipeline["l2live"] == {"before": 0, "after": 1, "redrawnWindow": False}
+
+
 def test_leigo_r1_item4_package_ready_shows_download_without_reopening(ux2_pipeline):
     """Sprint leigo R1, item 4: o pacote fica pronto com a janela aberta; baixar, passos e arquivos chegam pela leitura de 3 s."""
     pkg = ux2_pipeline["pkg"]
@@ -512,6 +527,16 @@ def ux2_nav() -> dict:
     harness = Path(__file__).resolve().parent / "js" / "ux2_nav.mjs"
     out = subprocess.run([node, str(harness), str(WEB)], capture_output=True, text=True, check=True, timeout=60)
     return json.loads(out.stdout)
+
+
+def test_r7_l4_l8_singular_counts_and_calculations_tab_order(ux2_nav):
+    """R7 (L4): "1 oligômero" e "1 dataset" no singular, na lista de estudos e no trilho da visão geral. (L8): a aba
+    Cálculos começa pelo que está acontecendo (Tarefas, Execuções); importar e o catálogo de módulos vêm depois; o
+    exemplo de pasta não é uma pasta pessoal de Mac."""
+    light = ux2_nav["light"]
+    assert light["plural"] == {"1": {"list": True, "trail": True}, "2": {"list": True, "trail": True}}
+    assert light["calcOrder"] == ["Tarefas", "Importar resultados de uma pasta", "Execuções", "Módulos disponíveis"]
+    assert light["placeholder"] == ["pasta com as saídas (caminho completo), ex.: ~/resultados/xtb"] and light["macPath"] == 0
 
 
 def test_ux2_lote3_advanced_group_starts_collapsed_and_follows_active_route(ux2_nav):
