@@ -222,11 +222,11 @@ STAGES: list[dict] = [
             p("hessian_max_n", "Frequências (--ohess) até N", "number", 0, "sugestão", min=0, step=1,
               help="Para N até este valor, confere a geometria final com --ohess tight. Com frequência imaginária relevante, reotimiza a "
                    "partir da geometria distorcida que o xtb grava. 0 desliga."),
-            p("quad_centered", "Quadrupolo na geometria centrada", "toggle", False, "sugestão",
+            p("quad_centered", "Quadrupolo na geometria centrada", "toggle", True, "sugestão",
               show_if={"method": ["gfn2", "gxtb_tblite"]},
-              help="Calcula dipolo e quadrupolo num ponto único numa cópia da geometria final com o centro de massa na origem e "
-                   "os eixos de inércia nos eixos (quad.out). Deixa as componentes comparáveis no CSV de features. Não muda a "
-                   "geometria nem os outros resultados."),
+              help="Já vem ligado; não precisa mexer. Não muda geometria, espectro, HOMO, LUMO nem gap: refaz dipolo e "
+                   "quadrupolo com a molécula centrada (quad.out). Íons e polares (μ·d): compare só com o mesmo "
+                   "quad_origin_offset_A. Centra só H, B, C, N, O, F, Si, P, S, Cl, Se, Br, I."),
             p("vipea_solvents", "IP/EA também em solvente (ALPB)", "text", "", None, optional=True, show_if={"vipea": [True]},
               placeholder="ex.: chloroform", suggestions=XTB_SOLVENTS,
               help="Solventes ALPB, separados por vírgula, para repetir o --vipea na mesma geometria (a otimização continua em gás)."),

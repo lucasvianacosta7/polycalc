@@ -137,4 +137,16 @@ name = await open();
 const smilesBox = walk(app).find((e) => e.tagName === "textarea" || (e.tagName === "input" && e.id === "pc-smiles"));
 out.sentDraft = { name: name?.value ?? null, smiles: smilesBox ? (smilesBox.value ?? "") : null,
   banner: app.textContent.includes("Continuar o rascunho") };
+// 6) Venustas (#46 r1): rascunho v5 gravou quad_centered=false sem a pessoa mexer; o padrão novo (ligado) vence,
+// e o resto do rascunho continua valendo. Num rascunho v6, a escolha da pessoa é mantida.
+const quadAfter = async (v, quad) => {
+  store.clear();
+  localStorage.setItem(draftKey(), JSON.stringify({ smiles: "", name: "", v, config: { stages: { xtb: { enabled: true, params: { quad_centered: quad, vipea: false } } } } }));
+  const box = await open();
+  box.value = "Outro nome"; await fire(box, "input");
+  const params = draftOf()?.config?.stages?.xtb?.params ?? {};
+  return { quad: params.quad_centered ?? null, vipea: params.vipea ?? null };
+};
+out.oldDraft = await quadAfter(5, false);
+out.newDraft = await quadAfter(6, false);
 console.log(JSON.stringify({ ...out, errors }));

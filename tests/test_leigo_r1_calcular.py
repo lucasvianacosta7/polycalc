@@ -83,7 +83,7 @@ def test_exit_75_inside_the_real_xtb_stage_is_busy(tmp_path, method):
     fake.write_text("#!/usr/bin/env bash\nexit 75\n")
     fake.chmod(0o755)
     script = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora") + (
-        "stage_xtb() {\n" + "\n".join("  " + line for line in body.splitlines()) + "\n}\n"
+        "stage_xtb() {\n" + inputs._indent_stage(body) + "\n}\n"
         'run_stage P_N1 01_xtb "" stage_xtb\n')
     stage = tmp_path / "P_N1" / "01_xtb"
     stage.mkdir(parents=True)
