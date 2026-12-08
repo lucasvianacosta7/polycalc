@@ -144,37 +144,53 @@ def _main_part(mol: "Chem.Mol") -> set[int] | None:
     return rings[0] & conj
 
 
-def _alpha_pair(mol: "Chem.Mol", a: int, b: int) -> int:
-    """1 se ``a`` e ``b`` são as duas posições ao lado do heteroátomo de um mesmo anel aromático de 5 membros (no
-    tiofeno, no furano e no pirrol, as posições 2 e 5, por onde esses anéis costumam se ligar)."""
+def _alpha_pairs(mol: "Chem.Mol") -> set[frozenset[int]]:
+    """Pares de posições ao lado do heteroátomo de um mesmo anel aromático de 5 membros (no tiofeno, no furano e no
+    pirrol, as posições 2 e 5, por onde esses anéis costumam se ligar). Calculado uma vez por molécula (Custos, #58
+    r2: antes, cada par varria todos os anéis)."""
+    out: set[frozenset[int]] = set()
     for ring in mol.GetRingInfo().AtomRings():
-        if len(ring) != 5 or a not in ring or b not in ring:
+        if len(ring) != 5:
             continue
         for h in ring:
             atom = mol.GetAtomWithIdx(h)
-            if atom.GetAtomicNum() != 6 and atom.GetIsAromatic() and all(
-                    mol.GetBondBetweenAtoms(h, i) is not None for i in (a, b)):
-                return 1
-    return 0
+            if atom.GetAtomicNum() == 6 or not atom.GetIsAromatic():
+                continue
+            side = [n.GetIdx() for n in atom.GetNeighbors() if n.GetIdx() in ring]
+            if len(side) == 2:
+                out.add(frozenset(side))
+    return out
 
 
-def _ends_rank(mol: "Chem.Mol", dist: Any, sym: list[int], a: int, b: int) -> tuple[int, int, int, int]:
+class _Ranker:
+    """Distâncias, simetria e pares α de uma molécula, calculados uma vez para todas as comparações de pontas."""
+
+    def __init__(self, mol: "Chem.Mol"):
+        self.mol = mol
+        self.dist = Chem.GetDistanceMatrix(mol)
+        self.sym = list(Chem.CanonicalRankAtoms(mol, breakTies=False))
+        self.alpha = _alpha_pairs(mol)
+
+    def rank(self, a: int, b: int) -> tuple[int, int, int, int]:
+        return _ends_rank(self.mol, self.dist, self.sym, a, b, self.alpha)
+
+    def best(self, candidates: list[int]) -> tuple[int, int] | None:
+        if len(candidates) < 2:
+            return None
+        pairs = [(a, b) for k, a in enumerate(candidates) for b in candidates[k + 1:]]
+        return max(pairs, key=lambda ab: (self.rank(*ab), -ab[0], -ab[1]))
+
+
+def _ends_rank(mol: "Chem.Mol", dist: Any, sym: list[int], a: int, b: int,
+               alpha: set[frozenset[int]]) -> tuple[int, int, int, int]:
     """Ordem das pontas: as duas posições 2 e 5 de um anel aromático de 5 membros com heteroátomo; depois, quanto mais
     afastadas na molécula (em ligações), melhor; no empate, as que ficam ao lado de um heteroátomo do anel e, por fim,
     as equivalentes por simetria (fluoreno e carbazol: 2 e 7), para a sugestão não depender da ordem do SMILES."""
     def hetero_neighbor(i: int) -> int:
         atom = mol.GetAtomWithIdx(i)
         return int(any(n.GetAtomicNum() not in (1, 6) and n.GetIsAromatic() for n in atom.GetNeighbors()))
-    return _alpha_pair(mol, a, b), int(dist[a][b]), hetero_neighbor(a) + hetero_neighbor(b), int(sym[a] == sym[b])
-
-
-def _best_pair(mol: "Chem.Mol", candidates: list[int]) -> tuple[int, int] | None:
-    if len(candidates) < 2:
-        return None
-    dist = Chem.GetDistanceMatrix(mol)
-    sym = list(Chem.CanonicalRankAtoms(mol, breakTies=False))
-    pairs = [(a, b) for k, a in enumerate(candidates) for b in candidates[k + 1:]]
-    return max(pairs, key=lambda ab: (_ends_rank(mol, dist, sym, *ab), -ab[0], -ab[1]))
+    return (int(frozenset((a, b)) in alpha), int(dist[a][b]), hetero_neighbor(a) + hetero_neighbor(b),
+            int(sym[a] == sym[b]))
 
 
 def suggest_ends(mol: "Chem.Mol") -> tuple[int, int] | None:
@@ -185,7 +201,8 @@ def suggest_ends(mol: "Chem.Mol") -> tuple[int, int] | None:
     main = _main_part(mol)
     if main is None:
         return None
-    return _best_pair(mol, [i for i in selectable_atom_indices(mol) if i in main])
+    candidates = [i for i in selectable_atom_indices(mol) if i in main]
+    return _Ranker(mol).best(candidates) if len(candidates) >= 2 else None
 
 
 def ends_ambiguous(mol: "Chem.Mol") -> bool:
@@ -204,23 +221,28 @@ def _end_ok(mol: "Chem.Mol", idx: int) -> bool:
 def ends_warning(mol: "Chem.Mol", tail_idx: int, head_idx: int) -> str | None:
     """Aviso quando as pontas escolhidas parecem erradas (R7, G2): uma delas fora de anel e de ligação múltipla
     (cadeia lateral, CH3), ou as duas no mesmo anel em posições piores que as melhores desse anel (ex.: vizinhas).
-    Pontas em anéis diferentes não são comparadas (carbazol 3,6). Sem sugestão (unidade ambígua), nada a comparar.
-    Não bloqueia: há unidades em que a escolha é mesmo essa."""
-    if suggest_ends(mol) is None:
+    Pontas em anéis diferentes não são comparadas (carbazol 3,6). Unidade ambígua (sem sugestão): só o aviso da cadeia
+    lateral, sem comparar posições. Não bloqueia: há unidades em que a escolha é mesmo essa."""
+    if not any(_conjugated(a) for a in mol.GetAtoms()):
         return None
+    suggested = suggest_ends(mol)
     if not all(_end_ok(mol, i) for i in (tail_idx, head_idx)):
+        # Venustas (#58 r2): sem sugestão não há botão no aviso; o texto diz como trocar.
+        how = "" if suggested else " Para trocar, clique na ponta marcada para desmarcar e escolha outro átomo."
         return ("Uma das pontas está fora de anel e de ligação dupla ou tripla. Se ela for o fim de uma cadeia "
-                "lateral, o polímero sai errado. Confira na prévia de 2 unidades.")
+                "lateral, o polímero sai errado. Confira na prévia de 2 unidades." + how)
+    if suggested is None:
+        return None
     selectable = set(selectable_atom_indices(mol))
-    dist = Chem.GetDistanceMatrix(mol)
-    sym = list(Chem.CanonicalRankAtoms(mol, breakTies=False))
+    ranker = _Ranker(mol)
     for ring in mol.GetRingInfo().AtomRings():
         if tail_idx not in ring or head_idx not in ring:
             continue
-        best = _best_pair(mol, [i for i in ring if i in selectable])
-        if best and _ends_rank(mol, dist, sym, tail_idx, head_idx) < _ends_rank(mol, dist, sym, *best):
-            return (f"Há um par de pontas mais afastado (átomos {best[0]} e {best[1]}). Sua escolha pode estar certa: "
-                    "confira na prévia de 2 unidades se a cadeia continua pelos átomos que você quer.")
+        best = ranker.best([i for i in ring if i in selectable])
+        if best and ranker.rank(tail_idx, head_idx) < ranker.rank(*best):
+            # Venustas (#58 r2): sem números; o par do anel podia não ser o do botão (fluoreno, carbazol).
+            return ("Neste anel, a ligação costuma passar por outras posições. Sua escolha pode estar certa: confira "
+                    "na prévia de 2 unidades se a cadeia continua pelos átomos que você quer.")
     return None
 
 

@@ -4,6 +4,8 @@ fora da parte conjugada ou mais perto que a sugestão. Moléculas genéricas de 
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("rdkit")
@@ -59,7 +61,9 @@ def test_warning_for_a_side_chain_end_and_for_neighbouring_ring_positions():
     ring = [i for i in range(mol.GetNumAtoms()) if mol.GetAtomWithIdx(i).GetIsAromatic()
             and mol.GetAtomWithIdx(i).GetTotalNumHs() and i not in (a, b)]
     close = ends_warning(mol, ring[0], a if mol.GetBondBetweenAtoms(ring[0], a) else b)
-    assert close and "Há um par de pontas mais afastado" in close and f"átomos {a} e {b}" in close
+    # Venustas (#58 r2): sem números no aviso (o par do anel podia não ser o do botão); com sugestão, não ensina a trocar
+    assert close and close.startswith("Neste anel, a ligação costuma passar por outras posições.") and not re.search(r"átomos \d", close)
+    assert "Para trocar" not in side
     assert ends_warning(parse_smiles("CCCC"), 0, 3) is None, "sem parte conjugada, sem aviso"
 
 
@@ -74,3 +78,5 @@ def test_preview_api_returns_the_suggestion_the_warning_and_the_two_unit_preview
     assert bad["ends_warning"] and bad["dimer_depiction"]["svg"], "avisa, mas não bloqueia: a prévia sai"
     wild = api.post("/api/structures/preview", json={"smiles": "[*:1]c1ccc([*:2])s1"}).json()
     assert "suggested_ends" not in wild and wild["dimer_depiction"]["svg"]
+    amb = api.post("/api/structures/preview", json={"smiles": "c1ccc(s1)-c1cccs1"}).json()  # bitiofeno: ambíguo
+    assert amb["suggested_ends"] is None and amb["ends_ambiguous"] is True and pv["ends_ambiguous"] is False

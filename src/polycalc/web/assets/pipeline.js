@@ -392,7 +392,11 @@ export async function viewPipeline(app, ctx) {
     } catch (err) {
       if (seq !== previewSeq) return;
       state.preview = null; previewFailed = err.message;
-      mount(viewer, h("div", { class: "callout warn" }, err.message)); mount(unitInfo); drawSideChains(null); recheck(); return;
+      // Venustas (#58 r2): "tente de novo" precisa de onde clicar; o passo 3 também espera por isso (recheck).
+      mount(viewer, h("div", { class: "callout warn", role: "alert" }, h("p", { style: { margin: 0 } }, err.message),
+        h("div", { class: "row", style: { marginTop: "6px" } },
+          h("button", { type: "button", class: "secondary small", "data-retry": "preview", onclick: () => refreshStructure() }, "Tentar de novo"))));
+      mount(unitInfo); drawSideChains(null); recheck(); return;
     }
     if (seq !== previewSeq) return;  // resposta de um pedido anterior: a do último ainda vem
     state.preview = pv; previewFailed = null;
@@ -408,6 +412,7 @@ export async function viewPipeline(app, ctx) {
   });
 
   function pick(idx) {
+    if (!state.preview) return;  // Censor (#58 r2): desenho da molécula anterior, com a prévia nova a caminho
     if (state.tail === idx) state.tail = null;
     else if (state.head === idx) state.head = null;
     else if (state.tail === null) state.tail = idx;
@@ -435,7 +440,7 @@ export async function viewPipeline(app, ctx) {
       return pv.ends_ambiguous ? h("p", { class: "small", style: { margin: "6px 0 0" } }, AMBIGUOUS_ENDS) : null;
     }
     return h("div", { class: "row small", style: { marginTop: "6px" } },
-      h("span", {}, `Sugestão automática, confira: átomos ${sug.tail} e ${sug.head}, o par mais afastado em anel ou ligação dupla ou tripla.`),
+      h("span", {}, `Sugestão automática, confira: átomos ${sug.tail} e ${sug.head}, em anel ou ligação dupla ou tripla.`),
       useButton(sug));
   }
   // Aviso das pontas com a saída em um clique: a sugestão, quando há (Venustas, #58 r1).
@@ -450,7 +455,7 @@ export async function viewPipeline(app, ctx) {
   function dimerPreview(pv) {
     if (!pv.repeat_unit || !pv.dimer) return null;
     return h("div", { class: "dimer-preview", style: { marginTop: "8px" } },
-      h("h4", { class: "small", style: { margin: 0 } }, "Prévia com 2 unidades ligadas"),
+      h("h3", { class: "small", style: { margin: 0 } }, "Prévia com 2 unidades ligadas"),  // depois do h2 do passo
       h("p", { class: "small muted", style: { margin: "2px 0 4px" } }, DIMER_HINT),
       pv.dimer.smiles && pv.dimer_depiction
         ? h("div", { class: "mol-scroll", role: "img", "aria-label": "Desenho de 2 unidades ligadas" }, moleculeViewer(pv.dimer_depiction, { maxHeight: 200 }))
@@ -651,6 +656,7 @@ export async function viewPipeline(app, ctx) {
     }
     const issues = [];
     if (!state.smiles.trim()) issues.push("Informe o SMILES.");
+    else if (previewFailed) issues.push("Não consegui conferir a estrutura no passo 1. Volte a ele e clique em Tentar de novo.");
     else if (state.preview && !state.preview.valid) issues.push("SMILES inválido.");
     else if (state.preview?.kind === "monomer_smiles" && (state.tail === null || state.head === null)) issues.push("Selecione as duas pontas na estrutura.");
     let res = { errors: [], warnings: [] };
@@ -662,7 +668,7 @@ export async function viewPipeline(app, ctx) {
       errors.length ? h("ul", { class: "issues" }, errors.map((e) => h("li", {}, e)))
         // Venustas (#58 r1): com aviso nas pontas, o passo 3 não diz "✓ Pronto" e leva de volta ao passo 1.
         : endsIssue() ? h("div", { class: "callout warn", role: "note" },
-          h("p", { style: { margin: 0 } }, "Há um aviso sobre as pontas no passo 1. Confira antes de calcular."),
+          h("p", { style: { margin: 0 } }, "Há um aviso sobre as pontas no passo 1. Confira antes de calcular. Se já conferiu, pode calcular."),
           h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { type: "button", class: "secondary small", onclick: () => go(1) }, "Ver as pontas")))
         : h("div", { class: "ok-line" }, "✓ Pronto para executar."),
       // Onde o resultado fica: o estudo escolhido ou o seu estudo com o nome da molécula (o de outra pessoa não é usado).

@@ -219,7 +219,15 @@ const readyBefore = statusAny();
 previewFor = () => ({ __status: 500, error: { message: "Falha sintética da prévia." } });
 await fire(atom(1), "click"); await settle(); await settle();
 out.g2.failed = { before: readyBefore, status: statusAny(), dimer: textOf().includes("Prévia com 2 unidades"), continueOff: !!toStages()?.disabled };
+// Venustas (#58 r2): prévia que falhou: o passo 3 não diz "✓ Pronto" e o passo 1 tem onde clicar para tentar de novo.
+await fire(steps()[2].childNodes[0], "click"); await settle(); await settle();
+const failedStep3 = { issue: textOf().includes("Não consegui conferir a estrutura no passo 1. Volte a ele e clique em Tentar de novo."),
+  pronto: textOf().includes("✓ Pronto para executar.") };
+await fire(steps()[0].childNodes[0], "click"); await settle();
+const retry = walk(app).find((e) => e.tagName === "button" && e.getAttribute("data-retry") === "preview");
 previewFor = base;
+if (retry) { await fire(retry, "click"); await settle(); await settle(); }
+out.g2.retry = { ...failedStep3, button: retry?.textContent ?? null, after: statusAny() };
 await setSmiles("c1ccsc1");
 await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
 const readyAgain = statusAny();
@@ -253,6 +261,35 @@ out.g2.typing = { before: waitingBefore, status: statusAny(), swap: walk(app).so
   continueOff: !!toStages()?.disabled };
 globalThis.setTimeout = (fn) => { fn(); return 0; };
 pending.forEach((fn) => fn()); await settle(); await settle();
+// Censor r2: (a) com aviso, "Continuar" segue habilitado; (b) clique na molécula antiga enquanto a nova prévia não chega
+previewFor = base;
+await setSmiles("c1ccsc1");
+await fire(walk(app).find((e) => e.tagName === "button" && e.textContent === "Usar as pontas sugeridas"), "click"); await settle(); await settle();
+await fire(atom(2), "click"); await settle(); await settle();
+await fire(atom(1), "click"); await settle(); await settle();
+out.censor = { warnStatus: statusAny(), continueOnWarn: toStages() ? !toStages().disabled : null };
+const sent = [];
+let releaseNew;
+previewFor = (b) => { sent.push(b); return b.smiles === "c1ccoc1" && b.tail_idx == null ? new Promise((r) => { releaseNew = () => r(base(b)); }) : base(b); };
+const pend = [];
+globalThis.setTimeout = (fn) => { pend.push(fn); return 0; };
+smi.value = "c1ccoc1"; await fire(smi, "input"); await settle();
+out.censor.oldAtomsDuringTyping = !!atom(2);
+pend.splice(0).forEach((fn) => fn()); await settle();   // o debounce dispara; a prévia nova ainda não chegou
+out.censor.oldAtomsAfterDebounce = !!atom(2);
+if (atom(2)) { await fire(atom(2), "click"); await settle(); await settle(); }
+if (releaseNew) { releaseNew(); await settle(); await settle(); }
+out.censor.sentWithOldAtom = sent.filter((b) => b.smiles === "c1ccoc1" && (b.tail_idx != null || b.head_idx != null)).length;
+out.censor.finalBadge = textOf().includes("[*:1] átomo") || textOf().includes("[*:2] átomo");
+globalThis.setTimeout = (fn) => { fn(); return 0; };
+// Censor r2: erro atrasado de um SMILES anterior não apaga a prévia do último
+let rejectOld;
+previewFor = (b) => b.smiles === "LENTO2" ? new Promise((r) => { rejectOld = () => r({ __status: 500, error: { message: "Falha antiga." } }); }) : base(b);
+smi.value = "LENTO2"; await fire(smi, "input"); await settle();
+await setSmiles("c1ccsc1");
+rejectOld(); await settle(); await settle(); await settle();
+out.censor.staleError = { mine: textOf().includes("átomos 2 e 4"), oldError: textOf().includes("Falha antiga.") };
+previewFor = base;
 globalThis.setTimeout = realTimeout;
 previewFor = null;
 console.log(JSON.stringify({ ...out, errors }));

@@ -54,8 +54,20 @@ def test_units_with_more_than_one_ring_or_linked_group_get_no_suggestion(name):
     """Pela estrutura só não dá para saber qual anel é lateral: sugerir aí empurrava a ligação para a lateral."""
     mol = parse_smiles(AMBIGUOUS[name])
     assert suggest_ends(mol) is None and ends_ambiguous(mol)
-    sel = selectable_atom_indices(mol)
-    assert ends_warning(mol, sel[0], sel[-1]) is None, "sem sugestão, sem aviso contra a escolha da pessoa"
+    ring = [i for i in selectable_atom_indices(mol) if mol.GetAtomWithIdx(i).IsInRing()]
+    assert ends_warning(mol, ring[0], ring[-1]) is None, "sem sugestão, sem aviso contra a escolha da pessoa"
+
+
+@pytest.mark.parametrize("end", [0, 3])  # CH3 e CH2 da hexila
+def test_side_chain_end_still_warns_in_a_unit_without_suggestion(end):
+    """Censor (#58 r2): sem sugestão (dois anéis), a ponta na cadeia lateral ainda avisa."""
+    mol = parse_smiles("CCCCCCc1cc(sc1)-c1cccs1")  # 4-hexil-2,2'-bitiofeno genérico
+    assert suggest_ends(mol) is None and ends_ambiguous(mol)
+    warning = ends_warning(mol, end, 14) or ""
+    assert "fora de anel" in warning
+    assert warning.endswith("Para trocar, clique na ponta marcada para desmarcar e escolha outro átomo."), \
+        "Venustas (#58 r2): sem sugestão não há botão; o texto diz como trocar"
+    assert ends_warning(mol, 10, 14) is None, "5 e 5' (anéis diferentes) não avisa"
 
 
 def test_unit_without_conjugation_or_with_a_single_hydrogen_is_not_ambiguous():
