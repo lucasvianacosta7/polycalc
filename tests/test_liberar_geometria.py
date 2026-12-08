@@ -94,7 +94,18 @@ def test_without_release_the_stage_is_computed_again(tmp_path):
     assert (root / "A_N1" / "01_xtb" / ".polycalc_status").read_text().strip() == "failed"
 
 
-def _dft_package(tmp_path: Path, release: bool) -> tuple[Path, subprocess.CompletedProcess]:
+@requires_bash
+def test_release_without_the_hessian_marker_computes_again(tmp_path):
+    """Liberação sem o registro da hessiana anterior: não há o que reaproveitar, e o xtb roda."""
+    root, _ = _package(tmp_path, [-45.1234], None, tol=None, maxn=None)
+    stage = root / "A_N1" / "01_xtb"
+    _release_file(stage, "-45.1234")
+    (stage / ".polycalc_hessian").unlink()
+    _rerun(root, tmp_path)
+    assert (tmp_path / "fake" / "calls").is_file()
+
+
+def _dft_package(tmp_path: Path, release: bool, terminated: bool = True) -> tuple[Path, subprocess.CompletedProcess]:
     syms, xyz = biphenyl_like()
     n3 = 3 * len(syms)
     root = tmp_path / "pkg"
@@ -104,7 +115,7 @@ def _dft_package(tmp_path: Path, release: bool) -> tuple[Path, subprocess.Comple
     (root / "A_N1" / "01_xtb" / ".polycalc_status").write_text("completed\n")
     (root / "A_N1" / "01_xtb" / "xtbopt.xyz").write_text("1\nx\nH 0 0 0\n")
     freqs = [0.0] * 6 + [-30.0] + [100.0 + i for i in range(n3 - 7)]
-    (stage / "dft.out").write_text(orca_text(syms, xyz, freqs, {}) + "\n****ORCA TERMINATED NORMALLY****\n")
+    (stage / "dft.out").write_text(orca_text(syms, xyz, freqs, {}) + ("\n****ORCA TERMINATED NORMALLY****\n" if terminated else ""))
     (stage / "dft.xyz").write_text("1\nx\nH 0 0 0\n")
     (stage / "dft.inp").write_text("! B3LYP def2-SVP Opt Freq\n* xyzfile 0 1 geom.xyz\n")
     if release:
@@ -134,6 +145,12 @@ def test_released_dft_geometry_does_not_run_orca_again(tmp_path):
 def test_dft_without_release_runs_orca(tmp_path):
     stage, _ = _dft_package(tmp_path, release=False)
     assert (tmp_path / "orca_calls").is_file()
+
+
+@requires_bash
+def test_released_dft_without_a_normal_end_runs_orca(tmp_path):
+    stage, _ = _dft_package(tmp_path, release=True, terminated=False)
+    assert (tmp_path / "orca_calls").is_file(), "saída que não terminou normalmente não é reaproveitada"
 
 
 # --------------------------------------------------------------------------- leitura do portão
@@ -226,11 +243,13 @@ def test_diagnosis_offers_the_release_only_for_a_rejected_geometry(world):
     diag = world["client"].get(f"/api/pipeline/{uid}/diagnosis").json()
     item = next(d for d in diag["diagnoses"] if d["rule"] == "freq_reject")
     assert item["releasable"] is True and item["mol_dir"] == info["mol"] and item["stage"] == "xtb"
+    assert item["fix"].endswith(service.RELEASE_HINT), "o texto aponta o formulário que aparece logo abaixo"
     assert not diag["plan"]["fixed"], "liberar é decisão do pesquisador, nunca correção automática"
     _gate_file(info["stage"], "missing", "hess/g98.out", count="", values="")
     diag = world["client"].get(f"/api/pipeline/{uid}/diagnosis").json()
-    assert next(d for d in diag["diagnoses"] if d["rule"] == "freq_reject")["releasable"] is False, \
-        "sem as frequências não há o que liberar"
+    item = next(d for d in diag["diagnoses"] if d["rule"] == "freq_reject")
+    assert item["releasable"] is False, "sem as frequências não há o que liberar"
+    assert "Liberar esta geometria" not in item["fix"], "sem formulário, o texto não aponta para ele"
 
 
 def test_release_needs_a_written_reason(world):
@@ -260,10 +279,45 @@ def test_release_only_where_the_gate_rejected(world, mol, stage, code):
     assert exc.value.code == code
 
 
+def test_release_needs_the_stage_to_have_failed(world):
+    _, uid = remote_pipeline(world)
+    info = _rejected(world, uid)
+    (info["stage"] / ".polycalc_status").write_text("completed\n")
+    with pytest.raises(ServiceError) as exc:
+        service.release_geometry(world["db"], world["settings"], uid, mol_dir=info["mol"], stage="xtb", reason=REASON)
+    assert exc.value.code == "NOT_REJECTED"
+
+
+def test_releasing_the_dft_does_not_run_the_finished_xtb_again(world):
+    """Só a etapa liberada e as puladas por causa dela rodam; o xTB concluído fica como está."""
+    _, uid = remote_pipeline(world)
+    with world["db"].session() as s:
+        pipe = s.query(PipelineRun).filter_by(uid=uid).one()
+        cfg = dict(pipe.config)
+        cfg["stages"] = {**cfg["stages"], **{sid: {**cfg["stages"][sid], "enabled": True} for sid in ("dft", "tddft")}}
+        pipe.config = cfg
+        root, mol = Path(pipe.package_dir), next(iter(pipe.molecule_dirs))
+    status = {"xtb": "completed", "dft": "failed", "tddft": "skipped"}
+    for sid, st in status.items():
+        (root / mol / inputs.STAGE_DIRS[sid]).mkdir(parents=True, exist_ok=True)
+        (root / mol / inputs.STAGE_DIRS[sid] / ".polycalc_status").write_text(f"{st}\n")
+    dft = root / mol / inputs.STAGE_DIRS["dft"]
+    _gate_file(dft, "reject", "dft.out", values="-30.5")
+    (dft / "polycalc_freq.log").write_text("POLYCALC_FREQ_REJECT: 1 modo(s) imaginário(s) além de 0 cm-1 (-30.5)\n")
+    world["conn"].status = f"completed\n{mol}/{dft.name}/.polycalc_status failed\n"
+    service.refresh_remote(world["db"], world["settings"], uid)
+    service.release_geometry(world["db"], world["settings"], uid, mol_dir=mol, stage="dft", reason=REASON)
+    with world["db"].session() as s:
+        record = s.query(PipelineRun).filter_by(uid=uid).one().config["corrections"][-1]
+    assert record["rerun"] == [f"{mol}/{dft.name}", f"{mol}/{inputs.STAGE_DIRS['tddft']}"]
+    assert (root / mol / inputs.STAGE_DIRS["xtb"] / ".polycalc_status").read_text().strip() == "completed"
+
+
 def test_release_records_the_reason_and_resends_the_stage_and_the_skipped_ones(world):
     _, uid = remote_pipeline(world)
     info = _rejected(world, uid)
     sent = sum("sbatch" in c for c in world["conn"].commands)
+    (info["root"] / ".polycalc_status").write_text("completed\n")  # o run.sh grava o fim do pacote na raiz
     r = world["client"].post(f"/api/pipeline/{uid}/release-geometry",
                              json={"mol_dir": info["mol"], "stage": "xtb", "reason": f"  {REASON}\n\tfim\x07 "})
     assert r.status_code == 202, r.text
@@ -280,11 +334,36 @@ def test_release_records_the_reason_and_resends_the_stage_and_the_skipped_ones(w
     assert status == "submitted" and sum("sbatch" in c for c in world["conn"].commands) == sent + 1
     assert not (info["stage"] / ".polycalc_status").exists()
     assert not (info["root"] / dft / ".polycalc_status").exists()
+    assert not (info["root"] / ".polycalc_status").exists(), "o run.sh volta a rodar o pacote"
     archived = info["stage"] / "tentativas" / record["attempt"]
     assert (archived / ".polycalc_freq_gate").is_file() and not (archived / gates.RELEASE_FILE).exists()
     assert any("tentativas" in c and "rm -f" in c for c in world["conn"].commands), "no cluster, arquiva e limpa"
     notes = [n for n in world["client"].get("/api/notifications").json() if "liberada à mão" in n["title"]]
     assert notes and reason in notes[0]["message"]
+    assert "a etapa que tinha sido pulada vai rodar agora" in notes[0]["message"]
+
+
+def test_release_in_package_mode_points_to_run_sh(world):
+    """No modo pacote nada roda no PolyCalc: o aviso manda rodar o run.sh, sem prometer execução."""
+    _, uid = remote_pipeline(world)
+    info = _rejected(world, uid)
+    with world["db"].session() as s:
+        s.query(PipelineRun).filter_by(uid=uid).one().mode = "package"
+    with pytest.raises(ServiceError) as exc:  # etapa sem reprovação aqui: diz que o .zip trazido de volta não é lido
+        service.release_geometry(world["db"], world["settings"], uid, mol_dir=info["mol"], stage="dft", reason=REASON)
+    assert exc.value.code == "NOT_REJECTED" and ".zip" in str(exc.value)
+    service.release_geometry(world["db"], world["settings"], uid, mol_dir=info["mol"], stage="xtb", reason=REASON)
+    with world["db"].session() as s:
+        assert s.query(PipelineRun).filter_by(uid=uid).one().status == "ready"
+    note = next(n for n in world["client"].get("/api/notifications").json() if "liberada à mão" in n["title"])
+    assert "rode `bash run.sh`" in note["message"] and "rodar agora" not in note["message"]
+    assert REASON.endswith(".") and ".." not in note["message"], "o ponto final do motivo não dobra"
+
+
+def test_release_text_says_what_runs():
+    assert service._release_body("motivo fictício", "remote", 0, "t1").startswith(
+        "Motivo: motivo fictício. A etapa liberada aproveita o cálculo já feito. A tentativa")
+    assert "as 2 etapas que tinham sido puladas vão rodar agora" in service._release_body("m", "local", 2, "t1")
 
 
 def test_release_on_a_running_pipeline_is_refused(world):
@@ -310,14 +389,26 @@ def test_screen_asks_for_the_reason_before_releasing():
         pytest.skip("node não encontrado: o formulário é verificado onde houver node")
     js = Path(__file__).resolve().parent / "js"
     assets = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
-    out = json.loads(subprocess.run([node, str(js / "liberar_geometria.mjs"), str(assets)], capture_output=True,
-                                    text=True, check=True, timeout=60).stdout)
+    def run(mode: str) -> dict:
+        return json.loads(subprocess.run([node, str(js / "liberar_geometria.mjs"), str(assets), mode], capture_output=True,
+                                         text=True, check=True, timeout=60).stdout)
+
+    out = run("remote")
     assert f"const REASON_MIN = {service.RELEASE_REASON_MIN};" in (assets / "diagnosis.js").read_text(encoding="utf-8")
     assert out["forms"] == 1, "só a geometria que o servidor marca como liberável ganha o formulário"
-    assert out["textarea"] == {"label": "Motivo da liberação", "maxlength": str(service.RELEASE_REASON_MAX)}
+    assert out["textarea"] == {"id": "release-MOL_FICT_N1-xtb", "maxlength": str(service.RELEASE_REASON_MAX),
+                               "label": f"Motivo da liberação (obrigatório, de {service.RELEASE_REASON_MIN} a "
+                                        f"{service.RELEASE_REASON_MAX} caracteres)",
+                               "labelFor": "release-MOL_FICT_N1-xtb", "undo": True}, "rótulo visível ligado ao campo"
+    assert out["hint"]["start"] == "Escreva o motivo para liberar: faltam 10 caracteres."
+    assert out["hint"]["short"] == "Escreva o motivo para liberar: faltam 5 caracteres." and out["hint"]["long"] == ""
     assert out["summary"] == ["Liberar esta geometria mesmo assim"]
     assert out["disabled"] == {"start": True, "short": True, "long": False}, "sem motivo de verdade, o botão não acende"
-    assert out["afterError"] == {"disabled": False, "toast": "Sem motivo escrito", "role": "alert", "reopened": 0}
+    assert out["afterError"] == {"disabled": False, "toast": "Sem motivo escrito", "role": "alert", "reopened": 0,
+                                 "button": "Liberar e seguir"}
     assert out["posts"][-1] == {"url": "/api/pipeline/PIPE-FICT/release-geometry",
                                 "body": {"mol_dir": "MOL_FICT_N1", "stage": "xtb", "reason": "  Motivo fictício do protocolo  "}}
-    assert out["afterSuccess"]["reopened"] == 1 and "reaproveitando" in out["afterSuccess"]["toast"]
+    assert out["afterSuccess"] == {"reopened": 1, "toast": "Geometria liberada. A etapa liberada aproveita o cálculo "
+                                   "já feito; a etapa que tinha sido pulada vai rodar agora."}
+    toast = run("package")["afterSuccess"]["toast"]
+    assert "rode `bash run.sh`" in toast and "rodar agora" not in toast, "no modo pacote nada roda no PolyCalc"

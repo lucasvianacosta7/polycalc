@@ -53,7 +53,8 @@ globalThis.fetch = async (url, opts = {}) => {
   let status = 200, data;
   if (opts.method === "POST") {
     posts.push({ url, body: JSON.parse(opts.body) });
-    if (failPost) { status = 400; data = { error: { message: failPost } }; } else data = { released: true };
+    if (failPost) { status = 400; data = { error: { message: failPost } }; }
+    else data = { released: true, record: { rerun: ["MOL_FICT_N1/01_xtb", "MOL_FICT_N1/04_dft"] } };
   } else if (url === "/api/pipeline/PIPE-FICT/diagnosis") data = DIAG;
   else throw new Error(`rota não prevista no teste: ${url}`);
   const b = JSON.stringify(data);
@@ -66,7 +67,8 @@ const find = (root, pred) => walk(root).filter(pred);
 const assets = path.resolve(process.argv[2]);
 const { diagnosisSection } = await import(pathToFileURL(path.join(assets, "diagnosis.js")).href);
 let reopened = 0;
-const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed" }, () => { reopened++; });
+const mode = process.argv[3] || "remote";
+const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed", mode }, () => { reopened++; });
 await settle(); await settle();
 
 const out = {};
@@ -74,19 +76,26 @@ const forms = find(host, (e) => e.tagName === "textarea");
 out.forms = forms.length;
 const area = forms[0];
 const button = find(host, (e) => e.tagName === "button" && e.textContent === "Liberar e seguir")[0];
-out.textarea = { label: area.getAttribute("aria-label"), maxlength: area.getAttribute("maxlength") };
+const label = find(host, (e) => e.tagName === "label")[0];
+const hintOf = () => find(host, (e) => e.getAttribute("id") === area.getAttribute("aria-describedby"))[0].textContent;
+out.textarea = { id: area.getAttribute("id"), maxlength: area.getAttribute("maxlength"),
+  label: label.textContent, labelFor: label.getAttribute("for"), undo: host.textContent.includes("Não há como desfazer") };
+out.hint = { start: hintOf() };
 out.summary = find(host, (e) => e.tagName === "summary").map((e) => e.textContent);
 out.disabled = { start: button.disabled };
 area.value = "   curto   ";
 await area.fire("input");
 out.disabled.short = button.disabled;
+out.hint.short = hintOf();
 area.value = "  Motivo fictício do protocolo  ";
 await area.fire("input");
 out.disabled.long = button.disabled;
+out.hint.long = hintOf();
 
 failPost = "Sem motivo escrito";
 await button.fire("click");
-out.afterError = { disabled: button.disabled, toast: toastEl.textContent, role: toastEl.getAttribute("role"), reopened };
+out.afterError = { disabled: button.disabled, toast: toastEl.textContent, role: toastEl.getAttribute("role"), reopened,
+  button: button.textContent };
 failPost = null;
 await button.fire("click");
 out.posts = posts;

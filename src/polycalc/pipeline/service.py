@@ -1903,6 +1903,8 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
         item = d.as_dict()
         if d.rule == "freq_reject" and d.mol_dir and d.stage in RELEASE_STAGES:
             item["releasable"] = _rejected_gate(root / d.mol_dir / inputs.STAGE_DIRS[d.stage]) is not None
+            if item["releasable"]:  # o texto só aponta o formulário quando ele aparece
+                item["fix"] = f"{item['fix']} {RELEASE_HINT}"
         # Trechos dos manuais: as linhas de erro (em inglês, como nos manuais) pesam mais que o título.
         evidence = "\n".join(str(d.evidence).splitlines()[-8:])
         item["manual"] = excerpts_for(settings.home, d.stage, f"{evidence}\n{d.rule.replace('_', ' ')}",
@@ -2039,6 +2041,23 @@ RELEASE_REASON_MIN = 10
 RELEASE_REASON_MAX = 500
 
 
+RELEASE_HINT = ("Se o protocolo mantém esta geometria de propósito, use “Liberar esta geometria mesmo assim”, logo "
+                "abaixo, e escreva o motivo.")
+
+
+def _release_body(reason: str, mode: str, skipped: int, attempt: str) -> str:
+    """Aviso da liberação: no modo pacote nada roda aqui; nos outros, só a etapa liberada reaproveita o cálculo."""
+    from . import diagnose as D
+
+    if mode == "package":
+        then = "Falta calcular: baixe o pacote novo e rode `bash run.sh`; o que já foi calculado é aproveitado."
+    else:
+        then = "A etapa liberada aproveita o cálculo já feito" + (
+            "; a etapa que tinha sido pulada vai rodar agora." if skipped == 1
+            else f"; as {skipped} etapas que tinham sido puladas vão rodar agora." if skipped else ".")
+    return f"Motivo: {reason.rstrip('.')}. {then} A tentativa anterior fica em {D.ATTEMPTS_DIR}/{attempt}."
+
+
 def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str, stage: str, reason: str,
                      runner: Runner | None = None, conn=None, ctx: JobContext | None = None) -> dict:
     """Libera à mão a geometria que o portão de frequências reprovou, com motivo escrito, e segue o pipeline.
@@ -2046,7 +2065,9 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
     Vale para um oligômero e uma etapa, e só para os modos imaginários que o portão reprovou (o run.sh confere os
     valores). Não há liberação por configuração. O motivo fica em ``.polycalc_freq_release``, no histórico de
     reenvios, nos metadados do cálculo, no manifesto e na exportação. Rodam de novo a etapa (reaproveitando a
-    otimização e as frequências já feitas) e as que foram puladas por causa dela."""
+    otimização e as frequências já feitas) e as que foram puladas por causa dela; no modo pacote, no próximo run.sh.
+    O ``.polycalc_freq_release`` fica na pasta da etapa até a próxima liberação: a etapa liberada termina "completed" e o
+    reenvio comum só refaz as que falharam, então ela não roda de novo com outros parâmetros."""
     import copy
     import re
 
@@ -2063,7 +2084,8 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         if pipe.status not in ("failed", "completed_with_warnings"):
-            raise ServiceError("Só dá para liberar uma geometria de um pipeline que terminou com falha.", code="NOT_FAILED")
+            raise ServiceError("Só dá para liberar uma geometria de um pipeline que terminou com falha ou com avisos.",
+                               code="NOT_FAILED")
         config, dirs, mode = copy.deepcopy(pipe.config), dict(pipe.molecule_dirs), pipe.mode
         root, profile_name, project_id = Path(pipe.package_dir or "/nonexistent"), pipe.profile_name, pipe.project_id
     if mol_dir not in dirs:
@@ -2073,7 +2095,9 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
     folder = root / mol_dir / inputs.STAGE_DIRS[stage]
     raw = _rejected_gate(folder)
     if raw is None:
-        raise ServiceError("Esta etapa não tem uma geometria reprovada pelo portão de frequências.", code="NOT_REJECTED")
+        raise ServiceError("Esta etapa não tem uma geometria reprovada pelo portão de frequências"
+                           + (" na pasta do pacote deste computador (o que voltou em .zip ou de outra pasta não é lido "
+                              "aqui)." if mode == "package" else "."), code="NOT_REJECTED")
     values = raw.get("imaginary_cm", "").strip()
     profile = _profile(settings, profile_name)
     stage_dir = f"{mol_dir}/{inputs.STAGE_DIRS[stage]}"
@@ -2095,8 +2119,7 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
     _resend(db, settings, uid, root=root, dirs=dirs, mode=mode, new=config, record=record, profile=profile,
             profile_name=profile_name, project_id=project_id, runner=runner, conn=conn, ctx=ctx,
             title=f"geometria liberada à mão ({mol_dir} · {stage})",
-            body=f"Motivo: {text}. Rodam de novo: {len(rerun)} etapa(s), reaproveitando o cálculo já feito; "
-                 f"a tentativa anterior fica em {D.ATTEMPTS_DIR}/{label}.")
+            body=_release_body(text, mode, len(rerun) - 1, label))
     return {"released": True, "record": record}
 
 

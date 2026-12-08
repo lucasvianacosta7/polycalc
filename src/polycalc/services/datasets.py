@@ -44,6 +44,12 @@ from .structures import get_project, safe_name
 
 DESCRIPTOR_MODULES = ("rdkit", "mordred")
 VALID_RUN_STATUS = ("completed", "completed_with_warnings")
+CONFORMER_SINGLE_LABEL = "confôrmero único"
+CONFORMER_SENSITIVE_KEYS = frozenset({
+    "dipole_Debye",
+    "Qxx_raw", "Qxy_raw", "Qxz_raw", "Qyy_raw", "Qyz_raw", "Qzz_raw",
+    "quad_q1", "quad_q2", "quad_q3", "quad_trace", "quad_anisotropy",
+})
 
 
 def release_reason(run_metadata: dict) -> str | None:
@@ -51,12 +57,6 @@ def release_reason(run_metadata: dict) -> str | None:
     reasons = [str(release["reason"]) for gate in run_metadata.get("gates") or []
                if isinstance(release := (gate.get("checks") or {}).get("freq_release"), dict) and release.get("reason")]
     return " | ".join(reasons) or None
-CONFORMER_SINGLE_LABEL = "confôrmero único"
-CONFORMER_SENSITIVE_KEYS = frozenset({
-    "dipole_Debye",
-    "Qxx_raw", "Qxy_raw", "Qxz_raw", "Qyy_raw", "Qyz_raw", "Qzz_raw",
-    "quad_q1", "quad_q2", "quad_q3", "quad_trace", "quad_anisotropy",
-})
 
 
 def _prefix(module: str, n: int | None, mode: str, repeated: bool) -> str:

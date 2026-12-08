@@ -15,27 +15,47 @@ function change(c) {
 }
 
 // Geometria reprovada no portão de frequências: o pesquisador pode liberá-la, só com motivo escrito. O motivo fica no
-// cálculo, no manifesto e na exportação; a etapa roda de novo reaproveitando o que já foi calculado.
+// cálculo, no manifesto e na exportação; a etapa liberada reaproveita o que já foi calculado.
 const REASON_MIN = 10;
+const RELEASE_LABEL = "Liberar e seguir";
+
+// No modo pacote nada roda aqui; nos outros, só a etapa liberada reaproveita o cálculo (as puladas rodam pela 1ª vez).
+export function releasedText(mode, skipped) {
+  if (mode === "package") {
+    return "Geometria liberada. Falta calcular: baixe o pacote novo e rode `bash run.sh`; o que já foi calculado é aproveitado.";
+  }
+  return "Geometria liberada. A etapa liberada aproveita o cálculo já feito"
+    + (skipped === 1 ? "; a etapa que tinha sido pulada vai rodar agora."
+      : skipped > 1 ? `; as ${skipped} etapas que tinham sido puladas vão rodar agora.` : ".");
+}
 
 function releaseForm(d, p, reopen) {
   if (!d.releasable) return null;
-  const reason = h("textarea", { rows: 3, maxlength: 500, "aria-label": "Motivo da liberação",
-    placeholder: "Por que esta geometria segue mesmo com o modo imaginário (obrigatório)" });
+  const id = `release-${d.mol_dir}-${d.stage}`.replace(/[^A-Za-z0-9_-]/g, "_");
+  const reason = h("textarea", { id, rows: 3, maxlength: 500, "aria-describedby": `${id}-hint`,
+    placeholder: "Por que esta geometria segue mesmo com o modo imaginário" });
+  const hint = h("p", { id: `${id}-hint`, class: "small muted", "aria-live": "polite" });
+  const sayHint = () => {
+    const left = REASON_MIN - reason.value.trim().length;
+    hint.textContent = left > 0 ? `Escreva o motivo para liberar: faltam ${left} caractere${left > 1 ? "s" : ""}.` : "";
+  };
   const go = h("button", { type: "button", class: "secondary", disabled: true, onclick: async (e) => {
     e.target.disabled = true;
+    e.target.textContent = "Liberando…";
     try {
-      await api.post(`/api/pipeline/${p.uid}/release-geometry`, { mol_dir: d.mol_dir, stage: d.stage, reason: reason.value });
-      toast("Geometria liberada: a etapa e as seguintes rodam de novo, reaproveitando o que já foi calculado.");
+      const r = await api.post(`/api/pipeline/${p.uid}/release-geometry`, { mol_dir: d.mol_dir, stage: d.stage, reason: reason.value });
+      toast(releasedText(p.mode, Math.max(0, ((r && r.record && r.record.rerun) || []).length - 1)));
       reopen();
-    } catch (err) { toast(err.message, "error"); e.target.disabled = false; }
-  } }, "Liberar e seguir");
-  reason.addEventListener("input", () => { go.disabled = reason.value.trim().length < REASON_MIN; });
+    } catch (err) { toast(err.message, "error"); e.target.textContent = RELEASE_LABEL; e.target.disabled = false; }
+  } }, RELEASE_LABEL);
+  reason.addEventListener("input", () => { go.disabled = reason.value.trim().length < REASON_MIN; sayHint(); });
+  sayHint();
   return h("details", { class: "advanced" }, h("summary", { class: "small" }, "Liberar esta geometria mesmo assim"),
     h("p", { class: "small" }, "Use só quando o protocolo mantém esta geometria de propósito (por exemplo, depois de uma "
       + "tentativa de reotimização). Vale só para este oligômero, esta etapa e estes modos. O motivo fica gravado no "
-      + "cálculo, no manifesto e na exportação."),
-    reason, h("div", { class: "row" }, go));
+      + "cálculo, no manifesto e na exportação. Não há como desfazer pela tela: a liberação fica no histórico do cálculo."),
+    h("label", { for: id }, `Motivo da liberação (obrigatório, de ${REASON_MIN} a 500 caracteres)`),
+    reason, hint, h("div", { class: "row" }, go));
 }
 
 function item(d, p, reopen) {

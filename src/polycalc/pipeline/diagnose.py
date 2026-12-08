@@ -122,8 +122,7 @@ RULES: tuple[Rule, ...] = (
          "etapas seguintes.",
          "Abra o cálculo importado: a mensagem que começa com “Portão C” (xTB) ou “Portão D” (DFT) mostra os valores e o "
          "caráter de cada modo. Reenviar sem mudar nada dá o mesmo resultado: faça um novo cálculo partindo de outra "
-         "geometria ou, se o seu critério permitir, com outro limite em Avançado. Se o protocolo mantém esta geometria de "
-         "propósito, libere-a aqui com o motivo escrito.", False, ("xtb", "dft")),
+         "geometria ou, se o seu critério permitir, com outro limite em Avançado.", False, ("xtb", "dft")),
     # Sem frequências na saída: o programa parou antes. Quando outra regra explica a parada (memória, SCF, SCC), ela vale.
     Rule("freq_missing", "Frequências não gravadas", "otimizacao",
          r"POLYCALC_FREQ_MISSING",

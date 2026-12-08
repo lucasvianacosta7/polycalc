@@ -90,7 +90,10 @@ oligômero e naquela etapa (xTB ou DFT). O motivo é obrigatório (10 a 500 cara
 caracteres de controle saem) e a liberação vale só para os mesmos modos imaginários: se outro cálculo der outros valores, a
 geometria volta a ser reprovada. A tentativa anterior vai para `tentativas/`, o PolyCalc grava
 `.polycalc_freq_release` na pasta da etapa e reenvia a etapa e as que tinham sido puladas. A etapa liberada
-reaproveita o que já foi calculado (a otimização e a hessiana do xTB, a saída do ORCA), sem rodar o programa de novo.
+reaproveita o que já foi calculado (a otimização e a hessiana do xTB, a saída do ORCA), sem rodar o programa de novo; as
+puladas rodam pela primeira vez. No modo pacote nada roda no PolyCalc: baixe o pacote novo e rode `bash run.sh`. A
+liberação lê a pasta do pacote neste computador, então vale quando o `run.sh` rodou nela; um pacote trazido de volta em
+.zip ou de outra pasta ainda não mostra o diagnóstico nem o formulário. Não há como desfazer a liberação pela tela.
 O cálculo importado sai com aviso e o motivo nos metadados do portão (`checks.freq_release`); o manifesto ganha a
 coluna `liberacao_manual_motivo`, a exportação XLSX traz `geometry_release_reason` na planilha de proveniência e o
 histórico de reenvios registra a regra `freq_release`. Não há liberação por configuração nem em lote: a API
