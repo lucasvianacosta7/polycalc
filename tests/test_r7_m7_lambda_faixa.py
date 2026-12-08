@@ -4,6 +4,9 @@ nem nome de coluna muda: a faixa fica escrita no dicionário do XLSX, na aba "so
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pandas as pd
 from fastapi.testclient import TestClient
 
@@ -39,9 +42,13 @@ def _export(settings, monkeypatch, data: pd.DataFrame):
             project = create_project(s, {"name": "Estudo sintético"})
             s.flush()
             ds = D.export_dataset(s, settings, project.uid, "t", {})
-            xlsx, csv = ds.files["xlsx"], ds.files["csv"]
+            xlsx, csv, sobre_json = ds.files["xlsx"], ds.files["csv"], ds.files["sobre"]
     assert built["report"].get("window_note", False) == any(c.endswith("_in_window") for c in data.columns)
-    return pd.read_excel(xlsx, sheet_name="sobre"), pd.read_csv(csv)
+    sobre = pd.read_excel(xlsx, sheet_name="sobre")
+    # Nexus (M7, opção a): o arquivo irmão <nome>.sobre.json traz as mesmas linhas da aba "sobre", na mesma ordem.
+    assert Path(sobre_json) == Path(csv).with_suffix(".sobre.json")
+    assert json.loads(Path(sobre_json).read_text(encoding="utf-8")) == sobre.astype(str).to_dict(orient="records")
+    return sobre, pd.read_csv(csv)
 
 
 def test_export_writes_the_window_note_only_when_there_are_window_columns(settings, monkeypatch):
@@ -135,3 +142,66 @@ def test_data_note_only_when_the_study_has_a_spectrum():
     assert result["xlsxNote"] == {"sem": False, "com": True, "antigo": False, "semRelatorio": False, "semConfig": True,
                                   "configVazia": False}
     assert set(result["xlsxRow"].values()) == {True}, "Censor (#61 r3): a lista não quebra sem config ou sem relatório"
+    # Nexus (M7, opção a): link "Sobre (JSON)" só quando o dataset tem o arquivo; os antigos não têm.
+    assert result["sobreLink"] == {"com": "/api/datasets/DS-SINT1/download/sobre", "antigo": None, "semArquivos": None}
+
+
+def test_sobre_json_is_served_next_to_csv_and_xlsx(settings, monkeypatch):
+    """Nexus (M7, opção a): a rota de download entrega o .sobre.json como JSON; dataset antigo, sem ele, dá 404."""
+    from polycalc.db.models import Dataset
+
+    from .conftest import login
+
+    data = pd.DataFrame({"name": ["P"], "stda_strongest_wavelength_nm_in_window": [400.0]})
+    built = {"data": data, "columns": pd.DataFrame([{"column": c, "description": "x"} for c in data.columns]),
+             "provenance": pd.DataFrame([{"run_uid": "RUN-1"}]), "audit": pd.DataFrame(),
+             "report": {"warnings": [], "cleaning": {}}}
+    monkeypatch.setattr(D, "build_dataset", lambda s, uid, config: built)
+    app = create_app(settings, runner=InlineRunner(Database(settings.db_url)), hosts={"testserver"}, watch_interval=0)
+    with TestClient(app) as client:
+        login(client)
+        with app.state.db.session() as s:
+            project = create_project(s, {"name": "Estudo sintético"})
+            s.flush()
+            ds = D.export_dataset(s, settings, project.uid, "t", {})
+            uid, listed = ds.uid, D.dataset_dict(ds)["files"]
+            old = Dataset(project_id=project.id, name="antigo", config={}, files={k: ds.files[k] for k in ("csv", "xlsx")})
+            s.add(old)
+            s.flush()
+            old_uid = old.uid
+        assert listed["sobre"].endswith(".sobre.json") and "/" not in listed["sobre"]
+        r = client.get(f"/api/datasets/{uid}/download/sobre")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
+        rows = {row["campo"]: row["valor"] for row in r.json()}
+        assert rows["dataset_uid"] == uid and rows["lambda_max"] == D.window_note()
+        assert client.get(f"/api/datasets/{uid}/download/csv").headers["content-type"].startswith("text/csv")
+        assert client.get(f"/api/datasets/{old_uid}/download/sobre").status_code == 404
+        assert client.get(f"/api/datasets/{old_uid}/download/xlsx").status_code == 200
+
+
+def test_failed_export_leaves_no_sobre_json(settings, monkeypatch):
+    """Escrita atômica (NFR-CONF-3): se o XLSX falha, nenhum dos três arquivos (nem *.tmp) fica na pasta."""
+    import pytest
+
+    from polycalc.services.errors import ServiceError
+
+    data = pd.DataFrame({"name": ["P"]})
+    built = {"data": data, "columns": pd.DataFrame([{"column": "name", "description": "x"}]),
+             "provenance": pd.DataFrame([{"run_uid": "RUN-1"}]), "audit": pd.DataFrame(),
+             "report": {"warnings": [], "cleaning": {}}}
+    monkeypatch.setattr(D, "build_dataset", lambda s, uid, config: built)
+
+    def broken(*args, **kwargs):
+        raise OSError("disco cheio (simulado)")
+
+    monkeypatch.setattr(D.pd, "ExcelWriter", broken)
+    db = Database(settings.db_url)
+    from polycalc.db.migrate import ensure_schema
+
+    ensure_schema(settings, db.engine)
+    with db.session() as s:
+        project = create_project(s, {"name": "Estudo sintético"})
+        s.flush()
+        with pytest.raises(ServiceError):
+            D.export_dataset(s, settings, project.uid, "t", {})
+    assert [p for p in settings.exports_dir.rglob("*") if p.is_file()] == []

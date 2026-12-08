@@ -6,6 +6,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **`<nome>.sobre.json` ao lado do CSV e do XLSX** (R7, M7 opção a): cada exportação de dataset grava também as
+  linhas da aba `sobre` (data, versão, configuração, avisos e, quando há colunas `_in_window`, a faixa do λmax) num
+  JSON, para quem usa só o CSV. Em Dados → Datasets exportados, o link "Sobre (JSON)" aparece ao lado de
+  "CSV · XLSX" (datasets antigos não têm o arquivo). O formato do CSV não muda.
 - **Modo apresentação** (`?apresentacao=1` no endereço; `?apresentacao=0` desliga; fica guardado no navegador):
   esconde da navegação o que é de operação (Avançado, Novo cálculo, Tarefas recentes, Calcular descritores) e as
   análises que pedem vários valores experimentais (Método × método, Cálculo × experimento, Custo × precisão).

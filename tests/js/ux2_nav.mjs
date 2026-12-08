@@ -636,9 +636,21 @@ for (const [k, report, config] of [["sem", {}], ["com", { window_note: true }], 
   xlsxNote[k] = appEl.textContent.includes(XLSX_NOTE);
   xlsxRow[k] = appEl.textContent.includes("DS-SINT1");
 }
+// R7 (M7, opção a do Nexus): link para o .sobre.json só quando o dataset tem o arquivo (datasets antigos não têm).
+const sobreLink = {};
+for (const [k, files] of [["com", { csv: "s.csv", xlsx: "s.xlsx", sobre: "s.sobre.json" }], ["antigo", { csv: "s.csv", xlsx: "s.xlsx" }],
+  ["semArquivos", undefined]]) {
+  DATASETS = [{ uid: "DS-SINT1", name: "sintético", n_rows: 2, n_columns: 3, created_at: "2026-12-01T10:00:00Z",
+    config: { modules: [{ module: "stda" }] }, report: { window_note: true }, files }];
+  globalThis.location.hash = "#/p/PRJ-SINT1/datasets";
+  await route();
+  await settle(); await settle();
+  const a = [...appEl.querySelectorAll("a")].find((x) => x.textContent === "Sobre (JSON)");
+  sobreLink[k] = a ? a.getAttribute("href") : null;
+}
 DATASETS = [];
 console.log(JSON.stringify({
-  dataNote, xlsxNote, xlsxRow,
+  dataNote, xlsxNote, xlsxRow, sobreLink,
   tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, liveFilter, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
