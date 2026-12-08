@@ -347,7 +347,9 @@ FETCH_PATTERNS = {
                 # R6 (Venustas): o quadrupolo na geometria centrada (#46) é lido de quad.out e conferido em
                 # quad/input.xyz; o motivo de não ter centrado fica no xtb.err. Sem os três, o cálculo remoto padrão
                 # voltava com o aviso de origem.
-                "quad.out", "quad/input.xyz", "xtb.err"),
+                "quad.out", "quad/input.xyz", "xtb.err",
+                # Portão de frequências: o caráter de cada modo imaginário é lido da saída da hessiana do xtb.
+                "g98.out"),
     "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
                   "*.hsd", "*.trj", "*.json"),
     "full": None,

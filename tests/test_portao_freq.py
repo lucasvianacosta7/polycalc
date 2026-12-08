@@ -523,3 +523,35 @@ def test_unknown_verdict_does_not_release_the_geometry(tmp_path):
     folder = _xtb_stage(tmp_path)
     _gate_file(folder, "talvez", "hess/g98.out")
     assert not gates.gate_xtb(folder, {}, {})["passed"]
+
+
+class _ShellConn:
+    """Roda o comando da coleta (find + tar) num shell local: o caminho remoto de verdade, sem ssh."""
+
+    def run_bytes(self, command, timeout=3600):
+        run = subprocess.run(["sh", "-c", command], capture_output=True, timeout=60)
+        return run.returncode, run.stdout, run.stderr.decode(errors="replace")
+
+
+def test_default_remote_fetch_brings_what_the_gate_reads(tmp_path):
+    """Sem o g98.out, o cálculo remoto padrão voltava só com os valores, sem o caráter dos modos."""
+    import shutil
+
+    from polycalc.pipeline import environment as env
+
+    if not (shutil.which("find") and shutil.which("tar")):
+        pytest.skip("find ou tar não encontrado")
+    syms, xyz = toluene_like()
+    stage = tmp_path / "remoto" / "PIPE-X" / "P_N1" / "01_xtb"
+    (stage / "hess").mkdir(parents=True)
+    (stage / "hess" / "g98.out").write_text(g98_text(syms, xyz, [(-45.1234, methyl_mode(len(syms)))]))
+    (stage / "hess" / "hessian").write_text("0.1\n")  # não é do resumo
+    _gate_file(stage, "reject", "hess/g98.out")
+    local = tmp_path / "local"
+    env.fetch_results(_ShellConn(), str(tmp_path / "remoto" / "PIPE-X"), local)
+    got = local / "PIPE-X" / "P_N1" / "01_xtb"
+    assert (got / "hess" / "g98.out").is_file() and (got / ".polycalc_freq_gate").is_file()
+    assert not (got / "hess" / "hessian").exists()
+    checks: dict = {}
+    gates.freq_gate(got, checks, [])
+    assert checks["imaginary_character"].startswith("-45,1 cm⁻¹: rotação de metila")
