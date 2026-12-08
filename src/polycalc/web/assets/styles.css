@@ -897,6 +897,7 @@ table.metrics .best-tag { font-family: var(--ui-sans); font-size: 10.5px; font-w
 .wz-title:focus { outline: none; }
 .wz-footer { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
 .wz-footer .ok { color: var(--ok-text); font-weight: 500; }
+.wz-footer .warn { color: var(--warn); font-weight: 500; }  /* R7 (G2): pontas com aviso */
 .fld-label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
 details.more { margin-top: 12px; }
 details.more > summary { cursor: pointer; color: var(--accent); font-weight: 500; padding: 6px 0; }

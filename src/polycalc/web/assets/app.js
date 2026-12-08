@@ -1053,8 +1053,10 @@ function windowNote(key, states) {
 }
 // Só com IP e EA de fato calculados: sem --vipea o parser grava as duas linhas vazias (Venustas, #49 r1). No xTB o
 // resumo usa só −IP, −EA e IP − EA (services/analysis.py); sem eles o xTB não entra no resumo, e a nota não aparece.
+// Módulos com espectro (colunas _in_window e a faixa); Censor (#61 r3): um lugar só para todos os que usam.
+const SPECTRUM_MODULES = ["stda", "tddft"];
 export function resultNote(module, key, results, states = []) {
-  if (["stda", "tddft"].includes(module) && WINDOW_KEYS.includes(key)) return windowNote(key, states);
+  if (SPECTRUM_MODULES.includes(module) && WINDOW_KEYS.includes(key)) return windowNote(key, states);
   const has = (k) => results.some((x) => x.key === k && x.status === "ok" && Number.isFinite(x.value));
   return module === "xtb" && has("IP_eV") && has("EA_eV") ? XTB_ORBITAL_NOTE[key] || null : null;
 }
@@ -1139,6 +1141,12 @@ function missingResultLink(m, project, sends = [], pipes = [], ended = null) {
   }
   if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
+}
+
+// R7 (M7): só o XLSX que levou a faixa (marca gravada na exportação) ganha o aviso. Módulo escolhido não basta: as
+// colunas _in_window podem ter saído (escolha de colunas, matriz limpa, sem resultado) e arquivos antigos não a têm.
+export function hasSpectrum(d) {
+  return Boolean(d && d.report && d.report.window_note);
 }
 
 async function tabDatasets(project, body) {
@@ -1306,6 +1314,10 @@ async function tabDatasets(project, body) {
           h("div", { class: "field", hidden: true }, h("label", {}, "N do InChIKey exportado"), identN)),
         h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Módulo / família"), h("th", { class: "n-col" }, "N"), h("th", {}, "Protocolo"))),
           h("tbody", {}, moduleRows.map((r) => r.row)))),
+        // R7 (M7): o λmax tem duas leituras; quem monta a tabela precisa saber qual vai em cada coluna. Venustas (#61 r1):
+        // só quando o estudo tem espectro (protocols traz só módulos com execução válida no estudo).
+        SPECTRUM_MODULES.some((id) => (protocols[id] || []).length) ? h("p", { class: "small muted" },
+          "Espectro (sTDA, TD-DFT): as colunas terminadas em _in_window usam só os estados entre 250 e 1200 nm. O λmax do resumo (aba Resultados) usa todos os estados; nos tamanhos pequenos os dois podem diferir.") : null,
         h("label", { class: "check" }, clean, "Matriz limpa: remover colunas com ausências ou invariantes (regra do notebook; o relatório lista o que saiu)"),
         h("label", { class: "check" }, structCols, "Incluir SMILES e átomos de conexão"),
         h("div", { class: "field" }, h("label", {}, "Agrupar as linhas", helpTip("Por sistema: as linhas de um mesmo polímero ficam juntas (N = 1, 2, 3…). Por tamanho de cadeia: todos os polímeros com N = 1, depois N = 2… Muda só a ordem das linhas, não os valores.", "agrupar as linhas")), sortSel),
@@ -1316,7 +1328,9 @@ async function tabDatasets(project, body) {
         table([
           { label: "Dataset", render: (d) => h("div", {}, h("strong", {}, d.name), h("div", { class: "mono small muted" }, d.uid)) },
           { label: "Tamanho", class: "num", render: (d) => `${d.n_rows} × ${d.n_columns}` },
-          { label: "Arquivos", render: (d) => h("span", {}, h("a", { href: `/api/datasets/${d.uid}/download/csv` }, "CSV"), " · ", h("a", { href: `/api/datasets/${d.uid}/download/xlsx` }, "XLSX")) },
+          { label: "Arquivos", render: (d) => h("span", {}, h("a", { href: `/api/datasets/${d.uid}/download/csv` }, "CSV"), " · ", h("a", { href: `/api/datasets/${d.uid}/download/xlsx` }, "XLSX"),
+            // R7 (M7), decisão do Nexus (opção c): o CSV não leva a faixa nem o dicionário; quem baixa só ele precisa saber onde estão.
+            hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre).") : null) },
           { label: "Data", render: (d) => fmtDate(d.created_at) },
         ], datasets, { empty: "Nenhum dataset exportado." }))),
     h("div", { class: "card" }, h("h2", {}, "Pré-visualização"), alertsHost, previewHost, columnsHost));
