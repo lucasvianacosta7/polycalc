@@ -175,8 +175,27 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
   return h("pre", { class: "log-viewer", role: "log", tabindex: "0", "aria-label": label },
     rows.length ? rows.map((line) => {
       const m = stamp.exec(line);
-      return h("div", { class: "log-line" }, m ? [h("span", { class: "log-time" }, m[1]), m[2]] : line);
+      return h("div", { class: "log-line" }, m ? [h("span", { class: "log-time" }, m[1]), hidePaths(m[2])] : hidePaths(line));
     }) : h("div", { class: "log-line log-time" }, "(sem mensagens)"));
+}
+
+// Privacidade nas telas (R5, Nexus): capturas de tela vão para figuras de artigo. Caminho absoluto (com /Users/<nome>
+// ou /home/<usuário>) vira "…/" + as duas últimas partes; usuário@host vira "<usuário>@<computador de cálculo>". Só
+// exibição: o dado gravado não muda. Exige início de palavra e duas barras, para não pegar unidades como Eh/bohr ou 1/N.
+const ABS_PATH = /(^|[\s"'(=:,\[])((?:~|[A-Za-z]:)?(?:[/\\][^\s"'()<>,;:[\]/\\]+){2,})/g;
+const USER_AT_HOST = /\b[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\b/g;
+export function hidePaths(text) {
+  if (text == null) return text;
+  return String(text)
+    .replace(ABS_PATH, (_m, lead, p) => {
+      let parts = p.split(/[/\\]/).filter(Boolean);
+      const home = parts.findIndex((x) => /^(Users|home)$/i.test(x));
+      if (home >= 0) parts = parts.slice(home + 2);   // tira /Users/<nome> e /home/<usuário>
+      else if (/^(~|[A-Za-z]:)$/.test(parts[0])) parts = parts.slice(1);
+      const tail = parts.length > 2 ? parts.slice(-2) : parts.length === 2 && home >= 0 ? parts : [];
+      return `${lead}…${tail.length ? "/" + tail.join("/") : ""}`;
+    })
+    .replace(USER_AT_HOST, "<usuário>@<computador de cálculo>");
 }
 
 export function fmt(value, digits = 4) {

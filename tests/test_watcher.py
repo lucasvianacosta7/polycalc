@@ -333,6 +333,29 @@ def test_ac16_5_partial_collection_error_reaches_the_failed_notice_without_the_r
         assert private not in text
 
 
+def test_ac16_6_watch_error_notice_has_no_remote_path_user_or_host(world, monkeypatch):
+    _, uid = remote_pipeline(world)
+
+    def boom(db, settings, uid, conn=None):
+        raise ValueError(f"não li {PROFILE['remote_dir']}/pacote/status em {PROFILE['username']}@{PROFILE['host']}")
+
+    monkeypatch.setattr(watcher.service, "refresh_remote", boom)
+    report = watcher.tick(world["db"], world["settings"])
+    news = [n for n in notifications(world) if n["kind"] == "watch_error"]
+    assert len(news) == 1 and len(report["errors"]) == 1
+    text = news[0]["message"] + " " + report["errors"][0]["error"]
+    assert "<pasta remota>/pacote/status" in text and "<usuário>@<computador de cálculo>" in text
+    for private in (PROFILE["remote_dir"], PROFILE["username"], PROFILE["host"]):
+        assert private not in text
+
+
+def test_scrub_remote_leaves_ordinary_words_alone():
+    profile = {"remote_dir": "/scratch/ana/", "username": "ana", "host": "hpc.exemplo"}
+    assert env.scrub_remote("/scratch/ana/P1 banana ana@hpc.exemplo", profile) == \
+        "<pasta remota>/P1 banana <usuário>@<computador de cálculo>"
+    assert env.scrub_remote("texto qualquer", None) == "texto qualquer"
+
+
 # ---------------------------------------------------------------- AC-16-6
 
 
@@ -534,7 +557,6 @@ def test_ac16_14_ssh_reuses_one_connection_on_unix():
     base = env.SystemSSH({"name": "x", "host": "h", "username": "u", "port": 22}).base
     if env.os_name() != "windows":
         assert "ControlMaster=auto" in base and "ControlPersist=120" in base
-
 
 
 def test_system_ssh_refuses_unknown_host_key():

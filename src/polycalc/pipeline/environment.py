@@ -271,6 +271,21 @@ def is_offline(text: str) -> bool:
 _DENIED = re.compile(r"permission denied|authentication failed|auth.*fail|host key|too many authentication", re.IGNORECASE)
 
 
+def scrub_remote(text: str, profile: dict | None) -> str:
+    """Tira de um texto de erro (stderr do cd/tar, exceção) o que identifica a conta no cluster antes de ele ir para um
+    aviso: a pasta-base do perfil (que costuma trazer /home/<usuário>), o usuário e o host. O original fica no log local."""
+    if not profile:
+        return text
+    base = str(profile.get("remote_dir") or "").rstrip("/")
+    if len(base) > 1:
+        text = text.replace(base, "<pasta remota>")
+    for key, neutral in (("username", "<usuário>"), ("host", "<computador de cálculo>")):
+        value = str(profile.get(key) or "").strip()
+        if value:
+            text = re.sub(rf"(?<![\w.-]){re.escape(value)}(?![\w-])", neutral, text)
+    return text
+
+
 def status_error_message(exc: BaseException, profile_name: str) -> str:
     """Falha ao consultar o andamento de um job já enviado, em português e sem usuário, host ou IP (o texto do ssh vai
     só para o log local). O cálculo continua na máquina: não sugere trocar de perfil."""

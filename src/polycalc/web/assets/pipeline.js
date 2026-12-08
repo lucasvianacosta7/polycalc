@@ -4,7 +4,7 @@ import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
 import { draftKey } from "./session.js";
-import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, parseNList, PURPOSE, toast } from "./ui.js";
+import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, hidePaths, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, parseNList, PURPOSE, toast } from "./ui.js";
 
 const FETCH_OPTIONS = [
   ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no cluster; é o que menos pesa no PC."],
@@ -535,7 +535,7 @@ export async function viewPipeline(app, ctx) {
       extra = h("div", {}, h("div", { class: "row" },
         h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; state.modeChosen = true; persist(); drawMode(); recheck(); } },
           h("option", { value: "" }, profiles.length ? "— perfil de acesso —" : "nenhum perfil cadastrado"),
-          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} · ${p.username}@${p.host} (${p.scheduler})`))),
+          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} (${p.scheduler})`))),
         cur ? badge(cur.unlocked ? "completed" : "queued", cur.unlocked ? "Desbloqueado" : "Bloqueado") : null,
         cur ? h("button", { type: "button", class: "ghost", onclick: () => unlockDialog(cur, loadEnv) }, cur.unlocked ? "trocar senha" : "desbloquear") : null,
         h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { state.modeChosen = true; await loadEnv(); state.mode = "remote"; state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
@@ -1027,7 +1027,7 @@ export async function showPipeline(uid) {
   pipelineTimer = null;
   let p = await api.get(`/api/pipeline/${uid}`);
   const viewerHost = h("div");
-  const importPath = h("input", { placeholder: p.package_dir || "/caminho/do/pacote/executado", "aria-label": "Pasta do pacote executado" });
+  const importPath = h("input", { placeholder: hidePaths(p.package_dir) || "/caminho/do/pacote/executado", "aria-label": "Pasta do pacote executado" });
   // Sprint leigo R1, item 4: baixar, o que fazer depois e a lista de arquivos ficam na parte que se atualiza; antes eram
   // montados uma vez, antes de o pacote existir, e só apareciam reabrindo a janela.
   const packageHost = h("div");
@@ -1194,7 +1194,7 @@ function unlockDialog(profile, onDone) {
   const input = h("input", { type: "password", autocomplete: "new-password", required: true, placeholder: profile.auth === "password" ? "senha do cluster" : "frase da chave (deixe vazio se não tiver)" });
   const form = h("form", { class: "stack", autocomplete: "off" },
     h("h2", {}, `Desbloquear ${profile.name}`),
-    h("p", { class: "small muted" }, `${profile.username}@${profile.host}. A credencial fica só na memória desta sessão: não é gravada em lugar nenhum e é apagada ao sair do PolyCalc.`),
+    h("p", { class: "small muted" }, `Perfil ${profile.name}. A credencial fica só na memória desta sessão: não é gravada em lugar nenhum e é apagada ao sair do PolyCalc.`),
     input, h("div", { class: "row end" }, h("button", { type: "submit" }, "Desbloquear")));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

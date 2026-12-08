@@ -117,6 +117,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Privacidade nas telas (R5): a ficha da execução (pasta, arquivos, parâmetros, metadados, avisos), o log e o campo do
+  pacote mostram só o fim dos caminhos, sem /Users/<nome> ou /home/<usuário>, e usuário@host vira texto neutro; o seletor
+  de perfil e o desbloqueio mostram só o nome do perfil. O aviso do vigia sai sem a pasta remota, o usuário
+  e o host (o original fica no log local).
 - Sprint leigo R5: a ficha da execução xTB diz que HOMO_eV, LUMO_eV e hl_gap_eV são níveis de orbital e não os
   valores do resumo (−IP, −EA, IP − EA); Transições mostra cada par como peso × 100 e o não listado na saída (antes os pares listados
   eram reescalados para somar 100%), e a tabela vira "Maiores contribuições"; o gap óptico diz quando coincide com o pico.

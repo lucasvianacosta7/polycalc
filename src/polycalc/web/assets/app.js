@@ -9,7 +9,7 @@ import { viewLight } from "./light.js";
 import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
   logViewer, presentationMode,
-  badge, closeModal, debounce, fmt, fmtDate, h, helpTip, legend, moleculeViewer, mount, openModal, parseNList,
+  badge, closeModal, debounce, fmt, fmtDate, h, helpTip, hidePaths, legend, moleculeViewer, mount, openModal, parseNList,
   spectrumChart, table, toast,
 } from "./ui.js";
 
@@ -996,26 +996,27 @@ async function showRun(uid) {
     { label: "Valor", class: "num", render: (x) => fmt(x.value, 5) },
     { label: "Unidade", render: (x) => x.unit || "" },
     { label: "Status", render: (x) => x.status === "ok" ? "" : h("span", { class: "badge warn", title: `${x.reason_type || ""} ${x.reason || ""}` }, "ausente") },
-    { label: "Origem", render: (x) => h("span", { class: "small muted" }, x.derived_from || x.source_file || (x.reason ? x.reason.slice(0, 80) : "")) },
+    { label: "Origem", render: (x) => h("span", { class: "small muted" }, hidePaths(x.derived_from || x.source_file || (x.reason ? x.reason.slice(0, 80) : ""))) },
   ], r.results);
   const spectrumHost = h("div");
   openModal(
     h("h2", {}, `${moduleName(r.module)} · ${r.polymer} N=${r.n_units}`),
     h("p", {}, badge(r.status), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
-    [...r.errors.map((e) => h("div", { class: "callout fail" }, e)), ...r.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+    [...r.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...r.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
     h("div", { class: "grid two", style: { marginTop: "12px" } },
       h("div", {}, h("h3", {}, "Proveniência"), h("dl", { class: "kv" },
         h("dt", {}, "Protocolo"), h("dd", { class: "mono small" }, r.protocol_signature || "—"),
         h("dt", {}, "Software"), h("dd", {}, JSON.stringify(r.software)),
-        h("dt", {}, "Parâmetros"), h("dd", { class: "mono small" }, JSON.stringify(r.parameters)),
-        h("dt", {}, "Pasta"), h("dd", { class: "mono small" }, r.source_dir || "—"))),
+        h("dt", {}, "Parâmetros"), h("dd", { class: "mono small" }, hidePaths(JSON.stringify(r.parameters))),
+        // R5 (privacidade): só o fim do caminho; o começo traz o nome do usuário da máquina (capturas para artigo).
+        h("dt", {}, "Pasta"), h("dd", { class: "mono small" }, hidePaths(r.source_dir) || "—"))),
       h("div", {}, h("h3", {}, "Arquivos"), table([
         { label: "Papel", key: "role" },
-        { label: "Arquivo", render: (f) => h("span", { class: "mono small", title: f.original_path }, f.original_path.split("/").pop()) },
+        { label: "Arquivo", render: (f) => h("span", { class: "mono small", title: hidePaths(f.original_path) }, f.original_path.split(/[/\\]/).pop()) },
         { label: "SHA-256", render: (f) => h("span", { class: "mono small", title: f.sha256 || "" }, (f.sha256 || "").slice(0, 12)) },
       ], r.files, { empty: "Sem arquivos (cálculo interno)." }))),
     r.metadata && Object.keys(r.metadata).length ? h("details", { class: "advanced" }, h("summary", {}, "Metadados extraídos das saídas"),
-      h("pre", { class: "log" }, JSON.stringify(r.metadata, null, 2))) : null,
+      h("pre", { class: "log" }, hidePaths(JSON.stringify(r.metadata, null, 2)))) : null,
     spectrumHost,
     h("h3", { style: { marginTop: "14px" } }, `Resultados (${r.results.length})`), resultsTable,
   );

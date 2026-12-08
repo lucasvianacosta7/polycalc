@@ -206,8 +206,10 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
     errors: list[dict]
     checked, errors = 0, []
     for name, group in by_profile.items():
+        profile: dict | None = None
         try:
-            conn = env.connect(env.get_profile(settings, name))
+            profile = env.get_profile(settings, name)
+            conn = env.connect(profile)
         except Exception as exc:  # noqa: BLE001 - perfil bloqueado, rede, chave
             log.warning("vigia: conexão com o perfil %s falhou: %s", name, exc)  # original só no log local
             for uid in group:  # aviso em português e sem host, como na janela (o texto do ssh pode citar usuário@host)
@@ -220,7 +222,8 @@ def check(db: Database, settings: Settings, uids: list[str]) -> dict:
                 _LAST_ERROR.pop(uid, None)
             except Exception as exc:  # noqa: BLE001 - parsing, cluster: o vigia continua com os outros
                 text = str(exc) if isinstance(exc, env.RemoteError) else f"{type(exc).__name__}: {exc}"  # já traduzido
-                _report_error(db, settings, uid, text, errors)
+                log.warning("vigia: erro original de %s: %s", uid, exc)  # o aviso vai sem pasta remota, usuário e host
+                _report_error(db, settings, uid, env.scrub_remote(text, profile), errors)
     return {"checked": checked, "errors": errors}
 
 
