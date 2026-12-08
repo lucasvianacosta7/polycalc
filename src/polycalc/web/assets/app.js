@@ -361,7 +361,7 @@ async function viewProjects() {
           h("span", { class: "spacer" }), h("span", { class: "muted small mono" }, p.uid)),
         p.purpose ? h("p", { class: "muted small", style: { margin: "4px 0 0" } }, p.purpose) : null,
         h("div", { class: "row small muted", style: { marginTop: "6px" } },
-          `${p.n_monomers} unidades · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
+          `${p.n_monomers} ${p.n_monomers === 1 ? "unidade" : "unidades"} · ${p.n_oligomers} oligômeros · ${p.n_datasets} datasets${p.owner ? ` · criado por ${ownerLabel(p)}` : ""} · ${fmtDate(p.created_at)}`))))
       : h("div", { class: "empty" }, filter === "mine" ? "Você não tem estudos privados."
         : filter === "lab" ? "Nenhum estudo do laboratório." : "Nenhum estudo ainda. Crie o primeiro ao lado."));
   }
@@ -474,6 +474,32 @@ async function viewProject(uid, id = "overview") {
     tracking: (p, b) => tabTracking(p, b, { showRun, poll: (fn, ms) => state.pollers.add(setInterval(fn, ms)) }),
     results: tabAnalysis, data: tabDatasets };
   await (views[sub || tab] || tabOverview)(project, body);
+  if (["overview", "results"].includes(sub || tab)) watchSend(project.uid, () => viewProject(uid, id));
+}
+
+// R7 (G1): Visão geral e Resultados diziam "os resultados aparecem aqui" e ficavam parados. Com um envio no computador
+// de cálculo, a tela relê a lista local a cada 30 s (o banco deste computador, não a máquina; quem consulta a máquina
+// é o vigia do servidor ou a janela do envio) e se redesenha quando o envio sai de "Acompanhar o cálculo" ou quando a
+// frase muda (o vigia parou, o perfil sumiu: Venustas, #57 r2). Com uma janela aberta, espera ela fechar. A troca de
+// rota limpa o laço (stopPollers); o hash é lido antes da 1ª leitura (Censor, #57 r1: trocar de tela durante ela
+// deixava um laço que redesenhava o estudo antigo por cima da tela nova).
+export const SEND_WATCH_MS = 30000;
+export async function watchSend(projectUid, redraw, { get = (u) => api.get(u), every = SEND_WATCH_MS } = {}) {
+  const read = () => get("/api/pipeline?limit=50").then((pipes) => lastSendState(pipes, projectUid)).catch(() => undefined);
+  const hash = location.hash;
+  const first = await read();
+  if (first?.kind !== "remote" || location.hash !== hash) return null;
+  const id = setInterval(async () => {
+    const now = await read();
+    if (now === undefined || (now?.kind === "remote" && now.uid === first.uid && now.note === first.note)) return;  // sem resposta ou igual
+    const modal = document.getElementById("modal");
+    if (modal && !modal.hidden) return;  // janela do envio aberta: redesenha depois
+    clearInterval(id);
+    state.pollers.delete(id);
+    if (location.hash === hash) redraw();
+  }, every);
+  state.pollers.add(id);
+  return id;
 }
 
 // UX v3: visão geral enxuta: um próximo passo (com botão grande), a trilha do estudo e as tarefas recentes.
@@ -520,7 +546,7 @@ async function tabOverview(project, body) {
       next.open ? h("button", { type: "button", class: "primary big", onclick: () => showPipeline(next.open) }, next.button)
         : h("a", { class: "button primary big", href: next.href }, next.button)),
     h("ol", { class: "trail", "aria-label": "Andamento do estudo" },
-      pill(project.n_monomers, "unidades", project.n_monomers ? "done" : "now"), arrow(),
+      pill(project.n_monomers, project.n_monomers === 1 ? "unidade" : "unidades", project.n_monomers ? "done" : "now"), arrow(),
       pill(project.n_oligomers, "oligômeros", project.n_oligomers ? "done" : project.n_monomers ? "now" : ""), arrow(),
       pill(next.total ? `${next.done}/${next.total}` : "—", "cálculos", next.done && next.done === next.total ? "done" : project.n_oligomers ? "now" : ""), arrow(),
       pill(next.done ? "✓" : "—", "resultados", next.done ? "done" : "")),

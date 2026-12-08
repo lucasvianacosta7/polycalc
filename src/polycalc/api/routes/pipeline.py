@@ -87,22 +87,54 @@ def list_pipelines(request: Request, limit: int = 30):
         visible = access.visible_projects(user.user_uid if user else None).with_only_columns(Project.id)
         rows = s.scalars(select(PipelineRun).where(PipelineRun.project_id.in_(visible))
                          .order_by(PipelineRun.created_at.desc()).limit(limit))
-        return [P.pipeline_dict(p) for p in rows]
+        follow = P.follow_profiles(request.app.state.settings)
+        vigia = getattr(request.app.state, "watcher", None)
+        return [_with_follow(P.pipeline_dict(p), follow, vigia) for p in rows]
+
+
+def _with_follow(d: dict, profiles: dict[str, bool] | None, vigia) -> dict:
+    """R7 (G1): quem confere este envio, para a tela escolher o texto. ``profiles``: ``follow_profiles``. ``follow``:
+
+    - ``noprofile``: o perfil do envio não existe mais (ou a lista não pôde ser lida): nada confere (Venustas, #57 r2);
+    - ``off``: sem vigia (``POLYCALC_WATCH_SECONDS=0``): nem o seguimento nem o e-mail ou a reserva da fila rodam;
+    - ``queue``: com fila: e-mail da fila ou consulta automática, se estiverem ligados;
+    - ``auto``: perfil sem fila e o vigia o segue sozinho;
+    - ``stopped``: sem fila, mas o vigia parou depois de um erro (volta com Atualizar andamento ou ao reabrir o app);
+    - ``None``: não é envio ao computador de cálculo.
+
+    ``auto_follow`` fica para quem só quer saber se o PolyCalc segue sozinho."""
+    if d["mode"] != "remote":
+        state = None
+    elif profiles is None or d["profile_name"] not in profiles:
+        state = "noprofile"
+    elif vigia is None:
+        state = "off"  # Venustas (#57 r2): sem vigia, ligar o e-mail ou a consulta da fila não adianta
+    elif not profiles[d["profile_name"]]:
+        state = "queue"
+    else:
+        state = "stopped" if vigia.is_stopped(d["uid"]) else "auto"
+    return {**d, "follow": state, "auto_follow": state == "auto"}
 
 
 @router.get("/pipeline/{uid}")
 def get_pipeline(uid: str, request: Request):
     with request.app.state.db.session() as s:
         p = P.get_pipeline(s, uid)
-        return {**P.pipeline_dict(p), "run_warnings": P.run_warnings(s, p)}
+        follow = P.follow_profiles(request.app.state.settings)
+        vigia = getattr(request.app.state, "watcher", None)
+        return {**_with_follow(P.pipeline_dict(p), follow, vigia), "run_warnings": P.run_warnings(s, p)}
 
 
 @router.post("/pipeline/{uid}/refresh")
 def refresh(uid: str, request: Request):
     try:
-        return P.refresh_remote(request.app.state.db, request.app.state.settings, uid)
+        out = P.refresh_remote(request.app.state.db, request.app.state.settings, uid)
     except env.RemoteError as exc:
         raise ServiceError(str(exc), code="REMOTE_ERROR") from exc
+    vigia = getattr(request.app.state, "watcher", None)
+    if vigia is not None and not out.get("busy"):
+        vigia.resume(uid)  # R7 (G1): atualizado à mão com sucesso, o seguimento automático volta
+    return out
 
 
 @router.get("/pipeline/{uid}/diagnosis")
