@@ -723,3 +723,10 @@ def test_leigo_r2_new_calculation_screen_opens_and_takes_typing(tmp_path):
     assert out["oldDraft"] == {"quad": True, "vipea": False}
     assert out["newDraft"] == {"quad": False, "vipea": False}
     assert out["sent"] == {"banner": False, "changed": True}   # R4, item 5: rascunho de cálculo já enviado não volta
+
+
+def test_r7_m3_send_window_badge_and_stage_cells(ux2_pipeline):
+    """R7 (M3): na janela, o selo é o rótulo do envio e a etapa que não rodou é "Aguardando", sem esconder falha nem pulada."""
+    m3 = ux2_pipeline["m3"]
+    assert m3["badge"] == "Calculando no computador de cálculo"
+    assert {"Aguardando", "Falhou", "Pulada"} <= set(m3["cells"]) and "Na fila" not in m3["cells"]

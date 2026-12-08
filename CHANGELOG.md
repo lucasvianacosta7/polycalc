@@ -124,9 +124,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   e diz em que pé está o cálculo, também quando não está mais lá ("não confirmado, pode estar rodando", "não
   começou", "falhou", "concluído", "concluído com ressalva"; antes, só "Concluído"). Cálculos, Acompanhamento e Dados
   mostram o cálculo no computador de cálculo, com o botão para abrir o envio e como conferir se já terminou; Dados diz
-  que ele está calculando, em vez de mandar rodar de novo. O cartão e as células do envio se releem a cada 30 s, sem
-  redesenhar a aba, e somem quando ele termina; a Visão geral se redesenha quando o rótulo muda, e a frase do próximo
-  passo começa pelo mesmo rótulo. Acompanhamento diz "Aguardando" em vez de "Na fila".
+  que ele está calculando, em vez de mandar rodar de novo; quando ele termina com a aba aberta, diz "Cálculo concluído:
+  recarregue a página para ver." (ou "O cálculo falhou."), e com o envio sem confirmação, "Envio não confirmado, pode
+  estar rodando.", sempre com "Abrir o envio". O cartão e as células do envio se releem a cada 30 s (só a leitura
+  mais nova vale; com a aba do navegador escondida, não leem), sem redesenhar a aba nem perder o foco, e somem quando
+  ele termina; a Visão geral se redesenha quando o rótulo de qualquer envio do estudo muda, e a frase do próximo
+  passo começa pelo mesmo rótulo; Resultados com gráficos não volta ao começo. Acompanhamento diz "Aguardando" em vez
+  de "Na fila".
 - Resultado que chega sozinho (R7, G1): num computador de cálculo sem fila, o PolyCalc segue o envio com a janela
   fechada. O vigia consulta a máquina com intervalo que cresce com a idade do envio (um décimo dela, de 1 a 15 min),
   baixa e importa quando termina. As travas são as da janela: para no primeiro erro que não seja "fora do ar" e

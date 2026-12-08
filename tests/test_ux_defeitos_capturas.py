@@ -81,4 +81,4 @@ def test_datasets_missing_result_is_a_link_to_where_it_is_made():
     assert re.search(r'h\("a", \{ class: "small", href \}', fn)
     for target in ("/oligomers`", '"#/"', "/calculations`"):
         assert target in fn
-    assert "missingResultLink(m, project, sends)" in js   # R7 (M2): com o envio em andamento, não manda rodar de novo
+    assert "missingResultLink(m, project, sends, pipes)" in js   # R7 (M2): com o envio em andamento, não manda rodar de novo

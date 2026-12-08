@@ -983,9 +983,15 @@ export function liveSendsBlock(projectUid, pipes, { pollers, get = (u) => api.ge
   };
   draw(pipes);
   if (!sig || !pollers) return host;
+  let reading = 0;  // a leitura mais nova vence: uma resposta atrasada não desenha estado velho
   const id = setInterval(async () => {
     if (!host.isConnected) { clearInterval(id); pollers.delete(id); return; }
-    try { draw(await get("/api/pipeline?limit=50")); } catch { return; }
+    if (document.visibilityState === "hidden") return;  // aba do navegador escondida: não lê
+    const mine = ++reading;
+    let all;
+    try { all = await get("/api/pipeline?limit=50"); } catch { return; }
+    if (mine !== reading || !host.isConnected) return;
+    draw(all);
     if (!sig) { clearInterval(id); pollers.delete(id); }
   }, every);
   pollers.add(id);

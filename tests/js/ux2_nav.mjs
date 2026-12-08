@@ -64,7 +64,10 @@ class Element extends Node {
   dispatchEvent(ev) { (this.listeners[ev.type] || []).forEach((fn) => fn(ev)); }
   closest() { return new Element("div"); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  contains(el) { return walk(this).includes(el); }
   querySelectorAll(sel) {
+    const df = /^\[data-focus="(.+)"\]$/.exec(sel);
+    if (df) return walk(this).filter((e) => e.getAttribute("data-focus") === df[1]);
     if (sel === ".sidenav a") return walk(this).filter((e) => e.tagName === "a" && e.dataset.nav);
     if (sel === "a") return walk(this).filter((e) => e.tagName === "a");
     if (sel === "button") return walk(this).filter((e) => e.tagName === "button");
@@ -197,7 +200,8 @@ function respond(url, method = "GET") {
   apiCalls.push(`${method} ${url}`);
   if (url === "/api/health") return { version: "1.2.0", os: "linux", local_script: "bash", rdkit: { available: true, version: "2024" }, mordred: { available: true, version: "1.2" } };
   if (url === "/api/auth/me") return { uid: "USR-1", name: "Pesquisador", email: "pesq@exemplo.edu" };
-  if (url === "/api/modules") return [{ id: "xtb", name: "xTB", mode: "import", summary: "xTB", explanation: "xTB" }];
+  if (url === "/api/modules") return [{ id: "xtb", name: "xTB", mode: "import", summary: "xTB", explanation: "xTB" },
+    { id: "md", name: "MD", mode: "compute", summary: "MD", explanation: "MD" }];
   if (url === "/api/notifications") return [];
   if (url === "/api/projects") return [PROJECT];
   if (url === "/api/projects/PRJ-SINT1") return PROJECT;
@@ -331,10 +335,12 @@ const sendStates = {
   outroEstudo: lastSendState([pipe({ status: "failed", project_uid: "Q" })], "P"),
 };
 // R7 (M1, M2, M3): um estado só do envio no computador de cálculo, em todas as telas do estudo. Dados sintéticos.
-const { sendStatusLabel } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
+const { sendStatusLabel, liveSends } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
 const sendLabels = Object.fromEntries(Object.entries({
   semFila: pipe({ status: "submitted", remote_job_id: "321", follow: "auto", auto_follow: true }),
   semFilaParado: pipe({ status: "submitted", remote_job_id: "321", follow: "stopped", auto_follow: false }),
+  semVigia: pipe({ status: "submitted", remote_job_id: "321", follow: "off", auto_follow: false }),
+  semCampo: pipe({ status: "submitted", remote_job_id: "321" }),
   comFila: pipe({ status: "submitted", remote_job_id: "4242", follow: "queue", auto_follow: false }),
   rodando: pipe({ status: "running", remote_job_id: "4242", follow: "queue", auto_follow: false }),
   trazendo: pipe({ status: "collecting", remote_job_id: "321", follow: "auto", auto_follow: true }),
@@ -342,9 +348,12 @@ const sendLabels = Object.fromEntries(Object.entries({
   semJob: pipe({ status: "submitted" }),
   local: pipe({ status: "running", mode: "local", remote_job_id: null }),
 }).map(([k, v]) => [k, sendStatusLabel(v)]));
+const liveFilter = liveSends([pipe({ uid: "A", status: "running", remote_job_id: "1" }),
+  pipe({ uid: "B", status: "running", remote_job_id: "1", project_uid: "Q" }), pipe({ uid: "C", status: "completed", remote_job_id: "1" }),
+  pipe({ uid: "D", status: "running", mode: "local" })], "P").map((p) => p.uid);
 const LIVE = { uid: "PIPE-LIVE", name: "Polímero vivo", project_uid: "PRJ-SINT1", mode: "remote", status: "running",
   remote_job_id: "321", follow: "auto", auto_follow: true, job_uid: "JOB-LIVE", enabled_stages: ["ff", "xtb", "stda"], errors: [], warnings: [],
-  run_uids: [], stage_status: { P_N1: { ff: "completed", xtb: "running", stda: "pending" } }, created_at: "2026-12-02T00:00:00Z" };
+  run_uids: [], stage_status: { P_N1: { ff: "completed", xtb: "running", stda: "pending", dft: "failed", tddft: "skipped" } }, created_at: "2026-12-02T00:00:00Z" };
 PIPE_LIST = [LIVE, PIPE_FAIL];
 JOBS = [{ uid: "JOB-LIVE", kind: "pipeline", status: "completed", progress: 3, total: 3, message: "", created_at: "2026-12-02T00:00:00Z" }];
 const livePages = {};
@@ -370,13 +379,24 @@ globalThis.setInterval = realLiveInterval;
   box.checked = !box.checked;
   const mark = box.checked;
   const tick = async () => { for (const [fn] of liveTicks["#/p/PRJ-SINT1/data"]) await fn(); await settle(); };
+  const cell = find(appEl, (e) => e.getAttribute("data-focus") === "send:xtb")[0];
+  cell?.focus();
   PIPE_LIST = [{ ...LIVE, status: "collecting" }, PIPE_FAIL];
   await tick();
   const collecting = appEl.textContent;
+  const focused = document.activeElement;
+  const cellFocus = !!cell && focused !== cell && appEl.contains(focused) && focused.getAttribute("data-focus") === "send:xtb";
+  document.activeElement = null;
   PIPE_LIST = [{ ...LIVE, status: "completed" }, PIPE_FAIL];
   await tick();
   livePages.dataLive = { every: liveTicks["#/p/PRJ-SINT1/data"].map(([, ms]) => ms), collecting, done: appEl.textContent,
-    kept: box.isConnected && box.checked === mark };
+    kept: box.isConnected && box.checked === mark, cellFocus };
+  // Venustas (#59 r2): envio sem confirmação (pode estar rodando) também não manda rodar de novo; leva ao envio.
+  PIPE_LIST = [{ ...LIVE, status: "failed", remote_job_id: null, errors: ["Não consegui confirmar o início em calc: sem resposta"] }, PIPE_FAIL];
+  globalThis.location.hash = "#/p/PRJ-SINT1/data";
+  await route();
+  await settle(); await settle();
+  livePages.dataLive.unconfirmed = appEl.textContent;
 }
 PIPE_LIST = [PIPE_FAIL]; JOBS = [];
 const { liveSendsCard, liveSendsBlock } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
@@ -389,14 +409,24 @@ livePages.block = await (async () => {
   let answer = [LIVE];
   const host = liveSendsBlock("PRJ-SINT1", [LIVE], { pollers, get: async () => answer, onChange: (now) => changes.push(now.length) });
   appEl.replaceChildren(host);
+  const registered = pollers.has(91);
   const seen = [host.textContent];
   await ticks[0](); seen.push(host.textContent);
+  const before = find(host, (e) => e.getAttribute("data-focus") === "send:PIPE-LIVE")[0];
+  before.focus();
   answer = [{ ...LIVE, status: "collecting" }]; await ticks[0](); seen.push(host.textContent);
+  const after = document.activeElement;
+  const focusKept = after !== before && host.contains(after) && after.getAttribute("data-focus") === "send:PIPE-LIVE";
+  document.activeElement = null;
   answer = [{ ...LIVE, status: "completed" }]; await ticks[0](); seen.push(host.textContent);
   const stopped = !pollers.has(91);
   const none = liveSendsBlock("PRJ-SINT1", [], { pollers, get: async () => answer });
+  let offReads = 0;
+  liveSendsBlock("PRJ-SINT1", [LIVE], { pollers, get: async () => { offReads += 1; return [LIVE]; } });  // nunca na tela
+  await ticks[ticks.length - 1]();
+  const offScreen = { reads: offReads, stopped: !pollers.has(91) };
   globalThis.setInterval = realI; globalThis.clearInterval = realC;
-  return { seen, changes, stopped, intervals: ticks.length, noneText: none.textContent };
+  return { seen, changes, stopped, intervals: ticks.length, noneText: none.textContent, registered, focusKept, offScreen };
 })();
 // Venustas (#59 r1, item 5): a tarefa diz como o cálculo ficou também fora do computador de cálculo.
 const { sendOutcome } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
@@ -448,7 +478,25 @@ const watch = await (async () => {
   await watchSend("P", () => { label.overview += 1; }, { get });
   await watchSend("P", () => { label.results += 1; }, { get, onLabel: () => false });
   answer = [pipe({ status: "running", remote_job_id: "4242", follow: "queue" })];
+  const clearedBefore = cleared.length;
   for (const [fn] of ticks.slice(-2)) await fn();
+  label.cleared = cleared.length - clearedBefore;  // Censor (#59 r2): a Visão geral limpa o laço antigo ao redesenhar
+  // Venustas (#59 r2): dois envios; o mais novo não muda e o antigo passa de fila a calculando (e depois termina): a
+  // Visão geral redesenha; Resultados com gráficos não. Com o mais novo já falhado, o antigo vivo ainda é olhado.
+  const OLD = { status: "submitted", remote_job_id: "1111", follow: "queue", uid: "PIPE-OLD", created_at: "2026-11-30T00:00:00Z" };
+  const NEW = { status: "running", remote_job_id: "2222", follow: "auto", uid: "PIPE-NEW", created_at: "2026-12-01T00:00:00Z" };
+  const two = { overview: 0, results: 0, afterFail: 0 };
+  answer = [pipe(NEW), pipe(OLD)];
+  await watchSend("P", () => { two.overview += 1; }, { get });
+  await watchSend("P", () => { two.results += 1; }, { get, onLabel: () => false });
+  answer = [pipe(NEW), pipe({ ...OLD, status: "running" })];
+  for (const [fn] of ticks.slice(-2)) await fn();
+  answer = [pipe({ ...NEW, status: "failed" }), pipe(OLD)];
+  const failedNewest = await watchSend("P", () => { two.afterFail += 1; }, { get });
+  answer = [pipe({ ...NEW, status: "failed" }), pipe({ ...OLD, status: "completed" })];
+  if (failedNewest) await ticks[ticks.length - 1][0]();
+  two.watchedOld = failedNewest !== null;
+  label.two = two;
   // Censor (#57 r1): trocar de tela durante a 1ª leitura não deixa um laço que redesenha o estudo antigo.
   const before = ticks.length, hashBefore = globalThis.location.hash;
   const movedAway = await watchSend("P", () => {}, { get: async () => { globalThis.location.hash = "#/outra"; return running; } });
@@ -461,7 +509,7 @@ const watch = await (async () => {
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
 console.log(JSON.stringify({
-  tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
+  tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, liveFilter, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

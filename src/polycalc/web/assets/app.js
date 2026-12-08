@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
 import { strongestState, tabAnalysis, viewBenchmark } from "./analysis.js";
 import { diagnosisSection } from "./diagnosis.js";
-import { lastSendState, liveSends, sendOutcome, sendStatusLabel } from "./states.js";
+import { lastSendState, liveSends, sendOutcome, sendStatusLabel, sendUnconfirmed } from "./states.js";
 import { tabTracking } from "./tracking.js";
 import { updatesCard } from "./updates.js";
 import { viewLight } from "./light.js";
@@ -478,7 +478,7 @@ async function viewProject(uid, id = "overview") {
   // só no estado vazio, para não desfazer os gráficos escolhidos.
   if (["overview", "results"].includes(sub || tab)) {
     watchSend(project.uid, () => viewProject(uid, id),
-      { onLabel: (sub || tab) === "overview" ? () => true : () => !!body.querySelector?.(".empty") });
+      { onLabel: (sub || tab) === "overview" ? () => true : () => !!body.querySelector?.(":scope > .empty") });  // Venustas (#59 r2): não os vazios dos gráficos
   }
 }
 
@@ -490,15 +490,21 @@ async function viewProject(uid, id = "overview") {
 // deixava um laço que redesenhava o estudo antigo por cima da tela nova).
 export const SEND_WATCH_MS = 30000;
 export async function watchSend(projectUid, redraw, { get = (u) => api.get(u), every = SEND_WATCH_MS, onLabel = () => true } = {}) {
-  const read = () => get("/api/pipeline?limit=50").then((pipes) => lastSendState(pipes, projectUid)).catch(() => undefined);
+  // Venustas (#59 r2): olha também os outros envios do estudo no computador de cálculo (a tarefa de um envio antigo
+  // ficava "no computador de cálculo" depois de ele terminar, quando o mais novo não mudava).
+  const read = () => get("/api/pipeline?limit=50").then((pipes) => ({ last: lastSendState(pipes, projectUid),
+    all: liveSends(pipes, projectUid).map((p) => `${p.uid}:${sendStatusLabel(p)}`).join("|") })).catch(() => undefined);
   const hash = location.hash;
   const first = await read();
-  if (first?.kind !== "remote" || location.hash !== hash) return null;
+  if (!first || (first.last?.kind !== "remote" && !first.all) || location.hash !== hash) return null;
   const id = setInterval(async () => {
     const now = await read();
     if (now === undefined) return;  // sem resposta
-    // Mesmo envio ainda no computador de cálculo: só redesenha se a frase mudou (rótulo ou quem confere) e a tela quer.
-    if (now?.kind === "remote" && now.uid === first.uid && (now.note === first.note || !onLabel())) return;
+    // O envio mais novo saiu do computador de cálculo: redesenha sempre. Outra mudança (rótulo, quem confere, outro
+    // envio): só se a tela quer (Resultados com gráficos não volta ao começo por causa de uma frase).
+    const finished = first.last?.kind === "remote" && !(now.last?.kind === "remote" && now.last.uid === first.last.uid);
+    const changed = finished || now.all !== first.all || now.last?.note !== first.last?.note;
+    if (!changed || (!finished && !onLabel())) return;
     const modal = document.getElementById("modal");
     if (modal && !modal.hidden) return;  // janela do envio aberta: redesenha depois
     clearInterval(id);
@@ -578,7 +584,7 @@ function jobsTable(jobs, pipes = []) {
     { label: "Progresso", render: (j) => h("div", {}, h("div", { class: "progress" }, h("span", { style: { width: `${j.total ? (100 * j.progress) / j.total : (j.status === "completed" ? 100 : 0)}%` } })),
       h("div", { class: "small muted" }, `${j.progress}/${j.total || "?"} ${hidePaths(j.message || "")}`)) },
     { label: "Início", render: (j) => fmtDate(j.created_at) },
-    { label: "", render: (j) => h("button", { class: "ghost small", onclick: () => showJob(j) }, "log") },
+    { label: "", render: (j) => h("button", { class: "ghost small", "data-focus": `log:${j.uid}`, onclick: () => showJob(j) }, "log") },
   ], jobs, { empty: "Nenhuma tarefa ainda." });
 }
 
@@ -1011,7 +1017,7 @@ async function tabCalculations(project, body) {
   // releem sozinhos; o resto da aba (filtro, importação) fica como está.
   const tasksHost = h("div", {}, jobsTable(jobs.slice(0, 8), pipes));
   mount(body,
-    liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => mount(tasksHost, jobsTable(jobs.slice(0, 8), all)) }),
+    liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (_s, all) => keepFocus(tasksHost, () => mount(tasksHost, jobsTable(jobs.slice(0, 8), all))) }),
     h("h3", {}, "Módulos disponíveis"), catalog,
     h("div", { class: "grid two", style: { marginTop: "18px" } }, importCard,
       h("div", { class: "card" }, h("h2", {}, "Tarefas"), tasksHost)),
@@ -1103,7 +1109,7 @@ async function showRun(uid) {
 // Descritores saem da aba Oligômeros; o resto que o PolyCalc calcula roda pelo Novo cálculo; o importado vem da aba Cálculos.
 // Etapas quânticas (xTB, sTDA, DFT, TD-DFT) têm os dois caminhos: rodar pelo pipeline ou importar saída já calculada.
 // Revisão de UX: cada link leva o nome do módulo no aria-label (as linhas repetem o mesmo texto de link).
-function missingResultLink(m, project, sends = []) {
+function missingResultLink(m, project, sends = [], pipes = [], ended = null) {
   const link = (href, text) => {
     const a = h("a", { class: "small", href }, `${text} →`);
     a.setAttribute("aria-label", `${text}: ${m.name}`);
@@ -1120,6 +1126,17 @@ function missingResultLink(m, project, sends = []) {
       h("button", { type: "button", class: "link small", "aria-label": `Abrir o envio: ${m.name}`, "data-focus": `send:${m.id}`,
         onclick: () => showPipeline(running.uid) }, "Abrir o envio"));
   }
+  // Venustas (#59 r2): envio sem confirmação (pode estar rodando) ou que terminou com a aba aberta (o resultado pode já
+  // ter chegado): não manda rodar de novo; leva ao envio.
+  const unsure = pipes.find((p) => p.project_uid === project.uid && sendUnconfirmed(p) && (p.enabled_stages || []).includes(m.id));
+  const other = unsure || ended;
+  if (other) {
+    const text = unsure ? "Envio não confirmado, pode estar rodando." : other.status === "failed" ? "O cálculo falhou."
+      : `Cálculo ${sendOutcome(other)}: recarregue a página para ver.`;
+    return h("span", { class: "row small" }, text,
+      h("button", { type: "button", class: "link small", "aria-label": `Abrir o envio: ${m.name}`, "data-focus": `send:${m.id}`,
+        onclick: () => showPipeline(other.uid) }, "Abrir o envio"));
+  }
   if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
 }
@@ -1133,8 +1150,17 @@ async function tabDatasets(project, body) {
   // Venustas (#59 r1): o cartão e as células "Calculando…: Abrir o envio" se releem sozinhos; o que a pessoa marcou
   // nesta aba (módulos, N, colunas) não é redesenhado.
   const linkHosts = [];
-  const sendsBlock = liveSendsBlock(project.uid, pipes, { pollers: state.pollers,
-    onChange: (now) => linkHosts.forEach(([m, host]) => keepFocus(host, () => mount(host, missingResultLink(m, project, now)))) });
+  // Envio que terminou com a aba aberta: o resultado pode ter chegado e a aba não sabe; não manda rodar de novo
+  // (Censor e Venustas, #59 r2). ``seen``: módulo → o envio que a célula estava mostrando.
+  const seen = new Map();
+  const liveFor = (list, m) => list.find((p) => (p.enabled_stages || []).includes(m.id));
+  const sendsBlock = liveSendsBlock(project.uid, pipes, { pollers: state.pollers, onChange: (now, all) =>
+    linkHosts.forEach(([m, host]) => {
+      const live = liveFor(now, m);
+      if (live) seen.set(m.id, live.uid);
+      const ended = live ? null : all.find((p) => p.uid === seen.get(m.id)) || null;
+      keepFocus(host, () => mount(host, missingResultLink(m, project, now, all, ended)));
+    }) });
   const usable = state.modules.filter((m) => m.mode !== "planned");
   const modeOligo = h("input", { type: "radio", name: "mode", value: "oligomer", checked: true });
   const modePoly = h("input", { type: "radio", name: "mode", value: "polymer" });
@@ -1153,7 +1179,9 @@ async function tabDatasets(project, body) {
   const alertsHost = h("div");
 
   const linkCell = (m) => {
-    const host = h("span", {}, missingResultLink(m, project, sends));
+    const live = liveFor(sends, m);
+    if (live) seen.set(m.id, live.uid);
+    const host = h("span", {}, missingResultLink(m, project, sends, pipes));
     linkHosts.push([m, host]);
     return host;
   };
