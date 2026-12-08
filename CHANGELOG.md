@@ -121,7 +121,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   dele) usa todos os estados e que as colunas terminadas em `_in_window`, das tabelas montadas em Dados, usam só
   250–1200 nm, e que nos tamanhos pequenos os dois podem diferir. Em Dados, a nota só aparece quando o estudo tem
   espectro. No XLSX, o dicionário de colunas ganha a descrição de cada uma (todas as `_in_window` com a faixa) e a
-  aba "sobre" ganha a linha `lambda_max`. Nenhuma definição nem nome de coluna mudou.
+  aba "sobre" ganha a linha `lambda_max`. Na lista de datasets exportados, um dataset com espectro
+  traz, ao lado de "CSV · XLSX", o aviso de que a faixa e o dicionário estão no XLSX (abas colunas e sobre). Nenhuma definição nem nome de coluna mudou.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):
   - "Atualizar andamento" também numa execução marcada "Falhou" no envio, junto do aviso. O PolyCalc confere na máquina:
     se o pacote está lá e começou, a execução volta a ser acompanhada e os resultados vêm sem enviar de novo; se não

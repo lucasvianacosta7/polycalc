@@ -1072,6 +1072,11 @@ function missingResultLink(m, project) {
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
 }
 
+// R7 (M7): o dataset tem colunas de espectro (sTDA ou TD-DFT), e só então as colunas _in_window e a faixa entram nele.
+export function hasSpectrum(d) {
+  return ((d && d.config && d.config.modules) || []).some((m) => ["stda", "tddft"].includes(m && m.module));
+}
+
 async function tabDatasets(project, body) {
   const [datasets, protocols, monomers] = await Promise.all([
     api.get(`/api/projects/${project.uid}/datasets`), api.get(`/api/projects/${project.uid}/protocols`), api.get(`/api/projects/${project.uid}/monomers`),
@@ -1227,7 +1232,9 @@ async function tabDatasets(project, body) {
         table([
           { label: "Dataset", render: (d) => h("div", {}, h("strong", {}, d.name), h("div", { class: "mono small muted" }, d.uid)) },
           { label: "Tamanho", class: "num", render: (d) => `${d.n_rows} × ${d.n_columns}` },
-          { label: "Arquivos", render: (d) => h("span", {}, h("a", { href: `/api/datasets/${d.uid}/download/csv` }, "CSV"), " · ", h("a", { href: `/api/datasets/${d.uid}/download/xlsx` }, "XLSX")) },
+          { label: "Arquivos", render: (d) => h("span", {}, h("a", { href: `/api/datasets/${d.uid}/download/csv` }, "CSV"), " · ", h("a", { href: `/api/datasets/${d.uid}/download/xlsx` }, "XLSX"),
+            // R7 (M7), decisão do Nexus (opção c): o CSV não leva a faixa nem o dicionário; quem baixa só ele precisa saber onde estão.
+            hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, "A faixa e o dicionário estão no XLSX (abas colunas e sobre).") : null) },
           { label: "Data", render: (d) => fmtDate(d.created_at) },
         ], datasets, { empty: "Nenhum dataset exportado." }))),
     h("div", { class: "card" }, h("h2", {}, "Pré-visualização"), alertsHost, previewHost, columnsHost));

@@ -128,4 +128,7 @@ def test_data_note_only_when_the_study_has_a_spectrum():
     root = Path(__file__).resolve().parent
     out = subprocess.run([node, str(root / "js" / "ux2_nav.mjs"), str(root.parent / "src" / "polycalc" / "web")],
                          capture_output=True, text=True, check=True, timeout=120)
-    assert json.loads(out.stdout)["dataNote"] == {"sem": False, "com": True}
+    result = json.loads(out.stdout)
+    assert result["dataNote"] == {"sem": False, "com": True}
+    # Nexus (M7, opção c): ao lado de "CSV · XLSX", o aviso de onde estão a faixa e o dicionário, só em dataset com espectro.
+    assert result["xlsxNote"] == {"sem": False, "com": True, "stda": True, "semConfig": False}

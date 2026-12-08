@@ -206,7 +206,7 @@ function respond(url, method = "GET") {
   if (url === "/api/monomers/MON-SINT1") return MONOMER;
   if (url === "/api/projects/PRJ-SINT1/oligomers") return MONOMER.oligomers.map((o) => ({ ...o, polymer: MONOMER.name, variant: "full", warnings: [], inchikey_status: "ok" }));
   if (url === "/api/import-patterns") return Object.fromEntries(["", "xtb", "stda", "dft", "tddft"].map((m) => [m, { pattern: "*/*.out", expected_files: ["saida.out"] }]));
-  if (url === "/api/projects/PRJ-SINT1/datasets") return [];
+  if (url === "/api/projects/PRJ-SINT1/datasets") return DATASETS;
   if (url === "/api/projects/PRJ-SINT1/protocols") return PROTOCOLS;
   if (url.startsWith("/api/projects/PRJ-SINT1/tracking") || url === "/api/projects/PRJ-SINT1/plans/summary") return [];
   if (url === "/api/structures/preview") return { valid: false, error: { message: "preview sintético" } };
@@ -262,7 +262,8 @@ const testHashes = [
 ];
 
 const results = {};
-var PROTOCOLS = {};  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
+var PROTOCOLS = {};
+var DATASETS = [];  // R7 (M7, opção c do Nexus): datasets exportados (sintéticos)  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
 for (const hash of testHashes) {
   globalThis.location.hash = hash;
   await route();
@@ -340,8 +341,19 @@ for (const [k, prot] of [["sem", {}], ["com", { stda: [{ protocol: "sTDA sintét
   dataNote[k] = appEl.textContent.includes("as colunas terminadas em _in_window");
 }
 PROTOCOLS = {};
+// R7 (M7, opção c do Nexus): ao lado de "CSV · XLSX", o aviso de onde estão a faixa e o dicionário, só em dataset com espectro.
+const xlsxNote = {};
+const XLSX_NOTE = "A faixa e o dicionário estão no XLSX (abas colunas e sobre).";
+for (const [k, modules] of [["sem", [{ module: "xtb" }]], ["com", [{ module: "xtb" }, { module: "tddft" }]], ["stda", [{ module: "stda" }]], ["semConfig", null]]) {
+  DATASETS = [{ uid: "DS-SINT1", name: "sintético", n_rows: 2, n_columns: 3, created_at: "2026-12-01T10:00:00Z", config: modules ? { modules } : null }];
+  globalThis.location.hash = "#/p/PRJ-SINT1/datasets";
+  await route();
+  await settle(); await settle();
+  xlsxNote[k] = appEl.textContent.includes(XLSX_NOTE);
+}
+DATASETS = [];
 console.log(JSON.stringify({
-  dataNote,
+  dataNote, xlsxNote,
   tabMap, nextSteps, progress, sendStates, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
