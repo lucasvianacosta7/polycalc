@@ -199,3 +199,58 @@ def test_paramiko_unable_to_connect_is_offline(settings, package, monkeypatch):
     with pytest.raises(env.RemoteError) as caught:
         P._submit_remote(None, settings, "PIPE-X", package, "calc", None)
     assert str(caught.value).startswith("Computador de cálculo fora do ar") and "maquina.exemplo" not in str(caught.value)
+
+
+# ---------------------------------------------------------------- R6: início sem fila que não volta
+
+
+def test_r6_no_queue_launch_returns_at_once_even_while_run_sh_is_running(tmp_path):
+    """R6 (Venustas): o comando de início segurava o canal do ssh até o run.sh acabar e estourava os 120 s. A linha nova
+    redireciona entrada, saída e erro, põe só o run.sh no fundo e roda em sh -c (o shell de login pode ser csh)."""
+    import shlex
+    import shutil
+    import time
+
+    (tmp_path / "run.sh").write_text("sleep 5\necho fim\n")
+    line = P.nohup_command(shlex.quote(str(tmp_path)), {"binaries": {"XTB": "/opt/bin/xtb"}, "env_exports": "A=1"})
+    assert line.startswith("sh -c ") and "< /dev/null" in line and "|| exit 1" in line
+    for shell in [s for s in ("bash", "zsh", "dash", "tcsh") if shutil.which(s)]:
+        start = time.monotonic()
+        run = subprocess.run([shell, "-c", line], capture_output=True, text=True, timeout=10, stdin=subprocess.PIPE)
+        assert time.monotonic() - start < 3, shell
+        assert run.returncode == 0 and run.stdout.strip().isdigit(), (shell, run.stdout, run.stderr)
+
+
+class _SlowConn(_Conn):
+    """Primeiro comando (o início) estoura o tempo; a conferência devolve o status dado."""
+
+    def __init__(self, status: str):
+        super().__init__()
+        self.status = status
+
+    def run(self, command, timeout=120):
+        self.commands.append(command)
+        if len(self.commands) == 1:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return 0, self.status, ""
+
+
+def test_r6_launch_timeout_but_package_started_counts_as_submitted(settings, package, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(P, "_set", lambda db, uid, **f: seen.update(f))
+    P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_SlowConn("running\n"))
+    assert seen["status"] == "submitted" and seen["remote_job_id"] == "iniciado" and seen["remote_dir"]
+
+
+def test_r6_launch_timeout_and_package_not_started_is_a_clear_failure(settings, package):
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_SlowConn(""))
+    assert "não confirmou o início" in str(caught.value) and "calc" in str(caught.value)
+
+
+def test_r6_queue_timeout_warns_the_job_may_have_been_accepted(settings, package):
+    profile = env.get_profile(settings, "calc")
+    env.save_profile(settings, {**profile, "scheduler": "slurm"})
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_SlowConn(""))
+    assert "pode ter sido aceito" in str(caught.value) and "squeue" in str(caught.value)

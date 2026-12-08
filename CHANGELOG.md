@@ -117,6 +117,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Envio sem fila (R6): o comando que inicia o run.sh segurava o canal do ssh e estourava o tempo, e o cálculo ficava
+  "Falhou" com o pacote já rodando. Agora o run.sh sai com entrada, saída e erro redirecionados, dentro de `sh -c`; se
+  o início não responder a tempo, o PolyCalc confere se o pacote começou antes de declarar falha (com fila, avisa que o
+  job pode ter sido aceito). A pasta remota fica gravada assim que o pacote é enviado.
+- Privacidade (R6): mensagens das tarefas (Visão geral, Cálculos, varredura) e notas do plano passam pelo mesmo filtro
+  das outras telas; IP solto também some.
 - Privacidade nas telas (R5): a ficha da execução (pasta, arquivos, parâmetros, metadados, avisos), a janela do cálculo,
   o acompanhamento, o diagnóstico, o log e o campo do pacote não mostram /Users/<nome>, /home/<usuário> nem
   C:\\Users\\<nome>: o caminho aparece da pasta do pacote (PIPE-…) em diante, ou só o nome do arquivo; usuário@host

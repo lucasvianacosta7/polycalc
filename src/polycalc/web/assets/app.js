@@ -531,14 +531,14 @@ function jobsTable(jobs) {
     { label: "Tarefa", render: (j) => h("span", {}, j.kind, h("div", { class: "muted small mono" }, j.uid)) },
     { label: "Status", render: (j) => badge(j.status) },
     { label: "Progresso", render: (j) => h("div", {}, h("div", { class: "progress" }, h("span", { style: { width: `${j.total ? (100 * j.progress) / j.total : (j.status === "completed" ? 100 : 0)}%` } })),
-      h("div", { class: "small muted" }, `${j.progress}/${j.total || "?"} ${j.message || ""}`)) },
+      h("div", { class: "small muted" }, `${j.progress}/${j.total || "?"} ${hidePaths(j.message || "")}`)) },
     { label: "Início", render: (j) => fmtDate(j.created_at) },
     { label: "", render: (j) => h("button", { class: "ghost small", onclick: () => showJob(j) }, "log") },
   ], jobs, { empty: "Nenhuma tarefa ainda." });
 }
 
 function showJob(job) {
-  openModal(h("h2", {}, `Tarefa ${job.uid}`), h("p", {}, badge(job.status), " ", job.kind, " · ", job.message || ""),
+  openModal(h("h2", {}, `Tarefa ${job.uid}`), h("p", {}, badge(job.status), " ", job.kind, " · ", hidePaths(job.message || "")),
     logViewer(job.log || []));
 }
 
@@ -547,7 +547,7 @@ function watchJob(jobUid, onDone) {
     try {
       const job = await api.get(`/api/jobs/${jobUid}`);
       const el = document.getElementById(`job-${jobUid}`);
-      if (el) mount(el, h("div", { class: "row small" }, badge(job.status), `${job.progress}/${job.total || "?"}`, h("span", { class: "muted" }, job.message || "")),
+      if (el) mount(el, h("div", { class: "row small" }, badge(job.status), `${job.progress}/${job.total || "?"}`, h("span", { class: "muted" }, hidePaths(job.message || ""))),
         h("div", { class: "progress", style: { marginTop: "4px" } }, h("span", { style: { width: `${job.total ? (100 * job.progress) / job.total : 0}%` } })));
       if (!["queued", "running"].includes(job.status)) {
         clearInterval(id);

@@ -70,7 +70,7 @@ function calcItem(item, filter, ctx) {
     h("tbody", {}, rows.map(line))));
   return h("div", { class: "card plan-item" },
     h("h3", {}, title),
-    item.message ? h("div", { class: "callout warn small" }, item.message) : null,
+    item.message ? h("div", { class: "callout warn small" }, hidePaths(item.message)) : null,
     rows.length ? grid : h("p", { class: "muted small" }, filter === "failed" ? "Nenhuma falha neste item." : "Nada pendente neste item."));
 }
 

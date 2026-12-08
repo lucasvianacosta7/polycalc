@@ -191,6 +191,8 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
 const HOME_DIR = /(?<!https?:\/\/[^\s"'<>]{0,200})(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\](?:[^/\\\n"'<>:;,()=‘’“”]{1,64}(?=[/\\])|[^/\\\n"'<>:;,()=‘’“”]{1,64}$|[^/\\\s"'<>:;,()=‘’“”]+)/gi;
 const SEG = "[^\\s\"'()<>,;:[\\]/\\\\‘’“”]+";
 const ABS_PATH = new RegExp(`(^|[\\s"'=:,‘“]|\\((?=/(?:scratch|prj|work|data|mnt)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
+// R6 (Venustas): IP solto (ex.: "connect to host <IP> port 22") também some.
+const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g;
 const USER_AT_HOST = /(?<![A-Za-z0-9._\[@-])[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*/g;
 // Só extensões de arquivo conhecidas: "ana.souza" (login nome.sobrenome) não é arquivo (Venustas, #48 r3).
 const FILE_EXT = /\.(out|log|err|inp|xyz|gbw|csv|json|txt|sh|cube|png|zip|molden|hess|engrad|opt|exe|py|dat|toml)$/i;
@@ -208,7 +210,8 @@ export function hidePaths(text) {
   return String(text)
     .replace(HOME_DIR, "…")
     .replace(ABS_PATH, (_m, lead, p) => lead + shortPath(p))
-    .replace(USER_AT_HOST, "<usuário>@<computador de cálculo>");
+    .replace(USER_AT_HOST, "<usuário>@<computador de cálculo>")
+    .replace(IPV4, "<endereço IP>");
 }
 // Objeto para a tela (Parâmetros, Metadados): esconde valor por valor, antes de serializar (o JSON dobra as barras do
 // Windows) e sem tocar em SMILES, onde "/" é ligação dupla (Venustas, #48 r1).
