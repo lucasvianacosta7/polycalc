@@ -145,7 +145,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   das outras telas; IP solto também some.
 - λmax com uma definição só (R6, E-2): o resumo diz que é a transição mais forte entre todos os estados calculados,
   sem limite de faixa. Na ficha do sTDA e do TD-DFT, as linhas "na janela" escrevem a faixa (250–1200 nm, a dos
-  descritores) e a do λ traz o λmax do resumo, dizendo se ele cai fora da janela. Com N = 1 a ficha dizia só
+  descritores) e a do λ traz o λmax desta execução pela mesma regra do resumo, dizendo se ele cai fora da janela. Com N = 1 a ficha dizia só
   "ausente". Nenhuma definição mudou: só o que a tela escreve.
 - Privacidade nas telas (R5): a ficha da execução (pasta, arquivos, parâmetros, metadados, avisos), a janela do cálculo,
   o acompanhamento, o diagnóstico, o log e o campo do pacote não mostram /Users/<nome>, /home/<usuário> nem

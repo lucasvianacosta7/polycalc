@@ -1,7 +1,7 @@
 // PolyCalc — interface web (sem etapa de build).
 import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
-import { tabAnalysis, viewBenchmark } from "./analysis.js";
+import { strongestState, tabAnalysis, viewBenchmark } from "./analysis.js";
 import { diagnosisSection } from "./diagnosis.js";
 import { lastSendState } from "./states.js";
 import { tabTracking } from "./tracking.js";
@@ -986,17 +986,19 @@ const XTB_ORBITAL_NOTE = {
 };
 // R6 (E-2): λmax com uma definição só. O resumo usa a transição mais forte entre todos os estados; as linhas "_in_window"
 // da ficha são descritores da janela fixa de parsers/spectra.py (DEFAULT_SETTINGS) e ficavam "ausente" quando o pico
-// caía fora dela (ex.: N = 1 abaixo de 250 nm), sem dizer por quê. A ficha escreve a faixa e traz o λmax do resumo.
+// caía fora dela (ex.: N = 1 abaixo de 250 nm), sem dizer por quê. A ficha escreve a faixa e o λmax desta execução pela
+// regra do resumo (strongestState, a mesma função do cartão). Não diz "o λmax do resumo": o resumo pode mostrar outro
+// espectro do mesmo N (pickSpectrum prefere o TD-DFT ao sTDA; Censor, #54 r1).
 export const SPECTRUM_WINDOW_NM = [250, 1200];
 const WINDOW_KEYS = ["n_states_in_window", "strongest_state_in_window", "strongest_energy_eV_in_window", "strongest_wavelength_nm_in_window", "strongest_f_in_window"];
 function windowNote(key, states) {
   const [lo, hi] = SPECTRUM_WINDOW_NM;
   const only = `só estados entre ${lo} e ${hi} nm`;
   if (key !== "strongest_wavelength_nm_in_window") return only;
-  const best = (states || []).reduce((b, x) => ((x.oscillator_strength || 0) > (b?.oscillator_strength || 0) ? x : b), null);
-  if (!best || !Number.isFinite(best.wavelength_nm)) return `${only}; o λmax do resumo é a transição mais forte entre todos os estados`;
+  const best = strongestState(states);
+  if (!best || !Number.isFinite(best.wavelength_nm)) return `${only}; o λmax desta execução, pela regra do resumo, é a transição mais forte entre todos os estados`;
   const inside = best.wavelength_nm >= lo && best.wavelength_nm <= hi;
-  return `${only}; o λmax do resumo é a transição mais forte entre todos os estados: ${Math.round(best.wavelength_nm)} nm (estado ${best.state})${inside ? ", a mesma desta linha" : ", fora da janela"}`;
+  return `${only}; o λmax desta execução, pela regra do resumo (transição mais forte entre todos os estados): ${Math.round(best.wavelength_nm)} nm (estado ${best.state})${inside ? ", a mesma desta linha" : ", fora da janela"}`;
 }
 // Só com IP e EA de fato calculados: sem --vipea o parser grava as duas linhas vazias (Venustas, #49 r1). No xTB o
 // resumo usa só −IP, −EA e IP − EA (services/analysis.py); sem eles o xTB não entra no resumo, e a nota não aparece.
