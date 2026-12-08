@@ -145,10 +145,29 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   resultados ainda por trazer, pede Atualizar andamento se a frase não mudar. Com o vigia já consultando, o botão diz
   "Já estou conferindo". Cada consulta fecha a conexão que abriu (antes, a conexão por senha ficava aberta até sair do
   app).
+- Pontas da unidade (R7, G2): no passo 1, o PolyCalc sugere as pontas, com o botão "Usar as pontas sugeridas", e
+  mostra a prévia com 2 unidades ligadas. A sugestão fica na parte conjugada (anel aromático ou ligação dupla ou
+  tripla; carbonila não conta): primeiro as posições 2 e 5 de um anel aromático de 5 membros com heteroátomo, depois o
+  par mais afastado, e a simetria desempata (fluoreno e carbazol: 2 e 7, em qualquer ordem do SMILES). Unidade com
+  mais de um anel ou grupo conjugado ligado (anel lateral, vinila, NH, OH ou SH ligado ao anel) não recebe sugestão, e
+  a tela diz por quê. Ponta fora de anel e de ligação múltipla (cadeia lateral) traz um aviso também nessas unidades
+  (sem sugestão, o aviso diz como trocar); ponta pior que o melhor par do mesmo anel (posições vizinhas) traz um aviso
+  sem números, com a sugestão em um clique; N ou S que liga unidades não é chamado de lateral. Com aviso, ou com a
+  prévia ou a unidade que falhou, o passo 1 não diz "✓ Pronto" nem fica concluído, e o passo 3 manda conferir as
+  pontas (com a prévia que falhou, também "Tentar de novo" no passo 1; com a prévia que falhou ou a unidade que não
+  se monta, o Calcular fica desligado). Não bloqueia: há unidades em que a escolha é
+  mesmo essa. A prévia só vale para o último SMILES digitado; erro ou campo vazio limpam a prévia antiga, e o desenho
+  anterior não aceita clique enquanto a nova prévia não chega.
 - Telas (R7): o visor "Arquivos do pacote" esconde caminhos, usuário e endereço nas saídas dos programas (só na
   tela; o arquivo não muda); as pontas da unidade também se escolhem pelo teclado (Tab, Enter ou espaço), com dica de
   onde ficam e aviso quando uma delas está num CH₃ de unidade com anel; "1 unidade" no singular; a janela e o resumo
   dizem que o andamento remoto só é conferido com o envio aberto.
+- λmax nas tabelas (R7, M7): a aba Espectros e a montagem de dados dizem que o λmax do resumo (também no CSV baixado
+  dele) usa todos os estados e que as colunas terminadas em `_in_window`, das tabelas montadas em Dados, usam só
+  250–1200 nm, e que nos tamanhos pequenos os dois podem diferir. Em Dados, a nota só aparece quando o estudo tem
+  espectro. No XLSX, o dicionário de colunas ganha a descrição de cada uma (todas as `_in_window` com a faixa) e a
+  aba "sobre" ganha a linha `lambda_max`. Na lista de datasets exportados, um dataset cujo XLSX levou a faixa
+  (exportado a partir desta versão) traz, ao lado de "CSV · XLSX", o aviso "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre)." Nenhuma definição nem nome de coluna mudou.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):
   - "Atualizar andamento" também numa execução marcada "Falhou" no envio, junto do aviso. O PolyCalc confere na máquina:
     se o pacote está lá e começou, a execução volta a ser acompanhada e os resultados vêm sem enviar de novo; se não
