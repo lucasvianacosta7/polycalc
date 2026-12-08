@@ -1470,19 +1470,29 @@ def _launch(conn, command: str, q: str, *, queued: bool, profile_name: str, log)
     except subprocess.TimeoutExpired as exc:
         logging.getLogger("polycalc.pipeline").warning("início do cálculo sem resposta: %s", exc)
         try:
+            # "cat" sem arquivo sai com 1 e não escreve nada: a máquina respondeu e o pacote não começou.
             code, out, _err = conn.run(f"cat {q}/.polycalc_status 2>/dev/null", timeout=30)
+            checked = True
         except (subprocess.TimeoutExpired, OSError, env.RemoteError):
-            code, out = 1, ""
+            code, out, checked = 1, "", False
         started = code == 0 and bool(out.strip())
         if started and not queued:
             log("O início não respondeu a tempo, mas o pacote já começou no computador de cálculo.")
             return 0, "", ""
+        # R6 (Venustas, condições do #51): o pacote já foi copiado; nenhuma destas mensagens diz "não foi enviado", e
+        # quando a conferência não respondeu a mensagem diz que não deu para confirmar (o cálculo pode estar rodando).
         if queued:
             raise env.RemoteError(
-                f"A fila de {profile_name} não respondeu em 2 minutos. O job pode ter sido aceito: confira a fila "
-                "(squeue ou qstat) antes de enviar de novo, para não rodar duas vezes.") from exc
+                f"Não consegui confirmar o início em {profile_name}: o pacote foi copiado, mas a fila não respondeu em "
+                "2 minutos e o job pode ter sido aceito. Confira a fila (squeue ou qstat) antes de enviar de novo, "
+                "para não rodar duas vezes.") from exc
+        if not checked:
+            raise env.RemoteError(
+                f"Não consegui confirmar o início em {profile_name}: o pacote foi copiado, mas a máquina não respondeu "
+                "em 2 minutos e o cálculo pode estar rodando. Confira antes de enviar de novo, para não rodar duas "
+                "vezes.") from exc
         raise env.RemoteError(
-            f"{profile_name} não confirmou o início em 2 minutos e o pacote não começou. Confira a conexão e envie "
+            f"{profile_name} recebeu o pacote, mas o cálculo não começou em 2 minutos. Confira a conexão e envie "
             "de novo.") from exc
 
 

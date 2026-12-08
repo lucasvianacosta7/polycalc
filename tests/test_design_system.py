@@ -434,6 +434,14 @@ def test_ux2_pipeline_links_to_the_charts(ux2_pipeline):
     assert ux2_pipeline["list"]["links"] == [["Ver resultados", "#/p/PRJ-TESTE/analysis", "Ver resultados de P3HT nos gráficos"]]
 
 
+def test_r6_failed_send_says_not_sent_only_when_the_package_was_not_copied(ux2_pipeline):
+    """Condição da Venustas no #51: com o pacote copiado e o início sem confirmação, a janela não diz "não foi enviado"
+    (o cálculo pode estar rodando); sem pacote copiado, continua dizendo."""
+    copied, not_copied = ux2_pipeline["r6"]["copied"], ux2_pipeline["r6"]["notCopied"]
+    assert copied == {"notSent": False, "unconfirmed": True, "cells": ["não confirmado"]}
+    assert not_copied == {"notSent": True, "unconfirmed": False, "cells": ["não enviado"]}
+
+
 def test_leigo_r1_remote_job_polls_and_stops_on_errors(ux2_pipeline):
     """Job no computador de cálculo: consulta a cada 30 s com a janela aberta; chave recusada para na primeira falha
     (repetir pode fazer a máquina bloquear o servidor) e "fora do ar" para depois de 3 seguidas, com o motivo na tela."""

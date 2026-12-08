@@ -245,7 +245,26 @@ def test_r6_launch_timeout_but_package_started_counts_as_submitted(settings, pac
 def test_r6_launch_timeout_and_package_not_started_is_a_clear_failure(settings, package):
     with pytest.raises(env.RemoteError) as caught:
         P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_SlowConn(""))
-    assert "não confirmou o início" in str(caught.value) and "calc" in str(caught.value)
+    msg = str(caught.value)
+    assert "recebeu o pacote, mas o cálculo não começou" in msg and "calc" in msg and "não foi enviado" not in msg
+
+
+class _DeadConn(_SlowConn):
+    """O início e a conferência estouram o tempo: não dá para saber se o pacote começou."""
+
+    def run(self, command, timeout=120):
+        self.commands.append(command)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+
+def test_r6_launch_and_check_timeout_says_it_could_not_confirm(settings, package):
+    """Condição da Venustas no #51: sem resposta da conferência, a mensagem diz que não deu para confirmar (o cálculo
+    pode estar rodando) e não afirma que o pacote não começou nem que não foi enviado."""
+    with pytest.raises(env.RemoteError) as caught:
+        P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_DeadConn(""))
+    msg = str(caught.value)
+    assert msg.startswith("Não consegui confirmar o início em calc") and "pode estar rodando" in msg
+    assert "não começou" not in msg and "não foi enviado" not in msg and "pacote foi copiado" in msg
 
 
 def test_r6_queue_timeout_warns_the_job_may_have_been_accepted(settings, package):
@@ -253,4 +272,5 @@ def test_r6_queue_timeout_warns_the_job_may_have_been_accepted(settings, package
     env.save_profile(settings, {**profile, "scheduler": "slurm"})
     with pytest.raises(env.RemoteError) as caught:
         P._submit_remote(None, settings, "PIPE-X", package, "calc", None, conn=_SlowConn(""))
-    assert "pode ter sido aceito" in str(caught.value) and "squeue" in str(caught.value)
+    msg = str(caught.value)
+    assert "pode ter sido aceito" in msg and "squeue" in msg and msg.startswith("Não consegui confirmar o início")
