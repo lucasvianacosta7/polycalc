@@ -18,6 +18,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (na fila remota, o `hess.out` do xTB volta com os logs de erro).
 - **Caráter do modo imaginário**: cada modo imaginário vem com os átomos que mais se movem e um rótulo (rotação de
   metila, torção entre anéis ou outro), no portão, na falha e no `manifesto_calculos.csv`.
+- **Liberação à mão de uma geometria reprovada no portão de frequências**: no diagnóstico, por oligômero e etapa
+  (xTB ou DFT), só com motivo escrito e só para os mesmos modos imaginários. A etapa roda de novo reaproveitando o
+  cálculo feito e o motivo segue no aviso do cálculo, nos metadados, no manifesto (`liberacao_manual_motivo`), na
+  exportação (`geometry_release_reason`) e no histórico de reenvios. Sem liberação por configuração.
 - **Modo apresentação** (`?apresentacao=1` no endereço; `?apresentacao=0` desliga; fica guardado no navegador):
   esconde da navegação o que é de operação (Avançado, Novo cálculo, Tarefas recentes, Calcular descritores) e as
   análises que pedem vários valores experimentais (Método × método, Cálculo × experimento, Custo × precisão).

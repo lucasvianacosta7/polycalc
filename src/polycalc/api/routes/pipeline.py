@@ -50,6 +50,12 @@ class ImportIn(BaseModel):
     path: str | None = None
 
 
+class ReleaseIn(BaseModel):
+    mol_dir: str
+    stage: str
+    reason: str = Field(max_length=2000)
+
+
 @router.get("/pipeline/schema")
 def get_schema():
     return {**schema(), "default_config": default_config()}
@@ -166,6 +172,17 @@ def retry(uid: str, request: Request):
     app = request.app
     try:
         return P.retry_pipeline(app.state.db, app.state.settings, uid, runner=app.state.runner)
+    except env.RemoteError as exc:
+        raise ServiceError(str(exc), code="REMOTE_ERROR") from exc
+
+
+@router.post("/pipeline/{uid}/release-geometry", status_code=202)
+def release_geometry(uid: str, body: ReleaseIn, request: Request):
+    """Libera à mão, com motivo, a geometria que o portão de frequências reprovou, e segue o pipeline."""
+    app = request.app
+    try:
+        return P.release_geometry(app.state.db, app.state.settings, uid, mol_dir=body.mol_dir, stage=body.stage,
+                                  reason=body.reason, runner=app.state.runner)
     except env.RemoteError as exc:
         raise ServiceError(str(exc), code="REMOTE_ERROR") from exc
 
