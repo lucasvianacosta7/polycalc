@@ -117,6 +117,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Ambiente sem dados da conta à vista (R7, M5, privacidade): os perfis de computador de cálculo mostram só o nome,
+  o tipo de acesso e se a pasta está definida; endereço, usuário, pasta remota e o e-mail lido aparecem com
+  "mostrar endereço e pastas", e cada visita à tela começa oculta de novo.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):
   - "Atualizar andamento" também numa execução marcada "Falhou" no envio, junto do aviso. O PolyCalc confere na máquina:
     se o pacote está lá e começou, a execução volta a ser acompanhada e os resultados vêm sem enviar de novo; se não

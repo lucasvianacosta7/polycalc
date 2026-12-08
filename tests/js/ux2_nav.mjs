@@ -215,9 +215,9 @@ function respond(url, method = "GET") {
   if (url.startsWith("/api/pipeline?limit=")) return [PIPE_FAIL];
   if (url === "/api/pipeline/PIPE-SINT1/diagnosis") return { diagnoses: [], plan: { fixed: [], manual: [], changes: [] }, auto_fix: false, auto_left: 0, corrections: [] };
   if (url === "/api/environment/tools") return { XTB: { label: "xTB", configured: "", default_binary: "xtb", found: false, resolved: "" } };
-  if (url === "/api/environment/profiles") return { paramiko: true, profiles: [] };
+  if (url === "/api/environment/profiles") return { paramiko: true, profiles: ENV_PROFILES };
   if (url === "/api/watch/schedule") return { enabled: false, first_fraction: 0.5, min_hours: 1, max_hours: 6 };
-  if (url === "/api/watch/mail") return { configured: false, port: 993 };
+  if (url === "/api/watch/mail") return ENV_PROFILES.length ? { configured: true, port: 993, user: "pessoa@exemplo.org", host: "imap.exemplo.org" } : { configured: false, port: 993 };
   if (url === "/api/manuals") return { manuals: [] };
   if (url === "/api/updates/program") return { current: "1.2.0", kind: "git", branch: "main", commit: "0000000", behind: 0, can_update: false, maintainer: true, message: "Em dia", settings: { auto: false } };
   if (url === "/api/environment/install-guide") return { os: "linux", systems: ["linux"], base: { linux: [] }, programs: [], cluster: "SSH" };
@@ -261,6 +261,7 @@ const testHashes = [
   "#/updates",
 ];
 
+let ENV_PROFILES = [];  // R7 (M5): trocado depois do laço principal
 const results = {};
 for (const hash of testHashes) {
   globalThis.location.hash = hash;
@@ -294,6 +295,24 @@ for (const hash of testHashes) {
     nextCard: find(appEl, (e) => String(e.className).includes("next-card")).map((e) => e.textContent),
   };
 }
+// R7 (M5, privacidade): Ambiente com um perfil fictício (RFC 2606/6761) oculta endereço, usuário, pasta e e-mail até
+// a pessoa clicar em "mostrar"; cada visita começa oculta de novo.
+ENV_PROFILES = [{ name: "calc", host: "calc.exemplo", port: 22, username: "usuario", auth: "key", scheduler: "none",
+  remote_dir: "/trabalho/usuario", unlocked: false }];
+{
+  const envText = async () => { globalThis.location.hash = "#/env"; await route(); await settle(); await settle(); return appEl.textContent; };
+  const hidden = await envText();
+  const toggle = find(appEl, (e) => e.tagName === "button" && e.textContent === "mostrar endereço e pastas")[0];
+  for (const fn of toggle?.listeners?.click || []) await fn({ target: toggle });
+  await settle(); await settle();
+  const shown = appEl.textContent;
+  const again = await envText();
+  const has = (t) => ({ host: t.includes("calc.exemplo"), user: t.includes("usuario@"), dir: t.includes("/trabalho/usuario"),
+    mail: t.includes("pessoa@exemplo.org") });
+  results["env-m5"] = { hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle,
+    hint: hidden.includes("endereço oculto") && hidden.includes("definida") };
+}
+ENV_PROFILES = [];
 
 // Sprint leigo R1, item 3: andamento em frases (falha parcial diz o que ficou pronto; tempo típico só no caminho rápido).
 const { plainProgress } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
