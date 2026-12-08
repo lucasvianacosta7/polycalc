@@ -117,6 +117,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Um estado só do envio (R7, M1–M3): o envio no computador de cálculo tem o mesmo rótulo na janela, na lista
+  Execuções, nas tarefas e nas abas do estudo: "No computador de cálculo" (sem fila), "Na fila do computador de
+  cálculo" (com fila), "Calculando no computador de cálculo" e "Trazendo resultados" (antes, "Na fila" sem fila e
+  até na coleta); etapa que ainda não rodou é "aguardando". A tarefa que prepara o pacote vira "Preparação do envio"
+  e diz em que pé está o cálculo (antes, só "Concluído"). Cálculos e Acompanhamento mostram o cálculo em andamento,
+  com o botão para abrir o envio; Dados diz que ele está calculando, em vez de mandar rodar de novo.
 - Resultado que chega sozinho (R7, G1): num computador de cálculo sem fila, o PolyCalc segue o envio com a janela
   fechada. O vigia consulta a máquina com intervalo que cresce com a idade do envio (um décimo dela, de 1 a 15 min),
   baixa e importa quando termina. As travas são as da janela: para no primeiro erro que não seja "fora do ar" e

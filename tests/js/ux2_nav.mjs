@@ -175,11 +175,14 @@ const MONOMER = {
   templates: [{ uid: "TPL-1", template_smiles: "[*:1]c1cc([*:2])cs1", source: "wildcard_smiles", tail_atom_idx: 0, head_atom_idx: 3, bond_type: "SINGLE", wildcard_convention: "1-2", propagation_rule: "head-tail", identity_status: "ok", identity_details: "ok", warnings: [] }],
   oligomers: [{ uid: "OLG-1", n_units: 1, status: "ok", formula: "C4H4S", molecular_weight: 84.14, inchikey: "YTPLFDKKNLWPBV-UHFFFAOYSA-N", smiles: "c1ccsc1", runs: [] }],
 };
+let JOBS = [];  // R7 (M1, M2): trocados no fim, para o envio em andamento
+let PIPE_LIST = null;
 const PIPE_FAIL = {
   uid: "PIPE-SINT1", name: "POL-A", mode: "local", status: "failed", project_uid: "PRJ-SINT1",
   errors: ["Erro sintético"], warnings: [], run_uids: [], created_at: "2026-12-01T11:00:00Z",
   enabled_stages: ["xtb"], stage_status: { POL_A_N1: { xtb: "failed" } },
 };
+PIPE_LIST = [PIPE_FAIL];
 const SCHEMA = {
   // Mesmas etapas e o mesmo "ligado por padrão" do schema real (o atalho marcado depende disso).
   stages: [{ id: "oligomer", title: "Oligômeros", always_on: true, program: "RDKit", summary: "Gera", params: [] },
@@ -199,7 +202,7 @@ function respond(url, method = "GET") {
   if (url === "/api/projects") return [PROJECT];
   if (url === "/api/projects/PRJ-SINT1") return PROJECT;
   if (url === "/api/projects/PRJ-SINT1/runs") return [];
-  if (url === "/api/projects/PRJ-SINT1/jobs") return [];
+  if (url === "/api/projects/PRJ-SINT1/jobs") return JOBS;
   if (url === "/api/projects/PRJ-SINT1/plans") return [];
   if (url === "/api/projects/PRJ-SINT1/monomers") return [MONOMER];
   if (url === "/api/projects/PRJ-SINT1/analysis/overview") return { labels: [], polymers: [], n_values: [], variants: [], coverage: {}, default_n: 1, pending: [] };
@@ -212,7 +215,7 @@ function respond(url, method = "GET") {
   if (url === "/api/structures/preview") return { valid: false, error: { message: "preview sintético" } };
   if (url === "/api/pipeline/schema") return SCHEMA;
   if (url.startsWith("/api/pipeline/preflight")) return { ok: true, errors: [], warnings: [], stage_tools: {} };
-  if (url.startsWith("/api/pipeline?limit=")) return [PIPE_FAIL];
+  if (url.startsWith("/api/pipeline?limit=")) return PIPE_LIST;
   if (url === "/api/pipeline/PIPE-SINT1/diagnosis") return { diagnoses: [], plan: { fixed: [], manual: [], changes: [] }, auto_fix: false, auto_left: 0, corrections: [] };
   if (url === "/api/environment/tools") return { XTB: { label: "xTB", configured: "", default_binary: "xtb", found: false, resolved: "" } };
   if (url === "/api/environment/profiles") return { paramiko: true, profiles: [] };
@@ -327,6 +330,36 @@ const sendStates = {
   concluido: lastSendState([pipe({ status: "completed", remote_job_id: "1" })], "P"),
   outroEstudo: lastSendState([pipe({ status: "failed", project_uid: "Q" })], "P"),
 };
+// R7 (M1, M2, M3): um estado só do envio no computador de cálculo, em todas as telas do estudo. Dados sintéticos.
+const { sendStatusLabel } = await import(pathToFileURL(path.join(webDir, "assets", "states.js")).href);
+const sendLabels = Object.fromEntries(Object.entries({
+  semFila: pipe({ status: "submitted", remote_job_id: "321", auto_follow: true }),
+  comFila: pipe({ status: "submitted", remote_job_id: "4242", auto_follow: false }),
+  rodando: pipe({ status: "running", remote_job_id: "4242", auto_follow: false }),
+  trazendo: pipe({ status: "collecting", remote_job_id: "321", auto_follow: true }),
+  concluido: pipe({ status: "completed", remote_job_id: "321" }),
+  semJob: pipe({ status: "submitted" }),
+  local: pipe({ status: "running", mode: "local", remote_job_id: null }),
+}).map(([k, v]) => [k, sendStatusLabel(v)]));
+const LIVE = { uid: "PIPE-LIVE", name: "Polímero vivo", project_uid: "PRJ-SINT1", mode: "remote", status: "running",
+  remote_job_id: "321", auto_follow: true, job_uid: "JOB-LIVE", enabled_stages: ["ff", "xtb", "stda"], errors: [], warnings: [],
+  run_uids: [], stage_status: { P_N1: { ff: "completed", xtb: "running", stda: "pending" } }, created_at: "2026-12-02T00:00:00Z" };
+PIPE_LIST = [LIVE, PIPE_FAIL];
+JOBS = [{ uid: "JOB-LIVE", kind: "pipeline", status: "completed", progress: 3, total: 3, message: "", created_at: "2026-12-02T00:00:00Z" }];
+const livePages = {};
+for (const hash of ["#/", "#/p/PRJ-SINT1", "#/p/PRJ-SINT1/calculations", "#/p/PRJ-SINT1/tracking", "#/p/PRJ-SINT1/data"]) {
+  globalThis.location.hash = hash;
+  await route();
+  await settle(); await settle();
+  livePages[hash] = appEl.textContent;
+  if (hash === "#/") {  // lista Execuções do Novo cálculo: rótulo do envio e das etapas que ainda não rodaram
+    livePages.runList = find(appEl, (e) => e.className.includes("run-item")).map((e) => e.textContent);
+    livePages.dots = find(appEl, (e) => e.className.includes("dot ")).map((e) => e.getAttribute("aria-label"));
+  }
+}
+PIPE_LIST = [PIPE_FAIL]; JOBS = [];
+const { liveSendsCard } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
+livePages.card = [liveSendsCard([LIVE])?.textContent ?? null, liveSendsCard([])];  // Cálculos usa o mesmo cartão
 // R7 (G1): o texto do envio diz quem confere o andamento (sem fila: o PolyCalc, sozinho; com fila: e-mail ou reserva).
 // Venustas (#57 r1): parado e sem vigia também têm frase própria (campo follow da API).
 const followNotes = Object.fromEntries(["auto", "queue", "stopped", "off", "noprofile", undefined].map((follow) =>
@@ -372,7 +405,7 @@ const watch = await (async () => {
 const sendStep = nextStepFor({ ...P0, n_monomers: 2, n_oligomers: 4 }, [{ status: "completed", module: "ff" }], [],
   lastSendState([pipe({ status: "failed", remote_dir: "/x/PIPE-1", errors: ["Não consegui confirmar o início em calc: sem resposta"] })], "P"));
 console.log(JSON.stringify({
-  tabMap, nextSteps, progress, sendStates, followNotes, watch, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
+  tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

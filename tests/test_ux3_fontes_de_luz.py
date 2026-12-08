@@ -165,3 +165,25 @@ def test_r7_g1_overview_and_results_redraw_by_themselves_while_the_send_runs(nav
     assert w["stopRedraws"] == 1, "Venustas (#57 r2): o vigia parou: a frase muda e a tela se redesenha"
     assert w["nothingToWatch"] is None, "sem envio no computador de cálculo: nenhum laço"
     assert w["movedAway"] is None and w["movedLoops"] == 0, "Censor (#57 r1): trocou de tela na 1ª leitura: nenhum laço"
+
+
+def test_r7_m1_m2_m3_one_send_state_on_every_screen(nav):
+    """R7 (M1, M2, M3): o envio no computador de cálculo tem um rótulo só, igual em todas as telas: sem "Na fila" sem
+    fila nem na coleta; a tarefa que prepara o pacote não diz só "Concluído"; Cálculos e Acompanhamento listam o envio
+    em andamento; Dados não manda rodar de novo o que já está rodando."""
+    assert nav["sendLabels"] == {"semFila": "No computador de cálculo", "comFila": "Na fila do computador de cálculo",
+                                 "rodando": "Calculando no computador de cálculo", "trazendo": "Trazendo resultados",
+                                 "concluido": None, "semJob": None, "local": None}
+    pages = nav["livePages"]
+    overview = pages["#/p/PRJ-SINT1"]
+    assert "Preparação do envio · Polímero vivo" in overview and "O cálculo: calculando no computador de cálculo" in overview
+    tracking = pages["#/p/PRJ-SINT1/tracking"]
+    assert "Cálculo em andamento" in tracking and "Polímero vivo · Calculando no computador de cálculo" in tracking
+    data = pages["#/p/PRJ-SINT1/data"]
+    assert "Calculando no computador de cálculo:" in data and "Abrir o envio" in data and "Rodar em Novo cálculo" not in data
+    assert pages["runList"][0].startswith("Polímero vivoCalculando no computador de cálculo")   # lista Execuções
+    assert pages["dots"][:3] == ["ff: Concluído", "xtb: Executando", "stda: aguardando"]       # não "Na fila"
+    card, empty = pages["card"]
+    assert card.startswith("Cálculo em andamento") and "Abrir o envio" in card and empty is None
+    app = (Path(__file__).parent.parent / "src" / "polycalc" / "web" / "assets" / "app.js").read_text(encoding="utf-8")
+    assert "liveSendsCard(liveSends(pipes, project.uid))" in app   # Cálculos: o mesmo cartão (a aba não abre no DOM mínimo)

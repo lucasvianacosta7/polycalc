@@ -2,7 +2,8 @@
 // banco (execuções importadas e pipelines em andamento), barra de progresso, falhas com detalhes e tarefas à mão.
 import { api } from "./api.js";
 import { closeModal, h, helpTip, hidePaths, mount, openModal, parseDate, parseNList, toast } from "./ui.js";
-import { showPipeline } from "./pipeline.js";
+import { liveSendsCard, showPipeline } from "./pipeline.js";
+import { liveSends } from "./states.js";
 
 const STATUS = {
   done: ["Concluído", "✓"], warning: ["Concluído com ressalva", "!"], running: ["Rodando", "⟳"],
@@ -171,9 +172,10 @@ export async function tabTracking(project, body, ctx) {
   }
 
   async function load() {
-    const plans = await api.get(`/api/projects/${project.uid}/plans`);
+    const [plans, pipes] = await Promise.all([api.get(`/api/projects/${project.uid}/plans`), api.get("/api/pipeline?limit=50").catch(() => [])]);
     if (!plans.find((p) => p.uid === selected)) selected = plans[0]?.uid || null;
     mount(host,
+      liveSendsCard(liveSends(pipes, project.uid)),  // R7 (M2): sem plano, o cálculo em andamento aparecia como "nada"
       h("div", { class: "row" }, h("p", { class: "muted", style: { margin: 0, flex: 1 } },
         "Monte o plano do que você quer calcular; o PolyCalc marca sozinho o que terminou, o que está rodando e o que falhou."),
       h("button", { onclick: () => editor(project, null, (uid) => { selected = uid; load(); }) }, "+ Novo plano")),

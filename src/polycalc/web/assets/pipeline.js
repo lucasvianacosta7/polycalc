@@ -1,5 +1,5 @@
 // Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
-import { sendNotSent, sendUnconfirmed, stateLabel } from "./states.js";
+import { sendNotSent, sendStatusLabel, sendUnconfirmed, stateLabel } from "./states.js";
 import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
@@ -937,7 +937,7 @@ export function recentRuns(ctx = {}) {
       keepFocus(host, () => mount(host, runs.length ? runs.map((r) => h("div", { class: "run-entry" },
         h("button", { class: "run-item", "data-focus": `run:${r.uid}`, onclick: () => showPipeline(r.uid) },
           h("div", { class: "row" }, h("strong", {}, r.name), h("span", { class: "spacer" }),
-            isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
+            isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status, sendStatusLabel(r) || undefined)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
         hasResults(r) && !isPackageReady(r) && !unsentLabel(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
@@ -952,6 +952,17 @@ export function recentRuns(ctx = {}) {
   return { host, draw, stop };
 }
 
+// R7 (M2): o envio em andamento aparece também em Cálculos e Acompanhamento (antes: "Nenhum plano ainda" e nenhuma
+// execução enquanto o cálculo rodava), com o mesmo rótulo da janela e o botão para abrir.
+export function liveSendsCard(sends) {
+  if (!sends.length) return null;
+  return h("div", { class: "callout", role: "status" },
+    h("strong", {}, sends.length === 1 ? "Cálculo em andamento" : `${sends.length} cálculos em andamento`),
+    h("ul", { class: "small", style: { margin: "4px 0 0", paddingLeft: "18px" } }, sends.map((p) => h("li", {},
+      `${p.name} · ${sendStatusLabel(p)}. Os resultados entram aqui quando ele terminar. `,
+      h("button", { type: "button", class: "link small", onclick: () => showPipeline(p.uid) }, "Abrir o envio")))));
+}
+
 function stageDots(r) {
   const mols = Object.entries(r.stage_status || {});
   if (!mols.length) return null;
@@ -959,7 +970,8 @@ function stageDots(r) {
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
     Object.entries(stages).map(([sid, st]) => {
       const label = isPackageReady(r) && st === "pending" ? "falta calcular"
-        : unsentLabel(r) && ["pending", "queued", "submitted"].includes(st) ? unsentLabel(r) : stateLabel(st);
+        : unsentLabel(r) && ["pending", "queued", "submitted"].includes(st) ? unsentLabel(r)
+          : sendStatusLabel(r) && ["pending", "queued", "submitted"].includes(st) ? "aguardando" : stateLabel(st);  // R7 (M3)
       return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
     }))));
 }
@@ -1098,8 +1110,10 @@ export async function showPipeline(uid) {
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
     const notSent = isNotSent(p);
     const unsent = unsentLabel(p);
-    const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent) : badge(st);
-    mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
+    // R7 (M3): no computador de cálculo, etapa que ainda não rodou é "Aguardando" (não "Na fila", que não existia).
+    const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent)
+      : sendStatusLabel(p) && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "Aguardando") : badge(st);
+    mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status, sendStatusLabel(p) || undefined));
     mount(liveHost,
       [...p.errors.map(errorCallout), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
       warningReasons(p),

@@ -3,11 +3,11 @@ import { api } from "./api.js";
 import { renderSessionMenu, renderSignIn, session } from "./session.js";
 import { strongestState, tabAnalysis, viewBenchmark } from "./analysis.js";
 import { diagnosisSection } from "./diagnosis.js";
-import { lastSendState } from "./states.js";
+import { lastSendState, liveSends, sendStatusLabel } from "./states.js";
 import { tabTracking } from "./tracking.js";
 import { updatesCard } from "./updates.js";
 import { viewLight } from "./light.js";
-import { manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
+import { liveSendsCard, manualsCard, showPipeline, viewEnvironment, viewInstall, viewPipeline } from "./pipeline.js";
 import {
   logViewer, presentationMode,
   badge, closeModal, debounce, fmt, fmtDate, h, helpTip, hideJson, hidePaths, legend, moleculeViewer, mount, openModal, parseNList,
@@ -554,12 +554,19 @@ async function tabOverview(project, body) {
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Tarefas recentes"), h("span", { class: "spacer" }),
         h("a", { class: "small", href: `#/p/${project.uid}/data` }, "Montar tabela de dados"),
         h("a", { class: "small", href: `#/p/${project.uid}/calculations` }, "Importar resultados")),
-      h("div", { style: { marginTop: "10px" } }, jobsTable(jobs.slice(0, 6)))));
+      h("div", { style: { marginTop: "10px" } }, jobsTable(jobs.slice(0, 6), pipes))));
 }
 
-function jobsTable(jobs) {
+// R7 (M1): a tarefa que prepara e envia o pacote terminava "Concluído" com o cálculo ainda rodando no computador de
+// cálculo. Ela se chama "Preparação do envio" e diz em que pé está o cálculo (o mesmo rótulo da janela do envio).
+function jobsTable(jobs, pipes = []) {
+  const sendOf = (j) => pipes.find((p) => p.job_uid === j.uid && p.mode === "remote");
   return table([
-    { label: "Tarefa", render: (j) => h("span", {}, j.kind, h("div", { class: "muted small mono" }, j.uid)) },
+    { label: "Tarefa", render: (j) => {
+      const send = sendOf(j), live = sendStatusLabel(send);
+      return h("span", {}, send ? `Preparação do envio · ${send.name}` : j.kind, h("div", { class: "muted small mono" }, j.uid),
+        live ? h("div", { class: "small" }, `O cálculo: ${live.charAt(0).toLowerCase()}${live.slice(1)}`) : null);
+    } },
     { label: "Status", render: (j) => badge(j.status) },
     { label: "Progresso", render: (j) => h("div", {}, h("div", { class: "progress" }, h("span", { style: { width: `${j.total ? (100 * j.progress) / j.total : (j.status === "completed" ? 100 : 0)}%` } })),
       h("div", { class: "small muted" }, `${j.progress}/${j.total || "?"} ${hidePaths(j.message || "")}`)) },
@@ -888,8 +895,9 @@ async function tabOligomers(project, body) {
 // ---------------------------------------------------------------------------
 
 async function tabCalculations(project, body) {
-  const [runs, jobs, patterns] = await Promise.all([
+  const [runs, jobs, patterns, pipes] = await Promise.all([
     api.get(`/api/projects/${project.uid}/runs`), api.get(`/api/projects/${project.uid}/jobs`), api.get("/api/import-patterns"),
+    api.get("/api/pipeline?limit=50").catch(() => []),
   ]);
 
   const catalog = h("div", { class: "grid three" }, state.modules.map((m) => h("div", { class: "card flat" },
@@ -993,9 +1001,10 @@ async function tabCalculations(project, body) {
   drawRuns();
 
   mount(body,
+    liveSendsCard(liveSends(pipes, project.uid)),  // R7 (M2): o cálculo em andamento, antes das execuções já importadas
     h("h3", {}, "Módulos disponíveis"), catalog,
     h("div", { class: "grid two", style: { marginTop: "18px" } }, importCard,
-      h("div", { class: "card" }, h("h2", {}, "Tarefas"), jobsTable(jobs.slice(0, 8)))),
+      h("div", { class: "card" }, h("h2", {}, "Tarefas"), jobsTable(jobs.slice(0, 8), pipes))),
     h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Execuções"), h("span", { class: "spacer" }), h("div", { style: { width: "220px" } }, moduleFilter)),
       h("div", { style: { marginTop: "12px" } }, runsHost)));
 }
@@ -1084,7 +1093,7 @@ async function showRun(uid) {
 // Descritores saem da aba Oligômeros; o resto que o PolyCalc calcula roda pelo Novo cálculo; o importado vem da aba Cálculos.
 // Etapas quânticas (xTB, sTDA, DFT, TD-DFT) têm os dois caminhos: rodar pelo pipeline ou importar saída já calculada.
 // Revisão de UX: cada link leva o nome do módulo no aria-label (as linhas repetem o mesmo texto de link).
-function missingResultLink(m, project) {
+function missingResultLink(m, project, sends = []) {
   const link = (href, text) => {
     const a = h("a", { class: "small", href }, `${text} →`);
     a.setAttribute("aria-label", `${text}: ${m.name}`);
@@ -1094,14 +1103,22 @@ function missingResultLink(m, project) {
   if (presentationMode()) {  // modo apresentação: sem Novo cálculo; só o caminho de importar, quando existe
     return m.mode === "compute" ? h("span", { class: "small muted" }, "—") : link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos");
   }
+  // R7 (M2): com um envio do estudo no computador de cálculo, não manda rodar de novo o que já está rodando.
+  const running = sends.find((p) => (p.enabled_stages || []).includes(m.id));
+  if (running) {
+    return h("span", { class: "row small" }, `${sendStatusLabel(running)}:`,
+      h("button", { type: "button", class: "link small", onclick: () => showPipeline(running.uid) }, "Abrir o envio"));
+  }
   if (m.mode === "compute") return link("#/", "Rodar em Novo cálculo");
   return h("span", { class: "row small" }, link("#/", "Rodar em Novo cálculo"), link(`#/p/${project.uid}/calculations`, "Importar na aba Cálculos"));
 }
 
 async function tabDatasets(project, body) {
-  const [datasets, protocols, monomers] = await Promise.all([
+  const [datasets, protocols, monomers, pipes] = await Promise.all([
     api.get(`/api/projects/${project.uid}/datasets`), api.get(`/api/projects/${project.uid}/protocols`), api.get(`/api/projects/${project.uid}/monomers`),
+    api.get("/api/pipeline?limit=50").catch(() => []),
   ]);
+  const sends = liveSends(pipes, project.uid);
   const usable = state.modules.filter((m) => m.mode !== "planned");
   const modeOligo = h("input", { type: "radio", name: "mode", value: "oligomer", checked: true });
   const modePoly = h("input", { type: "radio", name: "mode", value: "polymer" });
@@ -1129,7 +1146,7 @@ async function tabDatasets(project, body) {
     return { id: m.id, check, n, proto, row: h("tr", {},
       h("td", {}, h("label", { class: "check", style: { margin: 0 } }, check, m.name)),
       h("td", { class: "n-col" }, n),
-      h("td", {}, protos.length ? proto : missingResultLink(m, project))) };
+      h("td", {}, protos.length ? proto : missingResultLink(m, project, sends))) };
   });
 
   const syncMode = () => {
