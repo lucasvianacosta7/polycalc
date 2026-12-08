@@ -43,3 +43,6 @@ installer/stda-bin/
 
 # Entregas locais (PDFs, zips de documentação)
 entregas/
+
+# Cópias de backup do patch (não vão para o git nem para o pacote)
+*.orig

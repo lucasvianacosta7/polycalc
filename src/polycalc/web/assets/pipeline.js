@@ -1426,12 +1426,11 @@ async function scheduleCard() {
     form);
 }
 
-async function mailCard() {
-  const st = await api.get("/api/watch/mail");
+async function mailCard(veiled, st) {
   const f = (name, label, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name, ...attrs }));
   const form = h("form", { class: "stack", autocomplete: "off" },
-    h("div", { class: "field-row" }, f("host", "Servidor IMAP", { required: true, placeholder: "imap.gmail.com", value: st.host || "" }),
-      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", { required: true, value: st.user || "" }),
+    h("div", { class: "field-row" }, f("host", "Servidor IMAP", st.configured ? { placeholder: "o atual (oculto)" } : { required: true, placeholder: "imap.gmail.com" }),
+      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", st.configured ? { placeholder: "o atual (oculto)" } : { required: true }),
       f("password", "Senha do e-mail", { type: "password", required: true, autocomplete: "new-password" })),
     h("div", { class: "row end" },
       st.configured ? h("button", { type: "button", class: "ghost", onclick: async () => { await api.del("/api/watch/mail"); toast("Leitura do e-mail desligada."); location.reload(); } }, "desligar") : null,
@@ -1439,45 +1438,84 @@ async function mailCard() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(form));
-    try { await api.post("/api/watch/mail", { ...d, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
+    try { await api.post("/api/watch/mail", { ...d, host: d.host || st.host, user: d.user || st.user, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
     catch (err) { toast(err.message, "error"); }
   });
   return h("div", { class: "card" }, h("h2", {}, "Aviso por e-mail do cluster"),
     h("p", { class: "small muted" }, "Se o Slurm ou o PBS manda e-mail quando o cálculo termina ou falha, ligue aqui: o PolyCalc consulta aquele job na hora, sem precisar de consultas periódicas. ",
       "Só o assunto das mensagens novas é lido, e só o número do job é usado. A senha fica na memória do app, não é gravada, e some quando o PolyCalc fecha. Em Gmail use uma senha de app."),
-    st.configured ? h("p", { class: "small" }, `✓ Lendo ${st.user} em ${st.host}.`) : null, form);
+    st.configured ? h("p", { class: "small" }, veiled(() => (envShown ? `✓ Lendo ${st.user} em ${st.host}.` : "✓ Caixa de e-mail configurada (endereço oculto)."))) : null,
+    // O formulário vem preenchido com servidor e usuário: com a caixa já ligada, só abre se a pessoa pedir.
+    st.configured ? h("details", { class: "advanced" }, h("summary", {}, "Ver, alterar ou desligar"), form) : form);
+}
+
+// R7 (M5, privacidade): Ambiente mostrava endereço, usuário e pasta de cada perfil (e o e-mail lido) à vista, em
+// capturas de tela e apresentações. Ocultos por padrão; "mostrar endereço e pastas" vale até sair da tela de novo.
+let envShown = false;
+// O texto que volta do teste traz nome da máquina, usuário ou pasta: inteiro só depois de "mostrar".
+export function testMessage(p, r) {
+  if (envShown) return r.ok ? `Conexão OK: ${r.message}` : `Falhou: ${r.message}`;
+  if (r.ok) return `Conexão OK com ${p.name} (fila no perfil: ${{ slurm: "Slurm", pbs: "PBS", none: "sem fila" }[p.scheduler] || "Slurm"}).`;  // Custos (#62 r1)
+  const msg = String(r.message || "");
+  if (/mudou desde a última conexão|IDENTIFICATION HAS CHANGED/i.test(msg)) return `Falhou: a chave de ${p.name} mudou desde a última conexão. Pode ser um servidor falso: confirme com a administração da máquina antes de corrigir o known_hosts.`;
+  if (/ainda não é conhecida|known_hosts|host key verification failed/i.test(msg)) return `Falhou: a chave de ${p.name} ainda não é conhecida neste computador. Confira a impressão digital com a administração da máquina antes de aceitar.`;
+  if (/Informe a senha/.test(msg)) return `Falhou: desbloqueie ${p.name} e teste de novo.`;
+  if (/paramiko/.test(msg)) return "Falhou: para usar senha, falta o pacote 'paramiko'.";
+  if (/permission denied|authentication/i.test(msg)) return `Falhou: ${p.name} recusou o acesso. Confira a chave ou a senha.`;
+  return `Falhou: não consegui conectar com ${p.name}. Confira a rede (e a VPN, se for necessária). Para ver o detalhe, use "mostrar endereço e pastas" e teste de novo.`;
 }
 
 export async function viewEnvironment(app) {
-  const [tools, prof] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles")]);
-  const inputs = {};
+  envShown = false;  // cada visita começa oculta
+  // O botão reescreve só os trechos ocultáveis: foco, campos digitados e o cartão de atualizações ficam como estão.
+  const painters = [];
+  const veiled = (draw) => { const el = h("span"); const paint = () => mount(el, draw()); painters.push(paint); paint(); return el; };
+  const [tools, prof, mail] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles"), api.get("/api/watch/mail")]);
+  const inputs = {}, kept = {};
   const toolRows = Object.entries(tools).filter(([k]) => k !== "LUMERICAL").map(([k, t]) => {
-    inputs[k] = h("input", { value: t.configured, placeholder: `${t.default_binary} (PATH)` });
+    // Censor e Venustas (#62 r2): caminho com pasta pessoal fica fora do DOM até "mostrar" (só a dica encurtada), o
+    // salvo e também o digitado e não salvo; salvar com ele oculto grava o caminho guardado aqui.
+    let current = t.configured || "", veiledPath = "";  // veiledPath: o caminho que está fora do campo agora
+    inputs[k] = h("input", { "aria-label": `Caminho do ${t.label}`, autocomplete: "off", oninput: (e) => { current = e.target.value || veiledPath; } });
+    kept[k] = () => current;
+    const paintInput = () => {
+      const masked = !envShown && hidePaths(current) !== current;
+      veiledPath = masked ? current : "";
+      inputs[k].value = masked ? "" : current;
+      inputs[k].setAttribute("placeholder", masked ? `${hidePaths(current)} (oculto)` : `${t.default_binary} (PATH)`);
+    };
+    painters.push(paintInput); paintInput();
     return h("tr", {}, h("td", {}, h("strong", {}, t.label)), h("td", {}, inputs[k]),
-      h("td", {}, t.found ? h("span", { class: "badge completed", title: t.resolved }, "encontrado") : h("span", { class: "badge warn" }, "não encontrado")),
-      h("td", { class: "mono small muted" }, t.resolved || ""));
+      h("td", {}, t.found ? h("span", { class: "badge completed", title: hidePaths(t.resolved) }, "encontrado") : h("span", { class: "badge warn" }, "não encontrado")),
+      h("td", { class: "mono small muted" }, veiled(() => (envShown ? t.resolved || "" : hidePaths(t.resolved || "")))));
   });
   const saveBtn = h("button", { onclick: async () => {
-    const values = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]));
+    const values = Object.fromEntries(Object.keys(inputs).map((k) => [k, kept[k]()]));
     try { await api.put("/api/environment/tools", values); toast("Programas salvos."); viewEnvironment(app); }
     catch (err) { toast(err.message, "error"); }
   } }, "Salvar caminhos");
+  const toggleLabel = () => (envShown ? "ocultar endereço e pastas" : "mostrar endereço e pastas");
+  const toggle = h("button", { type: "button", class: "ghost small",
+    onclick: () => { envShown = !envShown; painters.forEach((paint) => paint()); toggle.textContent = toggleLabel(); } }, toggleLabel());
+  const hasPaths = Object.values(tools).some((t) => t.configured || t.resolved);
   mount(app,
     h("div", { class: "page-head" }, h("div", {}, h("p", { class: "eyebrow" }, "Infraestrutura e credenciais"), h("h1", {}, "Ambiente"),
       h("p", { class: "muted" }, "Perfis de acesso a clusters, programas para execução local e consulta automática."))),
     h("div", { class: "card" },
       h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Perfis de cluster"), h("span", { class: "spacer" }),
+        prof.profiles.length || hasPaths || mail.configured ? toggle : null,
         h("button", { onclick: () => profileForm(null, () => viewEnvironment(app)) }, "+ novo perfil")),
       h("p", { class: "small muted" }, `Credenciais só na memória desta sessão (nada é gravado) · senha ou chave com frase ${prof.paramiko ? "disponível" : "requer 'paramiko'"}.`),
       prof.profiles.length ? h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, ["Perfil", "Acesso", "Escalonador · fila", "Pasta remota", ""].map((c) => h("th", {}, c)))),
         h("tbody", {}, prof.profiles.map((p) => h("tr", {},
           h("td", {}, h("strong", {}, p.name)),
-          h("td", { class: "mono small" }, h("span", {}, `${p.username}@${p.host}:${p.port} · ${p.auth === "key" ? "chave" : "senha"} `),
+          h("td", { class: "mono small" }, h("span", {}, veiled(() => (envShown ? `${p.username}@${p.host}:${p.port} · ` : "")), `${p.auth === "key" ? "chave" : "senha"} `),
             badge(p.unlocked ? "completed" : "queued", p.unlocked ? "Desbloqueado" : "Bloqueado")),
-          h("td", {}, `${p.scheduler}${p.partition ? ` · ${p.partition}` : ""}${p.scheduler === "pbs" && /^\d+gb$/i.test(p.mem || "") ? ` · ${p.mem.slice(0, -2)} GB` : ""}`), h("td", { class: "mono small" }, p.remote_dir || "—"),
+          h("td", {}, `${p.scheduler}${p.partition ? ` · ${p.partition}` : ""}${p.scheduler === "pbs" && /^\d+gb$/i.test(p.mem || "") ? ` · ${p.mem.slice(0, -2)} GB` : ""}`),
+          h("td", { class: "mono small" }, veiled(() => (!p.remote_dir ? "—" : envShown ? p.remote_dir : "definida"))),
           h("td", {}, h("div", { class: "row" },
-            h("button", { class: "ghost small", onclick: async (e) => { e.target.disabled = true; const r = await api.post(`/api/environment/profiles/${encodeURIComponent(p.name)}/test`); toast(r.ok ? `Conexão OK: ${r.message}` : `Falhou: ${r.message}`, r.ok ? "info" : "error"); e.target.disabled = false; } }, "testar"),
+            h("button", { class: "ghost small", onclick: async (e) => { e.target.disabled = true; const r = await api.post(`/api/environment/profiles/${encodeURIComponent(p.name)}/test`); toast(testMessage(p, r), r.ok ? "info" : "error"); e.target.disabled = false; } }, "testar"),
             h("button", { class: "ghost small", onclick: () => unlockDialog(p, () => viewEnvironment(app)) }, p.unlocked ? "trocar senha" : "desbloquear"),
             p.unlocked ? h("button", { class: "ghost small", onclick: async () => { await api.del(`/api/environment/profiles/${encodeURIComponent(p.name)}/unlock`); viewEnvironment(app); } }, "bloquear") : null,
             h("button", { class: "ghost small", onclick: () => profileForm(p, () => viewEnvironment(app)) }, "editar"),
@@ -1485,11 +1523,11 @@ export async function viewEnvironment(app) {
               if (!window.confirm(`Remover o perfil «${p.name}»? A senha desta sessão também é esquecida.`)) return;
               await api.del(`/api/environment/profiles/${encodeURIComponent(p.name)}`); viewEnvironment(app); } }, "remover")))))))) : h("div", { class: "empty soft" }, glyph("repeat"), "Nenhum perfil cadastrado.")),
     h("div", { class: "card" }, h("h2", {}, "Programas neste computador"),
-      h("p", { class: "small muted" }, "Deixe em branco para procurar no PATH. Para o ORCA paralelo use o caminho absoluto. ",
+      h("p", { class: "small muted" }, "Deixe em branco para procurar no PATH. Campo com \"(oculto)\" mantém o caminho guardado; para apagar, use antes \"mostrar endereço e pastas\". Para o ORCA paralelo use o caminho absoluto. ",
         h("a", { href: "#/install" }, "Como instalar cada programa")),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Programa", "Caminho", "Status", "Resolvido"].map((c) => h("th", {}, c)))), h("tbody", {}, toolRows))),
       h("div", { class: "row end", style: { marginTop: "10px" } }, saveBtn)),
-    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard()),
+    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard(veiled, mail)),
     await manualsCard(app));
 }
 
