@@ -4,7 +4,7 @@ import { diagnosisSection, manualRefs } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
 import { draftKey } from "./session.js";
-import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, parseNList, PURPOSE, toast } from "./ui.js";
+import { badge, closeModal, debounce, fmtDate, glyph, h, helpTip, hidePaths, blueprintSchematicBg, legend, moleculeViewer, mount, openModal, parseNList, PURPOSE, toast } from "./ui.js";
 
 const FETCH_OPTIONS = [
   ["summary", "só os resumos (padrão)", "Traz só as saídas que o PolyCalc lê para montar as tabelas. Todo o resto fica no cluster; é o que menos pesa no PC."],
@@ -535,7 +535,7 @@ export async function viewPipeline(app, ctx) {
       extra = h("div", {}, h("div", { class: "row" },
         h("select", { "aria-label": "Perfil de acesso", style: { maxWidth: "280px" }, onchange: (e) => { state.profile = e.target.value; state.modeChosen = true; persist(); drawMode(); recheck(); } },
           h("option", { value: "" }, profiles.length ? "— perfil de acesso —" : "nenhum perfil cadastrado"),
-          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} · ${p.username}@${p.host} (${p.scheduler})`))),
+          profiles.map((p) => h("option", { value: p.name, selected: p.name === state.profile }, `${p.name} (${p.scheduler})`))),
         cur ? badge(cur.unlocked ? "completed" : "queued", cur.unlocked ? "Desbloqueado" : "Bloqueado") : null,
         cur ? h("button", { type: "button", class: "ghost", onclick: () => unlockDialog(cur, loadEnv) }, cur.unlocked ? "trocar senha" : "desbloquear") : null,
         h("button", { type: "button", class: "ghost", onclick: () => profileForm(null, async (saved) => { state.modeChosen = true; await loadEnv(); state.mode = "remote"; state.profile = saved.name; persist(); drawMode(); recheck(); }) }, "+ novo perfil"),
@@ -599,7 +599,7 @@ export async function viewPipeline(app, ctx) {
       !errors.length ? h("p", { class: "small muted" }, state.project
         ? `Resultado no estudo ${projects.find((p) => p.uid === state.project)?.name || state.project}.`
         : `Resultado no seu estudo "${nameOf()}" (criado agora se ainda não existir).`) : null,
-      res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, w))) : null);
+      res.warnings.length ? h("ul", { class: "warns" }, res.warnings.map((w) => h("li", {}, hidePaths(w)))) : null);
     chargeHost.hidden = !res.formal_charge;
   }, 350);
 
@@ -669,7 +669,7 @@ export async function viewPipeline(app, ctx) {
   const alertsHost = h("div", { class: "alerts" });
   async function drawAlerts() {
     const list = await api.get("/api/notifications").catch(() => []);
-    mount(alertsHost, list.length ? list.slice(0, 6).map((n) => h("a", { class: `alert ${n.kind}`, href: n.link || "#/", title: n.message },
+    mount(alertsHost, list.length ? list.slice(0, 6).map((n) => h("a", { class: `alert ${n.kind}`, href: n.link || "#/", title: hidePaths(n.message) },
       h("strong", {}, n.title), h("div", { class: "small muted" }, `${fmtDate(n.created_at)}${n.read ? "" : " · novo"}`)))
       : h("div", { class: "empty soft" }, "Nenhum aviso."));
     if (list.some((n) => !n.read)) api.post("/api/notifications/read", {}).catch(() => {});
@@ -1019,7 +1019,7 @@ export function warningReasons(p) {
       r.affects ? h("div", {}, r.affects) : null,
       r.fix ? h("div", { class: "muted" }, r.fix) : null,
       r.kind !== "other" && r.details?.length ? h("details", {}, h("summary", {}, "Detalhe técnico"),
-        r.details.map((d) => h("div", { class: "mono" }, d))) : null))));
+        r.details.map((d) => h("div", { class: "mono" }, hidePaths(d)))) : null))));
 }
 
 export async function showPipeline(uid) {
@@ -1027,7 +1027,7 @@ export async function showPipeline(uid) {
   pipelineTimer = null;
   let p = await api.get(`/api/pipeline/${uid}`);
   const viewerHost = h("div");
-  const importPath = h("input", { placeholder: p.package_dir || "/caminho/do/pacote/executado", "aria-label": "Pasta do pacote executado" });
+  const importPath = h("input", { placeholder: hidePaths(p.package_dir) || "/caminho/do/pacote/executado", "aria-label": "Pasta do pacote executado" });
   // Sprint leigo R1, item 4: baixar, o que fazer depois e a lista de arquivos ficam na parte que se atualiza; antes eram
   // montados uma vez, antes de o pacote existir, e só apareciam reabrindo a janela.
   const packageHost = h("div");
@@ -1059,7 +1059,7 @@ export async function showPipeline(uid) {
     const cell = (st) => notSent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "não enviado") : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
-      [...p.errors.map((e) => h("div", { class: "callout fail" }, e)), ...p.warnings.map((w) => h("div", { class: "callout warn" }, w))],
+      [...p.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
       warningReasons(p),
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
@@ -1194,7 +1194,7 @@ function unlockDialog(profile, onDone) {
   const input = h("input", { type: "password", autocomplete: "new-password", required: true, placeholder: profile.auth === "password" ? "senha do cluster" : "frase da chave (deixe vazio se não tiver)" });
   const form = h("form", { class: "stack", autocomplete: "off" },
     h("h2", {}, `Desbloquear ${profile.name}`),
-    h("p", { class: "small muted" }, `${profile.username}@${profile.host}. A credencial fica só na memória desta sessão: não é gravada em lugar nenhum e é apagada ao sair do PolyCalc.`),
+    h("p", { class: "small muted" }, `A credencial fica só na memória desta sessão: não é gravada em lugar nenhum e é apagada ao sair do PolyCalc.`),
     input, h("div", { class: "row end" }, h("button", { type: "submit" }, "Desbloquear")));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

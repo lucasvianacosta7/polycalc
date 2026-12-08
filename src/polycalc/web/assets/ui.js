@@ -175,8 +175,45 @@ export function logViewer(lines, { label = "Log de execução" } = {}) {
   return h("pre", { class: "log-viewer", role: "log", tabindex: "0", "aria-label": label },
     rows.length ? rows.map((line) => {
       const m = stamp.exec(line);
-      return h("div", { class: "log-line" }, m ? [h("span", { class: "log-time" }, m[1]), m[2]] : line);
+      return h("div", { class: "log-line" }, m ? [h("span", { class: "log-time" }, m[1]), hidePaths(m[2])] : hidePaths(line));
     }) : h("div", { class: "log-line log-time" }, "(sem mensagens)"));
+}
+
+// Privacidade nas telas (R5, Nexus): capturas de tela vão para figuras de artigo. Só exibição: o dado gravado não muda.
+// - /Users/<nome>, /home/<usuário> e C:\Users\<nome> (mesmo com espaço no nome) somem;
+// - um caminho com a pasta do pacote (PIPE-…) aparece dali em diante; outro caminho vira só o nome do arquivo ou "…";
+// - usuário@host vira texto neutro.
+// - caminho entre aspas (‘ ’, “ ”) também; entre parênteses, só os de pastas de cluster (/scratch, /work…);
+// - no fim do caminho fica só arquivo de extensão conhecida ou o programa (xtb, orca…), nunca um login "nome.sobrenome".
+// Não pega unidades (Eh/bohr, 1/N), nem SMILES: "[" não abre caminho, "(" só antes de /scratch… e [C@H] não é
+// usuário@host; /users/ dentro de URL (http/https) não é pasta pessoal, mas /gpfs/home/<usuário> é. Regex lineares
+// (Custos, #48: \b inicial no usuário@host era quadrático).
+const HOME_DIR = /(?<!https?:\/\/[^\s"'<>]{0,200})(?:[A-Za-z]:)?[/\\](?:Users|home)[/\\](?:[^/\\\n"'<>:;,()=‘’“”]{1,64}(?=[/\\])|[^/\\\n"'<>:;,()=‘’“”]{1,64}$|[^/\\\s"'<>:;,()=‘’“”]+)/gi;
+const SEG = "[^\\s\"'()<>,;:[\\]/\\\\‘’“”]+";
+const ABS_PATH = new RegExp(`(^|[\\s"'=:,‘“]|\\((?=/(?:scratch|prj|work|data|mnt)/))((?:…(?:[/\\\\]${SEG})+|(?:~|[A-Za-z]:)?(?:[/\\\\]${SEG}){2,})[/\\\\]?)`, "g");
+const USER_AT_HOST = /(?<![A-Za-z0-9._\[@-])[A-Za-z0-9._-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*/g;
+// Só extensões de arquivo conhecidas: "ana.souza" (login nome.sobrenome) não é arquivo (Venustas, #48 r3).
+const FILE_EXT = /\.(out|log|err|inp|xyz|gbw|csv|json|txt|sh|cube|png|zip|molden|hess|engrad|opt|exe|py|dat|toml)$/i;
+const PROGRAMS = /^(xtb|stda|xtb4stda|orca|dftb\+|obabel|crest|python3?)(\.exe)?$/i;
+function shortPath(p) {
+  const parts = p.split(/[/\\]/).filter((x) => x && x !== "…" && x !== "~" && !/^[A-Za-z]:$/.test(x));
+  const pkg = parts.findIndex((x) => /^PIPE-/.test(x));
+  if (pkg >= 0) return `…/${parts.slice(pkg).join("/")}`;
+  const last = parts.at(-1) || "";
+  if (PROGRAMS.test(last)) return `…/${last}`;  // linha de comando: o programa fica (Venustas, #48 r3)
+  return FILE_EXT.test(last) ? `…/${last}` : "…";
+}
+export function hidePaths(text) {
+  if (text == null) return text;
+  return String(text)
+    .replace(HOME_DIR, "…")
+    .replace(ABS_PATH, (_m, lead, p) => lead + shortPath(p))
+    .replace(USER_AT_HOST, "<usuário>@<computador de cálculo>");
+}
+// Objeto para a tela (Parâmetros, Metadados): esconde valor por valor, antes de serializar (o JSON dobra as barras do
+// Windows) e sem tocar em SMILES, onde "/" é ligação dupla (Venustas, #48 r1).
+export function hideJson(obj, space) {
+  return JSON.stringify(obj, (k, v) => (typeof v === "string" && !/smiles/i.test(k) ? hidePaths(v) : v), space);
 }
 
 export function fmt(value, digits = 4) {
