@@ -1448,6 +1448,55 @@ def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) 
                                        code="PREFLIGHT", detail=report.lines())
 
 
+def nohup_command(q: str, profile: dict) -> str:
+    """Linha que inicia o run.sh sem fila. Os programas e as variáveis do perfil (env_exports, ex.:
+    POLYCALC_OMP_STACKSIZE) vão nela; env_exports entre aspas duplas, como no submit_slurm/pbs (pode citar $HOME).
+
+    R6 (Venustas): o comando não voltava em 120 s e o cálculo ficava "Falhou" com o pacote enviado. Para o ssh
+    devolver na hora, o run.sh sai com entrada, saída e erro redirecionados (o ssh espera quem segura o canal), e só
+    ele vai para o fundo (antes, "cd && nohup … &" punha a lista inteira num subshell). Tudo dentro de ``sh -c``: o
+    shell de login do usuário pode ser csh/tcsh, onde ``2>&1`` não existe."""
+    exports = " ".join([*(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items()),
+                        *(f'{k}="{v}"' for k, v in inputs.parse_env_exports(profile.get("env_exports")))])
+    launch = f"cd {q} || exit 1; {exports}{' ' if exports else ''}nohup bash run.sh > run.log 2>&1 < /dev/null & echo $!"
+    return f"sh -c {shlex.quote(launch)}"
+
+
+def _launch(conn, command: str, q: str, *, queued: bool, profile_name: str, log) -> tuple[int, str, str]:
+    """Roda o comando que inicia o cálculo. Se ele não voltar a tempo, confere se o pacote começou antes de declarar
+    falha (R6): sem fila, ``.polycalc_status`` já existe quando o run.sh começa; com fila, o job pode ter sido aceito."""
+    try:
+        return conn.run(command)
+    except subprocess.TimeoutExpired as exc:
+        logging.getLogger("polycalc.pipeline").warning("início do cálculo sem resposta: %s", exc)
+        try:
+            # "cat" sai com 0 (arquivo lido) ou 1 (sem arquivo: a máquina respondeu e o pacote não começou). Outro
+            # código (ex.: 255 do ssh com a conexão caída) não é resposta da máquina (Censor, #51 r2).
+            code, out, _err = conn.run(f"cat {q}/.polycalc_status 2>/dev/null", timeout=30)
+            checked = code in (0, 1)
+        except (subprocess.TimeoutExpired, OSError, env.RemoteError):
+            code, out, checked = 1, "", False
+        started = code == 0 and bool(out.strip())
+        if started and not queued:
+            log("O início não respondeu a tempo, mas o pacote já começou no computador de cálculo.")
+            return 0, "", ""
+        # R6 (Venustas, condições do #51): o pacote já foi copiado; nenhuma destas mensagens diz "não foi enviado", e
+        # quando a conferência não respondeu a mensagem diz que não deu para confirmar (o cálculo pode estar rodando).
+        if queued:
+            raise env.RemoteError(
+                f"Não consegui confirmar o início em {profile_name}: o pacote foi copiado, mas a fila não respondeu em "
+                "2 minutos e o job pode ter sido aceito. Confira a fila (squeue ou qstat) antes de enviar de novo, "
+                "para não rodar duas vezes.") from exc
+        if not checked:
+            raise env.RemoteError(
+                f"Não consegui confirmar o início em {profile_name}: o pacote foi copiado, mas a máquina não respondeu "
+                "em 2 minutos e o cálculo pode estar rodando. Confira antes de enviar de novo, para não rodar duas "
+                "vezes.") from exc
+        raise env.RemoteError(
+            f"{profile_name} recebeu o pacote, mas o cálculo não começou em 2 minutos. Confira a conexão e envie "
+            "de novo.") from exc
+
+
 def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str:
     profile = env.get_profile(settings, profile_name)
     log = ctx.log if ctx else (lambda _msg: None)
@@ -1478,20 +1527,21 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
             raise env.RemoteError(env.offline_message(cast(str, profile_name))) from exc
         raise
     log(f"Pacote enviado para {remote_dir}")
+    _set(db, uid, remote_dir=remote_dir)  # R6: o pacote já está lá; o diagnóstico sabe onde olhar mesmo se o início falhar
     q = shlex.quote(remote_dir)
     if scheduler == "slurm":
-        code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && sbatch submit_slurm.sh")
+        code, out, err = _launch(conn, f"{inputs.SCHEDULER_ENV}cd {q} && sbatch submit_slurm.sh", q, queued=True,
+                                 profile_name=cast(str, profile_name), log=log)
         job_id = out.strip().split()[-1] if code == 0 and out.strip() else None
     elif scheduler == "pbs":
-        code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q} && qsub submit_pbs.sh")
+        code, out, err = _launch(conn, f"{inputs.SCHEDULER_ENV}cd {q} && qsub submit_pbs.sh", q, queued=True,
+                                 profile_name=cast(str, profile_name), log=log)
         job_id = out.strip() if code == 0 else None
     else:
-        # Sem fila: os programas e as variáveis do perfil (env_exports, ex.: POLYCALC_OMP_STACKSIZE) vão na linha do nohup.
-        # Como no submit_slurm/pbs: env_exports entre aspas duplas (validado ao gravar; pode citar $HOME).
-        exports = " ".join([*(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items()),
-                            *(f'{k}="{v}"' for k, v in inputs.parse_env_exports(profile.get("env_exports")))])
-        code, out, err = conn.run(f"cd {q} && {exports} nohup bash run.sh > run.log 2>&1 & echo $!")
-        job_id = out.strip() if code == 0 else None
+        code, out, err = _launch(conn, nohup_command(q, profile), q, queued=False,
+                                 profile_name=cast(str, profile_name), log=log)
+        # PID lido; se o início só foi confirmado pelo status (sem PID), "iniciado" — a tela continua acompanhando.
+        job_id = (out.strip() or "iniciado") if code == 0 else None
     if code != 0:
         raise env.RemoteError(f"Falha na submissão: {err.strip() or out.strip()}")
     _set(db, uid, status="submitted", remote_dir=remote_dir, remote_job_id=job_id)

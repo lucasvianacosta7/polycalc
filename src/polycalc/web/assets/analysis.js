@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { TIME_TICKS, fmtDuration, fmtNumber, legend, levelDiagram, seriesClass, xyChart } from "./charts.js";
-import { downloadBlob, downloadSvgAsPng, h, helpTip, mount, presentationMode, spectrumChart, table, toast } from "./ui.js";
+import { downloadBlob, downloadSvgAsPng, h, helpTip, hidePaths, mount, presentationMode, spectrumChart, table, toast } from "./ui.js";
 
 const SUBVIEWS = [
   ["levels", "Níveis de energia"], ["spectra", "Espectros"], ["parity", "Método × método"],
@@ -797,7 +797,7 @@ export async function viewBenchmark(app) {
           const job = await api.get(`/api/jobs/${uid}`);
           if (["completed", "completed_with_warnings", "failed"].includes(job.status)) {
             clearInterval(poll);
-            toast(job.status === "failed" ? `Varredura falhou: ${job.message}` : (job.log[job.log.length - 1] || "Varredura concluída."), job.status === "failed" ? "error" : "info");
+            toast(job.status === "failed" ? `Varredura falhou: ${hidePaths(job.message)}` : (job.log[job.log.length - 1] || "Varredura concluída."), job.status === "failed" ? "error" : "info");
             go.disabled = false;
             if (job.status !== "failed") viewBenchmark(app);
           }

@@ -897,8 +897,16 @@ const MOL_MAX_H = 280;
 // Pacote gerado e ainda não rodado: "falta calcular" (o estado "ready" seria lido como concluído). Mesma regra na barra
 // de execuções e na janela do pipeline.
 const isPackageReady = (r) => r.mode === "package" && r.status === "ready";
-// Envio ao computador de cálculo que falhou antes de virar job: nada rodou nem está na fila.
-const isNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id;
+// Envio ao computador de cálculo que falhou antes de virar job e antes de o pacote ser copiado: nada rodou nem está na
+// fila. R6 (condição da Venustas no #51): com o pacote copiado (remote_dir) e o início sem confirmação, o cálculo pode
+// estar rodando; aí a tela diz "não confirmado", nunca "não foi enviado".
+// Censor (#51 r2): só as duas falhas de início sem resposta (fila ou conferência) são "não confirmado"; elas começam por
+// UNCONFIRMED_START (service._launch). Um sbatch recusado depois da cópia é falha definitiva: nem uma coisa nem outra.
+const UNCONFIRMED_START = "Não consegui confirmar o início";
+const isNotSent = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id && !r.remote_dir;
+const isUnconfirmed = (r) => r.mode === "remote" && r.status === "failed" && !r.remote_job_id
+  && (r.errors || []).some((e) => String(e).startsWith(UNCONFIRMED_START));
+const unsentLabel = (r) => isNotSent(r) ? "não enviado" : isUnconfirmed(r) ? "não confirmado" : null;
 // Job no computador de cálculo ainda não terminado: o andamento só muda consultando a máquina (refresh).
 const isRemoteWaiting = (r) => r.mode === "remote" && !!r.remote_job_id && ["submitted", "running"].includes(r.status);
 const REMOTE_POLL_MS = 30000;
@@ -925,7 +933,7 @@ export function recentRuns(ctx = {}) {
             isPackageReady(r) ? h("span", { class: "badge warning" }, "Falta calcular") : badge(r.status)),
           h("div", { class: "small muted" }, `${MODES.find((m) => m[0] === r.mode)?.[1] || r.mode} · ${fmtDate(r.created_at)}`),
           stageDots(r)),
-        hasResults(r) && !isPackageReady(r) && !isNotSent(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
+        hasResults(r) && !isPackageReady(r) && !unsentLabel(r) ? h("a", { class: "run-link small", href: resultsHref(r.project_uid), "data-focus": `results:${r.uid}`,
           "aria-label": resultsLabel(r) }, "Ver resultados") : null))
         : h("div", { class: "empty soft" }, glyph("chain"), "Nenhuma execução ainda.")));
     }
@@ -944,7 +952,7 @@ function stageDots(r) {
     h("span", { class: "mol" }, mol.replace(/^.*_N/, "N")),
     Object.entries(stages).map(([sid, st]) => {
       const label = isPackageReady(r) && st === "pending" ? "falta calcular"
-        : isNotSent(r) && ["pending", "queued", "submitted"].includes(st) ? "não enviado" : stateLabel(st);
+        : unsentLabel(r) && ["pending", "queued", "submitted"].includes(st) ? unsentLabel(r) : stateLabel(st);
       return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
     }))));
 }
@@ -1056,17 +1064,20 @@ export async function showPipeline(uid) {
     const stages = STAGE_COLUMNS.filter((s) => s === "ff" || p.enabled_stages.includes(s));
     // Envio ao computador de cálculo que falhou antes de virar job: nada está na fila, nada foi enviado.
     const notSent = isNotSent(p);
-    const cell = (st) => notSent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "não enviado") : badge(st);
+    const unsent = unsentLabel(p);
+    const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent) : badge(st);
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status));
     mount(liveHost,
       [...p.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
       warningReasons(p),
       notSent ? h("p", { class: "small" }, "Este cálculo não foi enviado. Para tentar de novo, volte a ",
         h("a", { href: "#/", onclick: () => closeModal() }, "Novo cálculo"), " e clique em Calcular.") : null,
+      isUnconfirmed(p) ? h("p", { class: "small" }, "O pacote foi copiado para o computador de cálculo, mas não consegui ",
+        "confirmar se o cálculo começou: ele pode estar rodando. Antes de enviar de novo, confira, para não rodar duas vezes.") : null,
       isRemoteWaiting(p) ? (remoteStopped
         ? h("div", { class: "callout warn", role: "alert" }, `Parei de consultar o computador de cálculo: ${remoteStopped.replace(/\.?\s*$/, ".")} Para tentar de novo, clique em Atualizar andamento.`)
         : h("p", { class: "small" }, "O cálculo está no computador de cálculo. Esta janela confere o andamento a cada 30 s; para ver agora, clique em Atualizar andamento.")) : null,
-      packageReady() || notSent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
+      packageReady() || unsent ? null : plainProgress(p, stages),  // "0 de 3 prontos" não convive com "não foi enviado"
       h("details", { class: "advanced", open: detailsOpen || null, ontoggle: (e) => { detailsOpen = e.target.open; } },
         h("summary", {}, "Detalhes técnicos (etapas)"),
         h("div", { class: "table-wrap", style: { marginTop: "10px" } }, h("table", {},
@@ -1093,10 +1104,10 @@ export async function showPipeline(uid) {
         e.target.disabled = false;
       } }, "↻ Atualizar andamento") : null);
     }
-    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${isNotSent(p)}`;
+    const links = `${p.project_uid}|${p.run_uids.length}|${packageReady()}|${unsent}`;
     if (drawnLinks !== links) {  // o link só é recriado quando muda (o foco do teclado fica nele)
       drawnLinks = links;
-      keepFocus(linksHost, () => mount(linksHost, packageReady() || isNotSent(p) ? null : [
+      keepFocus(linksHost, () => mount(linksHost, packageReady() || unsent ? null : [
         hasResults(p) ? h("a", { class: "button secondary", href: resultsHref(p.project_uid), "data-focus": "results",
           "aria-label": resultsLabel(p), onclick: () => closeModal() }, "Ver resultados") : null,
         p.run_uids.length ? h("span", { class: "small muted" }, runCount(p.run_uids.length)) : null]));

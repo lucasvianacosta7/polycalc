@@ -49,6 +49,15 @@ CASES = {
     "/opt/orca_6/orca job.inp": "…/orca job.inp",
     "/home/ana/bin/xtb geom.xyz --opt": "…/xtb geom.xyz --opt",
     "Conectando a ana@hpc.exemplo.br": "Conectando a <usuário>@<computador de cálculo>",
+    # R6 (Venustas): mensagem de tarefa com IP, usuário e caminho da chave
+    "ssh: connect to host 192.0.2.10 port 22: Connection refused":
+        "ssh: connect to host <endereço IP> port 22: Connection refused",
+    "ana@192.0.2.10: Permission denied (publickey); chave ~/.ssh/id_ed25519":
+        "<usuário>@<computador de cálculo>: Permission denied (publickey); chave …",
+    "xtb 6.7.1, orca 6.1.0": "xtb 6.7.1, orca 6.1.0",
+    # Censor (#51 r1): IP no fim da frase; sequência de 5 números não é IP
+    "Não consegui conectar a 192.0.2.10.": "Não consegui conectar a <endereço IP>.",
+    "versão 1.2.3.4.5": "versão 1.2.3.4.5",
     # o que não é caminho nem usuário@host fica como está (Censor, #48 r1: SMILES com / e @)
     "c1ccc(/C=C/c2ccc(Br)cc2)cc1": "c1ccc(/C=C/c2ccc(Br)cc2)cc1",
     "F/C=C/F": "F/C=C/F",
@@ -108,3 +117,14 @@ def test_no_screen_writes_username_at_host_for_a_profile_outside_the_settings_sc
     hits = [m.start() for m in re.finditer(r"\$\{\w+\.username\}@\$\{\w+\.host\}", text)]
     settings = text.index("export async function viewEnvironment(")  # Ambiente: onde o perfil é configurado
     assert all(pos > settings for pos in hits), "seletor e desbloqueio mostram só o nome do perfil"
+
+
+
+def test_r6_job_messages_and_plan_notes_pass_through_hide_paths():
+    """R6 (Venustas): Visão geral e Cálculos mostravam j.message cru (IP, usuário, caminho da chave)."""
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    assert "hidePaths(j.message" in app and app.count("hidePaths(job.message") == 2
+    assert not re.search(r"[^(]\b(?:j|job)\.message \|\| \"\"\)", app.replace("hidePaths(j.message || \"\")", "")
+                         .replace("hidePaths(job.message || \"\")", ""))
+    assert "hidePaths(item.message)" in (ASSETS / "tracking.js").read_text(encoding="utf-8")
+    assert "hidePaths(job.message)" in (ASSETS / "analysis.js").read_text(encoding="utf-8")
