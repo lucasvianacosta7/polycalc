@@ -342,7 +342,11 @@ class RemoteError(RuntimeError):
 FETCH_PATTERNS = {
     "summary": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "xtb.out", "props.out", "props_alpb_*.out", "xtbopt.xyz",
                 "dft.out", "dft.xyz", "geom.xyz", "tddft.out", "*.nto", "*stda.out", "stda_*.out", "*spectrum.dat", "tda.dat", "tda_*.dat",
-                "detailed.out", "band.out", "dftb.out", "md.out", "md.inp", "xtb.trj", "xtbscan.log", "dihedral.json"),
+                "detailed.out", "band.out", "dftb.out", "md.out", "md.inp", "xtb.trj", "xtbscan.log", "dihedral.json",
+                # R6 (Venustas): o quadrupolo na geometria centrada (#46) é lido de quad.out e conferido em
+                # quad/input.xyz; o motivo de não ter centrado fica no xtb.err. Sem os três, o cálculo remoto padrão
+                # voltava com o aviso de origem.
+                "quad.out", "quad/input.xyz", "xtb.err"),
     "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
                   "*.hsd", "*.trj", "*.json"),
     "full": None,
@@ -365,7 +369,8 @@ def fetch_results(conn, remote: str, local_parent: Path, level: str = "summary",
     if patterns is None:
         pack = f"tar czf - {shlex.quote(remote_path.name)}"
     else:
-        names = " -o ".join(f"-name {shlex.quote(p)}" for p in patterns)
+        # Padrão com "/" casa o fim do caminho (-path), não só o nome: "quad/input.xyz" não traz os outros input.xyz.
+        names = " -o ".join(f"-path {shlex.quote('*/' + p)}" if "/" in p else f"-name {shlex.quote(p)}" for p in patterns)
         pack = (f"find {shlex.quote(remote_path.name)} -type f \\( {names} \\) -size -{max_mb * 1024}k -print0 "
                 "| tar czf - --null -T -")
     code, data, err = conn.run_bytes(f"cd {shlex.quote(str(remote_path.parent))} && {pack}")

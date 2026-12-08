@@ -42,6 +42,7 @@ def test_quad_origin_warning_has_a_plain_reason_and_says_what_it_affects(tmp_pat
         assert quantity in plain["affects"]
     assert "Quadrupolo na geometria centrada" in plain["fix"]                       # a opção que existe no xTB
     assert "não deu para centrar" in plain["fix"] and "xtb.err" in plain["fix"]   # #46 r2: opção ligada, sem centrar
+    assert "versão anterior do PolyCalc" in plain["fix"]                          # R6: remoto coletado sem quad.out
     other = P.plain_warning("Ocupação fracionária no HOMO.")
     assert other == {"kind": "other", "text": "Ocupação fracionária no HOMO.", "affects": None, "fix": None,
                      "detail": "Ocupação fracionária no HOMO."}

@@ -117,6 +117,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- Coleta padrão do computador de cálculo (R6): passa a trazer `quad.out`, `quad/input.xyz` e `xtb.err`. Sem eles, o
+  quadrupolo na geometria centrada não valia em execução remota e o cálculo padrão voltava com o aviso de origem. O
+  padrão com pasta (`quad/input.xyz`) casa o fim do caminho, então os outros `input.xyz` continuam lá. O texto do aviso
+  cobre resultados baixados por versão anterior.
 - Envio sem fila (R6): o comando que inicia o run.sh segurava o canal do ssh e estourava o tempo, e o cálculo ficava
   "Falhou" com o pacote já rodando. Agora o run.sh sai com entrada, saída e erro redirecionados, dentro de `sh -c`; se
   o início não responder a tempo, o PolyCalc confere se o pacote começou antes de declarar falha (com fila, avisa que o

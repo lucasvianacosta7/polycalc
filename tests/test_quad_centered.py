@@ -208,3 +208,50 @@ def test_run_sh_with_the_default_xtb_stage_runs_the_centering_for_real(tmp_path)
     total = sum(masses[r[0]] for r in rows)
     com = [sum(masses[r[0]] * float(r[k]) for r in rows) / total for k in (1, 2, 3)]
     assert max(abs(c) for c in com) < 1e-6
+
+
+class _ShellConn:
+    """Conexão de mentira que roda o comando da coleta (find + tar) num shell local: o caminho remoto de verdade, sem ssh."""
+
+    def run_bytes(self, command, timeout=3600):
+        run = subprocess.run(["sh", "-c", command], capture_output=True, timeout=60)
+        return run.returncode, run.stdout, run.stderr.decode(errors="replace")
+
+
+def test_default_remote_fetch_brings_the_centered_quadrupole_files(tmp_path):
+    """R6 (Venustas): a coleta padrão ("summary") não trazia quad.out, quad/input.xyz nem xtb.err; o parser não os via e
+    o cálculo remoto padrão voltava com o aviso de origem. Aqui a coleta roda o mesmo find + tar do computador de
+    cálculo sobre um pacote sintético e o parser lê o resultado baixado."""
+    import shutil
+
+    import pytest
+
+    from polycalc.pipeline import environment as env
+
+    if not (shutil.which("find") and shutil.which("tar")):
+        pytest.skip("find ou tar não encontrado")
+    stage = tmp_path / "remoto" / "PIPE-X" / "P_N1" / "01_xtb"
+    (stage / "quad").mkdir(parents=True)
+    (stage / "hess").mkdir()
+    (stage / "xtb.out").write_text(QBLOCK.format(xx="9.001") + ENERGY.format(e="-10.123456789012"))
+    (stage / "xtbopt.xyz").write_text("2\nfora da origem\nH 1.0 0.0 0.0\nH 1.74 0.0 0.0\n")
+    (stage / "quad.out").write_text(QBLOCK.format(xx="7.896") + ENERGY.format(e="-10.123457989012"))  # inventado
+    (stage / "quad" / "input.xyz").write_text("2\ncentrado\nH -0.37 0.0 0.0\nH 0.37 0.0 0.0\n")
+    (stage / "xtb.err").write_text("normal termination of xtb\n")
+    (stage / "input.xyz").write_text("2\nentrada\nH 0 0 0\nH 0.74 0 0\n")           # não é do resumo
+    (stage / "hess" / "input.xyz").write_text("2\nhessiana\nH 0 0 0\nH 0.74 0 0\n")  # não é do resumo
+    (stage / "quad" / "xtb.err").write_text("")                                     # o nome casa: vem junto, é pequeno
+
+    local = tmp_path / "local"
+    env.fetch_results(_ShellConn(), str(tmp_path / "remoto" / "PIPE-X"), local)
+    got = local / "PIPE-X" / "P_N1" / "01_xtb"
+    for name in ("xtb.out", "xtbopt.xyz", "quad.out", "quad/input.xyz", "xtb.err"):
+        assert (got / name).is_file(), name
+    assert not (got / "input.xyz").exists() and not (got / "hess" / "input.xyz").exists()
+
+    res = parse_xtb_run(got / "xtb.out", None, got / "xtbopt.xyz")
+    props = {p.key: p for p in res.properties}
+    assert math.isclose(props["Qxx_raw"].value, 7.896) and props["Qxx_raw"].source_file == "quad.out"
+    assert props["quad_origin_offset_A"].value < 1e-9
+    assert res.metadata["quadrupole_reference"].startswith("centro de massa")
+    assert not any("centro de massa de xtbopt.xyz" in w for w in res.warnings)

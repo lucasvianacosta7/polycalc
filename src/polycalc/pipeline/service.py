@@ -106,9 +106,12 @@ QUAD_ORIGIN_PLAIN = {
     "text": "A geometria final do xTB ficou com o centro de massa fora da origem.",
     "affects": "Afeta só o quadrupolo (uma grandeza extra da tabela de features). λmax, espectro, HOMO, LUMO e gap não mudam.",
     # Venustas e Censor (#46 r2): com a opção ligada o aviso ainda aparece quando não dá para centrar; o texto cobre o caso.
+    # R6: antes da coleta do quadrupolo, a execução remota padrão também voltava com o aviso; o texto cobre esse caso.
     "fix": "Cálculos novos já centram a molécula. Este aviso aparece em cálculo antigo, com “Quadrupolo na geometria "
            "centrada” desligado, ou quando não deu para centrar (ex.: elemento fora de H, B, C, N, O, F, Si, P, S, Cl, Se, "
-           "Br, I; o motivo fica no xtb.err). Se você não usa o quadrupolo, não precisa fazer nada.",
+           "Br, I; o motivo fica no xtb.err). Num cálculo feito no computador de cálculo, aparece também quando os "
+           "resultados foram baixados por uma versão anterior do PolyCalc, que não trazia os arquivos do quadrupolo. "
+           "Se você não usa o quadrupolo, não precisa fazer nada.",
 }
 
 
