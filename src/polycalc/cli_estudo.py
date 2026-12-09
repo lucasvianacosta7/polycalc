@@ -1482,6 +1482,7 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
     frames = S._frames(log_bytes.decode("utf-8", errors="replace"))
     by_point = {p["ponto"]: p for p in parsed.metadata["profile"]}
     flagged = sorted(k for k, p in by_point.items() if p.get("troca_de_ramo"))
+    conflict = list(parsed.metadata["thermal_average"].get("pontos_em_conflito") or [])
     chosen = sorted(set(args.pontos)) if args.pontos else flagged
     unknown = [k for k in chosen if k not in by_point]
     if unknown:
@@ -1506,12 +1507,19 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
               "varredura": {"arquivo": log.name, "sha256": T.sha256_bytes(log_bytes)},
               "diedro_varrido": [i + 1 for i in atoms],
               "troca_de_ramo": {"limiar_graus": threshold, "faixa_plana_graus": band},
-              "constante_forca": force, "constante_forca_origem": force_origin,
+              "constante_forca": force, "constante_forca_origem": force_origin, "pontos_em_conflito": conflict,
               "uso": "otimize partida.xyz com o mesmo método e nível da varredura, usando o xtb com a opção --input restricao.inp; "
                      "compare a energia com a do ponto da varredura (partida encadeada)"}
     written = []
     lines = [f"Varredura: {T.plural(len(by_point), 'ponto legível', 'pontos legíveis')}; trocaram de ramo: "
              f"{', '.join(map(str, flagged)) or 'nenhum'}."]
+    if conflict and not flagged:
+        lines.append(f"Em ramos diferentes entre si: {T.plural(len(conflict), 'ponto', 'pontos')} "
+                     f"({', '.join(map(str, conflict))}), sem troca em relação à partida.")
+    if not chosen and conflict:
+        lines.append("Nada gravado: os pontos se contradizem e não dá para saber qual lado refazer. Escolha os "
+                     "pontos de um dos lados com --pontos.")
+        return _emit(args, {**common, "pontos_com_troca": flagged, "pontos": []}, lines)
     if not chosen:
         lines.append("Nenhum ponto a refazer: nada gravado (escolha pontos com --pontos).")
         return _emit(args, {**common, "pontos_com_troca": flagged, "pontos": []}, lines)

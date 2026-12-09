@@ -211,6 +211,7 @@ def test_whole_scan_away_from_the_start_gives_the_average_with_the_mark(tmp_path
     assert r.get("scan_boltzmann_mean_abs_dihedral_deg") == pytest.approx(_expected_mean(), abs=1e-6)
     (warning,) = [w for w in r.warnings if "Troca de ramo" in w]
     assert "não se contradizem entre si" in warning and "mistura" not in warning
+    assert "Se quiser conferir, refaça esses pontos" in warning
     assert "nos pontos 1 (diedro de 20°), 2 (diedro de 50°)" in warning and "e 6 (diedro de 170°)," in warning
 
 
@@ -222,7 +223,7 @@ def test_unreadable_point_leaves_a_hole_and_no_average(tmp_path):
     assert not r.errors
     avg = r.metadata["thermal_average"]
     assert avg["rotulo"] == SB.UNCHECKED and avg["pontos_ilegiveis"] == [2] and avg["valor"] is None
-    assert any("1 ponto(s) sem energia ou sem diedro (2)" in w for w in r.warnings)
+    assert any("Varredura com 1 ponto sem energia ou sem diedro (2)" in w for w in r.warnings)
 
 
 def test_switched_points_with_a_hole_say_why_there_is_no_average(tmp_path):
@@ -235,12 +236,40 @@ def test_switched_points_with_a_hole_say_why_there_is_no_average(tmp_path):
     assert "A média térmica não é dada (há pontos sem conferência)." in warning and "mistura" not in warning
 
 
+def test_points_apart_within_the_limit_are_mixed_and_say_so(tmp_path):
+    """Limite de 30°: cada ponto anda 25° em relação à partida (sem troca), mas 3 e 4 ficam a 50° um do outro."""
+    folder, *_ = _scan_folder(tmp_path / "scan", {3: 115.0, 4: 65.0}, other_ref=90.0)
+    r = parse_xtb_scan(folder, branch_threshold_deg=30.0)
+    assert r.metadata["branch_check"]["pontos_com_troca"] == []
+    avg = r.metadata["thermal_average"]
+    assert avg["rotulo"] == SB.MIXED and avg["pontos_em_conflito"] == [3, 4] and avg["valor"] is None
+    assert "scan_boltzmann_mean_abs_dihedral_deg" not in [p.key for p in r.properties]
+    (warning,) = [w for w in r.warnings if "ramos diferentes entre si" in w]
+    assert "nos pontos 3 (diedro de 80°) e 4 (diedro de 110°), outra torção" in warning
+    assert "ou ficam a mais de 30° um do outro" in warning and "se contradizem" in warning
+    assert "a média térmica não é dada" in warning and "--pontos" in warning
+    assert not [w for w in r.warnings if "Troca de ramo" in w]
+
+
+def test_start_on_the_plane_with_points_on_both_sides_is_mixed_and_says_so(tmp_path):
+    """Partida a 2° (dentro da faixa plana, sem lado): nenhum ponto troca, mas 2 e 5 ficam em lados opostos."""
+    folder, *_ = _scan_folder(tmp_path / "scan", {2: 30.0, 5: -30.0}, other_ref=2.0)
+    r = parse_xtb_scan(folder)
+    assert r.metadata["branch_check"]["pontos_com_troca"] == []
+    avg = r.metadata["thermal_average"]
+    assert avg["rotulo"] == SB.MIXED and avg["pontos_em_conflito"] == [2, 5]
+    (warning,) = [w for w in r.warnings if "ramos diferentes entre si" in w]
+    assert "nos pontos 2 (diedro de 50°) e 5 (diedro de 140°)" in warning and "um do outro" not in warning
+
+
 def test_warning_lists_at_most_eight_points():
     from polycalc.parsers.scan import _points_text
 
     pts = [{"ponto": k, "dihedral_deg": 10.0 * k} for k in range(1, 10)]
     text = _points_text(pts)
-    assert text.startswith("nos pontos 1 (diedro de 10°), ") and text.endswith("e 8 (diedro de 80°), …")
+    assert text.startswith("nos pontos 1 (diedro de 10°), ") and text.endswith("e 8 (diedro de 80°), além de outro ponto")
+    more = [{"ponto": k, "dihedral_deg": 10.0} for k in range(1, 12)]
+    assert _points_text(more).endswith("e 8 (diedro de 10°), além de outros 3 pontos")
     assert _points_text(pts[:8]).endswith("e 8 (diedro de 80°)")
 
 
@@ -362,6 +391,25 @@ def test_cli_chosen_points_and_nothing_to_redo(tmp_path, capsys):
     assert _partida(folder, out, "--pontos", "1") == 1  # já existe
     assert "use --sobrescrever" in capsys.readouterr().err
     assert _partida(folder, out, "--pontos", "1", "--sobrescrever") == 0
+
+
+def test_cli_names_the_conflicting_points_and_asks_for_a_choice(tmp_path, capsys):
+    folder, *_ = _scan_folder(tmp_path / "scan", {2: 30.0, 5: -30.0}, other_ref=2.0)
+    out = tmp_path / "refazer"
+    assert _partida(folder, out) == 0
+    text = capsys.readouterr().out
+    assert "trocaram de ramo: nenhum." in text
+    assert "Em ramos diferentes entre si: 2 pontos (2, 5), sem troca em relação à partida." in text
+    assert "Nada gravado: os pontos se contradizem" in text and "--pontos" in text
+    assert "Nenhum ponto a refazer" not in text and not out.exists()
+    assert _partida(folder, out, "--pontos", "5", "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["pontos_em_conflito"] == [2, 5] and [p["ponto"] for p in data["pontos"]] == [5]
+    # Com pontos trocados, a lista dos trocados já diz o que refazer: sem a linha do conflito.
+    switched, *_ = _scan_folder(tmp_path / "scan2", {3: -150.0})
+    assert _partida(switched, tmp_path / "refazer2") == 0
+    text = capsys.readouterr().out
+    assert "trocaram de ramo: 3." in text and "Em ramos diferentes" not in text
 
 
 def test_cli_threshold_option_selects_points(tmp_path, capsys):

@@ -142,10 +142,11 @@ def parse_xtb_scan(folder: str | Path, *, branch_threshold_deg: float = 0.0, bra
 
 
 def _points_text(points: list[dict]) -> str:
-    """"no ponto 3 (diedro de 80°)" ou "nos pontos 3 (…) e 4 (…)", com no máximo 8 pontos e "…" no fim."""
+    """"no ponto 3 (diedro de 80°)" ou "nos pontos 3 (…) e 4 (…)", com no máximo 8 pontos e "além de outros N"."""
     pts = [f"{p['ponto']} (diedro de {p['dihedral_deg']:.0f}°)" for p in points[:8]]
     where = pts[0] if len(pts) == 1 else ", ".join(pts[:-1]) + " e " + pts[-1]
-    where += ", …" if len(points) > 8 else ""
+    rest = len(points) - len(pts)
+    where += f", além de {'outro ponto' if rest == 1 else f'outros {rest} pontos'}" if rest else ""
     return f"{'no ponto' if len(points) == 1 else 'nos pontos'} {where}"
 
 
@@ -166,15 +167,27 @@ def _branch_and_average(result: ParseResult, valid: list[dict], unreadable: list
                 ending = "O perfil mistura dois ramos e a média térmica não é dada."
             elif average["valor"] is not None:
                 ending = ("Os pontos não se contradizem entre si (o perfil fica num ramo só, diferente do da partida), "
-                          "então a média térmica é dada.")
+                          "então a média térmica é dada. Se quiser conferir,")
             else:
                 ending = "A média térmica não é dada (há pontos sem conferência)."
+            redo = "refaça" if ending.endswith(",") else "Refaça"
             result.warnings.append(
                 f"Troca de ramo na varredura: {_points_text(switched)}, outra torção do esqueleto passou para o outro "
-                f"lado do plano{limit} em relação à partida. {ending} Refaça esses pontos partindo da geometria de "
+                f"lado do plano{limit} em relação à partida. {ending} {redo} esses pontos partindo da geometria de "
                 "referência (polycalc estudo partida-da-referencia).")
+        elif average["rotulo"] == SB.MIXED:
+            by_k = {p["ponto"]: p for p in valid}
+            conflict = [by_k[k] for k in average["pontos_em_conflito"] if k in by_k]
+            limit = (f" ou ficam a mais de {branch['limiar_graus']:g}° um do outro" if branch["limiar_graus"] > 0
+                     else "")
+            result.warnings.append(
+                f"Pontos em ramos diferentes entre si na varredura: {_points_text(conflict)}, outra torção do "
+                f"esqueleto fica em lados opostos do plano de um ponto para outro{limit}, embora nenhum ponto tenha "
+                "trocado de ramo em relação à partida. Os pontos se contradizem: o perfil mistura dois ramos e a "
+                "média térmica não é dada. Escolha os pontos de um dos lados e refaça-os partindo da geometria de "
+                "referência (polycalc estudo partida-da-referencia --pontos).")
         if unreadable:
-            result.warnings.append(f"Varredura com {len(unreadable)} ponto(s) sem energia ou sem diedro "
+            result.warnings.append(f"Varredura com {T.plural(len(unreadable), 'ponto', 'pontos')} sem energia ou sem diedro "
                                    f"({', '.join(map(str, unreadable[:8]))}{', …' if len(unreadable) > 8 else ''}): "
                                    "a grade fica com buraco e a média térmica não é dada.")
     result.metadata["branch_check"] = branch

@@ -11,7 +11,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variação acima de um limite configurável (padrão desligado), conta como troca de ramo e gera aviso com os pontos.
   A média de Boltzmann de |φ| (`scan_boltzmann_mean_abs_dihedral_deg`) só sai com todos os pontos no mesmo ramo
   entre si e a grade completa (todos juntos fora do ramo da partida ainda é um ramo só, com a marca); senão, o
-  resultado leva o rótulo `ramos misturados` (ou `ramo não conferido`) sem número. Três parâmetros novos da
+  resultado leva o rótulo `ramos misturados` (ou `ramo não conferido`) sem número, e pontos em ramos diferentes entre
+  si geram aviso mesmo quando nenhum trocou em relação à partida. Três parâmetros novos da
   etapa, só de leitura. `polycalc estudo partida-da-referencia` grava a segunda partida dos pontos escolhidos a partir
   da geometria de referência (partida, restrição do diedro e origem com SHA-256), contra a histerese (a diferença
   entre ir e voltar na varredura).
