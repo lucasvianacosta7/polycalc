@@ -89,7 +89,7 @@ H_SOLVATION = ("Solvente implícito (contínuo). CPCM usa só a constante dielé
 H_SOLVENT = "Nome do solvente como o programa conhece (em inglês, ex.: chloroform, toluene). Escolha da lista ou digite."
 H_CHARGE = "Carga total da molécula. Oligômeros neutros: 0."
 H_MULT = "Multiplicidade de spin (2S+1). Camada fechada: 1. Um elétron desemparelhado: 2."
-H_NPROCS = "Núcleos usados pelo ORCA neste cálculo. Deve caber na máquina ou na fila do cluster."
+H_NPROCS = "Núcleos usados pelo ORCA neste cálculo. Deve caber na máquina ou na fila do computador de cálculo."
 H_MAXCORE = "Memória por núcleo, em MB. O total é núcleos × este valor; deixe folga em relação à memória da máquina."
 H_EXTRA_KW = "Palavras-chave adicionais da linha '!' do ORCA, separadas por espaço. Vão para o .inp exatamente como escritas."
 H_EXTRA_BLOCKS = "Blocos '%' completos do ORCA (ex.: %scf … end). Vão para o .inp exatamente como escritos."
@@ -117,7 +117,7 @@ STAGES: list[dict] = [
     {
         "id": "desc",
         "title": "Descritores (RDKit, Mordred)",
-        "summary": "Descritores 2D da cadeia completa (nunca da capeada); roda no PolyCalc, não vai ao cluster.",
+        "summary": "Descritores 2D da cadeia completa (nunca da capeada); roda no PolyCalc, não vai ao computador de cálculo.",
         "status": "available",
         "default_enabled": True,
         "program": "RDKit / Mordred",

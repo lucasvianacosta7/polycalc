@@ -206,12 +206,21 @@ def test_remote_without_auto_fix_warns_and_the_researcher_can_resend(world):  # 
     c = world["client"]
     failed = [n for n in c.get("/api/notifications").json() if n["kind"] == "failed"]
     assert len(failed) == 1 and "sem o arquivo de resultado" in failed[0]["message"], failed
+    # Censor #65 r4: enviado ao computador de cálculo, o caminho é o Diagnóstico, não o run.sh.
+    assert "veja o Diagnóstico" in failed[0]["message"] and "run.sh" not in failed[0]["message"]
     assert [d["rule"] for d in c.get(f"/api/pipeline/{uid}/diagnosis").json()["diagnoses"]] == ["no_result"]
     again = c.post(f"/api/pipeline/{uid}/retry")
     assert again.status_code == 202 and again.json()["record"]["rules"] == ["no_result"]
     retried = [n for n in c.get("/api/notifications").json() if n["kind"] == "retried"]
     assert retried and "sem mudança de parâmetro." in retried[-1]["message"]
+    # Venustas #65: o aviso começa pelo título da regra, não pelo nome interno.
+    assert retried[-1]["message"].startswith("Etapa terminou sem resultado. ") and "no_result" not in retried[-1]["message"]
+    history = c.get(f"/api/pipeline/{uid}/diagnosis").json()["corrections"]
+    assert [h["what"] for h in history] == ["Etapa terminou sem resultado"] and history[0]["rules"] == ["no_result"]
     assert "falha do nó" not in retried[-1]["message"], "sem resultado não é falha do nó"
+    # Censor #68 (r2, D2): o reenvio remoto diz quantas etapas rodam de novo e não manda calcular nem rodar o run.sh.
+    assert "Rodam de novo: 1 etapa(s)" in retried[-1]["message"]
+    assert "Falta calcular" not in retried[-1]["message"] and "run.sh" not in retried[-1]["message"]
 
 
 
@@ -237,6 +246,9 @@ def test_stage_the_run_script_marked_without_result_is_not_an_imported_result(tm
     assert any(e.startswith("1 etapa(s) ficaram sem o arquivo de resultado") for e in errors), errors
     kinds = [n["kind"] for n in notify._read(settings)]
     assert "finished" not in kinds and kinds.count("failed") == 1
+    failed = next(n for n in notify._read(settings) if n["kind"] == "failed")
+    assert before and "0 resultado(s) importado(s)" in failed["message"], "a geometria inicial não conta (Venustas #65)"
+    assert "veja o Diagnóstico" in failed["message"] and "run.sh" not in failed["message"], "local: o caminho é o Diagnóstico"
     # O mesmo pacote trazido de volta (.zip ou pasta): a importação reconhece o aviso sem saber do fim do job.
     again = P.import_results(db, settings, uid, root, announce=False)
     assert again["no_result"] == [f"{next(iter(dirs))} · {P.NO_RESULT_NAME['xtb']}"] and again["imported"] == []
@@ -292,6 +304,9 @@ def test_partial_result_is_completed_with_warnings_and_names_only_the_missing_st
     assert f"{bad} · " in message and f"{good} · " not in message
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
     assert len(finished) == 1 and finished[0]["message"].startswith("1 etapa(s) ficaram sem o arquivo de resultado")
+    # Venustas #65: só a etapa boa conta; as duas geometrias iniciais (N = 1 e 2) não são resultado que voltou.
+    assert len(before) == 2 and " 1 resultado(s) importado(s)." in finished[0]["message"]
+    assert finished[0]["title"] == "Tiofeno: cálculos terminaram"
 
 
 @pytest.mark.rdkit
@@ -348,9 +363,18 @@ def test_diagnosis_button_says_try_again_when_nothing_is_fixed():
     assets = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
     out = json.loads(subprocess.run([node, str(js), str(assets)], capture_output=True, text=True, check=True,
                                     timeout=60).stdout)
-    toasts = out.pop("toast")
+    toasts, package, history = out.pop("toast"), out.pop("package"), out.pop("history")
+    # Venustas #67: o histórico mostra o que o servidor descreve (motivo da liberação), não o nome interno da regra.
+    assert history[0] == ("2026-01-01T00:00:00+00:00 · manual · geometria liberada à mão (MOL_FICT_N1 · xtb), motivo: "
+                          "motivo fictício de teste · 1 etapa(s) · anterior em tentativas/t1")
+    assert "freq_release" not in history[0]
+    assert history[1] == "2026-01-02T00:00:00+00:00 · automático · no_result · 1 etapa(s) · anterior em tentativas/t2", \
+        "registro sem o texto: as regras, como antes"
     assert out == {"no_result": "Tentar de novo", "busy_no_result": "Tentar de novo",
                    "no_result_scf": "Corrigir e reenviar", "with_manual": "Corrigir o que dá e reenviar"}
+    # Venustas #68: no modo pacote o botão gera o pacote novo; "reenviar" prometeria uma execução que não acontece.
+    assert package == {"no_result": "Tentar de novo", "busy_no_result": "Tentar de novo",
+                       "no_result_scf": "Corrigir e gerar o pacote", "with_manual": "Corrigir o que dá e gerar o pacote"}
     # Venustas #68: no modo pacote nada roda no PolyCalc; o aviso manda baixar o pacote novo e rodar o run.sh.
     assert toasts["remote"] == "Reenviado: só as etapas que falharam rodam de novo."
     assert toasts["package"].startswith("Pacote atualizado. Falta calcular: baixe o pacote novo e rode `bash run.sh`")
@@ -394,6 +418,7 @@ def test_package_brought_back_in_part_says_what_is_missing(tmp_path, clean_xtb_r
     assert P.import_results(db, settings, uid, root)["status"] == "completed_with_warnings"
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
     assert len(finished) == 1 and finished[0]["message"].startswith("1 etapa(s) ficaram sem o arquivo de resultado")
+    assert finished[0]["title"] == "Tiofeno: cálculos terminaram", "nada falta rodar: o título de sempre"
     assert "veja o Diagnóstico" in finished[0]["message"] and "run.sh" not in finished[0]["message"], \
         "o Diagnóstico lê a pasta que voltou e mostra a etapa sem resultado"
     message = next(e for e in _errors(db, uid) if "sem o arquivo de resultado" in e)
@@ -412,6 +437,20 @@ def test_package_still_to_run_points_to_run_sh_not_to_the_diagnosis(tmp_path):
     assert "Diagnóstico" not in message
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
     assert finished and "rode `bash run.sh` outra vez" in finished[-1]["message"]
+    # Venustas #65: com etapa ainda por rodar, o título não diz que os cálculos terminaram; #69: nem que voltou parte.
+    assert finished[-1]["title"] == "Tiofeno: nenhum resultado voltou, falta calcular"
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_package_back_with_one_result_says_part_came_back(tmp_path, clean_xtb_reader):
+    """Venustas (#69 r1): um resultado voltou e outra etapa falta rodar: "parte dos resultados voltou"."""
+    run_sh = f"#!/usr/bin/env bash\nset -- */01_xtb\n{GOOD_XTB}exit 0\n"
+    settings, db, uid, root, dirs = _brought_back(tmp_path, run_sh, n_units=(1, 2))
+    assert P.import_results(db, settings, uid, root)["status"] == "ready"
+    finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
+    assert finished[0]["title"] == "Tiofeno: parte dos resultados voltou, falta calcular"
+    assert finished[0]["message"].startswith("1 resultado(s) importado(s).")
 
 
 @pytest.mark.rdkit
@@ -443,3 +482,7 @@ def test_stage_left_out_of_a_resend_still_shows_it_has_no_result(tmp_path):
     again = P.import_results(db, settings, uid, root, announce=False)
     assert again["no_result"] == [f"{next(iter(dirs))} · {P.NO_RESULT_NAME['xtb']}"]
     assert sum("sem o arquivo de resultado" in e for e in _errors(db, uid)) == 1
+    # Censor #65 r3: fora do reenvio, "failed" sem o polycalc_no_result.log (falhou por outro motivo) não entra na frase.
+    (root / next(iter(dirs)) / "01_xtb" / "polycalc_no_result.log").unlink()
+    assert P.import_results(db, settings, uid, root, announce=False)["no_result"] == []
+    assert not any("sem o arquivo de resultado" in e for e in _errors(db, uid))

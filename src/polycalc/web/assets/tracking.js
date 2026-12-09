@@ -162,7 +162,7 @@ export async function tabTracking(project, body, ctx) {
             await api.del(`/api/projects/${project.uid}/plans/${selected}`); selected = null; load();
           } }, "Excluir")),
         h("p", { class: "big-number" }, `${Math.round(100 * s.progress)}%`, h("span", { class: "muted small" }, ` concluído · ${s.done + s.warning} de ${s.total}`)),
-        progressBar(s, { big: true }), h("div", { class: "row" }, legendRow(s), helpTip("O status vem sozinho do banco: um pipeline em andamento mais novo que o último resultado aparece como rodando ou aguardando; senão vale a última execução importada (concluída, concluída com ressalva ou falhou); um job do cluster que falhou também conta como falha. Tarefas manuais você marca.", "como o status é decidido")),
+        progressBar(s, { big: true }), h("div", { class: "row" }, legendRow(s), helpTip("O status vem sozinho do banco: um pipeline em andamento mais novo que o último resultado aparece como rodando ou aguardando; senão vale a última execução importada (concluída, concluída com ressalva ou falhou); um envio ao computador de cálculo que falhou também conta como falha. Tarefas manuais você marca.", "como o status é decidido")),
         h("div", { class: "row", style: { marginTop: "10px" } }, filters.map(([id, label]) => h("button", {
           class: id === filter ? "" : "secondary", "aria-pressed": String(id === filter), onclick: () => { filter = id; showDetail(); },
         }, label)))),

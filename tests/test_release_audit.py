@@ -73,6 +73,7 @@ def test_shipped_code_passes_the_content_audit():
     ("presets/presets.json", b"{}", "pacote_de_padroes"),
     ("tests/test_x.py", b"", "testes"),
     ("polycalc/chave.pem", b"", "chaves_ou_segredos"),
+    ("polycalc/web/assets/pipeline.js.orig", b"// copia\n", "sobra_de_patch"),  # Custos (#62): sobra de patch
 ])
 def test_planted_sensitive_content_blocks_publication(name, content, rule):
     report = audit.audit_files([*_shipped_files(), (name, content)])
@@ -147,6 +148,7 @@ def git_repo(tmp_path):
     ("interno/notas.md", "texto\n", "pasta_interna"),
     ("tests/fixtures/saida.trj", "x\n", "dados_ou_resultados"),
     ("src/polycalc/secret.py", "K = 'AIza" + "a" * 35 + "'\n", "chave_google"),
+    ("src/polycalc/web/assets/pipeline.js.rej", "@@ -1 +1 @@\n", "sobra_de_patch"),  # Custos (#62)
 ])
 def test_pre_push_blocks_all_commits_in_range_even_when_head_is_clean(git_repo, private_rules, rel, content,
                                                                        expected_id):

@@ -75,7 +75,7 @@ def _bring_back(world, uid: str, root: Path, mol: str, source: str, case: str, t
     archive = shutil.make_archive(str(tmp_path / "devolvido"), "zip", copy.parent, copy.name)
     with open(archive, "rb") as upload:
         service.import_results_zip(db, settings, uid, upload)
-    [back] = (settings.home / "pipelines" / "retornos").glob(f"{uid}_*/conteudo/{root.name}")
+    [back] = (settings.home / "pipelines" / "retornos").glob(f"{uid}_*/{root.name}/{root.name}")
     return back.resolve()
 
 
@@ -125,6 +125,24 @@ def test_release_writes_in_the_folder_that_came_back(world, tmp_path, source, st
         names = zf.namelist()
     assert any(n.endswith(f"{stage}/{gates.RELEASE_FILE}") for n in names)
     assert any(n.endswith(f"{stage}/tentativas/{pipe['corrections'][-1]['attempt']}/.polycalc_freq_gate") for n in names)
+
+
+def test_zip_without_a_top_folder_rebuilds_the_package_with_its_own_name(world, tmp_path):
+    """Censor #68: um .zip compactado de dentro da pasta (sem pasta por cima) volta com o nome do pacote, não "conteudo"."""
+    uid, root, mol = _package(world)
+    copy = tmp_path / "voltou" / root.name
+    shutil.copytree(root, copy)
+    _ran(copy, mol, "no_result")
+    archive = shutil.make_archive(str(tmp_path / "sem_pasta"), "zip", copy)   # nomes como "MOL_N1/01_xtb/..."
+    with zipfile.ZipFile(archive) as zf:
+        assert not any(n.startswith(f"{root.name}/") for n in zf.namelist())
+    with open(archive, "rb") as upload:
+        service.import_results_zip(world["db"], world["settings"], uid, upload)
+    _status(world, uid, "failed")
+    assert service.retry_pipeline(world["db"], world["settings"], uid)["retried"]
+    with zipfile.ZipFile(_pipe(world, uid)["zip_path"]) as zf:
+        tops = {n.split("/", 1)[0] for n in zf.namelist()}
+    assert tops == {root.name}
 
 
 @pytest.mark.parametrize("status", ["failed", "completed_with_warnings"])
@@ -305,8 +323,9 @@ def test_screen_says_which_folder_was_read():
     assert run("package")["source"] is None, "a pasta original não precisa de aviso"
     assert run("zip")["source"] == {"kind": "zip", "text": "Saídas lidas do .zip que você trouxe de volta."}
     folder = run("folder")
-    assert folder["source"]["text"] == ("Saídas lidas da pasta que você indicou ao trazer os resultados. Tentar de novo ou"
-                                        " liberar grava nessa pasta."), "a pessoa sabe que o PolyCalc grava na pasta dela"
+    assert folder["source"]["text"] == ("Saídas lidas da pasta que você indicou ao trazer os resultados. Os botões do"
+                                        " Diagnóstico (tentar de novo, corrigir ou liberar) gravam nessa pasta."), \
+        "a pessoa sabe que o PolyCalc grava na pasta dela"
     assert folder["sourceClass"] == "small muted" and folder["notes"] == 1, "origem comum: nota discreta, uma só"
     gone = run("gone")
     assert gone["source"] == {"kind": "gone", "text": service.RETURNED_GONE} and gone["forms"] == 1

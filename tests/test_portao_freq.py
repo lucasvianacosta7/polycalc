@@ -669,6 +669,9 @@ def test_real_orca_stage_with_opt_freq_runs_the_gate(tmp_path):
     root, stage, _cfg, stdout = _orca_package(tmp_path / "b", "ok", "!B3LYP def2-SVP Opt NumFreq", freqs, maxn=1)
     assert (stage / ".polycalc_status").read_text().strip() == "completed", stdout
     assert gates.read_freq_gate(stage)["verdict"] == "pass", "NumFreq e '!' colado também pedem o portão"
+    # Censor #66 r2: "Freq" colado ao "!" (primeira palavra-chave) também pede o portão.
+    root, stage, _cfg, stdout = _orca_package(tmp_path / "c", "ok", "!Freq B3LYP def2-SVP Opt", freqs)
+    assert gates.read_freq_gate(stage)["verdict"] == "reject", stdout
 
 
 @requires_bash
@@ -706,8 +709,10 @@ def test_missing_frequencies_yield_to_the_real_cause(tmp_path):
 
 
 @requires_bash
-def test_remote_diagnosis_brings_the_hess_output_with_the_real_cause(tmp_path):
-    """Venustas r2: na fila remota, o hess.out (onde o --ohess diz por que parou) volta com os logs de erro."""
+@pytest.mark.parametrize("hess_dir", ["hess", "hess2"])
+def test_remote_diagnosis_brings_the_hess_output_with_the_real_cause(tmp_path, hess_dir):
+    """Venustas r2: na fila remota, o hess.out (onde o --ohess diz por que parou) volta com os logs de erro.
+    Censor #66 r4: também o da pasta hess2 (a reotimização), que só existe quando a primeira hessiana tem modo imaginário."""
     import shutil
 
     from polycalc.pipeline import environment as env
@@ -715,13 +720,17 @@ def test_remote_diagnosis_brings_the_hess_output_with_the_real_cause(tmp_path):
     if not (shutil.which("find") and shutil.which("tar")):
         pytest.skip("find ou tar não encontrado")
     root, stdout = _package(tmp_path, None, None, tol=None, maxn=None, fake_xtb=FAKE_XTB_SCC)
-    (root / "A_N1" / "01_xtb" / "hess" / "hessian").write_text("0.1\n")  # não é de diagnóstico
+    stage = root / "A_N1" / "01_xtb"
+    if hess_dir == "hess2":   # o SCC parou na segunda hessiana: o hess.out que conta está em hess2
+        (stage / "hess2").mkdir()
+        (stage / "hess" / "hess.out").rename(stage / "hess2" / "hess.out")
+    (stage / hess_dir / "hessian").write_text("0.1\n")  # não é de diagnóstico
     local = tmp_path / "local"
     for level in ("summary", "diagnosis"):
         env.fetch_results(_ShellConn(), str(root), local, level=level)
     got = local / root.name
-    assert (got / "A_N1" / "01_xtb" / "hess" / "hess.out").is_file(), stdout
-    assert not (got / "A_N1" / "01_xtb" / "hess" / "hessian").exists()
+    assert (got / "A_N1" / "01_xtb" / hess_dir / "hess.out").is_file(), stdout
+    assert not (got / "A_N1" / "01_xtb" / hess_dir / "hessian").exists()
     found = D.diagnose(got, default_config())
     assert [(d.rule, d.auto) for d in found] == [("xtb_scc", True)], found
 

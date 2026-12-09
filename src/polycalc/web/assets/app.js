@@ -284,7 +284,7 @@ async function viewAiConsult() {
     h("div", {}, h("p", { class: "eyebrow" }, "Avançado"), h("h1", {}, "Consulta à IA"),
       h("p", { class: "muted" }, "Segunda opinião sob demanda para execuções com falha ou aviso.")));
   const privacy = h("p", { class: "small muted" },
-    "A IA só é consultada quando você clica no botão. Ela recebe apenas as últimas linhas das saídas e os parâmetros das etapas com falha — nunca o perfil do cluster. A credencial vem do ambiente (ANTHROPIC_API_KEY) e não é gravada.");
+    "A IA só é consultada quando você clica no botão. Ela recebe apenas as últimas linhas das saídas e os parâmetros das etapas com falha — nunca o perfil de acesso ao computador de cálculo. A credencial vem do ambiente (ANTHROPIC_API_KEY) e não é gravada.");
   if (!failing.length) {
     mount(app, head, h("div", { class: "card stack" },
       privacy,
@@ -1332,9 +1332,11 @@ async function tabDatasets(project, body) {
           { label: "Arquivos", render: (d) => h("span", {}, h("a", { href: `/api/datasets/${d.uid}/download/csv` }, "CSV"), " · ", h("a", { href: `/api/datasets/${d.uid}/download/xlsx` }, "XLSX"),
             // R7 (M7, opção a do Nexus): as linhas da aba "sobre" num arquivo à parte; datasets antigos não têm.
             d.files && d.files.sobre ? [" · ", h("a", { href: `/api/datasets/${d.uid}/download/sobre`,
-              title: "Data, versão, configuração e avisos da exportação (as linhas da aba sobre do XLSX)" }, "Sobre (JSON)")] : null,
+              title: "Data, versão, configuração e avisos da exportação, com a faixa de comprimento de onda quando houver (as mesmas linhas da aba sobre do XLSX)" }, "Sobre (JSON)")] : null,
             // R7 (M7), decisão do Nexus (opção c): o CSV não leva a faixa nem o dicionário; quem baixa só ele precisa saber onde estão.
-            hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre).") : null) },
+            hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, d.files && d.files.sobre
+              ? "A faixa de comprimento de onda está no XLSX (aba sobre) e no Sobre (JSON); a descrição das colunas, só no XLSX (aba colunas)."
+              : "A faixa de comprimento de onda e a descrição das colunas estão no XLSX (abas colunas e sobre).") : null) },
           { label: "Data", render: (d) => fmtDate(d.created_at) },
         ], datasets, { empty: "Nenhum dataset exportado." }))),
     h("div", { class: "card" }, h("h2", {}, "Pré-visualização"), alertsHost, previewHost, columnsHost));

@@ -444,7 +444,7 @@ class ParamikoSSH:  # pragma: no cover - depende de paramiko
                                 timeout=20, allow_agent=False, look_for_keys=False)
         except paramiko.BadHostKeyException as exc:
             raise RemoteError(f"A chave do servidor {host} mudou desde a última conexão. Pode ser um servidor falso: "
-                              "não conectei e a senha não foi enviada. Confirme com a administração do cluster antes "
+                              "não conectei e a senha não foi enviada. Confirme com a administração do computador de cálculo antes "
                               "de corrigir o known_hosts.") from exc
         except paramiko.SSHException as exc:
             if "not found in known_hosts" not in str(exc):
@@ -564,7 +564,7 @@ PROGRAM_GUIDE: dict[str, dict] = {
                 _step("Aponte a variável XTB4STDAHOME para a pasta dos parâmetros:", 'export XTB4STDAHOME="$HOME"'),
                 _step(_PATH_HINT),
             ],
-            "macos": [_step("Não há executável oficial para macOS: rode esta etapa no Linux ou no cluster.")],
+            "macos": [_step("Não há executável oficial para macOS: rode esta etapa no Linux ou no computador de cálculo.")],
         },
     },
     "STDA": {
@@ -576,7 +576,7 @@ PROGRAM_GUIDE: dict[str, dict] = {
                       "chmod +x stda"),
                 _step(_PATH_HINT),
             ],
-            "macos": [_step("Não há executável oficial para macOS: rode esta etapa no Linux ou no cluster.")],
+            "macos": [_step("Não há executável oficial para macOS: rode esta etapa no Linux ou no computador de cálculo.")],
         },
     },
     "DFTBPLUS": {
@@ -630,5 +630,5 @@ def install_guide(settings: Settings, system: str) -> dict:
                 for row in tool_report(settings, system) if row["key"] in PROGRAM_GUIDE]
     shown = system if system in GUIDE_SYSTEMS else GUIDE_SYSTEMS[0]  # sistema fora da v1: mostra o guia do Linux
     return {"os": shown, "systems": list(GUIDE_SYSTEMS), "base": BASE_GUIDE, "programs": programs,
-            "cluster": "Para enviar cálculos aos clusters, este computador precisa do cliente SSH (já vem no Linux e no macOS) "
-                       "e, quando o cluster exigir, da VPN conectada. Os acessos ficam em Ambiente → Perfis de cluster."}
+            "cluster": "Para enviar cálculos a um computador de cálculo, este computador precisa do cliente SSH (já vem no Linux e no macOS) "
+                       "e, se o acesso exigir, da VPN conectada. Os acessos ficam em Ambiente → Perfis de acesso."}

@@ -152,7 +152,7 @@ def save_schedule(settings: Settings, values: dict) -> dict:
     except (TypeError, ValueError) as exc:
         raise ValueError("Use números nos intervalos da consulta automática.") from exc
     if not 0 < cfg["first_fraction"] <= 1:
-        raise ValueError("A primeira consulta deve ser entre 1% e 100% do tempo pedido ao cluster.")
+        raise ValueError("A primeira consulta deve ser entre 1% e 100% do tempo pedido à fila.")
     if not 0.5 <= cfg["min_hours"] <= cfg["max_hours"] <= 168:
         raise ValueError("Intervalos: o inicial de 0,5 h para cima, o teto maior ou igual a ele e no máximo 168 h.")
     _schedule_file(settings).write_text(json.dumps(cfg, indent=2))
@@ -217,7 +217,7 @@ def _report_error(db: Database, settings: Settings, uid: str, message: str, erro
     if not announce or _LAST_ERROR.get(uid) == message:  # o mesmo problema não vira um aviso por consulta
         return
     _LAST_ERROR[uid] = message
-    _notice(db, settings, uid, "não consegui consultar o cluster", f"{message.rstrip('.')}. Tento de novo na próxima consulta.")
+    _notice(db, settings, uid, "não consegui consultar o computador de cálculo", f"{message.rstrip('.')}. Tento de novo na próxima consulta.")
 
 
 def check(db: Database, settings: Settings, uids: list[str], announce: bool = True) -> dict:

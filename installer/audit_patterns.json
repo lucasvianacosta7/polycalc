@@ -35,6 +35,10 @@
     {
       "id": "chaves_ou_segredos",
       "regex": "(\\.(pem|key|p12|pfx|minisig|env)$|(^|/)id_(rsa|ed25519)|(^|/)\\.env)"
+    },
+    {
+      "id": "sobra_de_patch",
+      "regex": "\\.(orig|rej)$"
     }
   ],
   "repo_forbidden_paths": [
@@ -60,6 +64,10 @@
     {
       "id": "chaves_ou_segredos",
       "regex": "(\\.(pem|key|p12|pfx|minisig|env)$|(^|/)id_(rsa|ed25519)|(^|/)\\.env)"
+    },
+    {
+      "id": "sobra_de_patch",
+      "regex": "\\.(orig|rej)$"
     }
   ],
   "block": [

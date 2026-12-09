@@ -50,6 +50,12 @@ const CASES = {
   no_result_scf: [["no_result", "orca_scf"], []],
   with_manual: [["no_result"], ["freq_reject"]],
 };
+// Histórico de reenvios: o servidor manda "what" em palavras da tela; registro antigo sem ele mostra as regras.
+const HISTORY = [
+  { at: "2026-01-01T00:00:00+00:00", auto: false, rules: ["freq_release"], rerun: ["MOL_FICT_N1/01_xtb"], attempt: "t1",
+    what: "geometria liberada à mão (MOL_FICT_N1 · xtb), motivo: motivo fictício de teste" },
+  { at: "2026-01-02T00:00:00+00:00", auto: true, rules: ["no_result"], rerun: ["MOL_FICT_N1/01_xtb"], attempt: "t2" },
+];
 let current = null;
 globalThis.fetch = async (url, opts = {}) => {
   if (opts.method === "POST" && url.endsWith("/retry")) {
@@ -60,7 +66,7 @@ globalThis.fetch = async (url, opts = {}) => {
   const [fixed, manual] = CASES[current];
   const data = { diagnoses: [...fixed.map((r) => ITEM(r)), ...manual.map((r) => ITEM(r, false))],
     plan: { fixed: fixed.map((r) => ITEM(r)), manual: manual.map((r) => ITEM(r, false)), changes: [] },
-    auto_fix: false, auto_left: 0, corrections: [] };
+    auto_fix: false, auto_left: 0, corrections: current === "with_history" ? HISTORY : [] };
   const b = JSON.stringify(data);
   return { status: 200, ok: true, text: async () => b, json: async () => JSON.parse(b) };
 };
@@ -74,6 +80,22 @@ for (const name of Object.keys(CASES)) {
   const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed" }, () => {});
   await settle(); await settle();
   out[name] = walk(host).filter((e) => e.tagName === "button").map((e) => e.textContent)[0];
+}
+// Modo pacote: nada é reenviado daqui; o botão gera o pacote novo (Venustas, #68).
+out.package = {};
+for (const name of Object.keys(CASES)) {
+  current = name;
+  const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed", mode: "package" }, () => {});
+  await settle(); await settle();
+  out.package[name] = walk(host).filter((e) => e.tagName === "button").map((e) => e.textContent)[0];
+}
+current = "with_history";
+CASES.with_history = CASES.no_result;
+{
+  const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed" }, () => {});
+  await settle(); await settle();
+  out.history = walk(host).filter((e) => e.tagName === "li").map((e) => e.textContent);
+  delete CASES.with_history;
 }
 // O aviso depois do clique: no modo pacote nada roda aqui, o pacote novo fica para baixar.
 out.toast = {};

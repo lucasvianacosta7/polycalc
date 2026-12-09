@@ -131,8 +131,20 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   Cálculos e Acompanhamento em Cálculos; Análises vira Resultados e Datasets vira Dados. Os endereços das abas antigas
   continuam abrindo a aba nova. A visão geral mostra um único próximo passo (com botão grande), a trilha do estudo e as
   tarefas recentes.
+- **Telas falam "computador de cálculo"**, não "cluster": Ambiente ("Perfis de acesso"), avisos, Diagnóstico e
+  ajuda. O endereço de exemplo e os textos da linha de comando não mudam.
+- `polycalc estudo exportar` grava sempre o `<nome>.sobre.json` ao lado do CSV ou do XLSX, como a exportação pela
+  tela; com ele já na pasta, recusa sem `--sobrescrever`.
+- Histórico de reenvios e aviso de reenvio dizem o que foi feito pelo título da regra (ou "geometria liberada à mão
+  (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- Aviso de fim: a geometria inicial do campo de força não conta como cálculo; com etapa ainda por rodar no pacote, o
+  título diz "parte dos resultados voltou, falta calcular" (ou "nenhum resultado voltou, falta calcular", quando nada
+  voltou) em vez de "cálculos terminaram".
+- Pacote trazido de volta num .zip sem pasta por cima: o pacote novo do "Tentar de novo" sai com o nome do pacote,
+  não "conteudo".
+- Sobras de patch (`.orig`, `.rej`): fora do git, fora do pacote instalável e barradas pela auditoria de publicação.
 - **Modo pacote: diagnóstico, "Tentar de novo" e liberação leem a pasta que voltou.** Antes liam só a pasta original
   do pacote, e um pacote trazido de volta em .zip ou de outra pasta ficava sem diagnóstico. A última pasta importada
   fica guardada (coluna nova `pipeline_runs.returned_dir`, que aceita nulo; banco antigo segue com a pasta original);
@@ -235,9 +247,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - Ambiente sem dados da conta à vista (R7, M5, privacidade): os perfis de computador de cálculo mostram só o nome,
   o tipo de acesso e se a pasta está definida; endereço, usuário, pasta remota e o e-mail lido aparecem com
   "mostrar endereço e pastas", e cada visita à tela começa oculta de novo. Com a caixa de e-mail ligada, o formulário
-  preenchido fica fechado em "Ver, alterar ou desligar". Caminhos de programas na pasta pessoal aparecem encurtados
-  (e o campo vazio, com a dica encurtada; também o que foi digitado e não salvo) até pedir, e o e-mail e o servidor
-  da caixa ligada não ficam nem no código da página. O "testar" diz só "Conexão OK com <perfil> (fila no perfil: …)" ou a falha sem usuário e
+  preenchido fica fechado em "Ver, alterar ou desligar". Caminhos de programas com pasta (pessoal ou não, também
+  `D:\` e `~/`) aparecem só pelo nome do arquivo (e o campo vazio, com esse nome na dica; também o que foi digitado e não
+  salvo) até pedir, e o e-mail e o servidor da caixa ligada não ficam nem no código da página; servidor ou usuário
+  novo, digitado e não salvo, também sai do campo ao ocultar, e o campo em branco diz "em branco = manter o atual". O "testar" diz só "Conexão OK com <perfil> (fila no perfil: …)" ou a falha sem usuário e
   endereço (o servidor tira os dois da mensagem; o original fica no log). O botão troca só esses trechos, sem
   redesenhar a tela nem perder o que foi digitado.
 - Envio sem confirmação (R6, L-3 a L-6 e L-11):

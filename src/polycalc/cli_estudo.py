@@ -102,7 +102,7 @@ def add_parser(sub: Any) -> None:
                      help="limite de gap HOMO–LUMO (eV) abaixo do qual o xTB é marcado como suspeito sem descartar")
     json_flag(sai)
 
-    exp = est_sub.add_parser("exportar", help="exporta a tabela do estudo (CSV e/ou XLSX)")
+    exp = est_sub.add_parser("exportar", help="exporta a tabela do estudo (CSV e/ou XLSX, sempre com o <nome>.sobre.json)")
     exp.add_argument("estudo", help=ESTUDO_HELP)
     exp.add_argument("--saida", required=True, help="pasta onde os arquivos serão gravados")
     exp.add_argument("--formato", choices=sorted(FORMATOS), default="ambos")
@@ -850,6 +850,8 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
         # Mesmo nome que export_dataset dá aos arquivos: a saída é conferida antes de o dataset existir.
         stem = S.safe_name(f"{project.name}_{name}")
         targets = {fmt: out / f"{stem}.{fmt}" for fmt in FORMATOS[args.formato]}
+        # As linhas da aba "sobre" vão junto em qualquer formato, como na tela: quem pede só o CSV também as recebe.
+        targets["sobre"] = out / f"{stem}.sobre.json"
         links = [str(t) for t in targets.values() if t.is_symlink()]
         if links:
             raise Recusado("Na pasta de saída há um link com o nome do arquivo; apague-o antes: " + ", ".join(links))
