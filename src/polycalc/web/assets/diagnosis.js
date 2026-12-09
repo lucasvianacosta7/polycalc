@@ -91,7 +91,7 @@ function highlight(snippet) {
 export const SOURCE_TEXT = {
   zip: "Saídas lidas do .zip que você trouxe de volta.",
   folder: "Saídas lidas da pasta que você indicou ao trazer os resultados. Os botões do Diagnóstico (tentar de novo, corrigir ou liberar) gravam nessa pasta.",
-  gone: "A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho quebrado ou que leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).",
+  gone: "A pasta que voltou do cálculo não pode ser usada: sumiu deste computador, tem um atalho quebrado ou que leva para fora dela, uma subpasta sem permissão de leitura ou arquivos demais. Por isso vale a pasta original do pacote. Corrija a pasta ou traga o pacote de volta outra vez (.zip ou pasta).",
 };
 
 function sourceNote(source) {

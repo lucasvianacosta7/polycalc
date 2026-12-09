@@ -1091,8 +1091,9 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
     return import_results(db, settings, uid, root)
 
 
-RETURNED_GONE = ("A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho quebrado ou que "
-                 "leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).")
+RETURNED_GONE = ("A pasta que voltou do cálculo não pode ser usada: sumiu deste computador, tem um atalho quebrado ou "
+                 "que leva para fora dela, uma subpasta sem permissão de leitura ou arquivos demais. Por isso vale a "
+                 "pasta original do pacote. Corrija a pasta ou traga o pacote de volta outra vez (.zip ou pasta).")
 
 # O que é do pacote (Custos, #68 O5): o .zip refeito, a árvore e a leitura de arquivo só tocam nestes nomes do topo
 # da pasta, mais as pastas dos oligômeros (``molecule_dirs``, que guardam também as ``tentativas/``). Um arquivo alheio
@@ -1103,8 +1104,7 @@ PACKAGE_DIRS = frozenset({"tools", "lumerical"})
 # Teto da varredura de uma pasta (Custos, #68 O2): arquivos e pastas; o .zip aceita ZIP_MAX_FILES itens, mais as
 # pastas que eles criam.
 FOLDER_MAX_ENTRIES = 2 * ZIP_MAX_FILES
-FOLDER_TOO_BIG = (f"A pasta tem mais de {FOLDER_MAX_ENTRIES} arquivos e pastas: indique só a pasta do pacote "
-                  "(a que tem o run.sh).")
+FOLDER_TOO_BIG = f"A pasta tem mais de {FOLDER_MAX_ENTRIES // 1000} mil arquivos e pastas."
 FOLDER_UNREADABLE = "Uma subpasta desta pasta não pode ser lida (sem permissão de leitura): confira as permissões."
 
 
@@ -1145,6 +1145,33 @@ def package_members(mol_dirs) -> frozenset[str]:
     return PACKAGE_FILES | PACKAGE_DIRS | frozenset(mol_dirs)
 
 
+def scheduler_logs(root: Path) -> frozenset[str]:
+    """Logs do agendador no topo de ``root`` (``diagnose.JOB_LOGS``: ``polycalc-<job>.log``, ``slurm-*.out``...): a
+    busca remota os grava ao lado do run.sh. A árvore e a leitura de arquivo os mostram (Censor, #70 r1); o .zip
+    refeito não os leva (são do job que passou, não do pacote)."""
+    import os
+    from fnmatch import fnmatchcase
+
+    from . import diagnose as D
+
+    try:
+        with os.scandir(root) as it:
+            return frozenset(e.name for e in it if e.is_file(follow_symlinks=False)
+                             and any(fnmatchcase(e.name, pattern) for pattern in D.JOB_LOGS))
+    except OSError:
+        return frozenset()
+
+
+def check_package_folder(root: Path, members: frozenset[str]) -> None:
+    """Antes de mexer em qualquer coisa no reenvio ou na liberação: se o .zip novo não poderia ser montado (subpasta
+    sem leitura, entradas demais), recusa com o cálculo como estava (Venustas, #70 r1)."""
+    try:
+        for _entry in walk_folder(root, members):
+            pass
+    except FolderScanError as exc:
+        raise ServiceError(f"{exc} O pacote não foi refeito; nada mudou no cálculo.") from exc
+
+
 def _link_leaves(root: Path) -> bool:
     """Algum link simbólico dentro de ``root`` leva para fora dela (ou não se resolve)? Não segue links de pasta.
 
@@ -1169,13 +1196,17 @@ def package_zip(settings: Settings, uid: str, root: Path, members: frozenset[str
 
     Mesmo formato do ``make_archive`` (uma pasta por cima com o nome de ``root``, permissões guardadas: o run.sh
     continua executável). Links não entram: o pacote do PolyCalc não tem links, e um link (mesmo para dentro) só
-    serviria para levar ao .zip algo de fora da lista. Escreve ao lado e troca no fim: um .zip pela metade nunca fica
-    no lugar do bom."""
+    serviria para levar ao .zip algo de fora da lista. Escreve ao lado, num nome só deste pedido (Custos, #70 O7), e
+    troca no fim: um .zip pela metade ou misturado com outro pedido nunca fica no lugar do bom."""
     import os
+    import tempfile
     import zipfile
 
     target = settings.home / "pipelines" / f"polycalc_{uid}.zip"
-    partial = target.with_name(target.name + ".parcial")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f"{target.name}.", suffix=".parcial", dir=target.parent)  # um por pedido
+    os.close(fd)
+    partial = Path(name)
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(root, root.name)
@@ -1219,8 +1250,10 @@ def _returns_base(settings: Settings) -> Path | None:
 
 def _unused_return(base: Path, folder: Path, used: list[Path]) -> bool:
     """``folder`` é uma pasta de retorno (filha direta de ``base``, pasta de verdade e não link) que nenhum pipeline
-    usa: nenhuma ``returned_dir`` é ela ou fica dentro dela."""
-    return (folder.parent == base and not folder.is_symlink() and folder.is_dir()
+    usa: nenhuma ``returned_dir`` é ela ou fica dentro dela. "Filha direta" conferida no caminho resolvido, não só no
+    texto: ``retornos/..`` não passa (Custos, #70 C1)."""
+    return (folder.name not in {"", ".", ".."} and folder.parent == base and not folder.is_symlink()
+            and folder.is_dir() and folder.resolve().parent == base
             and not any(u == folder or u.is_relative_to(folder) for u in used))
 
 
@@ -1253,27 +1286,28 @@ def unused_returns(db: Database, settings: Settings, *, min_age_s: float = RETUR
             if _unused_return(base, folder, used) and now - folder.lstat().st_mtime >= min_age_s]
 
 
-def remove_returns(db: Database, settings: Settings, folders: list[Path]) -> int:
-    """Apaga as pastas de retorno pedidas que, conferidas de novo agora, nenhum pipeline usa. Devolve os bytes liberados.
+def remove_returns(db: Database, settings: Settings, folders: list[Path]) -> tuple[int, int]:
+    """Apaga as pastas de retorno pedidas que, conferidas de novo agora, nenhum pipeline usa. Devolve quantas saíram e
+    os bytes liberados.
 
     Só filhas diretas de ``pipelines/retornos`` (resolvida, não link); ``shutil.rmtree`` apaga os links lá dentro sem
     seguir para onde apontam."""
     base = _returns_base(settings)
     if base is None:
-        return 0
-    used, freed = _returns_in_use(db), 0
+        return 0, 0
+    used, removed, freed = _returns_in_use(db), 0, 0
     for folder in folders:
         if _unused_return(base, Path(folder), used):
             size = _tree_bytes(Path(folder))
             shutil.rmtree(folder)
-            freed += size
-    return freed
+            removed, freed = removed + 1, freed + size
+    return removed, freed
 
 
 def _drop_replaced_return(db: Database, settings: Settings, old: str) -> None:
     """Um retorno novo do mesmo pipeline substituiu ``old``: se ``old`` é um .zip extraído em ``pipelines/retornos`` e
     nenhum pipeline o usa mais, a pasta sai (o disco não enche a cada volta). Uma pasta indicada pela pessoa nunca sai."""
-    base, path = _returns_base(settings), Path(old)
+    base, path = _returns_base(settings), Path(old).resolve()  # um ".." no texto não passa (Custos, #70 C1)
     if base is None or path == base or not path.is_relative_to(base):
         return
     try:
@@ -1351,7 +1385,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             for _entry in walk_folder(root):
                 pass
         except FolderScanError as exc:
-            raise ServiceError(f"{exc} Nada foi importado.") from exc
+            raise ServiceError(f"{exc} Indique só a pasta do pacote (a que tem o run.sh). Nada foi importado."
+                               if str(exc) == FOLDER_TOO_BIG else f"{exc} Nada foi importado.") from exc
     gap_thr = xtb_gap_suspect_eV if xtb_gap_suspect_eV is not None else config.get("xtb_gap_suspect_eV")
     status = read_stage_status(root, dirs, config)
     # Depois de um reenvio (E17) só entram as etapas que rodaram de novo; as outras já foram importadas.
@@ -2200,6 +2235,8 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
                            detail=[f"{d.title}: {d.fix}" for d in plan.manual])
     new = plan.config
     label = f"{datetime.now():%Y-%m-%d_%H%M}_t{len(config.get('corrections') or []) + 1}"
+    if mode == "package":
+        check_package_folder(root, package_members(dirs))
     D.archive_attempt(root, rerun, label)  # antes de apagar o status e regravar as entradas
     rerun = D.reset_failed_stages(root, dirs, new)
     folder_stage = {v: k for k, v in inputs.STAGE_DIRS.items()}
@@ -2242,6 +2279,8 @@ def _resend(db: Database, settings: Settings, uid: str, *, root: Path, dirs: dic
     rerun, label = record["rerun"], record["attempt"]
     charges = {m: new["stages"]["xtb"]["params"]["charge"] for m in dirs}
     _write_run_script(root, uid, mode, record["at"], new, list(dirs), charges)
+    # só o que é do pacote, não tudo o que está na pasta; antes de mudar o estado e avisar
+    zip_path = package_zip(settings, uid, root, package_members(dirs)) if mode == "package" else None
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         pipe.config, pipe.errors, pipe.finished_at, pipe.status = new, [], None, "preparing"
@@ -2250,7 +2289,6 @@ def _resend(db: Database, settings: Settings, uid: str, *, root: Path, dirs: dic
     notify.add(settings, "retried", f"{name}: {title}", body,
                project_uid=project_uid, pipeline_uid=uid, link=f"#/p/{project_uid}")
     if mode == "package":
-        zip_path = package_zip(settings, uid, root, package_members(dirs))  # só o que é do pacote, não tudo o que está na pasta
         _set(db, uid, zip_path=zip_path, status="ready")
     elif mode == "local":
         if ctx is not None:
@@ -2357,6 +2395,8 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
                            and _read_status(root / mol_dir / inputs.STAGE_DIRS[sid]) == "skipped"]
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     label = f"{datetime.now():%Y-%m-%d_%H%M}_t{len(config.get('corrections') or []) + 1}"
+    if mode == "package":
+        check_package_folder(root, package_members(dirs))
     D.archive_attempt(root, rerun, label)
     atomic_write_text(folder / gates.RELEASE_FILE, f"at={at}\nimaginary_cm={values}\nreason={text}\n")
     for item in rerun:

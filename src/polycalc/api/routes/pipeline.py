@@ -228,6 +228,7 @@ def download(uid: str, request: Request):
 @router.get("/pipeline/{uid}/file", response_class=PlainTextResponse)
 def package_file(uid: str, path: str, request: Request):
     root, members, _zip = _package_folder(request, uid)
+    members |= P.scheduler_logs(root)  # o log do job também se lê (Censor, #70 r1)
     target = (root / path).resolve()
     # Depois do resolve(): o arquivo fica dentro da pasta (um link não leva para fora) e é do pacote (lista branca).
     if not target.is_relative_to(root) or target == root or target.relative_to(root).parts[0] not in members \
@@ -246,7 +247,8 @@ def package_tree(uid: str, request: Request):
         return []
     if not root.is_dir():
         return []
-    try:  # só o que é do pacote, sem seguir links e com teto de entradas (Custos, #68 O2/O5)
+    members |= P.scheduler_logs(root)
+    try:  # só o que é do pacote (e os logs do agendador no topo), sem seguir links e com teto de entradas (Custos, #68 O2/O5)
         return sorted(str(Path(e.path).relative_to(root)) for e in P.walk_folder(root, members)
                       if e.is_file(follow_symlinks=False) and not e.name.startswith(".")
                       and e.stat(follow_symlinks=False).st_size < 2_000_000)

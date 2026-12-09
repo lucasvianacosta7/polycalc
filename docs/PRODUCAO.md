@@ -106,10 +106,13 @@ diagnóstico, o "Tentar de novo", a liberação à mão e a árvore, a leitura d
 essa pasta; o reenvio grava nela as entradas novas e a tentativa anterior (`tentativas/`) e monta o .zip a baixar a
 partir dela, com o que já foi calculado. O .zip, a árvore e a leitura de arquivo só levam o que é do pacote (`run.sh`,
 `LEIA-ME.txt`, `manifest.json`, `manifesto_calculos.csv`, `submit_*.sh`, `tools/`, `lumerical/` e as pastas dos
-oligômeros); outro arquivo deixado na pasta indicada fica de fora, e links não entram. Ao importar de
+oligômeros); a árvore e a leitura de arquivo mostram também os logs do agendador no topo (`polycalc-<job>.log`,
+`slurm-*.out`...). Outro arquivo deixado na pasta indicada fica de fora, e links não entram. Ao importar de
 novo a pasta original do pacote, ela volta a valer. Se a pasta guardada sumiu, deixou de ser pasta ou tem um link que
-leva para fora dela, vale a pasta original e o diagnóstico avisa: traga o pacote de volta outra vez. A pasta indicada
-com subpasta sem permissão de leitura ou com mais de 100 000 arquivos e pastas é recusada na importação. O aviso de etapa
+leva para fora dela, vale a pasta original e o diagnóstico avisa: corrija a pasta ou traga o pacote de volta outra
+vez. A pasta indicada com subpasta sem permissão de leitura ou com mais de 100 mil arquivos e pastas é recusada na
+importação (e, se ficar assim depois, também vale a original). O "Tentar de novo" e a liberação conferem a pasta antes
+de mexer em qualquer coisa: se o .zip novo não puder ser montado, recusam e o cálculo fica como estava. O aviso de etapa
 sem resultado só manda abrir o Diagnóstico quando ele tem o que mostrar; senão, manda rodar o `bash run.sh` de novo.
 Banco de versão anterior: a migração só acrescenta a coluna `pipeline_runs.returned_dir` (vazia), e até a próxima
 importação vale a pasta original, como antes.
@@ -120,7 +123,8 @@ na pasta indicada (com o usuário do sistema que roda o PolyCalc). Indique uma p
 **Espaço em disco dos retornos:** cada .zip trazido de volta é extraído em `pipelines/retornos/`. Quando um retorno
 novo do mesmo cálculo o substitui, a pasta extraída antes é apagada (uma pasta que você indicou nunca é). Para as que
 sobraram (cálculos de versões anteriores ou importações recusadas), `polycalc limpar-retornos` mostra as pastas que
-nenhum cálculo usa e quanto liberariam, sem apagar nada; `polycalc limpar-retornos --apagar` apaga. A limpeza não segue
+nenhum cálculo usa e quanto liberariam, sem apagar nada; `polycalc limpar-retornos --apagar` apaga uma por vez e, se
+parar no meio, diz quantas já saíram. A limpeza não segue
 links, não sai de `pipelines/retornos/` e deixa as pastas de menos de 24 h. Os resultados importados ficam no banco; o
 que sai é a cópia extraída do .zip.
 

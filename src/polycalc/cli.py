@@ -330,8 +330,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             db = Database(settings.db_url)
             leftovers = P.unused_returns(db, settings)
-            freed = P.remove_returns(db, settings, [f for f, _ in leftovers]) if args.apagar else 0
-        except (SQLAlchemyError, OSError) as exc:  # banco antigo (sem returned_dir: rode polycalc db upgrade) ou disco
+        except SQLAlchemyError as exc:  # banco antigo, sem returned_dir
+            print(f"Recusado: o banco não pôde ser lido ({exc}). Se o PolyCalc foi atualizado, rode polycalc db upgrade.",
+                  file=sys.stderr)
+            return 1
+        except OSError as exc:
             print(f"Recusado: {exc}", file=sys.stderr)
             return 1
         for folder, size in leftovers:
@@ -340,7 +343,17 @@ def main(argv: list[str] | None = None) -> int:
         if not leftovers:
             print("Nenhuma pasta de retorno sem uso (as de menos de 24 h ficam).")
         elif args.apagar:
-            print(f"{len(leftovers)} pasta(s) apagada(s): {freed / 1e6:.1f} MB liberados.")
+            removed = freed = 0
+            for folder, _size in leftovers:  # uma por vez: se parar no meio, diz o que já saiu
+                try:
+                    n, size = P.remove_returns(db, settings, [folder])
+                except (SQLAlchemyError, OSError) as exc:
+                    print(f"Parei no meio: {removed} pasta(s) apagada(s), {freed / 1e6:.1f} MB liberados; "
+                          f"a pasta {folder.name} deu erro ({exc}). Rode sem --apagar para ver o que sobrou.",
+                          file=sys.stderr)
+                    return 1
+                removed, freed = removed + n, freed + size
+            print(f"{removed} pasta(s) apagada(s): {freed / 1e6:.1f} MB liberados.")
         else:
             print(f"{len(leftovers)} pasta(s) sem uso: liberaria {total / 1e6:.1f} MB. Nada foi apagado; "
                   "rode com --apagar para apagar.")

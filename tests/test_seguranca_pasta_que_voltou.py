@@ -71,6 +71,26 @@ def test_tree_and_file_read_the_folder_that_came_back_and_only_the_package(world
         assert c.get(f"/api/pipeline/{uid}/file", params={"path": path}).status_code == 404, path
 
 
+def test_scheduler_logs_at_the_top_are_shown_but_not_zipped(world, tmp_path):
+    uid, root, mol = T._package(world)
+    back = T._bring_back(world, uid, root, mol, "folder", "reject", tmp_path)
+    for name in ("polycalc-123.log", "slurm-456.out", "pc-7.o89"):
+        (back / name).write_text(f"log fictício do agendador: {name}\n")
+    (back / "outro.log").write_text("log alheio\n")
+    make_symlink(back / "polycalc-999.log", back / ALIEN)  # link com nome de log: não aparece nem lê o alvo
+    _alien(back)
+    c = world["client"]
+    tree = c.get(f"/api/pipeline/{uid}/tree").json()
+    assert {"polycalc-123.log", "slurm-456.out", "pc-7.o89"} <= set(tree), "o log do job é o primeiro a olhar"
+    assert "outro.log" not in tree and "polycalc-999.log" not in tree
+    assert "polycalc-123.log" in c.get(f"/api/pipeline/{uid}/file", params={"path": "polycalc-123.log"}).text
+    for path in ("outro.log", "polycalc-999.log"):
+        assert c.get(f"/api/pipeline/{uid}/file", params={"path": path}).status_code == 404, path
+    with zipfile.ZipFile(service.package_zip(world["settings"], uid, back, service.package_members([mol]))) as zf:
+        assert not any(n.endswith((".log", ".out", ".o89")) and n.count("/") == 1 for n in zf.namelist()), \
+            "o .zip refeito leva só o pacote"
+
+
 def test_file_route_confines_after_resolve(world, tmp_path):
     uid, root, mol = T._package(world)
     back = T._bring_back(world, uid, root, mol, "folder", "reject", tmp_path)
@@ -183,10 +203,77 @@ def test_a_rezip_that_fails_midway_keeps_the_previous_zip(world, tmp_path, monke
     with pytest.raises(service.ServiceError, match="O pacote não foi refeito"):
         service.package_zip(world["settings"], uid, root, service.package_members([mol]))
     assert target.read_bytes() == b"zip anterior", "o .zip bom fica no lugar"
-    assert not target.with_name(target.name + ".parcial").exists()
+    assert not list(target.parent.glob("*.parcial")), "nada pela metade sobra"
+
+
+def test_two_rezips_at_once_do_not_share_the_half_written_file(world, tmp_path):
+    uid, root, mol = T._package(world)
+    target = world["settings"].home / "pipelines" / f"polycalc_{uid}.zip"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    other = target.with_name(target.name + ".parcial")  # o .zip pela metade de outro pedido (Custos, #70 O7)
+    other.write_bytes(b"outro pedido escrevendo")
+    service.package_zip(world["settings"], uid, root, service.package_members([mol]))
+    assert other.read_bytes() == b"outro pedido escrevendo" and zipfile.is_zipfile(target)
 
 
 # --------------------------------------------------------------- teto e subpasta sem permissão (O2, O3)
+
+
+def _calls(monkeypatch) -> list:
+    sent: list = []
+    monkeypatch.setattr(service.notify, "add", lambda *a, **k: sent.append(a))
+    return sent
+
+
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="permissão de pasta: conferida no Unix sem root")
+@pytest.mark.parametrize("action", ["retry", "release"])
+def test_a_folder_that_cannot_be_zipped_leaves_the_calculation_as_it_was(world, tmp_path, monkeypatch, action):
+    uid, root, mol = T._package(world)
+    case = "no_result" if action == "retry" else "reject"  # o que cada ação corrige
+    T._bring_back(world, uid, root, mol, "original", case, tmp_path)  # a original não passa pelo teto na importação
+    T._status(world, uid, "failed")
+    before = T._pipe(world, uid)
+    sent = _calls(monkeypatch)
+    locked = root / mol / "fechada"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        with pytest.raises(service.ServiceError, match="sem permissão de leitura.*nada mudou no cálculo"):
+            if action == "retry":
+                service.retry_pipeline(world["db"], world["settings"], uid)
+            else:
+                service.release_geometry(world["db"], world["settings"], uid, mol_dir=mol, stage="xtb", reason=T.REASON)
+        after = T._pipe(world, uid)
+        assert after["status"] == "failed" and after["corrections"] == before["corrections"]
+        assert not sent, "nenhum aviso de reenvio"
+        assert not (root / mol / inputs.STAGE_DIRS["xtb"] / "tentativas").exists(), "nada arquivado"
+        locked.chmod(0o755)
+        if action == "retry":
+            service.retry_pipeline(world["db"], world["settings"], uid)
+        else:
+            service.release_geometry(world["db"], world["settings"], uid, mol_dir=mol, stage="xtb", reason=T.REASON)
+        assert T._pipe(world, uid)["status"] == "ready" and sent, "com a permissão de volta, funciona"
+    finally:
+        locked.chmod(0o755)
+
+
+def test_resend_builds_the_zip_before_changing_the_state_or_warning(world, tmp_path, monkeypatch):
+    uid, root, mol = T._package(world)
+    T._bring_back(world, uid, root, mol, "original", "no_result", tmp_path)
+    T._status(world, uid, "failed")
+    sent = _calls(monkeypatch)
+    monkeypatch.setattr(service, "check_package_folder", lambda *a: None)
+
+    def broken(*_a):
+        raise service.ServiceError("pacote fictício que não fecha")
+
+    monkeypatch.setattr(service, "package_zip", broken)
+    with pytest.raises(service.ServiceError, match="não fecha"):
+        service.retry_pipeline(world["db"], world["settings"], uid)
+    assert T._pipe(world, uid)["status"] == "failed" and not sent
+
+
 
 
 def test_too_many_entries_is_refused_at_import_and_makes_the_folder_unusable_later(world, tmp_path, monkeypatch):
@@ -196,7 +283,7 @@ def test_too_many_entries_is_refused_at_import_and_makes_the_folder_unusable_lat
     T._ran(copy, mol, "reject")
     n = sum(1 for _ in service.walk_folder(copy))
     monkeypatch.setattr(service, "FOLDER_MAX_ENTRIES", n - 1)
-    with pytest.raises(service.ServiceError, match="arquivos e pastas.*Nada foi importado"):
+    with pytest.raises(service.ServiceError, match="mil arquivos e pastas. Indique só a pasta do pacote.*Nada foi importado"):
         service.import_results(world["db"], world["settings"], uid, copy, announce=False)
     assert T._pipe(world, uid)["returned_dir"] is None, "nada foi guardado"
     monkeypatch.setattr(service, "FOLDER_MAX_ENTRIES", n + 5)  # a importação grava o manifesto_calculos.csv
@@ -326,8 +413,9 @@ def test_cleanup_lists_and_removes_only_unused_old_returns(world, tmp_path):
     found = service.unused_returns(world["db"], world["settings"])
     assert [f.name for f, _ in found] == [old.name], "nem o usado, nem o recente, nem links ou arquivos"
     assert found[0][1] >= 1000
-    freed = service.remove_returns(world["db"], world["settings"], [f for f, _ in found] + [used, base / "link_para_fora"])
-    assert freed == found[0][1]
+    removed, freed = service.remove_returns(world["db"], world["settings"],
+                                            [f for f, _ in found] + [used, base / "link_para_fora"])
+    assert (removed, freed) == (1, found[0][1])
     assert not old.exists() and used.is_dir() and recent.is_dir() and (base / "link_para_fora").is_symlink()
     assert (outside / "importante.txt").read_text() == "não apagar\n", "nunca segue link"
 
@@ -340,7 +428,7 @@ def test_cleanup_never_leaves_the_returns_folder(world, tmp_path):
     os.utime(elsewhere / "PIPE-X_1", (0, 0))
     make_symlink(base, elsewhere, is_dir=True)  # retornos virou link: nada a fazer
     assert service.unused_returns(world["db"], world["settings"]) == []
-    assert service.remove_returns(world["db"], world["settings"], [elsewhere / "PIPE-X_1"]) == 0
+    assert service.remove_returns(world["db"], world["settings"], [elsewhere / "PIPE-X_1"]) == (0, 0)
     assert (elsewhere / "PIPE-X_1").is_dir()
 
 
@@ -352,8 +440,35 @@ def test_cleanup_only_takes_whole_returns_never_a_piece_or_a_folder_outside(worl
     outside.mkdir()
     for folder in (inner.parent, outside):
         os.utime(folder, (0, 0))
-    assert service.remove_returns(world["db"], world["settings"], [inner, outside]) == 0
+    assert service.remove_returns(world["db"], world["settings"], [inner, outside]) == (0, 0)
     assert inner.is_dir() and outside.is_dir()
+
+
+def test_cleanup_is_not_fooled_by_dot_dot_in_the_path(world, tmp_path):
+    """Custos, #70 C1: "retornos/.." é filha de "retornos" só no texto; apagaria pipelines/ inteira."""
+    base = _returns(world)
+    (base / "PIPE-SUMIU_1").mkdir(parents=True)
+    pipelines = base.parent
+    (pipelines / "polycalc_FICTICIO.zip").write_bytes(b"zip")
+    os.utime(pipelines, (0, 0))
+    db, settings = world["db"], world["settings"]
+    for path in (base / "..", base / ".", base / "PIPE-SUMIU_1" / ".."):
+        assert service.remove_returns(db, settings, [path]) == (0, 0), path
+    service._drop_replaced_return(db, settings, str(base / ".." / "polycalc_FICTICIO.zip"))
+    service._drop_replaced_return(db, settings, str(base / "PIPE-SUMIU_1" / ".." / ".."))
+    assert (pipelines / "polycalc_FICTICIO.zip").is_file() and (base / "PIPE-SUMIU_1").is_dir()
+
+
+def test_cleanup_size_counts_a_link_not_its_target(world, tmp_path):
+    big = tmp_path / "grande.bin"
+    big.write_bytes(b"0" * 3_000_000)
+    old = _returns(world) / "PIPE-SUMIU_1"
+    (old / "pac").mkdir(parents=True)
+    (old / "pac" / "saida.out").write_bytes(b"0" * 1000)
+    make_symlink(old / "pac" / "grande.bin", big)
+    os.utime(old, (0, 0))
+    [(_folder, size)] = service.unused_returns(world["db"], world["settings"])
+    assert 1000 <= size < 10_000, "um link conta o próprio tamanho, não o do alvo"
 
 
 def test_cleanup_command_shows_what_it_frees_and_only_deletes_when_asked(world, tmp_path, capsys):
@@ -372,3 +487,35 @@ def test_cleanup_command_shows_what_it_frees_and_only_deletes_when_asked(world, 
     assert "2.0 MB liberados" in capsys.readouterr().out and not old.exists()
     assert cli.main(["limpar-retornos", "--home", home]) == 0
     assert "Nenhuma pasta de retorno sem uso" in capsys.readouterr().out
+
+
+def test_cleanup_command_counts_only_what_it_really_deleted(world, tmp_path, monkeypatch, capsys):
+    from polycalc import cli
+
+    uid, root, mol = T._package(world)
+    used = _return_of(world, _back_zip(world, uid, root, mol, tmp_path, "um"))
+    # Entre listar e apagar, a pasta passou a ser usada: a reconferência a deixa, e a contagem diz 0.
+    monkeypatch.setattr(service, "unused_returns", lambda *a, **k: [(used, 5)])
+    assert cli.main(["limpar-retornos", "--home", str(world["settings"].home), "--apagar"]) == 0
+    assert "0 pasta(s) apagada(s): 0.0 MB liberados" in capsys.readouterr().out and used.is_dir()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="permissão de pasta: conferida no Unix sem root")
+def test_cleanup_command_that_stops_midway_says_what_already_went(world, capsys):
+    from polycalc import cli
+
+    base = _returns(world)
+    first, second = base / "PIPE-A_1", base / "PIPE-B_1"
+    for folder in (first, second):
+        (folder / "pac").mkdir(parents=True)
+        (folder / "pac" / "saida.out").write_bytes(b"0" * 1_000_000)
+        os.utime(folder, (0, 0))
+    (second / "pac").chmod(0o555)  # o arquivo lá dentro não pode ser apagado
+    try:
+        assert cli.main(["limpar-retornos", "--home", str(world["settings"].home), "--apagar"]) == 1
+        err = capsys.readouterr().err
+        assert "Parei no meio: 1 pasta(s) apagada(s), 1.0 MB liberados" in err and "PIPE-B_1" in err
+        assert "Recusado" not in err and not first.exists() and second.is_dir()
+    finally:
+        (second / "pac").chmod(0o755)
