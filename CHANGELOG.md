@@ -11,6 +11,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   a série muda (N novo ou cálculo refeito, por qualquer importação), o alerta é marcado `recalcular` e o cálculo recebe
   um aviso. Nada é apagado. O conjunto vigiado são todos os cálculos do mesmo molde de unidade no módulo: um cálculo de
   outro protocolo ou de outra terminação do mesmo molde também marca o alerta (a mais, nunca a menos).
+- **Mapa de fragmentos de um oligômero** (`polycalc estudo mapa-fragmentos` e `conferir-mapa-aneis`): diz que átomos
+  de um XYZ pronto pertencem a cada unidade repetitiva. Regra oficial (elo-ponte): cortes nas pontes do grafo que
+  separam unidades inteiras, cada pedaço conferido contra o grafo da unidade de referência (`[*:1]`/`[*:2]`); a
+  unidade que não casa é recusada. Caminho alternativo por sistemas de anéis, só com uma conferência registrada
+  (JSON com SHA-256) que concordou com o mapa oficial num XYZ em que os dois saem. O mapa grava a regra, o SHA-256 do
+  XYZ e o do próprio mapa e, no caminho alternativo, a conferência usada.
 - **Reotimização deslocada, andou?**: o portão do xTB mede o RMSD (depois do alinhamento) entre a partida deslocada
   (`hess/xtbhess.xyz`) e o fim (`hess2/xtbopt.xyz`), e entre a geometria de antes e o fim, e avisa quando a
   otimização praticamente não andou ou voltou para a de antes (`displaced_rmsd_min_A`, padrão 0,01 Å; 0 desliga).
