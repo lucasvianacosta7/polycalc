@@ -21,7 +21,7 @@ from .conftest import requires_bash
 
 MOL = "A_N1"
 XYZ = "2\nficticia\nH 0.0 0.0 0.0\nH 0.0 0.0 0.74\n"
-MARK = "POLYCALC_STEP_FAILED: a etapa parou num passo intermediário (código 1) depois de gravar xtbopt.xyz.\n"
+MARK = "POLYCALC_STEP_FAILED: a etapa saiu com erro (código 1) depois de gravar xtbopt.xyz.\n"
 
 
 def config(*enabled: str, **geometry: str) -> dict:
@@ -98,7 +98,7 @@ def test_vipea_failure_leaves_the_notice_and_the_diagnosis_says_where_it_stopped
     assert d.evidence == "erro ficticio: passo extra sem parametros", "a última linha útil, sem a moldura de #"
     assert d.file == f"{MOL}/01_xtb/props.out"
     assert d.data == {"code": 1, "skipped": ["dft", "stda", "tddft"]}, "tddft depende do dft, que dependia do xtb"
-    assert "passo intermediário" in d.title and "puladas" in d.explanation
+    assert "parou no meio" in d.title and "não conta como concluída" in d.explanation
     assert D.plan(cfg, [d]).manual == [d], "sem correção automática"
 
 

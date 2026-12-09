@@ -139,13 +139,15 @@ RULES: tuple[Rule, ...] = (
          "últimas linhas da saída da etapa.", True, None),
     # Aviso do run_stage: a etapa saiu com erro depois de gravar o resultado principal. É a regra mais genérica: cede a
     # qualquer outra da etapa que explique a parada. A evidência é a última linha útil das saídas, não o aviso.
-    Rule("step_failed", "A etapa parou num passo intermediário", "etapa",
+    Rule("step_failed", "A etapa parou no meio", "etapa",
          r"POLYCALC_STEP_FAILED",
-         "O programa principal da etapa terminou e gravou o resultado, mas um passo seguinte dentro da mesma etapa "
-         "falhou (por exemplo, um cálculo extra de propriedades). A etapa parou ali e não conta como concluída; as "
-         "etapas que dependem dela foram puladas. A última linha útil das saídas está abaixo.",
-         "Leia a última linha e o fim do arquivo indicado para saber por que o passo falhou. Se o passo é opcional, "
-         "desligá-lo nas opções da etapa também resolve. Refazer a etapa roda de novo só ela e as que foram puladas.",
+         "A etapa saiu com erro depois de já ter gravado o arquivo de resultado: um passo seguinte dentro dela falhou "
+         "(por exemplo, o IP/EA vertical depois da otimização do xTB) ou o programa foi interrompido no meio (tempo "
+         "esgotado, falta de memória). Ela não conta como concluída. A última linha útil das saídas está abaixo.",
+         "Esta falha não tem correção automática, por isso não há botão de reenvio. Leia a última linha e o fim do "
+         "arquivo indicado para saber o que parou. Se foi um passo opcional (como o IP/EA vertical), desligue-o ao "
+         "criar o próximo pipeline. No pacote, depois de resolver a causa, rode `bash run.sh` outra vez: roda só esta "
+         "etapa e as puladas; o que já terminou não roda de novo.",
          False, None),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",

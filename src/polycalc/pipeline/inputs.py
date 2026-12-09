@@ -645,7 +645,8 @@ STAGE_RESULT = {
 }
 NO_RESULT_LOG = "polycalc_no_result.log"
 # A etapa saiu com erro (que não o 75) depois de gravar o resultado principal: um passo intermediário falhou (ex.: o
-# --vipea depois da otimização do xTB) e o set -e parou a etapa. O diagnóstico tem regra própria para este aviso.
+# --vipea depois da otimização do xTB, parado pelo set -e) ou o programa foi interrompido no meio de um resultado escrito
+# aos poucos (md, scan). O diagnóstico tem regra própria para este aviso.
 STEP_FAILED_LOG = "polycalc_step_failed.log"
 
 RUN_HEADER = '''#!/usr/bin/env bash
@@ -726,7 +727,7 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
     if [ "$rc" = 75 ]; then  # EX_TEMPFAIL: o programa esperou a vez no computador de cálculo e saiu sem rodar
       echo "POLYCALC_BUSY: computador de cálculo ocupado (código 75); esta etapa não rodou." > "$ROOT/$mol/$dir/polycalc_busy.log"
     elif [ -n "$check" ] && ( cd "$ROOT/$mol/$dir" && $check ); then  # o resultado principal existe: um passo depois dele falhou
-      echo "POLYCALC_STEP_FAILED: a etapa parou num passo intermediário (código $rc) depois de gravar $want." > "$ROOT/$mol/$dir/polycalc_step_failed.log"
+      echo "POLYCALC_STEP_FAILED: a etapa saiu com erro (código $rc) depois de gravar $want." > "$ROOT/$mol/$dir/polycalc_step_failed.log"
       # As datas dos arquivos se perdem no .zip: a ordem das saídas (da mais recente) vai no aviso, para o diagnóstico
       echo "saidas: $(cd "$ROOT/$mol/$dir" && ls -t -- *.err *.out *.log */*.err */*.out 2>/dev/null | grep -v '^polycalc_' | head -n 8 | tr '\\n' ' ')" >> "$ROOT/$mol/$dir/polycalc_step_failed.log"
     fi
