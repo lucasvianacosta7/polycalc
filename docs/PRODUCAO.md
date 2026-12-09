@@ -53,6 +53,29 @@ Só roda em N = 2 e precisa da construção por unidades, porque o PolyCalc sabe
 `scan.inp` usa `$constrain` (diedro) e `$scan` (0° a 180°, 19 pontos). O resultado traz o perfil, o diedro de menor
 energia, a diferença syn − anti e a partida preferida. Os outros N registram que a etapa não se aplica.
 
+**Troca de ramo.** Cada ponto parte do anterior (partida encadeada); no caminho, outra torção do esqueleto (entre
+anéis, menos a varrida) pode passar para o outro lado do plano, e aí o perfil mistura duas superfícies. Na leitura, o
+PolyCalc mede essas torções em cada quadro do `xtbscan.log` e compara com a geometria de partida da varredura
+(`dimero.xyz`). Conta como troca de ramo:
+
+- troca de sinal: o ângulo no ponto e o da partida em lados opostos do plano, os dois fora da *faixa plana* (padrão 5°;
+  perto de 0° ou de 180°, −178° e 178° são a mesma torção e não contam);
+- variação além do limite (*Troca de ramo: limite de variação das outras torções*; padrão 0 = desligado, só a troca de
+  sinal vale).
+
+O cálculo guarda, por ponto, cada torção com φ na partida, φ no ponto, a variação e o motivo (`branch_check` e o
+perfil nos metadados) e ganha um aviso com os pontos que trocaram.
+
+A **média térmica** de |φ| (Boltzmann sobre os pontos, na *Temperatura da média térmica*, padrão 298,15 K) só sai como
+número quando todos os pontos estão no mesmo ramo **entre si**: nenhuma torção em lados opostos do plano em dois
+pontos e, com limite, nenhuma diferença maior que ele (`scan_boltzmann_mean_abs_dihedral_deg`, rótulo `um ramo`). A
+partida é a geometria do campo de força, ainda não relaxada no xtb: se a outra torção vira no 1º ponto e fica lá até
+o fim, o perfil é de um ramo só e a média sai, com a lista `fora_do_ramo_da_partida` e o aviso dizendo isso. Pontos
+em conflito entre si dão o rótulo `ramos misturados` e as listas dos pontos, sem número; sem `dimero.xyz` legível, ou
+com um quadro sem energia ou sem diedro (a grade fica com buraco), `ramo não conferido`, também sem número. Os três
+parâmetros só mudam a leitura (não o `scan.inp`); o limite do laboratório vem do pacote de padrões local. Para refazer os pontos que trocaram a partir da geometria de partida (contra a histerese da partida
+encadeada, a diferença entre ir e voltar na varredura), use `polycalc estudo partida-da-referencia` (veja [`CLI.md`](CLI.md#segunda-partida-da-varredura)).
+
 ## Estágio 3: *Otimização xTB*
 
 | Campo | Efeito |
