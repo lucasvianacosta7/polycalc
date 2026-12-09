@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Comparação entre padrões conformacionais** (pedido 2012, item 1b): `polycalc estudo tabela-torcoes --comparar`
+  compara cada XYZ com o 1º, torção do esqueleto por torção, e avisa (código 4) quando outra torção além da escolhida
+  (`--escolhida`) mudou, ou mais de uma sem ela. Mudou = |Δφ| circular acima do limiar, ou troca de sinal fora da
+  faixa plana (+178° → −178° não conta). Limiar e faixa no pacote de padrões local (`torsion_patterns`), com padrões
+  genéricos 30° e 5°. Oligômeros diferentes ou listas de torções diferentes são recusados.
 - **Escala de referência dos HOMO/LUMO experimentais** (pedido 1205): o CSV experimental aceita, por linha,
   `escala_referencia` e `ref_vs_vacuo_eV` (opcionais; referência que não é número negativo é ignorada e listada no
   relatório). Níveis de energia, Cálculo × experimento e Custo × precisão avisam, sem bloquear, quando juntam escalas

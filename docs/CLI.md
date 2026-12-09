@@ -23,7 +23,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). Com `--passadas N` e `--tempo-por-passada` (ou `--saida-referencia`), avisa quando o limite de tempo do job não cobre as passadas. |
 | `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização; do g-xTB só os ciclos) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
 | `polycalc estudo girar-diedros ENTRADA.xyz --base 0\|1 --diedro a,b,c,d=GRAUS [--diedro …] --saida SAIDA.xyz` | Gira diedros escolhidos de um XYZ pronto até o ângulo pedido, movendo em bloco o lado menor da ligação central, e grava `SAIDA.origem.json` ao lado (veja [Torções de um XYZ pronto](#torções-de-um-xyz-pronto)). |
-| `polycalc estudo tabela-torcoes A.xyz [B.xyz …] --base 0\|1 [--saida tabela.csv] [--incluir-laterais]` | CSV das torções entre anéis do esqueleto de cada XYZ: os 4 átomos, φ, \|φ\|, desvio do plano, quadrante e o SHA-256 do arquivo. |
+| `polycalc estudo tabela-torcoes A.xyz [B.xyz …] --base 0\|1 [--saida tabela.csv] [--incluir-laterais] [--comparar [--escolhida a,b,c,d] [--limiar GRAUS] [--faixa-plana GRAUS]]` | CSV das torções entre anéis do esqueleto de cada XYZ: os 4 átomos, φ, \|φ\|, desvio do plano, quadrante e o SHA-256 do arquivo. Com `--comparar`, avisa (código 4) quando dois padrões conformacionais do mesmo oligômero diferem em mais de uma torção (veja [Comparação entre padrões conformacionais](#comparação-entre-padrões-conformacionais)). |
 | `polycalc estudo mapa-fragmentos O.xyz --unidade SMILES --base 0\|1 --saida MAPA.json [--por-aneis --conferencia CONF.json]` | Mapa de fragmentos de um oligômero: os átomos de cada unidade repetitiva, pela regra oficial (elo-ponte) ou, se a unidade não casa, pelos sistemas de anéis com uma conferência que concordou (veja [Mapa de fragmentos de um oligômero](#mapa-de-fragmentos-de-um-oligômero)). |
 | `polycalc estudo conferir-mapa-aneis O.xyz --unidade SMILES --base 0\|1 --saida CONF.json` | Confere o caminho por sistemas de anéis contra o mapa oficial num XYZ em que os dois saem e grava o resultado (`concorda` ou `discorda`, código 4). |
 | `polycalc estudo partida-da-referencia PASTA_DA_VARREDURA --saida PASTA [--pontos N …] [--limite-ramo GRAUS] [--faixa-plana GRAUS] [--constante-forca K]` | Segunda partida de pontos da varredura a partir da geometria de referência, contra a histerese da partida encadeada; sem `--pontos`, os que trocaram de ramo (veja [Segunda partida da varredura](#segunda-partida-da-varredura)). |
@@ -81,6 +81,28 @@ Colunas, nesta ordem: `arquivo` (só o nome, sem a pasta), `sha256_xyz`, `base_i
 próximo: min(|φ|, 180° − |φ|)) e `quadrante` (`syn` até 90°, `anti` acima, pelo valor impresso). Ângulos com 2
 casas. Texto que a planilha leria como fórmula ganha o prefixo `'`, como nas outras tabelas. Sem `--saida`, o CSV
 sai no terminal (os avisos vão para o stderr).
+
+#### Comparação entre padrões conformacionais
+
+Dois padrões do mesmo oligômero (todas as junções anti × uma junção syn, por exemplo) só medem o custo de uma torção
+se só ela mudar. Com `--comparar`, o 1º XYZ é a referência e cada um dos outros é comparado com ele, torção do
+esqueleto por torção do esqueleto (os mesmos quatro átomos). Uma torção **mudou** quando:
+
+- a diferença circular |Δφ|, com Δφ dobrado para (−180°, 180°], passa do limiar (`--limiar`, padrão 30°): +178° →
+  −178° dá Δφ = 4°, a mesma geometria;
+- ou φ trocou de lado do plano com os dois valores fora da faixa plana (`--faixa-plana`, padrão 5°): perto de 0° ou de
+  ±180°, o sinal não conta.
+
+A troca de quadrante (syn ↔ anti) sai só como informação. Com `--escolhida a,b,c,d` (átomos na `--base`; vale a
+ligação central b–c), há aviso quando outra torção muda ou quando a própria escolhida não muda, e o aviso diz qual
+dos casos é; sem `--escolhida`, o aviso sai quando mais de uma torção muda. O aviso lista as torções que mudaram, os
+dois φ e o Δφ, e o código de saída passa a 4; o CSV não muda. Limiar e faixa vêm, nesta ordem, da
+opção, do pacote de padrões local (`torsion_patterns` no `presets.json`, fora do git) ou dos padrões genéricos; a
+origem sai no aviso e no JSON (`criterio_comparacao`). Com `--json`, cada par vai para `comparacoes`, com as torções
+(`delta_graus`, `acima_do_limiar`, `troca_de_sinal`, `troca_de_quadrante`, `escolhida`, `mudou`). Recusa (código 1)
+quando os dois arquivos não são o mesmo oligômero na mesma numeração, quando a lista de torções difere (uma ligação
+que se formou ou se rompeu pela distância) ou quando a escolhida não é uma torção do esqueleto. `--escolhida`, `--limiar` e `--faixa-plana` sem `--comparar`
+também são recusados.
 
 ### Mapa de fragmentos de um oligômero
 

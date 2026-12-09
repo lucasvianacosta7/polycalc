@@ -313,6 +313,18 @@ def add_parser(sub: Any) -> None:
     tor_p.add_argument("--sobrescrever", action="store_true", help="substitui o CSV se já existir")
     tor_p.add_argument("--incluir-laterais", action="store_true", dest="incluir_laterais",
                        help="inclui as torções de anéis pendurados fora do esqueleto (parte = lateral)")
+    tor_p.add_argument("--comparar", action="store_true",
+                       help="padrões conformacionais do mesmo oligômero: compara cada XYZ com o 1º (a referência) e "
+                            "avisa (código 4) quando mudou outra torção além da escolhida")
+    tor_p.add_argument("--escolhida", default=None, metavar="a,b,c,d",
+                       help="com --comparar: a torção que deve mudar entre os padrões (átomos na --base; vale a "
+                            "ligação central b-c); sem ela, o aviso sai quando mais de uma torção muda")
+    tor_p.add_argument("--limiar", type=float, default=None, metavar="GRAUS",
+                       help="com --comparar: |Δφ| acima disso conta como mudança (padrão: torsion_patterns do pacote "
+                            "de padrões, senão 30)")
+    tor_p.add_argument("--faixa-plana", type=float, default=None, dest="faixa_plana", metavar="GRAUS",
+                       help="com --comparar: φ a até isso de 0°/±180° não tem lado, então a troca de sinal não conta "
+                            "(padrão: torsion_patterns do pacote de padrões, senão 5)")
     json_flag(tor_p)
 
     unidade_help = "unidade repetitiva de referência, com [*:1] e [*:2] (ex.: [*:1]c1ccc([*:2])s1)"
@@ -1229,34 +1241,121 @@ def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .chem import torsions as T
     from .files import spreadsheet_rows, write_spreadsheet_header
 
+    given = [f"--{k.replace('_', '-')}" for k in ("escolhida", "limiar", "faixa_plana") if getattr(args, k, None) is not None]
+    if given and not getattr(args, "comparar", False):
+        named = given[0] if len(given) == 1 else f"{', '.join(given[:-1])} e {given[-1]}"
+        raise Recusado(f"{named} só {'vale' if len(given) == 1 else 'valem'} com --comparar "
+                       "(--escolhida, --limiar e --faixa-plana são da comparação entre padrões).")
+    check, criteria = _pattern_check(args) if getattr(args, "comparar", False) else (None, {})
     out = _output_file(args.saida, args.sobrescrever, args.xyz) if args.saida else None
     rows: list[dict] = []
     empty: list[str] = []
+    geos = []
     for item in args.xyz:
         # Só o nome, sem a pasta: a tabela vai para fora (tese, colegas); o sha256_xyz desfaz nomes repetidos.
-        found = T.table_rows(Path(item).name, _read_xyz_file(item), args.base, include_lateral=args.incluir_laterais)
+        geo = _read_xyz_file(item)
+        geos.append(geo)
+        found = T.table_rows(Path(item).name, geo, args.base, include_lateral=args.incluir_laterais)
         if not found:
             empty.append(item)
         rows += found
+    comparisons, warnings = _compare_patterns(args, geos, check) if check is not None else ([], [])
+    code = EXIT_DIVERGENTE if warnings else EXIT_OK
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=list(T.CSV_COLUMNS), lineterminator="\n")
     write_spreadsheet_header(writer)
     writer.writerows(spreadsheet_rows(rows))
     notes = [f"Sem torção entre anéis: {e}" for e in empty]
+    if check is not None:
+        notes += [f"Comparação: limiar {T.fmt_deg(check.threshold_deg)}°, faixa plana {T.fmt_deg(check.band_deg)}° "
+                  f"({criteria['texto_origem']})."]
+        notes += [criteria["nota"]] if criteria["nota"] else []
+        none_changed = not any(t["mudou"] for c in comparisons for t in c["torcoes"])
+        notes += [f"AVISO: {w}" for w in warnings] or [
+            f"Padrões comparados com {Path(args.xyz[0]).name}: "
+            + ("só a torção escolhida mudou." if check.chosen is not None
+               else "nenhuma torção mudou." if none_changed else "no máximo uma torção mudou em cada padrão.")]
     data = {"colunas": list(T.CSV_COLUMNS), "linhas": rows, "sem_torcao": [Path(e).name for e in empty]}
+    if check is not None:
+        data["criterio_comparacao"] = {"limiar_graus": check.threshold_deg, "faixa_plana_graus": check.band_deg,
+                                       "origem": criteria["origem"], "nota": criteria["nota"]}
+        data["comparacoes"] = comparisons
     if out is not None:
         with open(out, "w", encoding="utf-8", newline="") as fh:
             fh.write(buffer.getvalue())
         return _emit(args, {**data, "arquivo_saida": str(out)},
                      [f"Tabela: {T.plural(len(rows), 'torção', 'torções')} de "
                       f"{T.plural(len(args.xyz), 'arquivo', 'arquivos')} em {out} (índices na base {args.base}).",
-                      *notes])
+                      *notes], code)
     if getattr(args, "json", False):
-        return _emit(args, data, [])
+        return _emit(args, data, [], code)
     for note in notes:
         print(note, file=sys.stderr)
     sys.stdout.write(buffer.getvalue())
-    return EXIT_OK
+    return code
+
+
+def _pattern_check(args: argparse.Namespace) -> tuple[Any, dict]:
+    """Opções de --comparar validadas antes de ler os XYZ. Limiar e faixa: a opção, senão o pacote de padrões local,
+    senão os genéricos."""
+    from . import presets
+    from .chem import conformer_patterns as CP
+    from .services.updates import source_root
+
+    if len(args.xyz) < 2:
+        raise Recusado("--comparar precisa de pelo menos dois XYZ: o 1º é a referência.")
+    home = Path(getattr(args, "home", None) or os.environ.get("POLYCALC_HOME", "polycalc_data")).expanduser()
+    values, origin, note = presets.torsion_patterns(home, repo_root=source_root())
+    for opt, key in (("limiar", "threshold_deg"), ("faixa_plana", "band_deg")):
+        given = getattr(args, opt)
+        if given is None:
+            continue
+        try:
+            presets._validate_torsion_patterns({key: given})
+        except presets.PresetsError:
+            low, high, closed = presets.TORSION_PATTERNS_RANGE[key]
+            name = f"--{opt.replace('_', '-')}"
+            raise Recusado(f"{name} precisa estar entre {low:g} e {high:g} graus." if closed else
+                           f"{name} precisa ser maior que {low:g} e no máximo {high:g} graus.") from None
+        values[key], origin = float(given), "opcao"
+    chosen = None
+    if args.escolhida is not None:
+        m = re.fullmatch(r"[ \t]*(\d{1,6})[ \t]*,[ \t]*(\d{1,6})[ \t]*,[ \t]*(\d{1,6})[ \t]*,[ \t]*(\d{1,6})[ \t]*",
+                         args.escolhida, re.ASCII)
+        if not m:
+            raise Recusado(f"--escolhida ilegível: {args.escolhida!r} (use a,b,c,d, ex.: 5,4,6,10).")
+        atoms = [int(g) - args.base for g in m.groups()]
+        if min(atoms) < 0:
+            raise Recusado(f"--escolhida {args.escolhida}: com --base 1 o primeiro átomo é o 1, não o 0.")
+        chosen = (atoms[0], atoms[1], atoms[2], atoms[3])
+    texts = {"opcao": "opções da linha de comando", "pacote": "pacote de padrões local", "generico": "padrões genéricos"}
+    check = CP.PatternCheck(threshold_deg=values["threshold_deg"], band_deg=values["band_deg"], chosen=chosen)
+    return check, {"origem": origin, "texto_origem": texts[origin], "nota": note}
+
+
+def _compare_patterns(args: argparse.Namespace, geos: list, check: Any) -> tuple[list[dict], list[str]]:
+    """Cada XYZ depois do 1º contra o 1º: torções do esqueleto com φ nas duas, trocas e aviso."""
+    from .chem import conformer_patterns as CP
+    from .chem import torsions as T
+
+    names = [Path(x).name for x in args.xyz]
+    comparisons, warnings = [], []
+    for name, geo in zip(names[1:], geos[1:]):
+        try:
+            result = CP.compare(geos[0], geo, check, args.base)
+        except T.TorsionError as exc:
+            raise Recusado(f"{name} × {names[0]}: {exc}") from exc
+        text = CP.warning_text(names[0], name, result, args.base, check.chosen is not None)
+        if text:
+            warnings.append(text)
+        comparisons.append({
+            "referencia": names[0], "arquivo": name, "aviso": result["aviso"], "texto_aviso": text,
+            "torcoes": [{"atomos": [i + args.base for i in r["atomos"]],
+                         "phi_ref_graus": T.round_deg(r["phi_ref_graus"]), "phi_graus": T.round_deg(r["phi_graus"]),
+                         "delta_graus": T.round_deg(r["delta_graus"]), "acima_do_limiar": r["acima_do_limiar"],
+                         "troca_de_sinal": r["troca_de_sinal"], "troca_de_quadrante": r["troca_de_quadrante"],
+                         "escolhida": r["escolhida"], "mudou": r["mudou"]} for r in result["torcoes"]]})
+    return comparisons, warnings
 
 
 # --------------------------------------------------------------------------- #

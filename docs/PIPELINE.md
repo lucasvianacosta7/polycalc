@@ -24,8 +24,10 @@ nem base padrão, a escolha é sempre de quem calcula.
 O código traz só padrões neutros (`src/polycalc/pipeline/schema.py`). Um grupo pode manter os próprios padrões
 (valores, origem, textos de ajuda e funcionais recomendados) num arquivo JSON **fora do repositório** e instalá-lo
 em cada computador com `polycalc presets install arquivo.json` (ou apontar `POLYCALC_PRESETS_FILE`). O arquivo só
-muda o padrão, a origem, a ajuda e as opções de parâmetros que já existem; etapa ou parâmetro desconhecido invalida
-o pacote inteiro e o PolyCalc continua com os padrões neutros.
+muda o padrão, a origem, a ajuda e as opções de parâmetros que já existem, e os critérios da comparação de padrões
+conformacionais (`torsion_patterns`: `threshold_deg` acima de 0 e até 180, `band_deg` de 0 a 45; padrões genéricos 30°
+e 5°, veja `tabela-torcoes --comparar` em [`CLI.md`](CLI.md#comparação-entre-padrões-conformacionais)); etapa ou
+parâmetro desconhecido invalida o pacote inteiro e o PolyCalc continua com os padrões neutros.
 
 ## Etapas
 
