@@ -176,6 +176,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - Rótulo de `scf_ground_energy_Eh`: a energia SCF fica sem todas as correções somadas depois do SCF (dispersão, gCP e,
   em alguns métodos 3c, como HF-3c e B97-3c, SRB), não só sem dispersão e gCP.
 - `xtb.swap_energy_tol_kcal` aceita passo de 0,0001 kcal/mol.
+- Portão do xTB e do SCF: gradiente final, tentativas (`.polycalc_attempts`), ciclos, carga e multiplicidade com
+  número malformado, gigante ou com algarismos de outros alfabetos ficam "não lidos", em vez de derrubar o portão; o
+  gradiente malformado na última linha não cai para uma linha anterior (Custos O17).
 - Falha no meio de uma etapa para a etapa: o `run_stage` chamava a etapa à esquerda de `||`, onde o bash ignora o
   `set -e`, e o estado final dependia só do último comando (ex.: o `--vipea` do xTB falhava e a etapa ficava
   concluída). Agora a etapa roda com `set -e` de verdade; o que pode falhar e seguir está explícito e comentado na

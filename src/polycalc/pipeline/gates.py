@@ -55,9 +55,28 @@ def xtb_walltime_s(text: str) -> float | None:
     return d * 86400 + h * 3600 + mi * 60 + sec
 
 
+# Custos O17: o número do gradiente e o contador de tentativas são conferidos antes do float()/int(); texto malformado
+# ("1.2.3", "-", dígitos de outros alfabetos, centenas de algarismos) vira "não lido", sem derrubar o portão
+_XTB_GRADIENT = re.compile(r"GRADIENT NORM[ \t]+(\S+)[ \t]+Eh")
+_NUMBER = re.compile(r"-?\d{1,9}(?:\.\d{1,12})?(?:[Ee][-+]?\d{1,3})?", re.ASCII)
+_COUNT = re.compile(r"\d{1,9}", re.ASCII)
+_XTB_CYCLES = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER[ \t]+(\d{1,9})[ \t]+(?:ITERATIONS|CYCLES)", re.ASCII)
+
+
 def xtb_final_gradient(text: str) -> float | None:
-    found = re.findall(r"GRADIENT NORM\s+([-\d.]+)\s+Eh", text)
-    return float(found[-1]) if found else None
+    """Norma do gradiente da última linha ``GRADIENT NORM … Eh``; ``None`` se faltar ou se o número for malformado
+    (nunca cai para uma linha anterior)."""
+    found = _XTB_GRADIENT.findall(text)
+    if not found or not _NUMBER.fullmatch(found[-1]):
+        return None
+    value = float(found[-1])
+    return value if math.isfinite(value) else None
+
+
+def read_count(text: str) -> int | None:
+    """Contador gravado pelo run.sh (ex.: ``.polycalc_attempts``): só algarismos ASCII, no máximo 9."""
+    text = text.strip()
+    return int(text) if _COUNT.fullmatch(text) else None
 
 
 def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
@@ -71,10 +90,9 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     checks["converged"] = "GEOMETRY OPTIMIZATION CONVERGED" in main and not (folder / "NOT_CONVERGED").exists()
     if not checks["converged"]:
         failures.append("otimização xTB sem a mensagem de convergência (ou com NOT_CONVERGED)")
-    attempts = _read(folder / ".polycalc_attempts").strip()
-    checks["attempts"] = int(attempts) if attempts.isdigit() else None
+    checks["attempts"] = read_count(_read(folder / ".polycalc_attempts"))
     checks["final_gradient_Eh_bohr"] = xtb_final_gradient(main)
-    cyc = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+(?:ITERATIONS|CYCLES)", main)
+    cyc = _XTB_CYCLES.search(main)
     checks["cycles"] = int(cyc.group(1)) if cyc else None
     wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))
             if OLD_DIR not in p.relative_to(folder).parts]  # cópias da geometria anterior: o tempo já contou
@@ -252,8 +270,9 @@ def orca_walltime_s(text: str) -> float | None:
 
 
 def _orca_charge_mult(text: str) -> tuple[int | None, int | None]:
-    charge = re.findall(r"Total Charge\s+Charge\s+\.+\s+(-?\d+)", text)
-    mult = re.findall(r"Multiplicity\s+Mult\s+\.+\s+(\d+)", text)
+    # no máximo 9 algarismos ASCII (como o O17): número gigante não derruba o portão do DFT
+    charge = re.findall(r"Total Charge\s+Charge\s+\.+\s+(-?\d{1,9})(?!\d)", text, re.ASCII)
+    mult = re.findall(r"Multiplicity\s+Mult\s+\.+\s+(\d{1,9})(?!\d)", text, re.ASCII)
     return (int(charge[-1]) if charge else None, int(mult[-1]) if mult else None)
 
 
