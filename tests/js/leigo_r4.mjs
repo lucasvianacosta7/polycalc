@@ -108,7 +108,7 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap, transitionShares, pairCategory, wavefunctionNote, homoText, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares, pairCategory, wavefunctionNote, scaleNote, homoText, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
 const { spectrumChart, SPECTRUM_Y_LABEL } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
@@ -195,6 +195,10 @@ out.pairCats = [{ from: "HOMO", to: "LUMO" }, { from: "HOMO β", to: "LUMO β" }
 const wfNote = wavefunctionNote({ wavefunction_note: "Mistura tipos de função de onda: teste." });
 out.wfNote = { text: wfNote.textContent, cls: wfNote.className, role: wfNote.getAttribute("role"),
   none: [wavefunctionNote({ wavefunction_note: null }), wavefunctionNote({}), wavefunctionNote(null)] };
+// Pedido 1205: o aviso de escala de referência também vem pronto do servidor; sem aviso, nada aparece.
+const scNote = scaleNote({ scale_note: "Escalas misturadas: teste." });
+out.scNote = { text: scNote.textContent, cls: scNote.className, role: scNote.getAttribute("role"),
+  none: [scaleNote({ scale_note: null }), scaleNote({}), scaleNote(null)] };
 out.homoTexts = [homoText({ homo_index: 2 }), homoText({ homo_index: 2, homo_index_beta: 1 }),
   homoText({ homo_index: 2, homo_index_beta: null })];
 // 7) R5 (menor 1): quando a 1ª permitida é o próprio pico, o cartão diz que coincide (e que nem sempre coincide).

@@ -370,6 +370,10 @@ class ExperimentalValue(TimestampMixin, Base):
     source: Mapped[str | None] = mapped_column(String(300))  # arquivo de origem
     source_sha256: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[str | None] = mapped_column(String(20))
+    # Escala de referência da fonte (pedido 1205), só informativa até haver uma escala-alvo: rótulo livre (ex.: o par
+    # redox usado) e o nível desse par contra o vácuo, em eV, como a fonte adotou. Nulo = a fonte não informou.
+    scale_label: Mapped[str | None] = mapped_column(String(60))
+    ref_vs_vacuum_eV: Mapped[float | None] = mapped_column(Float)
 
 
 

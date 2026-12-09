@@ -260,6 +260,12 @@ def test_mixed_wavefunction_note_is_a_warning_callout(r4_screen):
                                    "role": "note", "none": [None, None, None]}
 
 
+def test_scale_note_is_a_warning_callout(r4_screen):
+    """Pedido 1205: o aviso de escala de referência do servidor vira nota de aviso; sem texto, nenhuma nota."""
+    assert r4_screen["scNote"] == {"text": "Escalas misturadas: teste.", "cls": "callout warn small", "role": "note",
+                                   "none": [None, None, None]}
+
+
 def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
     """R5 (menor 1): "(não é o pico λmax)" só quando não é; quando a 1ª permitida é o pico, o texto diz que coincide."""
     assert r4_screen["coincide"].startswith("Gap óptico3,10 eV")
