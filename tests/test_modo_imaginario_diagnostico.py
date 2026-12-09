@@ -113,8 +113,8 @@ def test_gate_warns_about_an_undefined_torsion_of_an_accepted_swap(tmp_path):
     warnings: list[str] = []
     gates.geometry_swap(tmp_path, checks, failures, warnings)
     assert not failures and warnings == [
-        "Diedro entre anéis a menos de 7,5° de 90° antes ou depois da reotimização: lado indefinido, não contou como "
-        "troca (1-10: syn -> indefinido (30.0 -> 85.0 graus))."]
+        "Torção entre anéis a menos de 7,5° de 90° antes ou depois da reotimização: lado indefinido, não contou como "
+        "troca. Ligação (átomos) e ângulos: 1-10: syn → indefinido (30,0 → 85,0 graus)."]
 
 
 # --------------------------------------------------------------------------- item 4: empate pelo critério do otimizador
@@ -198,7 +198,8 @@ def test_an_optimization_that_did_not_move_is_flagged(tmp_path):
     assert record["rmsd_before_start_A"] > 0.05 and record["rmsd_min_A"] == 0.01
     shown = f"{record['rmsd_start_end_A']:.4f}".replace(".", ",")
     assert warnings == [f"A reotimização deslocada praticamente não andou: RMSD partida × fim {shown} Å, abaixo de "
-                        "0,0100 Å. A superfície está plana no nível do critério do otimizador."]
+                        "0,0100 Å. Provavelmente a superfície é plana no nível do critério do otimizador; "
+                        "confira a saída do hess2."]
 
 
 def test_an_optimization_that_went_back_is_flagged(tmp_path):
@@ -207,6 +208,14 @@ def test_an_optimization_that_went_back_is_flagged(tmp_path):
     assert record["rmsd_before_end_A"] == pytest.approx(0.0, abs=1e-6) and record["rmsd_start_end_A"] > 0.05
     assert record["rmsd_min_A"] == DISPLACED_RMSD_MIN_A, "pacote sem o registro do limiar: vale o padrão"
     assert len(warnings) == 1 and warnings[0].startswith("A reotimização deslocada voltou para a geometria de antes")
+
+
+def test_not_moved_wins_when_it_also_went_back(tmp_path):
+    """Partida quase igual à de antes e fim igual aos dois: um aviso só, o de "não andou" (o "voltou" é o senão)."""
+    before = toluene_like()
+    record, warnings = _displaced(_stage(tmp_path, before, _moved(before, 0.002), _rigid(_moved(before, 0.002))))
+    assert record["rmsd_start_end_A"] < 0.01 and record["rmsd_before_end_A"] < 0.01
+    assert len(warnings) == 1 and "não andou" in warnings[0]
 
 
 def test_an_optimization_that_moved_away_has_values_and_no_warning(tmp_path):

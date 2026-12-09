@@ -250,8 +250,9 @@ def geometry_swap(folder: Path, checks: dict, failures: list[str], warnings: lis
     checks["geometry_swap"] = swap
     if swap.get("dihedrals_undefined"):
         band = swap.get("dihedral_band_deg", "?").replace(".", ",")
-        warnings.append(f"Diedro entre anéis a menos de {band}° de 90° antes ou depois da reotimização: lado indefinido, "
-                        f"não contou como troca ({swap['dihedrals_undefined']}).")
+        detail = re.sub(r"(\d)\.(\d)", r"\1,\2", swap["dihedrals_undefined"].replace(" -> ", " → "))
+        warnings.append(f"Torção entre anéis a menos de {band}° de 90° antes ou depois da reotimização: lado "
+                        f"indefinido, não contou como troca. Ligação (átomos) e ângulos: {detail}.")
     why = rejected_swap(folder)
     if why is None:
         return
@@ -324,7 +325,8 @@ def displaced_reopt(folder: Path, checks: dict, warnings: list[str]) -> None:
 
     if start_end is not None and start_end < limit:
         warnings.append(f"A reotimização deslocada praticamente não andou: RMSD partida × fim {fmt(start_end)} Å, abaixo "
-                        f"de {fmt(limit)} Å. A superfície está plana no nível do critério do otimizador.")
+                        f"de {fmt(limit)} Å. Provavelmente a superfície é plana no nível do critério do otimizador; confira "
+                        "a saída do hess2.")
     elif before_end is not None and before_end < limit:
         warnings.append(f"A reotimização deslocada voltou para a geometria de antes do deslocamento: RMSD {fmt(before_end)} "
                         f"Å, abaixo de {fmt(limit)} Å.")

@@ -125,8 +125,8 @@ provisório: aviso no cálculo, `geometry_provisional` nos metadados e na planil
 (`hess/xtbhess.xyz`, que agora volta do computador de cálculo) com o fim (`hess2/xtbopt.xyz`) e as duas com a
 geometria de antes (`hess/xtbopt.xyz`): RMSD depois do melhor alinhamento, em `checks.displaced_reopt`. Abaixo de
 `displaced_rmsd_min_A` (Å, avançado; padrão 0,01, o mesmo de "mesma geometria" das geometrias salvas; 0 desliga) o
-cálculo sai com aviso: a otimização praticamente não andou da partida (superfície plana no nível do critério do
-otimizador) ou voltou para a geometria de antes. O limiar vai no `run.sh` (`.polycalc_displaced`).
+cálculo sai com aviso: a otimização praticamente não andou da partida (provavelmente superfície plana no nível do
+critério do otimizador) ou voltou para a geometria de antes. O limiar vai no `run.sh` (`.polycalc_displaced`).
 
 **Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
 do .zip (em `pipelines/retornos/`, dentro da pasta de dados) ou a outra pasta que você indicou. O
