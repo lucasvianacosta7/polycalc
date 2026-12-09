@@ -19,6 +19,7 @@ import hashlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ..files import spreadsheet_rows
 from ._rdkit import Chem, require_rdkit
 from .capping import cap_side_chains
 
@@ -222,5 +223,5 @@ def write_report(result: dict, out: str | Path) -> Path:
         fh.write(f"# PolyCalc estágio 0 — {result['file']} — sha256 {result['sha256']}\n")
         writer = csv.DictWriter(fh, fieldnames=keys)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(spreadsheet_rows(rows))  # nome e SMILES vêm do CSV do usuário: nada vira fórmula
     return out

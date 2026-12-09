@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from .. import __version__, platform
-from ..files import atomic_write_text, is_within
+from ..files import atomic_write_text, is_within, spreadsheet_rows
 from ..chem import rdkit_version
 from ..config import Settings
 from ..db import Database, MonomerUnit, Oligomer, PipelineRun, Project, User
@@ -1675,7 +1675,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
     with open(out, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=keys)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(spreadsheet_rows(rows))  # máquina, comando, motivo etc. vêm de fora: nada vira fórmula
     return out
 
 

@@ -243,3 +243,11 @@ def test_r7_m_venustas_59_r1_send_state_follows_the_send_over_time(nav):
                                  "concluído", "concluído com ressalva", None]
     tracking = (Path(__file__).parent.parent / "src" / "polycalc" / "web" / "assets" / "tracking.js").read_text(encoding="utf-8")
     assert 'queued: ["Aguardando", "…"]' in tracking and "rodando ou na fila" not in tracking
+
+
+def test_exported_csv_never_opens_as_a_formula(light):
+    """Nome de fonte vindo de arquivo do usuário, como "=HYPERLINK(...)", sai com o prefixo ' e não vira fórmula."""
+    lines = light["exportCsv"]["csv"].split("\n")
+    assert lines[0] == '"Fonte";"\'=HYPERLINK(""x"")";"\'@soma";"\'-2+3";"\'=x";"LED azul"'  # o espaço antes de "=x" sai no trim
+    assert lines[1] == '"Pico (nm)";"450";"-1,5";"2e-3";"—";"1"'
+    assert light["exportCsv"]["safe"] == ["-1.5", "+2", "1e-3", "'-", "'-x", "'\rx", "'\tx", "'=1", "abc", "-4", "7"]

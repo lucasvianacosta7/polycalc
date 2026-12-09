@@ -4,7 +4,8 @@
 import { api } from "./api.js";
 import { lastSendState } from "./states.js";
 import { TIME_TICKS, fmtDuration, fmtNumber, legend, levelDiagram, seriesClass, xyChart } from "./charts.js";
-import { downloadBlob, downloadSvgAsPng, h, helpTip, hidePaths, mount, presentationMode, spectrumChart, table, toast } from "./ui.js";
+import { downloadBlob, downloadSvgAsPng, h, helpTip, hidePaths, mount, presentationMode, spectrumChart, spreadsheetSafe, table, toast }
+  from "./ui.js";
 
 const SUBVIEWS = [
   ["levels", "Níveis de energia"], ["spectra", "Espectros"], ["parity", "Método × método"],
@@ -97,8 +98,6 @@ export function strongestState(sticks) {
 }
 const units = (n) => `${n} unidade${n > 1 ? "s" : ""}`;
 
-// Texto que começa com = + - @ vira fórmula na planilha: prefixo ' (números ficam como estão).
-const csvSafe = (c) => (typeof c === "string" && /^[=+\-@]/.test(c) ? `'${c}` : String(c));
 export const ANSWER = { show: true };  // o teste da aba desliga para ler só os gráficos de baixo
 
 // Sprint leigo R4, item 1: gap óptico = energia da 1ª excitação permitida (f ≥ limiar), não a do pico: o pico pode ser
@@ -219,7 +218,7 @@ export function answerCard({ base, ov, variant, onConvergence = null }) {
       ["Gap óptico (1ª excitação permitida)", eOpt, "eV", spec?.label]];
     const csv = () => downloadBlob(new Blob(["\ufeff" + ["polimero,n_unidades,grandeza,valor,unidade,metodo",
       ...rows.filter((r) => r[1] !== null && r[1] !== undefined).map((r) => [a.polymer, a.n, r[0], r[1], r[2], r[3] || ""]
-        .map((c) => `"${csvSafe(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
+        .map((c) => `"${spreadsheetSafe(c).replace(/"/g, '""')}"`).join(","))].join("\n")], { type: "text/csv;charset=utf-8" }),
     safeFileName(`${a.polymer}_N${a.n}_resultados.csv`));
     const png = () => chart && downloadSvgAsPng(chart, safeFileName(`${a.polymer}_N${a.n}_espectro.png`)).catch(() => toast("Não deu para gerar a imagem.", "error"));
     const nChips = h("div", { class: "seg small", role: "group", "aria-label": "Tamanho da cadeia" },

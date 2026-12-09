@@ -32,7 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import __version__
-from ..files import atomic_path, write_error_message
+from ..files import atomic_path, spreadsheet_frame, write_error_message, xlsx_without_formulas
 from ..config import Settings
 from ..db import CalculationRun, Dataset, MonomerUnit, Oligomer, Result
 from ..db.models import RepeatUnitTemplate
@@ -483,7 +483,8 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
     # Escrita atômica (NFR-CONF-3): os três arquivos vão para *.tmp e só ganham o nome final no fim.
     try:
         with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx, atomic_path(sobre_path) as tmp_sobre:
-            built["data"].to_csv(tmp_csv, index=False, encoding="utf-8-sig", na_rep="")
+            # Texto que abriria como fórmula na planilha: prefixo ' no CSV; no XLSX a célula fica como texto (valor exato).
+            spreadsheet_frame(built["data"]).to_csv(tmp_csv, index=False, encoding="utf-8-sig", na_rep="")
             tmp_sobre.write_text(json.dumps(meta_rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             writer = pd.ExcelWriter(tmp_xlsx, engine="openpyxl")
             try:
@@ -493,6 +494,7 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
                 if not built["audit"].empty:
                     built["audit"].to_excel(writer, sheet_name="auditoria_features", index=False)
                 meta.to_excel(writer, sheet_name="sobre", index=False)
+                xlsx_without_formulas(writer.book)
             except BaseException:
                 try:
                     writer.close()

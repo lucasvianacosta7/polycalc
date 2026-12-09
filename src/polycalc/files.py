@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import stat
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 
 @contextmanager
@@ -83,3 +85,42 @@ def write_error_message(path: Path, exc: OSError) -> str:
         return (f"Não foi possível gravar {Path(path).name}: o arquivo está aberto em outro programa "
                 "(ex.: Excel) ou a pasta não permite escrita. Feche o arquivo e tente de novo.")
     return f"Não foi possível gravar {Path(path).name}: {exc.strerror or exc}."
+
+
+# Planilha (Excel, LibreOffice) lê como fórmula o texto que começa com um destes caracteres. Um nome, uma máquina ou
+# um motivo vindo de fora como "=HYPERLINK(...)" viraria fórmula ao abrir o CSV.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
+
+
+def spreadsheet_text(value: Any) -> Any:
+    """Texto que a planilha abriria como fórmula ganha o prefixo ``'``; números (inclusive em texto, como "-1.5") e
+    o resto passam sem mudança."""
+    if isinstance(value, str) and value.startswith(_FORMULA_START) and not _NUMBER.fullmatch(value):
+        return "'" + value
+    return value
+
+
+def spreadsheet_rows(rows: Iterable[dict]) -> list[dict]:
+    """Linhas de um ``csv.DictWriter`` com chaves e valores neutralizados (``spreadsheet_text``)."""
+    return [{spreadsheet_text(k): spreadsheet_text(v) for k, v in row.items()} for row in rows]
+
+
+def spreadsheet_frame(frame: Any) -> Any:
+    """Cópia de um ``DataFrame`` com nomes de coluna e células de texto neutralizados, para gravar em CSV. Colunas
+    numéricas ficam como estão."""
+    out = frame.rename(columns=spreadsheet_text)
+    for col in out.columns:
+        if out[col].dtype.kind == "O":  # texto (object, str ou categoria); número e data não mudam
+            out[col] = out[col].astype(object).map(spreadsheet_text)
+    return out
+
+
+def xlsx_without_formulas(book: Any) -> None:
+    """No XLSX (openpyxl), célula de texto que começa com "=" vira fórmula; aqui volta a ser texto, com o valor exato.
+    Chamar antes de salvar o livro."""
+    for sheet in book.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
