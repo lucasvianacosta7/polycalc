@@ -89,6 +89,37 @@ def test_restart_is_seen_by_the_restart_line_or_by_a_second_analysis():
     assert orca.extract_stability(stable_twice)["restarted"] is False
 
 
+def _cycle(n: int) -> str:
+    return "\n*" + " " * 20 + f"GEOMETRY OPTIMIZATION CYCLE {n:3d}" + " " * 20 + "*\n"
+
+
+def test_after_restart_energy_stays_in_the_geometry_cycle_of_the_analysis():
+    """Numa otimização, a energia depois do reinício é a do SCF reiniciado, não a da última geometria (Censor #89 r1)."""
+    opt = _cycle(1) + RESTART_OUT.replace(END, "") + _cycle(2) + _scf_total(-100.5) + END
+    rec = orca.extract_stability(opt)
+    assert rec["restarted"] is True and rec["energy_after_restart_Eh"] == pytest.approx(-100.01, abs=1e-9)
+    assert rec["energy_before_restart_Eh"] == pytest.approx(-100.0, abs=1e-9)
+
+
+def test_analysis_in_a_later_geometry_step_is_not_a_restart():
+    """1ª análise instável sem reinício e outra análise no passo seguinte da otimização: não houve reinício."""
+    opt = (ECHO.replace("UKS", "RKS") + _cycle(1) + _scf_total(-100.0) + _analysis([-0.05, 0.10], stable=False)
+           + _cycle(2) + _scf_total(-100.2) + _analysis([0.03, 0.07], stable=True) + _rks_table(RKS) + END)
+    rec = orca.extract_stability(opt)
+    assert rec["restarted"] is False and "energy_after_restart_Eh" not in rec
+    assert [a["verdict"] for a in rec["analyses"]] == ["instável", "estável"]
+
+
+def test_one_printed_digit_apart_is_not_the_same_spin_set():
+    """α = β só com os dígitos impressos iguais: uma unidade na 6ª casa já é diferente, para qualquer valor."""
+    for a, b in [(-0.123456, -0.123457), (-10.234567, -10.234568), (-0.500001, -0.500002), (0.05, 0.050001),
+                 (-1.0, -1.000001)]:
+        alpha = [orca.Orbital(0, 1.0, a, a * 27.2114), orca.Orbital(1, 0.0, 0.2, 5.44)]
+        beta = [orca.Orbital(0, 1.0, b, b * 27.2114), orca.Orbital(1, 0.0, 0.2, 5.44)]
+        assert orca._same_spin_sets(alpha, beta) is False, (a, b)
+        assert orca._same_spin_sets(alpha, list(alpha)) is True
+
+
 def test_stable_analysis_has_no_restart_fields_and_no_warning(tmp_path):
     rec = orca.extract_stability(STABLE_OUT)
     assert rec["restarted"] is False and rec["first_lowest_eigenvalue_Eh"] == pytest.approx(0.04, abs=1e-9)

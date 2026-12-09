@@ -272,6 +272,7 @@ _STAB_VERDICT = re.compile(r"(?i)wavefunction is (unstable|stable)\b|stability a
 _STAB_RESTART = re.compile(r"Restart requested|The wavefunction in try")
 _FINAL_INTEGRATION = re.compile(r"^[ \t]*Total energy after final integration[ \t]*:[ \t]*(-?\d{1,9}\.\d{1,15})[ \t]+Eh",
                                 re.MULTILINE)
+_GEOM_CYCLE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE[ \t]+\d{1,9}(?!\d)")
 _S2 = re.compile(r"Expectation value of <S\*\*2>[ \t]*:[ \t]*(-?\d{1,6}\.\d{1,12})")
 _S2_IDEAL = re.compile(r"Ideal value S\*\(S\+1\) for S=[ \t]*\d{1,4}(?:\.\d{1,4})?[ \t]*:[ \t]*(\d{1,6}\.\d{1,12})")
 CLOSED_SHELL, RESTRICTED_OPEN = "camada fechada", "restrita de camada aberta"
@@ -288,7 +289,9 @@ def _last_float(pattern: re.Pattern, text: str, start: int = 0, end: int | None 
 
 
 def _same_spin_sets(alpha: list[Orbital], beta: list[Orbital]) -> bool:
-    return len(alpha) == len(beta) and all(a.occ == b.occ and abs(a.e_eh - b.e_eh) < 1e-6 for a, b in zip(alpha, beta))
+    """α = β na precisão impressa (6 casas em Eh): qualquer dígito impresso diferente conta como diferente. A margem de
+    meia unidade só absorve o arredondamento do float, nunca uma unidade inteira."""
+    return len(alpha) == len(beta) and all(a.occ == b.occ and abs(a.e_eh - b.e_eh) < 5e-7 for a, b in zip(alpha, beta))
 
 
 def final_wavefunction(text: str, sets: list[dict[str, list[Orbital]]] | None = None) -> str | None:
@@ -314,7 +317,11 @@ def extract_stability(text: str, sets: list[dict[str, list[Orbital]]] | None = N
 
     Sempre: o menor autovalor de cada análise (com sinal, Eh) e o veredito. Com o reinício do SCF (instável e o ORCA
     seguiu o autovetor): ``restarted``, o menor autovalor da 1ª análise, a energia SCF antes e depois do reinício, ⟨S²⟩
-    e o tipo final da função de onda. Valor que a saída não traz fica ``None`` (nunca um palpite)."""
+    e o tipo final da função de onda. Valor que a saída não traz fica ``None`` (nunca um palpite).
+
+    Numa otimização, o reinício e a energia depois dele ficam presos ao ciclo de geometria da 1ª análise (até o
+    próximo ``GEOMETRY OPTIMIZATION CYCLE``): a energia de uma geometria posterior não é a do SCF reiniciado, e outra
+    análise num passo seguinte não prova reinício."""
 
     titles = list(_STAB_TITLE.finditer(text))
     if not titles:
@@ -329,7 +336,10 @@ def extract_stability(text: str, sets: list[dict[str, list[Orbital]]] | None = N
         analyses.append({"lowest_eigenvalue_Eh": min(roots) if roots else None,
                          "verdict": {"unstable": "instável", "stable": "estável"}.get(word or "")})
     first = titles[0].start()
-    restarted = bool(_STAB_RESTART.search(text, first)) or (len(analyses) > 1 and analyses[0]["verdict"] == "instável")
+    next_cycle = _GEOM_CYCLE.search(text, first)
+    stop = next_cycle.start() if next_cycle else len(text)  # fim do ciclo de geometria da 1ª análise
+    restarted = bool(_STAB_RESTART.search(text, first, stop)) or (
+        len(titles) > 1 and titles[1].start() < stop and analyses[0]["verdict"] == "instável")
     s2, s2_ideal = _last_float(_S2, text), _last_float(_S2_IDEAL, text)
     record: dict = {"analyses": analyses, "restarted": restarted,
                     "first_lowest_eigenvalue_Eh": analyses[0]["lowest_eigenvalue_Eh"], "s2": s2, "s2_ideal": s2_ideal,
@@ -337,7 +347,7 @@ def extract_stability(text: str, sets: list[dict[str, list[Orbital]]] | None = N
     if restarted:
         before = _last_float(_FINAL_INTEGRATION, text, 0, first)
         record["energy_before_restart_Eh"] = before if before is not None else _last_float(_SCF_TOTAL, text, 0, first)
-        record["energy_after_restart_Eh"] = _last_float(_SCF_TOTAL, text, first)
+        record["energy_after_restart_Eh"] = _last_float(_SCF_TOTAL, text, first, stop)
     return record
 
 

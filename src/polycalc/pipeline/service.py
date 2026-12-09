@@ -1609,7 +1609,8 @@ def stage_execution(folder: Path, sid: str, prm: dict, record: dict | None = Non
 
 
 def stability_columns(record: dict | None) -> dict:
-    """Colunas do manifesto com o registro da análise de estabilidade do SCF (vazias sem análise ou sem reinício)."""
+    """Colunas do manifesto com o registro da análise de estabilidade do SCF: vazias sem análise; sem reinício, só
+    ``estabilidade_reiniciou_scf``, o menor autovalor e ⟨S²⟩ com o ideal (as energias de antes e depois ficam vazias)."""
 
     record = record or {}
     return {"estabilidade_reiniciou_scf": record.get("restarted"),
