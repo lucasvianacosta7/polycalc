@@ -1,14 +1,22 @@
 """Estimativa do disco temporário (scratch) do ORCA e conferência do espaço livre antes do envio.
 
-A estimativa é de **ordem de grandeza**, pelo tamanho da base: o número de funções de base N vem da geometria inicial
+A estimativa é um **piso grosseiro**, sem calibração: conta só as matrizes N×N, pelo tamanho da base. O número de
+funções de base N vem da geometria inicial
 do pacote e da tabela pública ``catalogs/funcoes_de_base.json`` (Basis Set Exchange, harmônicas esféricas, que é o que
 o ORCA usa). Uma matriz N×N em dupla precisão ocupa ``8·N²`` bytes. O scratch é contado em matrizes:
 
 - SCF: ``SCF_MATRICES`` matrizes (orbitais, densidades, Fock e temporários do SCF direto);
 - frequências analíticas (``Freq``): mais ``FREQ_MATRICES_PER_COORD`` matrizes por coordenada nuclear (3 por átomo),
   das respostas do CP-SCF. ``NumFreq`` repete o SCF e não soma nada;
-- TD-DFT/CIS (Davidson): mais ``TDDFT_MATRICES_PER_ROOT`` matrizes por raiz. Cada vetor tem ``ocupados × virtuais``
-  ≤ N²/4 números, e o espaço do Davidson guarda vários vetores e seus produtos por raiz.
+- TD-DFT/CIS (Davidson): mais ``TDDFT_MATRICES_PER_ROOT`` matrizes por raiz (o dobro de raízes com
+  ``triplets true``, que calcula singletos e tripletos). Cada vetor tem ``ocupados × virtuais`` ≤ N²/4 números, e o
+  espaço do Davidson guarda vários vetores e seus produtos por raiz.
+
+Fica de fora o que cresce mais rápido que N²: com RI (o ``RIJCOSX`` padrão), o TD-DFT e a Hessiana analítica guardam
+integrais de 3 índices (ia|P), que crescem com ocupados × virtuais × base auxiliar (≈ N³) e, num oligômero grande,
+podem passar dos termos N×N por várias ordens de grandeza. Também não entram os arquivos por processo paralelo.
+Então a estimativa só garante o mínimo: espaço livre abaixo dela bloqueia com segurança, mas espaço acima dela não
+prova que o cálculo cabe.
 
 O ``fator_scratch`` de ``checagem_envio.json`` (local, fora do git) multiplica a estimativa para o laboratório
 calibrar com as próprias saídas. Base sem tabela (métodos compostos como os "-3c", base fora do catálogo) ou elemento
@@ -20,6 +28,7 @@ from __future__ import annotations
 import functools
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,14 +42,16 @@ SCF_MATRICES = 10
 FREQ_MATRICES_PER_COORD = 3
 TDDFT_MATRICES_PER_ROOT = 10
 DEFAULT_FACTOR = 1.0
-FREE_MARGIN = 2.0  # menos que o dobro da estimativa livre: aviso (a estimativa é de ordem de grandeza)
+FREE_MARGIN = 2.0  # menos que o dobro da estimativa livre: aviso (a estimativa é um piso)
 XYZ_MAX_BYTES = 2 * 1024 * 1024
 
-_BANG = re.compile(r"^\s*!(.*)$", re.MULTILINE)
-_NROOTS = re.compile(r"^\s*nroots\s+(\d{1,6})\b", re.IGNORECASE | re.MULTILINE)
-_TDDFT_BLOCK = re.compile(r"^\s*%(tddft|cis)\b(.*?)^\s*end\b", re.IGNORECASE | re.MULTILINE | re.DOTALL)
-_SIMPLIFIED = re.compile(r"^\s*mode\s+s?(tda|tddft)\b", re.IGNORECASE | re.MULTILINE)
-_XYZFILE = re.compile(r"^\s*\*\s*xyzfile\s+-?\d+\s+\d+\s+(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
+# Só ``[ \t]`` como espaço: ``\s`` atravessaria linhas e deixaria a busca quadrática em input com muitas linhas vazias.
+_BANG = re.compile(r"^[ \t]*!(.*)$", re.MULTILINE)
+_NROOTS = re.compile(r"^[ \t]*nroots[ \t]+(\d{1,6})\b", re.IGNORECASE | re.MULTILINE)
+_TRIPLETS = re.compile(r"^[ \t]*triplets[ \t]+true\b", re.IGNORECASE | re.MULTILINE)
+_TDDFT_START = re.compile(r"[ \t]*%(?:tddft|cis)\b(.*)$", re.IGNORECASE)
+_SIMPLIFIED = re.compile(r"^[ \t]*mode[ \t]+s?(tda|tddft)\b", re.IGNORECASE | re.MULTILINE)
+_XYZFILE = re.compile(r"^[ \t]*\*[ \t]*xyzfile[ \t]+-?\d+[ \t]+\d+[ \t]+(\S+)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 
 
 @functools.lru_cache(maxsize=1)
@@ -107,16 +118,41 @@ class ScratchEstimate:
     reason: str = ""  # por que não estimou
 
 
+def tddft_block(text: str) -> str | None:
+    """Corpo do 1º bloco ``%tddft``/``%cis``: da linha de abertura até a próxima linha ``end`` (ou ``end`` no fim da
+    própria linha de abertura, como em ``%tddft nroots 8 end``). Lido linha a linha, em tempo linear; ``None`` sem
+    bloco."""
+    lines = iter(text.splitlines())
+    for line in lines:
+        start = _TDDFT_START.match(line)
+        if start is None:
+            continue
+        first = start.group(1).split()
+        if first and first[-1].lower() == "end":
+            return " ".join(first[:-1])
+        body = [start.group(1)]
+        for inner in lines:
+            words = inner.split()
+            if words and words[0].lower() == "end":
+                break
+            body.append(inner)
+        return "\n".join(body)
+    return None
+
+
 def matrices(text: str, n_atoms: int) -> int:
     """Quantas matrizes N×N o cálculo do input guarda no scratch (ver o docstring do módulo)."""
     words = {w.lower() for line in _BANG.findall(text) for w in line.split()}
     total = SCF_MATRICES
     if words & {"freq", "anfreq"}:
         total += FREQ_MATRICES_PER_COORD * 3 * n_atoms
-    block = _TDDFT_BLOCK.search(text)
-    if block and not _SIMPLIFIED.search(block.group(2)):
-        roots = _NROOTS.search(block.group(2))
-        total += TDDFT_MATRICES_PER_ROOT * (int(roots.group(1)) if roots else 1)
+    block = tddft_block(text)
+    if block is not None and not _SIMPLIFIED.search(block):
+        roots = _NROOTS.search(block)
+        n_roots = int(roots.group(1)) if roots else 1
+        if _TRIPLETS.search(block):
+            n_roots *= 2  # singletos e tripletos
+        total += TDDFT_MATRICES_PER_ROOT * n_roots
     return total
 
 
@@ -147,23 +183,26 @@ def package_estimates(root: Path, inputs: list[Path], *, factor: float = DEFAULT
 
 def write_estimates(root: Path, estimates: list[ScratchEstimate]) -> None:
     """Grava a estimativa (MB, inteiro arredondado para cima) ao lado de cada .inp, para o run.sh conferir o disco
-    do nó antes de usar o ``POLYCALC_SCRATCH``. Sem estimativa, apaga um arquivo antigo."""
+    do nó antes de usar o ``POLYCALC_SCRATCH``. Sem estimativa, apaga um arquivo antigo. Grava num arquivo novo e troca
+    pelo nome: nunca escreve através de um link (simbólico ou físico) que esteja no lugar."""
     for est in estimates:
         target = Path(root) / Path(est.source).parent / ESTIMATE_FILE
-        if target.is_symlink():
-            target.unlink()
         if est.mb is None:
             target.unlink(missing_ok=True)
-        else:
-            target.write_text(f"{math.ceil(est.mb)}\n", encoding="utf-8")
+            continue
+        tmp = target.with_name(f".{target.name}.tmp")
+        tmp.unlink(missing_ok=True)
+        with open(tmp, "x", encoding="utf-8") as fh:
+            fh.write(f"{math.ceil(est.mb)}\n")
+        os.replace(tmp, target)
 
 
 def free_space_command(path: str) -> str:
     """Espaço livre (KB) da pasta, ou da primeira pasta acima dela que existe (o pacote ainda não foi enviado)."""
     import shlex
 
-    return (f"d={shlex.quote(path)}; while [ ! -d \"$d\" ] && [ \"$d\" != / ]; do d=$(dirname \"$d\"); done; "
-            "df -Pk \"$d\"")
+    return (f"d={shlex.quote(path)}; while [ ! -d \"$d\" ] && [ \"$d\" != / ]; do d=$(dirname -- \"$d\"); done; "
+            "df -Pk -- \"$d\"")
 
 
 def parse_df_free_mb(text: str) -> float | None:

@@ -593,7 +593,7 @@ class SizingReport:
         if self.scratch and self.scratch.get("estimativa_mb") is not None:
             sc = self.scratch
             where = (f"; livre em {sc['pasta']}: {_fmt_mb(sc['livre_mb'])}" if sc.get("livre_mb") is not None else "")
-            out.append(f"  scratch estimado (maior input): {_fmt_mb(sc['estimativa_mb'])} ({sc['arquivo']}: "
+            out.append(f"  scratch estimado (piso, maior input): {_fmt_mb(sc['estimativa_mb'])} ({sc['arquivo']}: "
                        f"{sc['funcoes_de_base']} funções de base, {sc['base']}){where}")
         out += [f"  AVISO: {w}" for w in self.warnings]
         out += [f"  BLOQUEIO: {e}" for e in self.errors]
@@ -800,13 +800,16 @@ def check_scratch(report: SizingReport, estimates: list[scratch_mod.ScratchEstim
 
     Sem ``POLYCALC_SCRATCH`` o ORCA escreve os temporários na pasta da etapa: espaço livre menor que a estimativa
     bloqueia, menor que ``FREE_MARGIN`` vezes ela avisa. Com ``POLYCALC_SCRATCH`` (``node_scratch``) os temporários vão
-    para o disco do nó, que o run.sh confere na hora; aqui só avisa, porque a pasta da etapa é o plano B."""
+    para o disco do nó, que o run.sh confere na hora; aqui só avisa, porque a pasta da etapa é o plano B. A estimativa
+    é um piso (só os termos N×N, ver :mod:`.scratch`): abaixo dela bloqueia com segurança, acima dela não prova nada."""
     known = [e for e in estimates if e.mb is not None]
     missing = [e for e in estimates if e.mb is None]
     if missing:
         listed = "; ".join(f"{e.source} ({e.reason})" for e in missing[:3])
         more = f" e mais {len(missing) - 3}" if len(missing) > 3 else ""
-        report.warnings.append(f"Scratch não estimado: {listed}{more}.")
+        which = "desse input" if len(missing) == 1 else "desses inputs"
+        report.warnings.append(f"Scratch (disco temporário) não estimado: {listed}{more}; o espaço em disco {which} "
+                               "não foi conferido.")
     if not known:
         return
     peak = max(known, key=lambda e: e.mb or 0.0)
@@ -814,19 +817,27 @@ def check_scratch(report: SizingReport, estimates: list[scratch_mod.ScratchEstim
     report.scratch = {"estimativa_mb": peak.mb, "arquivo": peak.source, "base": peak.basis,
                       "funcoes_de_base": peak.n_basis, "atomos": peak.n_atoms, "pasta": free_path, "livre_mb": free,
                       "disco_do_no": node_scratch}
-    assert peak.mb is not None
-    what = (f"o scratch estimado do {peak.source} ({_fmt_mb(peak.mb)}: {peak.n_basis} funções de base em "
-            f"{peak.basis})")
+    mb = peak.mb
+    if mb is None:
+        return
+    # sem artigo: cada frase põe o seu ("os", "dos")
+    need = (f"{_fmt_mb(mb)} de scratch (disco temporário) estimados para o {peak.source} ({peak.n_basis} funções de "
+            f"base em {peak.basis})")
     if free is None:
-        report.warnings.append(f"Espaço livre da pasta do pacote não conferido; {what}.")
-    elif free < peak.mb and not node_scratch:
-        report.errors.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) menor que {what}.")
-    elif free < peak.mb:
-        report.warnings.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) menor que {what}; se o disco do nó "
+        report.warnings.append(f"Espaço livre da pasta do pacote não conferido; confira à mão que há pelo menos os "
+                               f"{need}.")
+    elif free < mb and not node_scratch:
+        report.errors.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) menor que os {need}. Libere espaço, "
+                             "escolha outra pasta remota com mais disco ou ponha POLYCALC_SCRATCH (disco local do nó) "
+                             "no perfil. Se a estimativa parecer alta demais, ajuste fator_scratch no "
+                             "checagem_envio.json.")
+    elif free < mb:
+        report.warnings.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) menor que os {need}; se o disco do nó "
                                "também não couber, o ORCA não tem onde escrever os temporários.")
-    elif free < scratch_mod.FREE_MARGIN * peak.mb:
-        report.warnings.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) é menos que o dobro de {what}; a "
-                               "estimativa é de ordem de grandeza.")
+    elif free < scratch_mod.FREE_MARGIN * mb:
+        report.warnings.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) é menos que o dobro dos {need}; a "
+                               "estimativa é um piso (não conta as integrais RI do TD-DFT e da Hessiana), então o "
+                               "espaço pode não bastar.")
 
 
 def check_package(root: Path, scheduler: str, *, node_text: str | None, config: LocalConfig,
