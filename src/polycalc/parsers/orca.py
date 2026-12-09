@@ -16,12 +16,16 @@ otimização a tabela relevante é a da geometria final. O PolyCalc expõe as
 duas opções (``orbital_table="first" | "last"``) e usa ``"last"`` como padrão,
 registrando a escolha nos parâmetros da execução. Pelo mesmo motivo, a tabela de
 absorção lida é a **última** do arquivo (a do resultado final).
+
+Saída irrestrita (dois conjuntos de spin): os notebooks liam só o conjunto α. O PolyCalc lê os dois, dá HOMO/LUMO de
+cada spin e os globais (maior ocupado e menor vazio entre os dois), com rótulo ``irrestrito`` e aviso.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from ..chem.valence import valence_report_for_file, valence_warnings
 from . import execution
@@ -114,45 +118,132 @@ def extract_walltime_min(text: str) -> float | None:
     return d * 24 * 60 + h * 60 + mi + s / 60.0
 
 
-def extract_orbital_tables(text: str) -> list[list[tuple[int, float, float]]]:
-    """Todas as tabelas ``ORBITAL ENERGIES`` como listas de (NO, OCC, E(eV))."""
+class Orbital(NamedTuple):
+    no: int
+    occ: float
+    e_eh: float
+    e_ev: float
 
-    tables = []
+
+SPIN_UP, SPIN_DOWN = "SPIN UP ORBITALS", "SPIN DOWN ORBITALS"
+
+
+def _orbital_rows(lines: list[str], j: int) -> tuple[list[Orbital], int]:
+    """Linhas ``NO OCC E(Eh) E(eV)`` a partir de ``j``, até a primeira linha que não é do bloco depois de começar."""
+
+    rows: list[Orbital] = []
+    while j < len(lines):
+        parts = lines[j].split()
+        if len(parts) >= 4 and parts[0].isdigit():
+            try:
+                rows.append(Orbital(int(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])))
+            except ValueError:
+                break
+        elif rows:
+            break
+        j += 1
+    return rows, j
+
+
+def _table_line(line: str) -> bool:
+    first = line.split()[:1]
+    return bool(first) and (first[0] == "NO" or first[0].isdigit())
+
+
+def extract_orbital_sets(text: str) -> list[dict[str, list[Orbital]]]:
+    """Cada tabela ``ORBITAL ENERGIES`` do arquivo, como conjuntos de orbitais.
+
+    Camada fechada (RKS/RHF, e também ROKS): ``{"restrito": linhas}``. Irrestrita (UKS/UHF): ``{"alfa": linhas,
+    "beta": linhas}``, um conjunto por spin (``SPIN UP ORBITALS`` e ``SPIN DOWN ORBITALS``). Ler só o primeiro
+    conjunto de uma saída irrestrita tomaria o spin α como se fosse a molécula toda."""
+
+    sets: list[dict[str, list[Orbital]]] = []
     lines = text.splitlines()
     i = 0
     while i < len(lines):
-        if lines[i].strip() == "ORBITAL ENERGIES":
-            rows = []
-            j = i + 1
-            started = False
-            while j < len(lines):
-                parts = lines[j].split()
-                if len(parts) >= 4 and parts[0].isdigit():
-                    try:
-                        rows.append((int(parts[0]), float(parts[1]), float(parts[3])))
-                        started = True
-                    except ValueError:
-                        break
-                elif started:
-                    break
-                j += 1
-            if rows:
-                tables.append(rows)
-            i = j
-        else:
+        if lines[i].strip() != "ORBITAL ENERGIES":
             i += 1
-    return tables
+            continue
+        j = i + 1  # até o título do spin α ou até a primeira linha da tabela (cabeçalho "NO" ou orbital)
+        while j < len(lines) and lines[j].strip() != SPIN_UP and not _table_line(lines[j]):
+            j += 1
+        if j < len(lines) and lines[j].strip() == SPIN_UP:
+            alpha, j = _orbital_rows(lines, j + 1)
+            k = j
+            while k < len(lines) and k <= j + 3 and lines[k].strip() != SPIN_DOWN:
+                k += 1
+            beta, j = _orbital_rows(lines, k + 1) if k < len(lines) and lines[k].strip() == SPIN_DOWN else ([], j)
+            if alpha:
+                sets.append({"alfa": alpha, "beta": beta})
+        else:
+            rows, j = _orbital_rows(lines, i + 1)
+            if rows:
+                sets.append({"restrito": rows})
+        i = max(j, i + 1)
+    return sets
 
 
-def frontier_from_table(rows: list[tuple[int, float, float]]) -> dict:
+def frontier_from_table(rows: list[Orbital], unit: str = "eV") -> dict:
+    """HOMO = último ocupado antes do primeiro vazio; LUMO = primeiro vazio (``unit``: ``"eV"`` ou ``"Eh"``)."""
+
     homo = lumo = None
-    for _, occ, energy in rows:
-        if occ > 0.0:
+    for orbital in rows:
+        energy = orbital.e_ev if unit == "eV" else orbital.e_eh
+        if orbital.occ > 0.0:
             homo = energy
-        elif occ == 0.0 and lumo is None:
+        elif orbital.occ == 0.0 and lumo is None:
             lumo = energy
             break
-    return {"HOMO_eV": homo, "LUMO_eV": lumo}
+    return {"HOMO": homo, "LUMO": lumo}
+
+
+def frontier_from_sets(orbital_set: dict[str, list[Orbital]], unit: str = "eV") -> dict:
+    """Fronteira de um conjunto de orbitais, restrito ou irrestrito.
+
+    Irrestrito: HOMO e LUMO de cada spin, e os globais: HOMO = o maior ocupado e LUMO = o menor vazio entre os dois
+    spins (o gap global pode ser bem menor que o de cada spin). ``spin``: ``"restrito"`` ou ``"irrestrito"``."""
+
+    if "restrito" in orbital_set:
+        return {"spin": "restrito", **frontier_from_table(orbital_set["restrito"], unit)}
+    alpha = frontier_from_table(orbital_set["alfa"], unit)
+    beta = frontier_from_table(orbital_set["beta"], unit)
+    homos = [v for v in (alpha["HOMO"], beta["HOMO"]) if v is not None]
+    lumos = [v for v in (alpha["LUMO"], beta["LUMO"]) if v is not None]
+    return {"spin": "irrestrito", "HOMO": max(homos) if homos else None, "LUMO": min(lumos) if lumos else None,
+            "alfa": alpha, "beta": beta}
+
+
+def _gap(frontier: dict) -> float | None:
+    if frontier["HOMO"] is None or frontier["LUMO"] is None:
+        return None
+    return float(frontier["LUMO"] - frontier["HOMO"])
+
+
+def _fmt(value: float | None) -> str:
+    return "—" if value is None else f"{value:.2f}".replace(".", ",")
+
+
+def add_frontier(result: ParseResult, orbital_set: dict[str, list[Orbital]], path: Path, *, always: bool) -> None:
+    """HOMO, LUMO e gap no resultado (``always``: grava o gap mesmo sem valor, como o DFT sempre fez). Saída irrestrita: também os valores de cada spin, o rótulo ``irrestrito`` nos
+    metadados e um aviso dizendo de onde vêm os valores globais (nenhum número único sem aviso)."""
+
+    frontier = frontier_from_sets(orbital_set)
+    result.metadata["orbital_spin"] = frontier["spin"]
+    result.add("HOMO_eV", frontier["HOMO"], "eV", source_file=path.name)
+    result.add("LUMO_eV", frontier["LUMO"], "eV", source_file=path.name)
+    if frontier["spin"] == "restrito":
+        if always or _gap(frontier) is not None:
+            result.add("gap_eV", _gap(frontier), "eV", derived_from="LUMO - HOMO")
+        return
+    result.add("gap_eV", _gap(frontier), "eV", derived_from="min(LUMO α, LUMO β) - max(HOMO α, HOMO β)")
+    for spin, tag in (("alfa", "alpha"), ("beta", "beta")):
+        result.add(f"HOMO_{tag}_eV", frontier[spin]["HOMO"], "eV", source_file=path.name)
+        result.add(f"LUMO_{tag}_eV", frontier[spin]["LUMO"], "eV", source_file=path.name)
+        result.add(f"gap_{tag}_eV", _gap(frontier[spin]), "eV", derived_from=f"LUMO {tag} - HOMO {tag}")
+    result.warnings.append(
+        "Saída irrestrita (dois conjuntos de spin, α e β): HOMO é o maior orbital ocupado e LUMO o menor vazio "
+        f"entre os dois spins; gap global {_fmt(_gap(frontier))} eV, gap α {_fmt(_gap(frontier['alfa']))} eV, "
+        f"gap β {_fmt(_gap(frontier['beta']))} eV. Não compare com gap de camada fechada sem olhar os dois spins.")
 
 
 def parse_orca_dft(path: str | Path, orbital_table: str = "last",
@@ -182,17 +273,10 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
         result.metadata["execution"] = record
     _add_energies(result, text, path, always=True)
 
-    tables = extract_orbital_tables(text)
+    tables = extract_orbital_sets(text)
     result.metadata["n_orbital_tables"] = len(tables)
-    frontier = {"HOMO_eV": None, "LUMO_eV": None}
-    if tables:
-        frontier = frontier_from_table(tables[-1] if orbital_table == "last" else tables[0])
-    result.add("HOMO_eV", frontier["HOMO_eV"], "eV", source_file=path.name)
-    result.add("LUMO_eV", frontier["LUMO_eV"], "eV", source_file=path.name)
-    gap = None
-    if frontier["HOMO_eV"] is not None and frontier["LUMO_eV"] is not None:
-        gap = frontier["LUMO_eV"] - frontier["HOMO_eV"]
-    result.add("gap_eV", gap, "eV", derived_from="LUMO - HOMO")
+    add_frontier(result, (tables[-1] if orbital_table == "last" else tables[0]) if tables else {"restrito": []}, path,
+                 always=True)
     result.add("walltime_min", extract_walltime_min(text), "min", source_file=path.name)
 
     if not result.metadata["normal_termination"]:
@@ -201,7 +285,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
         result.metadata["optimization_converged"] = "HURRAY" in text or "THE OPTIMIZATION HAS CONVERGED" in text
         if not result.metadata["optimization_converged"]:
             result.warnings.append("Não foi encontrada a indicação de convergência da otimização.")
-    if frontier["HOMO_eV"] is None:
+    if result.get("HOMO_eV") is None:
         result.errors.append("Tabela ORBITAL ENERGIES não encontrada ou incompleta.")
     if geometry_xyz:
         report = valence_report_for_file(geometry_xyz)
@@ -291,13 +375,9 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
         result.add(key, value, SUMMARY_UNITS[key], source_file=path.name)
     _add_energies(result, text, path, always=False)
     # Orbitais de fronteira do estado fundamental (o SCF que precede o TD-DFT), para comparar com outros métodos (E14).
-    tables = extract_orbital_tables(text)
+    tables = extract_orbital_sets(text)
     if tables:
-        frontier = frontier_from_table(tables[-1])
-        result.add("HOMO_eV", frontier["HOMO_eV"], "eV", source_file=path.name)
-        result.add("LUMO_eV", frontier["LUMO_eV"], "eV", source_file=path.name)
-        if frontier["HOMO_eV"] is not None and frontier["LUMO_eV"] is not None:
-            result.add("gap_eV", frontier["LUMO_eV"] - frontier["HOMO_eV"], "eV", derived_from="LUMO - HOMO")
+        add_frontier(result, tables[-1], path, always=False)
     if not terminated:
         result.warnings.append("Tabela de absorção lida, mas o marcador de terminação normal não foi encontrado.")
     return result

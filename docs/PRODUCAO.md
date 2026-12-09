@@ -158,7 +158,9 @@ que sai é a cópia extraída do .zip.
   `Cadeia maior a partir de N` troca a base e o número de raízes a partir daquele N. `Modo` também oferece sTDA e
   sTD-DFT sobre o SCF do próprio ORCA.
   **Portões E e F**: carga e multiplicidade lidas do output, SCF estável, gap de Kohn–Sham positivo e diferente de
-  0,1 Eh exato, e raiz mais alta acima de 3,4 eV.
+  0,1 Eh exato, e raiz mais alta acima de 3,4 eV. Saída irrestrita (dois conjuntos de spin, α e β): o gap do portão
+  é o global (menor orbital vazio − maior ocupado entre os dois spins), o de cada spin fica em `ks_gap_alfa_Eh` e
+  `ks_gap_beta_Eh`, e o manifesto marca `orbitais_spin = irrestrito`.
 
 Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
 em `gate_*.json` na pasta da etapa.
