@@ -432,7 +432,7 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
                         "cortada; o gap não pode vir só do spin α")
     elif any(v is not None and not math.isfinite(v) for v in [gap, *per_spin]):
         failures.append("gap de Kohn–Sham não finito: confira a tabela ORBITAL ENERGIES")
-    elif gap is not None and gap <= 0 and per_spin and all(v is not None and v > 0 for v in per_spin):
+    elif gap is not None and gap < 0 and per_spin and all(v is not None and v > 0 for v in per_spin):
         lower, upper = ("β", "α") if gaps["lumo_beta_abaixo"] else ("α", "β")
         failures.append(f"gap entre spins negativo ({gap:.4f} Eh): LUMO {lower} abaixo do HOMO {upper} "
                         f"(gap α {per_spin[0]:.4f} Eh, gap β {per_spin[1]:.4f} Eh); confira a multiplicidade")

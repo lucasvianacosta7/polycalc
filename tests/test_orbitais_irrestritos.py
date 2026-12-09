@@ -127,6 +127,13 @@ def test_scf_gate_flags_a_negative_global_gap_hidden_by_the_alpha_set():
     assert "LUMO α abaixo do HOMO β" in gates.gate_scf(mirrored)[0][0]
 
 
+def test_scf_gate_zero_gap_between_spins_is_not_called_negative():
+    """LUMO β == HOMO α (gap global 0): reprova como não positivo, sem dizer "negativo" nem inverter os spins."""
+    text = ECHO + _uks_table([(1.0, -0.30), (0.0, -0.10)], [(1.0, -0.50), (0.0, -0.30)]) + END
+    failures, checks = gates.gate_scf(text)
+    assert checks["ks_gap_Eh"] == 0.0 and failures == ["gap de Kohn–Sham não positivo (0.0000 Eh)"]
+
+
 def test_scf_gate_negative_gap_inside_one_spin_keeps_the_plain_message():
     """Um gap de spin negativo é ocupação errada, não troca de spin: a mensagem segue a de antes."""
     text = ECHO + _uks_table([(1.0, -0.10), (0.0, -0.30)], BETA) + END
