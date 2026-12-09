@@ -341,6 +341,22 @@ def test_release_records_the_reason_and_resends_the_stage_and_the_skipped_ones(w
     notes = [n for n in world["client"].get("/api/notifications").json() if "liberada à mão" in n["title"]]
     assert notes and reason in notes[0]["message"]
     assert "a etapa que tinha sido pulada vai rodar agora" in notes[0]["message"]
+    # Venustas #67: no histórico de reenvios aparece o motivo, não o nome interno da regra.
+    assert service.correction_text(record) == f"geometria liberada à mão ({info['mol']} · xtb), motivo: {reason}"
+
+
+def test_resend_history_uses_rule_titles_and_keeps_unknown_rules():
+    """O texto de cada reenvio usa o título da regra; regra que o diagnóstico não conhece aparece como veio."""
+    assert service.correction_text({"rules": ["no_result", "busy"]}) == (
+        "Etapa terminou sem resultado; " + service_rule_title("busy"))
+    assert service.correction_text({"rules": ["regra_ficticia"]}) == "regra_ficticia"
+    assert service.correction_text({"rules": []}) == ""
+
+
+def service_rule_title(rule: str) -> str:
+    from polycalc.pipeline import diagnose
+
+    return diagnose.RULES_BY_ID[rule].title
 
 
 def test_release_in_package_mode_points_to_run_sh(world):

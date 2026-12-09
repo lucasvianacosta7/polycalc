@@ -90,7 +90,7 @@ function highlight(snippet) {
 // Modo pacote: de qual pasta o diagnóstico leu as saídas (o servidor manda a origem, nunca o caminho).
 export const SOURCE_TEXT = {
   zip: "Saídas lidas do .zip que você trouxe de volta.",
-  folder: "Saídas lidas da pasta que você indicou ao trazer os resultados. Tentar de novo ou liberar grava nessa pasta.",
+  folder: "Saídas lidas da pasta que você indicou ao trazer os resultados. Os botões do Diagnóstico (tentar de novo, corrigir ou liberar) gravam nessa pasta.",
   gone: "A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho quebrado ou que leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).",
 };
 
@@ -106,15 +106,17 @@ export function diagnosisSection(p, reopen, { empty = null } = {}) {
     if (!d.diagnoses.length) { mount(host, d.source === "gone" ? sourceNote(d.source) : null, empty); return; }
     const plan = d.plan;
     const aiHost = h("div");
+    // Venustas (#68): no modo pacote nada é reenviado daqui; o botão gera o pacote novo para rodar lá fora.
+    const resend = p.mode === "package" ? "gerar o pacote" : "reenviar";
     const retry = plan.fixed.length ? h("button", { onclick: async (e) => {
       e.target.disabled = true;
       try { await api.post(`/api/pipeline/${p.uid}/retry`); toast(p.mode === "package"
         ? "Pacote atualizado. Falta calcular: baixe o pacote novo e rode `bash run.sh`; o que já terminou não roda de novo."
         : "Reenviado: só as etapas que falharam rodam de novo."); reopen(); }
       catch (err) { toast(err.message, "error"); e.target.disabled = false; }
-    } }, plan.manual.length ? "Corrigir o que dá e reenviar"
+    } }, plan.manual.length ? `Corrigir o que dá e ${resend}`
       // Computador ocupado (código 75) ou etapa sem resultado, e nada mais: não há o que corrigir, só tentar de novo.
-      : plan.fixed.every((x) => ["busy", "no_result"].includes(x.rule)) ? "Tentar de novo" : "Corrigir e reenviar") : null;
+      : plan.fixed.every((x) => ["busy", "no_result"].includes(x.rule)) ? "Tentar de novo" : `Corrigir e ${resend}`) : null;
     const ask = h("button", { class: "secondary", onclick: async (e) => {
       e.target.disabled = true;
       mount(aiHost, h("p", { class: "small muted" }, "Consultando a IA…"));
@@ -134,10 +136,10 @@ export function diagnosisSection(p, reopen, { empty = null } = {}) {
         d.auto_fix ? `Reenvio automático: ${d.auto_left} restante(s) neste pipeline. Só entra sozinho o que não muda o resultado (convergência, memória, ciclos, tempo de fila).`
           : "Reenvio automático desligado neste pipeline."),
       h("div", { class: "row" }, retry, ask),
-      h("p", { class: "small muted" }, "A IA recebe as últimas linhas das saídas e os parâmetros das etapas com falha — não o perfil do cluster. A credencial vem do ambiente (ANTHROPIC_API_KEY) e não é gravada."),
+      h("p", { class: "small muted" }, "A IA recebe as últimas linhas das saídas e os parâmetros das etapas com falha — não o perfil de acesso ao computador de cálculo. A credencial vem do ambiente (ANTHROPIC_API_KEY) e não é gravada."),
       aiHost,
       d.corrections.length ? h("details", { class: "advanced" }, h("summary", {}, `${d.corrections.length} reenvio(s) anterior(es)`),
-        h("ul", { class: "small" }, d.corrections.map((c) => h("li", {}, `${c.at} · ${c.auto ? "automático" : "manual"} · ${c.rules.join(", ")} · ${c.rerun.length} etapa(s)${c.attempt ? ` · anterior em tentativas/${c.attempt}` : ""}`)))) : null);
+        h("ul", { class: "small" }, d.corrections.map((c) => h("li", {}, `${c.at} · ${c.auto ? "automático" : "manual"} · ${c.what || c.rules.join(", ")} · ${c.rerun.length} etapa(s)${c.attempt ? ` · anterior em tentativas/${c.attempt}` : ""}`)))) : null);
   }).catch((err) => mount(host, h("div", { class: "callout fail" }, `Diagnóstico indisponível: ${err.message}`)));
   return host;
 }

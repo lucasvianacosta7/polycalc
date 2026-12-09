@@ -676,7 +676,7 @@ def test_ux2_lote3_legacy_routes_keep_opening_their_screens(ux2_nav):
     res = ux2_nav["results"]
     assert res["#/"]["h1"] == ["Novo cálculo"] and "Qual é a unidade repetitiva?" in res["#/"]["h2"]
     assert res["#/projects"]["h1"] == ["Estudos"] and res["#/projects"]["h2"] == ["Novo estudo"]
-    assert res["#/env"]["h1"] == ["Ambiente"] and "Perfis de cluster" in res["#/env"]["h2"]
+    assert res["#/env"]["h1"] == ["Ambiente"] and "Perfis de acesso" in res["#/env"]["h2"]
     assert res["#/install"]["h1"] == ["Instalação"] and "1. PolyCalc" in res["#/install"]["h2"]
     assert res["#/benchmark"]["h1"] == ["Benchmark de tempos"]
     assert res["#/p/PRJ-SINT1"]["h1"] == ["Estudo Sintético"]
@@ -793,3 +793,22 @@ def test_r7_m3_send_window_badge_and_stage_cells(ux2_pipeline):
     m3 = ux2_pipeline["m3"]
     assert m3["badge"] == "Calculando no computador de cálculo"
     assert {"Aguardando", "Falhou", "Pulada"} <= set(m3["cells"]) and "Na fila" not in m3["cells"]
+
+
+# Textos entre aspas, crases ou apóstrofos (sem atravessar linha), fora das linhas de comentário.
+JS_TEXT = re.compile(r'"(?:[^"\\\n]|\\.)*"|`(?:[^`\\\n]|\\.)*`|\'(?:[^\'\\\n]|\\.)*\'')
+
+
+def test_screens_say_computador_de_calculo_not_cluster():
+    """R7 (L3) e Venustas #64: a tela fala em "computador de cálculo"; "cluster" fica só em nomes internos e comentários.
+    O exemplo de endereço do campo Host é a única exceção (é o que a auditoria de publicação aceita)."""
+    found = []
+    for js in sorted((WEB / "assets").glob("*.js")):
+        for n, line in enumerate(js.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            for text in JS_TEXT.findall(line):
+                if "cluster" in text.lower() and text.strip("\"'`") != "cluster.universidade.br":
+                    found.append(f"{js.name}:{n}: {text[:80]}")
+    assert not found, found
+    assert "enviar ao computador de cálculo" in (WEB / "assets" / "pipeline.js").read_text(encoding="utf-8")

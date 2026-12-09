@@ -320,10 +320,10 @@ def preflight(settings: Settings, payload: dict) -> dict:
     if mode == "remote":
         try:
             if not payload.get("profile"):
-                raise ValueError("Escolha um perfil de cluster (ou cadastre um).")
+                raise ValueError("Escolha um perfil de acesso ao computador de cálculo (ou cadastre um).")
             profile = env.get_profile(settings, payload["profile"])
             if not profile.get("remote_dir"):
-                errors.append("O perfil de cluster precisa de uma pasta remota de trabalho.")
+                errors.append("O perfil de acesso precisa de uma pasta remota de trabalho.")
         except ValueError as exc:
             errors.append(str(exc))
     # Correção automática das falhas (E17): ligada a menos que o pesquisador desligue.
@@ -1052,6 +1052,9 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
         pipe = get_pipeline(s, uid)
         mol_dirs = list((pipe.molecule_dirs or {}).keys())
         dirs, config = dict(pipe.molecule_dirs or {}), pipe.config
+        # Extrai numa pasta com o nome do pacote: um .zip sem pasta por cima vira essa pasta, e o pacote refeito a
+        # partir dela (reenvio, liberação) sai com o nome de sempre, não com um nome genérico (Censor, #68).
+        inner = Path(pipe.package_dir).name if pipe.package_dir else "conteudo"
     target = settings.home / "pipelines" / "retornos" / f"{uid}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
     archive = target / "envio.zip"
     try:  # qualquer falha (inclusive de disco ou de arquivo e pasta com o mesmo nome) apaga a pasta de retorno
@@ -1064,14 +1067,14 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
                     raise ServiceError(f"O .zip passa de {ZIP_MAX_UPLOAD // 2**30} GB.")
                 out.write(chunk)
         try:
-            safe_extract_zip(archive, target / "conteudo", max_bytes=ZIP_MAX_UNPACKED, max_files=ZIP_MAX_FILES)
+            safe_extract_zip(archive, target / inner, max_bytes=ZIP_MAX_UNPACKED, max_files=ZIP_MAX_FILES)
         except zipfile.BadZipFile as exc:
             raise ServiceError("Este arquivo não é um .zip válido.") from exc
         except UnsafeArchive as exc:
             raise ServiceError(str(exc)) from exc
         finally:
             archive.unlink(missing_ok=True)
-        root = _package_root(target / "conteudo", mol_dirs)
+        root = _package_root(target / inner, mol_dirs)
         if root is None:
             raise ServiceError("Este .zip não tem as pastas deste cálculo (ex.: " + ", ".join(mol_dirs[:2])
                                + "). Escolha o .zip do pacote deste cálculo, depois de rodar o run.sh.")
@@ -1119,7 +1122,7 @@ def results_root(settings: Settings, pipe: PipelineRun) -> tuple[Path, str]:
     if pipe.mode != "package" or not pipe.returned_dir:
         return package, "package"
     path = Path(pipe.returned_dir)
-    if not path.is_absolute() or path.resolve() != path or not path.is_dir() or _link_leaves(path):
+    if path.resolve() != path or not path.is_dir() or _link_leaves(path):  # relativo nunca é igual ao resolvido
         return package, "gone"
     returns = (settings.home / "pipelines" / "retornos").resolve()
     return path, "zip" if path.is_relative_to(returns) else "folder"
@@ -1168,7 +1171,8 @@ def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
     if result.get("status") == "failed":
         finalize(db, settings, uid, failure=message)
     else:
-        finalize(db, settings, uid, note=message)
+        # "ready": pacote trazido de volta com etapa ainda por rodar (import_results).
+        finalize(db, settings, uid, note=message, still_to_run=result.get("status") == "ready")
 
 
 def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,
@@ -1425,8 +1429,11 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
 PARTIAL_NOT_FETCHED = "(e não consegui baixar os resultados parciais)"
 
 
-def finalize(db: Database, settings: Settings, uid: str, failure: str | None = None, note: str | None = None) -> None:
-    """Fim do pipeline: tabela consolidada do polímero e aviso (E16-S02). Nunca derruba a importação."""
+def finalize(db: Database, settings: Settings, uid: str, failure: str | None = None, note: str | None = None,
+             still_to_run: bool = False) -> None:
+    """Fim do pipeline: tabela consolidada do polímero e aviso (E16-S02). Nunca derruba a importação.
+
+    ``still_to_run``: pacote trazido de volta com etapa ainda por rodar; o título não diz que os cálculos terminaram."""
     from ..modules.registry import MODULES
     from ..services import datasets as D
     from ..db import CalculationRun, RepeatUnitTemplate
@@ -1443,7 +1450,9 @@ def finalize(db: Database, settings: Settings, uid: str, failure: str | None = N
             .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id).where(
                 MonomerUnit.uid.in_(monomer_uids), CalculationRun.superseded.is_(False)))
             if r.module in MODULES and MODULES[r.module].mode != "planned"})
-        n_runs = len(pipe.run_uids or [])
+        # A geometria inicial (pré-otimização, "ff") é gravada ao montar o pacote: não é resultado que voltou.
+        n_runs = len(s.scalars(select(CalculationRun.uid).where(
+            CalculationRun.uid.in_(list(pipe.run_uids or [])), CalculationRun.module != "ff")).all())
         # Sem o caminho remoto: ele traz o usuário do cluster (/home/<usuário>/…) e iria para a tela, para a central
         # de avisos e para o e-mail do vigia. Basta o perfil e o nome da pasta do pacote.
         # Venustas (#47 r2): se nem os parciais vieram, não dizer que "vieram os arquivos pequenos".
@@ -1466,7 +1475,8 @@ def finalize(db: Database, settings: Settings, uid: str, failure: str | None = N
         notify.add(settings, "failed", f"{name}: o cálculo falhou", f"{failure} {n_runs} resultado(s) importado(s).{table}{where}",
                    project_uid=project_uid, pipeline_uid=uid, link=link)
     else:
-        notify.add(settings, "finished", f"{name}: cálculos terminaram",
+        notify.add(settings, "finished",
+                   f"{name}: {'parte dos resultados voltou, falta calcular' if still_to_run else 'cálculos terminaram'}",
                    f"{note + ' ' if note else ''}{n_runs} resultado(s) importado(s).{table}{where}",
                    project_uid=project_uid, pipeline_uid=uid, link=link)
 
@@ -1839,7 +1849,7 @@ def _refresh_remote(db: Database, settings: Settings, uid: str, conn=None) -> di
         pipe = get_pipeline(s, uid)
         recovering = _unconfirmed_send(pipe)
         if pipe.mode != "remote" or not (pipe.remote_dir or recovering):
-            raise ServiceError("Este pipeline não foi submetido a um cluster.")
+            raise ServiceError("Este pipeline não foi enviado a um computador de cálculo.")
         if pipe.status == "failed" and not pipe.remote_job_id and not recovering:
             # Falha definitiva antes de virar job (ex.: fila recusou): nada a acompanhar; não volta a "enviado".
             raise ServiceError("Este cálculo falhou antes de começar no computador de cálculo; não há o que acompanhar. "
@@ -1893,8 +1903,8 @@ def _refresh_on(db: Database, settings: Settings, uid: str, conn, profile: dict,
                 # diz só o que aconteceu; o original fica no log local.
                 logging.getLogger("polycalc.pipeline").warning("coleta parcial de %s falhou: %s", uid, exc)
                 state = f"{state} {PARTIAL_NOT_FETCHED}"
-            what = ("não está mais na fila do cluster e o pacote não terminou" if cast(str, state).startswith("NOT_IN_QUEUE")
-                    else f"saiu do cluster sem concluir: {state}")
+            what = ("não está mais na fila do computador de cálculo e o pacote não terminou" if cast(str, state).startswith("NOT_IN_QUEUE")
+                    else f"saiu do computador de cálculo sem concluir: {state}")
             reason = f"O job {job_id} {what}."
             with db.session() as s:
                 pipe = get_pipeline(s, uid)
@@ -1941,6 +1951,19 @@ def _profile(settings: Settings, name: str | None) -> dict:
         return {}
 
 
+def correction_text(record: dict) -> str:
+    """O que um reenvio do histórico corrigiu, em palavras da tela: o título de cada regra (não o nome interno) e, na
+    liberação à mão, a etapa e o motivo escrito (Venustas, #67)."""
+    from . import diagnose as D
+
+    release = record.get("release")
+    if isinstance(release, dict):
+        return (f"geometria liberada à mão ({release.get('mol_dir')} · {release.get('stage')}), "
+                f"motivo: {str(release.get('reason') or '').strip()}")
+    rules = record.get("rules") or []
+    return "; ".join(D.RULES_BY_ID[r].title if r in D.RULES_BY_ID else str(r) for r in rules)
+
+
 def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
     """O que deu errado em cada etapa e o que a correção automática faria (nada é alterado)."""
     from . import diagnose as D
@@ -1968,7 +1991,8 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
                                       scheduler=(profile or {}).get("scheduler"))
         items.append(item)
     return {"diagnoses": items, "plan": plan.as_dict(), "source": source,
-            "corrections": config.get("corrections") or [], "auto_fix": config.get("auto_fix", True),
+            "corrections": [{**c, "what": correction_text(c)} for c in config.get("corrections") or []],
+            "auto_fix": config.get("auto_fix", True),
             "auto_left": max(0, D.MAX_AUTO_RETRIES - autos)}
 
 
@@ -2036,7 +2060,7 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
     _resend(db, settings, uid, root=root, dirs=dirs, mode=mode, new=new, record=record, profile=profile,
             profile_name=profile_name, project_id=project_id, runner=runner, conn=conn, ctx=ctx,
             title=f"reenviado com correção{' automática' if auto else ''}",
-            body=f"{', '.join(record['rules'])}. {what}. "
+            body=f"{correction_text(record)}. {what}. "
                  + (f"Falta calcular {len(rerun)} etapa(s): baixe o pacote novo e rode `bash run.sh`"
                     if mode == "package" else f"Rodam de novo: {len(rerun)} etapa(s)")
                  + f"; a tentativa anterior fica em {D.ATTEMPTS_DIR}/{label}.")

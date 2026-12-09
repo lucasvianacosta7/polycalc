@@ -60,7 +60,8 @@ def fake_pipeline(tmp_path, monkeypatch):
     def session():
         yield None
 
-    monkeypatch.setattr(P, "get_pipeline", lambda s, uid: SimpleNamespace(molecule_dirs={"Poli_N1": "OLI-1"}, config=default_config()))
+    monkeypatch.setattr(P, "get_pipeline", lambda s, uid: SimpleNamespace(
+        molecule_dirs={"Poli_N1": "OLI-1"}, config=default_config(), package_dir=str(tmp_path / "home" / "pipelines" / uid)))
     seen: dict = {}
     monkeypatch.setattr(P, "import_results", lambda db, settings, uid, root: seen.setdefault("root", root) and {"imported": []})
     return SimpleNamespace(db=SimpleNamespace(session=session), settings=SimpleNamespace(home=tmp_path / "home"), seen=seen)

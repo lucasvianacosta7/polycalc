@@ -40,7 +40,7 @@ export async function renderSignIn(host, { expired = false, onSignedIn }) {
   const card = h("div", { class: "signin-card", "data-testid": "e11-s01-signin" });
   const banner = expired
     ? h("div", { class: "callout", role: "status" },
-      "Sua sessão terminou depois de 8 h sem uso. As credenciais de cluster foram apagadas da memória.")
+      "Sua sessão terminou depois de 8 h sem uso. As credenciais do computador de cálculo foram apagadas da memória.")
     : null;
 
   function passwordField(id, label, autocomplete, helpText) {

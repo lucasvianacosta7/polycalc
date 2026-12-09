@@ -46,3 +46,4 @@ entregas/
 
 # Cópias de backup do patch (não vão para o git nem para o pacote)
 *.orig
+*.rej

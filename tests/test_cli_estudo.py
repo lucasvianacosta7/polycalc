@@ -114,7 +114,13 @@ def test_fluxo_completo_criar_importar_pacote_saidas_exportar(home, tmp_path, ca
     code, out, _ = cli(capsys, "estudo", "--home", home, "exportar", study, "--saida", str(dest), "--formato", "csv",
                        "--json")
     assert code == 0, out
-    assert list(out["arquivos"]) == ["csv"] and "xtb" in out["modulos"]
+    assert list(out["arquivos"]) == ["csv", "sobre"] and "xtb" in out["modulos"]
+    # O .sobre.json vai junto mesmo pedindo só o CSV, igual ao que a exportação pela tela grava.
+    sobre = Path(out["arquivos"]["sobre"])
+    assert sobre == dest / (Path(out["arquivos"]["csv"]).stem + ".sobre.json")
+    dataset_dir = Path(home) / "exports" / out["dataset"]
+    assert sobre.read_bytes() == next(dataset_dir.glob("*.sobre.json")).read_bytes()
+    assert {"campo", "valor"} <= set(json.loads(sobre.read_text(encoding="utf-8"))[0])
     with Path(out["arquivos"]["csv"]).open(encoding="utf-8-sig") as fh:
         rows = list(csv.DictReader(fh))
     th_rows = [r for r in rows if any(v == "TH" for v in r.values())]
@@ -128,6 +134,10 @@ def test_fluxo_completo_criar_importar_pacote_saidas_exportar(home, tmp_path, ca
     code, _, err = cli(capsys, "estudo", "--home", home, "exportar", study, "--saida", str(dest), "--formato", "csv")
     assert code == 1 and "sobrescrever" in err
     assert sorted(exports.iterdir()) == before  # a recusa vem antes de gravar um dataset novo
+    # Só o .sobre.json na pasta de saída também é conflito: ele seria substituído sem aviso.
+    Path(out["arquivos"]["csv"]).unlink()
+    code, _, err = cli(capsys, "estudo", "--home", home, "exportar", study, "--saida", str(dest), "--formato", "csv")
+    assert code == 1 and ".sobre.json" in err and sorted(exports.iterdir()) == before
     code, _, _ = cli(capsys, "estudo", "--home", home, "exportar", study, "--saida", str(dest), "--formato", "csv",
                      "--sobrescrever")
     assert code == 0

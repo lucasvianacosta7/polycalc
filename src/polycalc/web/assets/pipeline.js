@@ -987,7 +987,7 @@ export async function viewPipeline(app, ctx) {
       layout.classList[open ? "remove" : "add"]("no-side");
     } }, "Execuções e avisos");
   const side = h("aside", { class: "pipeline-side", id: "pipeline-side" }, h("h3", {}, "Execuções"), runsHost, h("h3", {}, "Avisos"), alertsHost,
-    h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e clusters →")));
+    h("div", { class: "side-links" }, h("a", { href: "#/projects" }, "Estudos e datasets →"), h("a", { href: "#/env" }, "Ambiente: programas e computadores de cálculo →")));
   side.hidden = true;
   const title = (n, text) => (titles[n] = h("h2", { class: "wz-title", tabindex: "-1", id: `wz-t${n}` }, text));
   // Sprint leigo R1, item 6: o Novo cálculo não abre em silêncio com o anterior; pergunta se continua o rascunho.
@@ -1578,7 +1578,7 @@ function profileForm(existing, onSaved) {
     h("div", { class: "field-row" }, f("remote_dir", "Pasta remota de trabalho", { placeholder: "/scratch/usuario/polycalc", required: true }),
       f("modules", "Módulos a carregar", { placeholder: "orca/6.1.1, xtb/6.7.1" }),
       f("notify_email", "E-mail de aviso (Slurm ou PBS)", { type: "email", placeholder: "voce@instituicao.br" })),
-    h("details", { class: "advanced" }, h("summary", {}, "Caminhos dos programas no cluster"),
+    h("details", { class: "advanced" }, h("summary", {}, "Caminhos dos programas no computador de cálculo"),
       h("div", { class: "field-row", style: { marginTop: "8px" } }, binNames.map((b) => h("div", {}, h("label", {}, b),
         h("input", { name: `bin_${b}`, value: v.binaries?.[b] || "", placeholder: b === "ORCA" ? "/opt/orca/orca (absoluto)" : "" })))),
       h("div", { style: { marginTop: "8px" } }, h("label", {}, "Variáveis de ambiente (uma por linha, NOME=valor)"),
@@ -1610,7 +1610,7 @@ async function scheduleCard() {
   const f = (name, label, value, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name, type: "number", value, ...attrs }));
   const enabled = h("input", { type: "checkbox", name: "enabled", checked: cfg.enabled });
   const form = h("form", { class: "stack", autocomplete: "off" },
-    h("label", { class: "check-row" }, enabled, " Consultar o cluster sozinho, de tempos em tempos (reserva)"),
+    h("label", { class: "check-row" }, enabled, " Consultar o computador de cálculo sozinho, de tempos em tempos (reserva)"),
     h("div", { class: "field-row" },
       f("first_fraction", "1ª consulta após (% do tempo pedido)", Math.round(cfg.first_fraction * 100), { min: 1, max: 100, step: 1 }),
       f("min_hours", "Intervalo inicial (h)", cfg.min_hours, { min: 0.5, step: 0.5 }),
@@ -1625,28 +1625,39 @@ async function scheduleCard() {
       toast("Consulta automática salva.");
     } catch (err) { toast(err.message, "error"); }
   });
-  return h("div", { class: "card" }, h("h2", {}, "Quando o PolyCalc consulta o cluster"),
-    h("p", { class: "small muted" }, "Sempre: uma vez ao abrir o app, quando chega o e-mail de término ou falha do job e quando você clica em ",
-      h("em", {}, "Atualizar andamento"), ". A consulta de reserva é para quem deixa o app ligado (o PC do laboratório): a primeira acontece depois da fração escolhida do tempo pedido à fila, e o intervalo dobra a cada consulta até o máximo. Jobs do mesmo cluster são consultados juntos, numa conexão só."),
+  return h("div", { class: "card" }, h("h2", {}, "Quando o PolyCalc consulta o computador de cálculo"),
+    h("p", { class: "small muted" }, "Sempre: uma vez ao abrir o app, quando chega o e-mail de término ou falha do cálculo e quando você clica em ",
+      h("em", {}, "Atualizar andamento"), ". A consulta de reserva é para quem deixa o app ligado (o PC do laboratório): a primeira acontece depois da fração escolhida do tempo pedido à fila, e o intervalo dobra a cada consulta até o máximo. Os envios ao mesmo computador de cálculo são consultados juntos, numa conexão só."),
     form);
 }
 
-async function mailCard(veiled, st) {
-  const f = (name, label, attrs = {}) => h("div", {}, h("label", {}, label), h("input", { name, ...attrs }));
+async function mailCard(veiled, st, painters = []) {
+  // Venustas (#62 r3): com a caixa ligada, servidor e usuário vazios mantêm os atuais (a dica diz isso); o novo,
+  // digitado e não salvo, sai do campo ao ocultar, como o caminho dos programas, e é o que vale ao salvar.
+  const fields = {}, typed = {}, keep = st.configured ? ["host", "user"] : [];
+  const f = (name, label, attrs = {}) => h("div", {}, h("label", {}, label), (fields[name] = h("input", { name, ...attrs })));
   const form = h("form", { class: "stack", autocomplete: "off" },
-    h("div", { class: "field-row" }, f("host", "Servidor IMAP", st.configured ? { placeholder: "o atual (oculto)" } : { required: true, placeholder: "imap.gmail.com" }),
-      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", st.configured ? { placeholder: "o atual (oculto)" } : { required: true }),
+    h("div", { class: "field-row" }, f("host", "Servidor IMAP", st.configured ? {} : { required: true, placeholder: "imap.gmail.com" }),
+      f("port", "Porta", { type: "number", value: st.port || 993 }), f("user", "Usuário", st.configured ? {} : { required: true }),
       f("password", "Senha do e-mail", { type: "password", required: true, autocomplete: "new-password" })),
     h("div", { class: "row end" },
       st.configured ? h("button", { type: "button", class: "ghost", onclick: async () => { await api.del("/api/watch/mail"); toast("Leitura do e-mail desligada."); location.reload(); } }, "desligar") : null,
       h("button", { type: "submit" }, st.configured ? "Atualizar" : "Ligar")));
+  const hint = (k) => fields[k].setAttribute("placeholder", typed[k] ? "o digitado (oculto)" : "em branco = manter o atual");
+  const paintMail = () => keep.forEach((k) => {
+    if (!envShown && fields[k].value) { typed[k] = fields[k].value; fields[k].value = ""; }
+    else if (envShown && typed[k] && !fields[k].value) { fields[k].value = typed[k]; delete typed[k]; }
+    hint(k);
+  });
+  keep.forEach((k) => { fields[k].addEventListener("input", () => { delete typed[k]; hint(k); }); });
+  painters.push(paintMail); paintMail();
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(form));
-    try { await api.post("/api/watch/mail", { ...d, host: d.host || st.host, user: d.user || st.user, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
+    try { await api.post("/api/watch/mail", { ...d, host: d.host || typed.host || st.host, user: d.user || typed.user || st.user, port: Number(d.port) || 993 }); toast("Leitura do e-mail ligada."); location.reload(); }
     catch (err) { toast(err.message, "error"); }
   });
-  return h("div", { class: "card" }, h("h2", {}, "Aviso por e-mail do cluster"),
+  return h("div", { class: "card" }, h("h2", {}, "Aviso por e-mail do computador de cálculo"),
     h("p", { class: "small muted" }, "Se o Slurm ou o PBS manda e-mail quando o cálculo termina ou falha, ligue aqui: o PolyCalc consulta aquele job na hora, sem precisar de consultas periódicas. ",
       "Só o assunto das mensagens novas é lido, e só o número do job é usado. A senha fica na memória do app, não é gravada, e some quando o PolyCalc fecha. Em Gmail use uma senha de app."),
     st.configured ? h("p", { class: "small" }, veiled(() => (envShown ? `✓ Lendo ${st.user} em ${st.host}.` : "✓ Caixa de e-mail configurada (endereço oculto)."))) : null,
@@ -1657,6 +1668,9 @@ async function mailCard(veiled, st) {
 // R7 (M5, privacidade): Ambiente mostrava endereço, usuário e pasta de cada perfil (e o e-mail lido) à vista, em
 // capturas de tela e apresentações. Ocultos por padrão; "mostrar endereço e pastas" vale até sair da tela de novo.
 let envShown = false;
+// Venustas (#62 r3): oculto, o caminho de um programa aparece só pelo nome do arquivo. Encurtado pela regra geral,
+// uma pasta com espaço no nome deixava parte do caminho à vista.
+const veilPath = (p) => (hidePaths(p) === p ? p : `…/${String(p).split(/[/\\]/).pop()}`);
 // O texto que volta do teste traz nome da máquina, usuário ou pasta: inteiro só depois de "mostrar".
 export function testMessage(p, r) {
   if (envShown) return r.ok ? `Conexão OK: ${r.message}` : `Falhou: ${r.message}`;
@@ -1678,8 +1692,9 @@ export async function viewEnvironment(app) {
   const [tools, prof, mail] = await Promise.all([api.get("/api/environment/tools"), api.get("/api/environment/profiles"), api.get("/api/watch/mail")]);
   const inputs = {}, kept = {};
   const toolRows = Object.entries(tools).filter(([k]) => k !== "LUMERICAL").map(([k, t]) => {
-    // Censor e Venustas (#62 r2): caminho com pasta pessoal fica fora do DOM até "mostrar" (só a dica encurtada), o
-    // salvo e também o digitado e não salvo; salvar com ele oculto grava o caminho guardado aqui.
+    // Censor e Venustas (#62 r2): caminho que a tela encurtaria (pasta pessoal ou outro caminho absoluto) fica fora do
+    // DOM até "mostrar" (só o nome do arquivo na dica), o salvo e também o digitado e não salvo; salvar com ele oculto
+    // grava o caminho guardado aqui.
     let current = t.configured || "", veiledPath = "";  // veiledPath: o caminho que está fora do campo agora
     inputs[k] = h("input", { "aria-label": `Caminho do ${t.label}`, autocomplete: "off", oninput: (e) => { current = e.target.value || veiledPath; } });
     kept[k] = () => current;
@@ -1687,12 +1702,12 @@ export async function viewEnvironment(app) {
       const masked = !envShown && hidePaths(current) !== current;
       veiledPath = masked ? current : "";
       inputs[k].value = masked ? "" : current;
-      inputs[k].setAttribute("placeholder", masked ? `${hidePaths(current)} (oculto)` : `${t.default_binary} (PATH)`);
+      inputs[k].setAttribute("placeholder", masked ? `${veilPath(current)} (oculto)` : `${t.default_binary} (PATH)`);
     };
     painters.push(paintInput); paintInput();
     return h("tr", {}, h("td", {}, h("strong", {}, t.label)), h("td", {}, inputs[k]),
-      h("td", {}, t.found ? h("span", { class: "badge completed", title: hidePaths(t.resolved) }, "encontrado") : h("span", { class: "badge warn" }, "não encontrado")),
-      h("td", { class: "mono small muted" }, veiled(() => (envShown ? t.resolved || "" : hidePaths(t.resolved || "")))));
+      h("td", {}, t.found ? h("span", { class: "badge completed", title: veilPath(t.resolved) }, "encontrado") : h("span", { class: "badge warn" }, "não encontrado")),
+      h("td", { class: "mono small muted" }, veiled(() => (envShown ? t.resolved || "" : veilPath(t.resolved || "")))));
   });
   const saveBtn = h("button", { onclick: async () => {
     const values = Object.fromEntries(Object.keys(inputs).map((k) => [k, kept[k]()]));
@@ -1705,9 +1720,9 @@ export async function viewEnvironment(app) {
   const hasPaths = Object.values(tools).some((t) => t.configured || t.resolved);
   mount(app,
     h("div", { class: "page-head" }, h("div", {}, h("p", { class: "eyebrow" }, "Infraestrutura e credenciais"), h("h1", {}, "Ambiente"),
-      h("p", { class: "muted" }, "Perfis de acesso a clusters, programas para execução local e consulta automática."))),
+      h("p", { class: "muted" }, "Perfis de acesso aos computadores de cálculo, programas para execução local e consulta automática."))),
     h("div", { class: "card" },
-      h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Perfis de cluster"), h("span", { class: "spacer" }),
+      h("div", { class: "row" }, h("h2", { style: { margin: 0 } }, "Perfis de acesso"), h("span", { class: "spacer" }),
         prof.profiles.length || hasPaths || mail.configured ? toggle : null,
         h("button", { onclick: () => profileForm(null, () => viewEnvironment(app)) }, "+ novo perfil")),
       h("p", { class: "small muted" }, `Credenciais só na memória desta sessão (nada é gravado) · senha ou chave com frase ${prof.paramiko ? "disponível" : "requer 'paramiko'"}.`),
@@ -1732,7 +1747,7 @@ export async function viewEnvironment(app) {
         h("a", { href: "#/install" }, "Como instalar cada programa")),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Programa", "Caminho", "Status", "Resolvido"].map((c) => h("th", {}, c)))), h("tbody", {}, toolRows))),
       h("div", { class: "row end", style: { marginTop: "10px" } }, saveBtn)),
-    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard(veiled, mail)),
+    h("div", { class: "grid env-cards" }, await scheduleCard(), await mailCard(veiled, mail, painters)),
     await manualsCard(app));
 }
 
@@ -1789,7 +1804,7 @@ const SYSTEM_LABEL = { linux: "Linux", macos: "macOS", windows: "Windows" };
 const TOOL_STATE = { found: ["completed", "Encontrado"], missing: ["failed", "Não encontrado"], unavailable: ["skipped", "Não existe para este sistema"] };
 
 function steps(list) {
-  if (!list || !list.length) return h("p", { class: "small muted" }, "Este programa não existe para este sistema. Rode a etapa no Linux ou no cluster.");
+  if (!list || !list.length) return h("p", { class: "small muted" }, "Este programa não existe para este sistema. Rode a etapa no Linux ou no computador de cálculo.");
   return h("ol", { class: "install-steps" }, list.map((st) => h("li", {}, st.text,
     st.command ? h("div", { class: "cmd" }, h("code", {}, st.command),
       h("button", { type: "button", class: "ghost small", "aria-label": `Copiar comando: ${st.command}`,
@@ -1813,7 +1828,7 @@ export async function viewInstall(app) {
         h("p", { class: "small muted" }, "O próprio aplicativo: ambiente conda com RDKit e Mordred. Se você está lendo esta tela, já está instalado aqui."),
         steps(guide.base[system])),
       h("div", { class: "card" }, h("h2", {}, "2. Programas de cálculo"),
-        h("p", { class: "small muted" }, "Instale só o que for usar: cada etapa pede o seu programa. Etapas enviadas ao cluster usam os programas de lá."),
+        h("p", { class: "small muted" }, "Instale só o que for usar: cada etapa pede o seu programa. Etapas enviadas ao computador de cálculo usam os programas de lá."),
         guide.programs.map((p) => {
           const [status, label] = TOOL_STATE[p.state];
           return h("section", { class: "install-item" },
@@ -1824,8 +1839,8 @@ export async function viewInstall(app) {
             p.state === "found" && system === guide.os ? null : steps(p.steps[system]),
             h("p", { class: "small muted" }, "Para conferir no terminal: ", h("code", {}, p.check)));
         })),
-      h("div", { class: "card" }, h("h2", {}, "3. Acesso aos clusters"), h("p", {}, guide.cluster),
-        h("p", {}, h("a", { href: "#/env" }, "Abrir Ambiente"), " para informar caminhos de programas e perfis de cluster.")));
+      h("div", { class: "card" }, h("h2", {}, "3. Acesso aos computadores de cálculo"), h("p", {}, guide.cluster),
+        h("p", {}, h("a", { href: "#/env" }, "Abrir Ambiente"), " para informar caminhos de programas e perfis de acesso.")));
   }
   draw();
   mount(app,

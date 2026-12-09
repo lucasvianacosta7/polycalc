@@ -113,7 +113,9 @@ A API é documentada automaticamente em `http://127.0.0.1:8765/docs`.
   apresentar.
 - No XLSX exportado: `dataset`, `colunas` (dicionário com unidade e módulo), `proveniencia`
   (execução de cada célula), `auditoria_features` e `sobre`. As linhas da aba `sobre` (data, versão, configuração,
-  avisos e a faixa do λmax) também saem em `<nome>.sobre.json`, ao lado do CSV, para quem usa só o CSV.
+  avisos e, quando há colunas `_in_window`, a faixa do λmax) também saem em `<nome>.sobre.json`, ao lado do CSV,
+  para quem usa só o CSV. A exportação pela tela e a CLI `polycalc estudo exportar` gravam esse arquivo em qualquer
+  formato.
 
 ## Testes
 

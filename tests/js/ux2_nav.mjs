@@ -348,11 +348,11 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
   const updatesAfter = find(appEl, (e) => e.tagName === "h2").length;
   // Venustas (#62 r2): caminho digitado e não salvo também some ao ocultar; salvar oculto grava o digitado.
   const xtbField = find(appEl, (e) => e.tagName === "input" && e.getAttribute("aria-label") === "Caminho do xTB")[0];
-  xtbField.value = "/home/fulano/outro/xtb";
+  xtbField.value = "/home/fulano/Pasta - Grupo Ficticio/xtb";  // Venustas (#62 r3): pasta com espaço não fica na dica
   for (const fn of xtbField.listeners?.input || []) await fn({ target: xtbField });
   for (const fn of toggle.listeners?.click || []) await fn({ target: toggle });
   await settle(); await settle();
-  const typedHidden = { dom: dom(appEl).includes("/home/fulano"), hint: xtbField.getAttribute("placeholder") };
+  const typedHidden = { dom: dom(appEl).includes("/home/fulano") || dom(appEl).includes("Ficticio"), hint: xtbField.getAttribute("placeholder") };
   // Venustas (#62 r3): no campo oculto, digitar e apagar não troca o caminho guardado por vazio.
   for (const v of ["x", ""]) { xtbField.value = v; for (const fn of xtbField.listeners?.input || []) await fn({ target: xtbField }); }
   typedHidden.cleared = xtbField.value === "" && xtbField.getAttribute("placeholder") === "…/xtb (oculto)";
@@ -380,10 +380,33 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
   globalThis.FormData = realFormData;
   const mailSent = sent["POST /api/watch/mail"] || {};
   const mailKept = { host: mailSent.host, user: mailSent.user };
+  // Venustas (#62 r3): servidor novo, digitado e não salvo, sai do campo ao ocultar e é o que vale ao salvar.
+  const field = (name) => find(mailForm, (e) => e.getAttribute("name") === name)[0];
+  const showAgain = find(appEl, (e) => e.tagName === "button" && e.textContent === "mostrar endereço e pastas")[0];
+  const click = async (bt) => { for (const fn of bt?.listeners?.click || []) await fn({ target: bt }); await settle(); };
+  await click(showAgain);
+  const newMail = { blank: field("user").getAttribute("placeholder") };
+  field("host").value = "imap.novo.example.org";
+  for (const fn of field("host").listeners?.input || []) await fn({ target: field("host") });
+  await click(showAgain);  // o mesmo botão, agora "ocultar"
+  Object.assign(newMail, { dom: dom(appEl).includes("imap.novo.example.org"), hint: field("host").getAttribute("placeholder") });
+  field("password").value = "senha-ficticia";
+  globalThis.FormData = function (form) { return find(form, (e) => e.tagName === "input" && e.getAttribute("name")).map((e) => [e.getAttribute("name"), e.value ?? ""]); };
+  for (const fn of mailForm.listeners?.submit || []) await fn({ target: mailForm, preventDefault() {} });
+  globalThis.FormData = realFormData;
+  Object.assign(newMail, { host: sent["POST /api/watch/mail"]?.host, user: sent["POST /api/watch/mail"]?.user });
+  // Censor (#62 r3): com o caminho à vista, limpar o campo e salvar apaga o caminho de propósito.
+  await click(showAgain);
+  const shownXtb = find(appEl, (e) => e.tagName === "input" && e.getAttribute("aria-label") === "Caminho do xTB")[0];
+  shownXtb.value = "";
+  for (const fn of shownXtb.listeners?.input || []) await fn({ target: shownXtb });
+  await click(find(appEl, (e) => e.tagName === "button" && e.textContent === "Salvar caminhos")[0]);
+  await settle();
+  const clearedShown = sent["PUT /api/environment/tools"]?.XTB;
   const noQueue = hidden.includes("sem fila") && !/\bnone\b/.test(hidden);   // R7 (L3): perfil sem fila não mostra "none"
   results["env-m5"] = { noQueue, hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle, sameToggle, mailClosed,
     keptPage: updatesAfter === updates, typedHidden, imapDom: hiddenDom.includes("imap.example.org") || againDom.includes("imap.example.org"),
-    mailKept, hiddenDom: has(hiddenDom), againDom: has(againDom), savedHidden, shownField, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
+    mailKept, newMail, clearedShown, hiddenDom: has(hiddenDom), againDom: has(againDom), savedHidden, shownField, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
 }
 ENV_PROFILES = [];
 MAIL_ONLY = true;

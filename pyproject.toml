@@ -42,6 +42,10 @@ where = ["src"]
 [tool.setuptools.package-data]
 polycalc = ["web/*", "web/assets/*", "db/migrations/*.mako", "pipeline/catalogs/*.json", "manuals/*.json"]
 
+# Sobras de patch (Censor e Custos, #62): mesmo que escapem do .gitignore, não entram no pacote.
+[tool.setuptools.exclude-package-data]
+polycalc = ["web/*.orig", "web/*.rej", "web/assets/*.orig", "web/assets/*.rej"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
