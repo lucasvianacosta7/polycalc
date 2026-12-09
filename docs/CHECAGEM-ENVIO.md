@@ -56,4 +56,5 @@ O limite de tempo vem do script de fila (`#PBS -l walltime=` ou `#SBATCH --time`
 e minutos no Slurm). Se `passadas × tempo de uma passada` passa do limite, o resumo traz um AVISO (não bloqueia).
 Sem limite legível no script, ou sem o tempo de uma passada, o aviso diz que não deu para conferir. Com
 `--saida-referencia`, o tempo de uma passada é o tempo total impresso na saída (`TOTAL RUN TIME` do ORCA ou o
-`wall-time` total do xtb).
+`wall-time` total do xtb). `--tempo-por-passada` aceita `HH:MM:SS`, `D-HH:MM:SS` ou minutos (número puro, como no
+Slurm: `150` = 2h30).

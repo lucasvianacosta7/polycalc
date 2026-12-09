@@ -67,6 +67,11 @@ def test_inputs_that_differ_only_in_line_endings_are_equal(tmp_path, capsys):
     assert got["veredito"] == rc.IGUAIS
     assert got["comparacoes"] == [{"entrada": "crlf.inp", "veredito": rc.IGUAIS, "nota": "só o fim de linha difere"}]
     assert rc.compare_inputs([("lf.inp", INPUT), ("cr.inp", INPUT.replace("\n", "\r"))])["veredito"] == rc.IGUAIS
+    platform = rc.compare_inputs([("lf.inp", INPUT), ("sem-quebra.inp", INPUT.rstrip("\n")),
+                                  ("bom.inp", "\ufeff" + INPUT), ("bom-crlf.inp", "\ufeff" + INPUT.replace("\n", "\r\n"))])
+    assert platform["veredito"] == rc.IGUAIS, "quebra no fim do arquivo e marca BOM são artefatos de plataforma"
+    assert [c["nota"] for c in platform["comparacoes"]] == [
+        "só o fim de linha difere", "só a marca BOM difere", "só a marca BOM e o fim de linha diferem"]
     lf, crlf = _write(tmp_path, "lf.inp", INPUT), _write(tmp_path, "crlf.inp", INPUT, "\r\n")
     assert b"\r\n" in crlf.read_bytes() and b"\r\n" not in lf.read_bytes()
     home = str(tmp_path / "home")
@@ -183,6 +188,15 @@ def test_reading_inside_a_subcalculation():
     assert late_fail.scf == rc.NOT_CONVERGED
     (late_ok,) = rc.subcalculations("SCF NOT CONVERGED AFTER 50 CYCLES\nSCF CONVERGED AFTER 5 CYCLES\n")
     assert (late_ok.scf, late_ok.scf_cycles) == (rc.CONVERGED, 5)
+    xtb_ok = "   *** convergence criteria satisfied after 9 iterations ***\n          | TOTAL ENERGY  -10.0 Eh   |\n"
+    (xtb,) = rc.subcalculations(xtb_ok)
+    assert (xtb.scf, xtb.scf_cycles) == (rc.CONVERGED, 9), "SCC do xtb"
+    for failed in ("convergence criteria cannot be satisfied within 250 iterations",
+                   "Self consistent charge iterator did not converge", "SCC not converged"):
+        xtb_fail = f"   {failed}\n          | TOTAL ENERGY  -10.0 Eh   |\n"
+        got = rc.compare_runs([("a", xtb_ok), ("b", xtb_fail)])
+        assert got["veredito"] == rc.DIFERENTES, failed
+        assert got["comparacoes"][0]["subcalculos"][0]["notas"] == ["SCF: convergiu × não convergiu"]
     jobs = "JOB NUMBER 1\nFINAL SINGLE POINT ENERGY -1.5\nJOB NUMBER 2\nFINAL SINGLE POINT ENERGY -1.5\n"
     got = rc.compare_runs([("a", jobs), ("b", jobs.replace("JOB NUMBER", "GEOMETRY OPTIMIZATION CYCLE"))])
     assert got["veredito"] == rc.DIFERENTES
@@ -208,6 +222,8 @@ def test_limits_and_arguments_are_validated(tmp_path, capsys):
     make_symlink(link, a)
     assert cli_main([*base, str(a), str(link)]) == 1
     assert "link simbólico" in capsys.readouterr().err
+    assert cli_main([*base, str(a), str(a), "--entrada", str(a)]) == 1
+    assert "--entrada precisa aparecer pelo menos duas vezes" in capsys.readouterr().err
 
 
 def test_cli_report_lists_only_what_differs(tmp_path, capsys):
@@ -219,6 +235,13 @@ def test_cli_report_lists_only_what_differs(tmp_path, capsys):
     assert out[0] == "Resultado: dentro dos limites"
     assert "ciclos do SCF 3" in out[1] and "ciclo 2: dentro dos limites" in "\n".join(out)
     assert not any("ciclo 1:" in line for line in out), "sub-cálculo igual não aparece"
+    (tmp_path / "x").mkdir()
+    (tmp_path / "y").mkdir()
+    ref, rep_ = _write(tmp_path / "x", "dft.out", _opt()), _write(tmp_path / "y", "dft.out", _opt(final="-1.5"))
+    assert cli_main(["estudo", "--home", home, "comparar-execucoes", str(ref), str(rep_), "--limite-energia", "1e-5"]) == 4
+    out = capsys.readouterr().out.splitlines()
+    assert f"referência {ref};" in out[1] and "energia 0.00001 Eh, ciclos do SCF não reprova" in out[1]
+    assert out[2] == f"  {rep_}: diferentes", "mesmo nome de arquivo em pastas diferentes: vale o caminho digitado"
 
 
 def test_reading_is_linear_on_long_lines():
@@ -237,6 +260,9 @@ def test_duration_formats():
     assert sizing.duration_s("90", bare="s") == 90 and sizing.duration_s("10:30") == 630
     assert sizing.duration_s("UNLIMITED") is None and sizing.duration_s("0") is None and sizing.duration_s(None) is None
     assert sizing.fmt_duration(88215) == "24:30:15" and sizing.fmt_duration(None) == "?"
+    for absurd in ("9" * 5000, "9" * 400 + ":00:00", "9" * 10):
+        assert sizing.duration_s(absurd) is None, "número absurdo não derruba a checagem"
+    assert sizing.duration_s("999999999-23:59:59") == 999999999 * 86400 + 86399
 
 
 def test_queue_scripts_give_the_time_limit():
@@ -247,6 +273,9 @@ def test_queue_scripts_give_the_time_limit():
     assert slurm is not None and slurm.walltime_s == 86400
     assert sizing.parse_queue_script("#SBATCH -n 4\n#SBATCH -t 90\n").walltime_s == 5400  # type: ignore[union-attr]
     assert sizing.parse_queue_script("#SBATCH -n 4\n").walltime_s is None  # type: ignore[union-attr]
+    assert sizing.parse_queue_script("#SBATCH -n4\n#SBATCH -t1:00:00\n").walltime_s == 3600  # type: ignore[union-attr]
+    absurd = sizing.parse_queue_script("#SBATCH -n 4\n#SBATCH --time=" + "9" * 5000 + "\n")
+    assert absurd is not None and absurd.walltime_s is None
 
 
 def test_passes_that_do_not_fit_the_time_limit_warn_before_sending():
@@ -265,6 +294,8 @@ def test_passes_that_do_not_fit_the_time_limit_warn_before_sending():
                                node_ram_mb=16 * 1024, passes=2, pass_s=60)
     assert no_limit.warnings == ["Script de fila sem limite de tempo legível: não deu para conferir se as 2 "
                                  "passada(s) cabem no job."]
+    no_queue = sizing.evaluate([job], node_ram_mb=16 * 1024, passes=2, pass_s=60)
+    assert no_queue.warnings == ["Sem script de fila (--fila): não deu para conferir se as 2 passada(s) cabem no job."]
     no_time = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=2)
     assert no_time.warnings == ["2 passada(s) sem o tempo de uma passada: limite de tempo do job não conferido."]
     assert sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024).as_dict()["passadas"] is None
@@ -282,7 +313,7 @@ def test_cli_envio_checar_with_passes(tmp_path, capsys):
     assert cli_main([*base, "--passadas", "2", "--tempo-por-passada", "00:30:00", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
     assert doc["avisos"] == [] and doc["passadas"]["tempo_total_s"] == 3600 and doc["fila"]["tempo_limite_s"] == 3600
-    for extra, msg in ((["--passadas", "0"], "1 ou mais"),
+    for extra, msg in ((["--passadas", "0"], "1 ou mais"), (["--passadas", "100001"], "no máximo 100000"),
                        (["--tempo-por-passada", "00:30:00"], "só valem com --passadas"),
                        (["--passadas", "2", "--tempo-por-passada", "1", "--saida-referencia", str(ref)], "não os dois"),
                        (["--passadas", "2", "--tempo-por-passada", "meia hora"], "ilegível"),

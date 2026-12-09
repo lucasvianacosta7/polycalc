@@ -196,7 +196,7 @@ def _strict_mem(value: str | None, default_unit: str, what: str, source: str) ->
     return mb
 
 
-_DURATION = re.compile(r"(?:(\d+)-)?(\d+)(?::(\d+))?(?::(\d+))?")
+_DURATION = re.compile(r"(?:(\d{1,9})-)?(\d{1,9})(?::(\d{1,9}))?(?::(\d{1,9}))?")  # teto: número absurdo → None
 
 
 def duration_s(value: str | None, *, bare: str = "min") -> float | None:
@@ -265,7 +265,7 @@ def parse_queue_script(text: str, source: str = "") -> QueueRequest | None:
                 elif re.fullmatch(r"-[a-zA-Z]", tok) and i + 1 < len(tokens):
                     opts[short_map.get(tok, tok)] = tokens[i + 1]
                     i += 1
-                elif re.fullmatch(r"-[nNc][0-9]+", tok):
+                elif re.fullmatch(r"-[nNc][0-9]+|-t[0-9][0-9:-]*", tok):
                     opts[short_map[tok[:2]]] = tok[2:]
                 i += 1
         nodes = _int_or_none((opts.get("--nodes") or "").split("-")[0]) or 1
@@ -612,8 +612,8 @@ def _check_passes(report: SizingReport, queue: QueueRequest | None, passes: int,
     if total is None:
         report.warnings.append(f"{passes} passada(s) sem o tempo de uma passada: limite de tempo do job não conferido.")
     elif limit_s is None:
-        report.warnings.append(f"Script de fila sem limite de tempo legível: não deu para conferir se as {passes} "
-                               "passada(s) cabem no job.")
+        what = "Script de fila sem limite de tempo legível" if queue is not None else "Sem script de fila (--fila)"
+        report.warnings.append(f"{what}: não deu para conferir se as {passes} passada(s) cabem no job.")
     elif total > limit_s:
         report.warnings.append(f"O limite de tempo do job ({fmt_duration(limit_s)}) não cobre {passes} passada(s) de "
                                f"{fmt_duration(pass_s)} (total {fmt_duration(total)}).")

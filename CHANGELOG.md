@@ -9,7 +9,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Comparador de execuções** (`polycalc estudo comparar-execucoes`): compara duas ou mais execuções do mesmo cálculo
   com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência e nas energias em
   todas as casas impressas, com limites configuráveis (`--limite-energia`, padrão 0, e `--limite-ciclos-scf`). As
-  entradas (`--entrada`) são comparadas depois de normalizar o fim de linha (CRLF × LF). `envio checar` ganha
+  entradas (`--entrada`) são comparadas depois de normalizar o fim de linha (CRLF × LF) e tirar a marca BOM. `envio checar` ganha
   `--passadas` com `--tempo-por-passada` ou `--saida-referencia` e avisa quando o limite de tempo do job não cobre as
   passadas.
 - **Metadados de execução em cada cálculo**: máquina, sistema operacional, biblioteca numérica, processos simultâneos

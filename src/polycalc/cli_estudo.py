@@ -267,8 +267,9 @@ def add_parser(sub: Any) -> None:
     cmp_p = est_sub.add_parser(
         "comparar-execucoes", help="compara execuções do mesmo cálculo, sub-cálculo por sub-cálculo",
         description="Compara duas ou mais saídas do mesmo cálculo (ORCA ou xtb) com a primeira: estado de convergência "
-                    "e energias em todas as casas impressas, por job e por ciclo de otimização. Com --entrada, "
-                    "compara também as entradas depois de normalizar o fim de linha (CRLF × LF). Código 4 = diferentes.")
+                    "(SCF do ORCA, SCC do xtb, otimização) e energias em todas as casas impressas, por job e por ciclo "
+                    "de otimização. Com --entrada, compara também as entradas depois de normalizar o fim de linha "
+                    "(CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Código 4 = diferentes.")
     cmp_p.add_argument("saidas", nargs="*", help="saídas do programa; a primeira é a referência")
     cmp_p.add_argument("--entrada", action="append", default=[], help="entrada do cálculo (repita; a 1ª é a referência)")
     cmp_p.add_argument("--limite-energia", type=float, default=0.0, dest="limite_energia",
@@ -905,6 +906,7 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
 ENVIO_MAX_BYTES = 2 * 1024 * 1024
 NOS_MAX_BYTES = 20 * 1024 * 1024
 SAIDA_MAX_BYTES = 1024 * 1024 * 1024
+MAX_PASSADAS = 100_000
 
 
 def _read_text_safe(path_str: str, max_bytes: int, what: str) -> tuple[Path, str]:
@@ -977,8 +979,8 @@ def _passadas(args: argparse.Namespace) -> tuple[int | None, float | None]:
         if args.tempo_por_passada or args.saida_referencia:
             raise Recusado("--tempo-por-passada e --saida-referencia só valem com --passadas.")
         return None, None
-    if args.passadas < 1:
-        raise Recusado("--passadas precisa ser 1 ou mais.")
+    if not 1 <= args.passadas <= MAX_PASSADAS:
+        raise Recusado(f"--passadas precisa ser 1 ou mais (no máximo {MAX_PASSADAS}).")
     if args.tempo_por_passada and args.saida_referencia:
         raise Recusado("Use --tempo-por-passada ou --saida-referencia, não os dois.")
     if args.tempo_por_passada:
@@ -998,18 +1000,19 @@ def _passadas(args: argparse.Namespace) -> tuple[int | None, float | None]:
 def _comparar_execucoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .services import run_compare as rc
 
-    if len(args.saidas) == 1 or len(args.entrada) == 1:
-        raise Recusado("Compare pelo menos duas saídas (ou duas entradas com --entrada).")
+    if len(args.saidas) == 1:
+        raise Recusado("Compare pelo menos duas saídas (a primeira é a referência).")
+    if len(args.entrada) == 1:
+        raise Recusado("--entrada precisa aparecer pelo menos duas vezes (a primeira é a referência).")
     if not args.saidas and not args.entrada:
         raise Recusado("Informe as saídas a comparar (e, se quiser, as entradas com --entrada).")
     try:
         limits = rc.Limits(args.limite_energia, args.limite_ciclos_scf)
     except ValueError as exc:
         raise Recusado(str(exc)) from exc
-    inputs = rc.compare_inputs([(p.name, text) for p, text in (_read_output(e, "Entrada") for e in args.entrada)]) \
-        if args.entrada else None
-    outputs = rc.compare_runs([(p.name, text) for p, text in (_read_output(o, "Saída") for o in args.saidas)],
-                              limits) if args.saidas else None
+    # O nome é o caminho como foi digitado: repetições ficam em pastas diferentes e quase sempre com o mesmo nome
+    inputs = rc.compare_inputs([(e, _read_output(e, "Entrada")[1]) for e in args.entrada]) if args.entrada else None
+    outputs = rc.compare_runs([(o, _read_output(o, "Saída")[1]) for o in args.saidas], limits) if args.saidas else None
     verdicts = [r["veredito"] for r in (inputs, outputs) if r is not None]
     verdict = rc.DIFERENTES if rc.DIFERENTES in verdicts else (rc.DENTRO if rc.DENTRO in verdicts else rc.IGUAIS)
     lines = [f"Resultado: {verdict}", *rc.report_lines(outputs, inputs)]

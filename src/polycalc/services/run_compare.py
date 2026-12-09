@@ -2,8 +2,9 @@
 
 Compara duas ou mais saídas do mesmo cálculo, sub-cálculo por sub-cálculo: estado de convergência e energias como
 foram impressas (todas as casas, em aritmética decimal exata). A primeira saída é a referência. Os limites são
-configuráveis e o padrão é o mais estrito: diferença de energia zero e qualquer diferença no número de ciclos do SCF
-tira o "iguais". As entradas são comparadas depois de normalizar o fim de linha (CRLF, CR e LF).
+configuráveis; o padrão é estrito para as energias (diferença zero), e uma diferença no número de ciclos do SCF (ou do
+SCC do xtb) só tira o "iguais". As entradas são comparadas depois de normalizar o fim de linha (CRLF, CR e LF, e a
+quebra de linha no fim do arquivo) e de tirar a marca BOM do UTF-8.
 
 Sub-cálculo: cada job de uma entrada com vários jobs do ORCA (``JOB NUMBER n``) e, dentro dele, cada ciclo de uma
 otimização (``GEOMETRY OPTIMIZATION CYCLE n``). Sem essas marcas (ponto único, saída do xtb), a saída inteira é um
@@ -36,8 +37,11 @@ _ENERGIES = (
     ("FINAL SINGLE POINT ENERGY", re.compile(r"FINAL SINGLE POINT ENERGY[ \t]+(-?\d+\.\d+)")),
     ("TOTAL ENERGY (xtb)", re.compile(r"\|[ \t]*TOTAL ENERGY[ \t]+(-?\d+\.\d+)[ \t]+Eh")),
 )
-_SCF_OK = re.compile(r"SCF CONVERGED AFTER[ \t]+(\d+)[ \t]+CYCLES")
-_SCF_FAIL = re.compile(r"SCF NOT CONVERGED")
+# SCF do ORCA e SCC do xtb
+_SCF_OK = re.compile(r"SCF CONVERGED AFTER[ \t]+(\d+)[ \t]+CYCLES|convergence criteria satisfied after[ \t]+(\d+)[ \t]+"
+                     r"iterations")
+_SCF_FAIL = re.compile(r"SCF NOT CONVERGED|convergence criteria cannot be satisfied|"
+                       r"Self consistent charge iterator did not converge|SCC (?:is )?not converged")
 _OPT_OK = re.compile(r"THE OPTIMIZATION HAS CONVERGED|GEOMETRY OPTIMIZATION CONVERGED")
 _OPT_FAIL = re.compile(r"optimization did not converge|FAILED TO CONVERGE GEOMETRY OPTIMIZATION", re.IGNORECASE)
 
@@ -94,7 +98,7 @@ def _read(label: str, text: str) -> SubCalc:
     if ok or fail:
         last_ok = ok[-1] if ok else None
         if last_ok is not None and (not fail or last_ok.start() > fail[-1].start()):
-            sub.scf, sub.scf_cycles = CONVERGED, int(last_ok.group(1))
+            sub.scf, sub.scf_cycles = CONVERGED, int(last_ok.group(1) or last_ok.group(2))
         else:
             sub.scf = NOT_CONVERGED
     if _OPT_FAIL.search(text):
@@ -188,15 +192,30 @@ def compare_runs(outputs: Sequence[tuple[str, str]], limits: Limits | None = Non
             "veredito": _worst(*(str(c["veredito"]) for c in comparisons)), "comparacoes": comparisons}
 
 
+_BOM = "\ufeff"
+
+
+def _input_lines(text: str) -> list[str]:
+    """Linhas da entrada sem a marca BOM e sem a diferença entre terminar ou não com quebra de linha."""
+    return normalize_newlines(text.removeprefix(_BOM)).removesuffix("\n").split("\n")
+
+
+def _platform_note(a: str, b: str) -> str:
+    parts = ["a marca BOM"] if a.startswith(_BOM) != b.startswith(_BOM) else []
+    if a.removeprefix(_BOM) != b.removeprefix(_BOM):
+        parts.append("o fim de linha")
+    return "só " + " e ".join(parts) + (" diferem" if len(parts) > 1 else " difere")
+
+
 def compare_inputs(inputs: Sequence[tuple[str, str]]) -> dict:
     """Compara cada entrada com a primeira depois de normalizar o fim de linha. Diz a primeira linha diferente."""
     if len(inputs) < 2:
         raise ValueError("Informe pelo menos duas entradas para comparar.")
     ref_name, ref_text = inputs[0]
-    ref_lines = normalize_newlines(ref_text).split("\n")
+    ref_lines = _input_lines(ref_text)
     comparisons = []
     for name, text in inputs[1:]:
-        lines = normalize_newlines(text).split("\n")
+        lines = _input_lines(text)
         row: dict = {"entrada": name, "veredito": IGUAIS}
         if lines != ref_lines:
             n = next((i for i, (a, b) in enumerate(zip(ref_lines, lines)) if a != b), min(len(ref_lines), len(lines)))
@@ -204,7 +223,7 @@ def compare_inputs(inputs: Sequence[tuple[str, str]]) -> dict:
                        referencia=ref_lines[n] if n < len(ref_lines) else None,
                        outra=lines[n] if n < len(lines) else None)
         elif text != ref_text:
-            row["nota"] = "só o fim de linha difere"
+            row["nota"] = _platform_note(ref_text, text)
         comparisons.append(row)
     return {"referencia": ref_name, "veredito": _worst(*(str(c["veredito"]) for c in comparisons)),
             "comparacoes": comparisons}
@@ -229,8 +248,9 @@ def report_lines(outputs: dict | None, inputs: dict | None) -> list[str]:
             out.append(line)
     if outputs is not None:
         lim = outputs["limites"]
-        cycles = "sem limite" if lim["ciclos_scf"] is None else str(lim["ciclos_scf"])
-        out.append(f"Execuções (referência {outputs['referencia']}; limites: energia {lim['energia_Eh']} Eh, "
+        cycles = "não reprova" if lim["ciclos_scf"] is None else str(lim["ciclos_scf"])
+        energy = format(Decimal(repr(lim["energia_Eh"])).normalize(), "f")
+        out.append(f"Execuções (referência {outputs['referencia']}; limites: energia {energy} Eh, "
                    f"ciclos do SCF {cycles}):")
         for c in outputs["comparacoes"]:
             out.append(f"  {c['execucao']}: {c['veredito']}")
