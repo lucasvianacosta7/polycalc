@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..files import is_within
+from ..parsers.execution import clean_text
 from . import inputs
 from .schema import STABILITY_DROP_PARAM, STABILITY_DROP_REASON, drop_message_errors, drop_messages
 
@@ -326,8 +327,8 @@ def _stability_drop(folder: Path, root: Path, prm: dict) -> tuple[str, str, str]
             if at >= 0:
                 start = text.rfind("\n", 0, at) + 1
                 end = text.find("\n", at)
-                line = text[start:end if end >= 0 else len(text)].strip()[:300]
-                return f.relative_to(root).as_posix(), line, message
+                line = clean_text(text[start:end if end >= 0 else len(text)]) or message   # sem ANSI nem controle
+                return f.relative_to(root).as_posix(), line[:300], message
     return None
 
 

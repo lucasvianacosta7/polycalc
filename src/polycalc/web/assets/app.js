@@ -1004,7 +1004,7 @@ async function tabCalculations(project, body) {
     { label: "Execução", render: (r) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); showRun(r.uid); } }, h("span", { class: "mono small" }, r.uid)) },
     { label: "Módulo", render: (r) => h("span", { class: "badge mod" }, r.module) },
     { label: "Estrutura", render: (r) => `${r.polymer}${r.variant !== "full" ? ` (${r.variant})` : ""} · N=${r.n_units}` },
-    { label: "Status", render: (r) => h("span", {}, h("span", { title: [...r.warnings, ...r.errors].join(" ") }, badge(r.status)), methodBadge(r)) },
+    { label: "Status", render: (r) => h("span", {}, h("span", { title: hidePaths([...r.warnings, ...r.errors].join(" ")) }, badge(r.status)), methodBadge(r)) },
     { label: "Modo", render: (r) => r.mode === "computed" ? "calculado" : "importado" },
     { label: "Protocolo", render: (r) => h("span", { class: "clip small mono", title: r.protocol_signature || "" }, r.protocol_signature || "—") },
     { label: "Resultados", class: "num", render: (r) => r.n_states ? `${r.n_results} + ${r.n_states} estados` : r.n_results },
@@ -1064,7 +1064,7 @@ export function resultNote(module, key, results, states = []) {
 
 // Selo "método efetivo ≠ pedido" (pedido 0320, item 3): o programa avisou que trocou ou desligou algo da entrada.
 // O texto de cada aviso fica na dica e, no detalhe do cálculo, no aviso amarelo.
-function methodBadge(r) {
+export function methodBadge(r) {
   const list = r.method_warnings || [];
   if (!list.length) return null;
   return h("span", { class: "badge warn", style: { marginLeft: "4px" },

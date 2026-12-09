@@ -663,6 +663,15 @@ def test_leigo_r1_item3_plain_progress(ux2_nav):
     assert "✓ 1 unidade✓ 2 unidades · anti● 2 unidades · syn: achando a forma da molécula…" in pr["padroes"]
 
 
+def test_selo_do_metodo_efetivo_some_sem_aviso_e_esconde_caminho(ux2_nav):
+    """Pedido 0320, item 3: sem aviso não há selo; com aviso, o selo diz o que houve e a dica não mostra o caminho."""
+    badges = ux2_nav["methodBadges"]
+    assert badges["none"] is None and badges["missing"] is None
+    assert badges["text"] == "método efetivo ≠ pedido"
+    assert badges["title"].startswith("O programa avisou que mudou o que foi pedido: WARNING: synthetic option")
+    assert "/home" not in badges["title"] and "scratch" not in badges["title"]
+
+
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
     """Maquete 01 aprovada (07/12): três passos, só o primeiro visível, e os três atalhos de etapas."""
     home = ux2_nav["results"]["#/"]

@@ -98,9 +98,9 @@ H_AUX = ("Base auxiliar do RI/RIJCOSX. def2/J é a indicada para as bases def2; 
          "Métodos 3c já trazem a sua.")
 H_STAB = ("Roda a análise de estabilidade do SCF (STABPerform). SCF instável ou gap de Kohn–Sham nulo em camada fechada "
           "bloqueia o cálculo, que fica fora das análises.")
-H_STAB_DROP = ("Uma mensagem por linha, copiada da saída do ORCA. Se uma delas aparecer, igual, na saída de uma etapa "
-               "que falhou, a correção repete a etapa sem a análise de estabilidade, da entrada original, e guarda a "
-               "mensagem. Só o código de saída não basta. Vazio: nunca retira.")
+H_STAB_DROP = ("Uma mensagem por linha, copiada exatamente da saída do ORCA (maiúsculas contam), de 8 a 200 caracteres, até "
+               "20 linhas. Se uma aparecer na saída de uma etapa que falhou, a correção a repete sem a análise de "
+               "estabilidade, da entrada original, e guarda a mensagem. Sem ela, nada é retirado. Vazio: nunca retira.")
 STABILITY_DROP_PARAM = "stability_drop_messages"
 STABILITY_DROP_REASON = "stability_dropped_because"
 MAX_DROP_MESSAGES = 20
@@ -114,15 +114,17 @@ def drop_messages(value: object) -> list[str]:
 
 
 def drop_message_errors(value: object) -> list[str]:
-    """O que impede usar a lista: mensagem curta demais (casaria com qualquer saída), longa demais ou lista grande."""
-    lines = drop_messages(value)
+    """O que impede usar a lista: mensagem curta demais (casaria com qualquer saída), longa demais ou lista grande.
+    Cada linha errada sai com o número dela no campo (contando as em branco), para a pessoa achar qual corrigir."""
+    numbered = [(i, line.strip()) for i, line in enumerate(str(value or "").splitlines(), 1) if line.strip()]
     errors = []
-    if len(lines) > MAX_DROP_MESSAGES:
-        errors.append(f"no máximo {MAX_DROP_MESSAGES} mensagens")
-    if any(len(line) < MIN_DROP_MESSAGE for line in lines):
-        errors.append(f"cada mensagem com ao menos {MIN_DROP_MESSAGE} caracteres")
-    if any(len(line) > MAX_DROP_MESSAGE for line in lines):
-        errors.append(f"cada mensagem com até {MAX_DROP_MESSAGE} caracteres")
+    if len(numbered) > MAX_DROP_MESSAGES:
+        errors.append(f"a lista tem {len(numbered)} linhas; o máximo é {MAX_DROP_MESSAGES}")
+    bad = [(i, len(text)) for i, text in numbered if not MIN_DROP_MESSAGE <= len(text) <= MAX_DROP_MESSAGE]
+    if bad:
+        shown = ", ".join(f"a linha {i} tem {n} caractere{'' if n == 1 else 's'}" for i, n in bad[:3])
+        more = f" (e mais {len(bad) - 3})" if len(bad) > 3 else ""
+        errors.append(f"{shown}{more}; cada linha precisa ter de {MIN_DROP_MESSAGE} a {MAX_DROP_MESSAGE} caracteres")
     return errors
 
 

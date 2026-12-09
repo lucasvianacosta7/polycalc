@@ -2,12 +2,12 @@
 
 O ORCA às vezes troca ou desliga sozinho uma aproximação ou opção da entrada e só avisa num bloco ``WARNING`` da
 saída. Quem compara cálculos pela entrada acharia que rodou o que pediu. ``extract`` guarda esses avisos, como o
-programa escreveu, para o registro da corrida; ``add`` grava nos metadados e avisa.
+programa escreveu (só a seta ``===> :`` vira um travessão), para o registro da corrida; ``add`` grava nos metadados e avisa.
 
 Um bloco é a linha que começa com ``WARNING`` e as linhas seguintes até a primeira em branco (no máximo
 ``BLOCK_LINES``). Entra quando o texto diz que algo foi desligado, trocado, ignorado ou não está disponível
-(``CHANGE``), e não entra quando é só aviso de rotina sem efeito no método (``ROUTINE``: o ``AutoStart``, que só decide
-de onde parte o SCF). Leitura linha a linha, com teto de blocos e de tamanho: uma saída hostil não faz a leitura
+(``CHANGE``). Antes da busca saem as frases de rotina sem efeito no método (``ROUTINE``: desligar o ``AutoStart``, que
+só decide de onde parte o SCF, e "pode ser ignorado"); o bloco só entra se ainda sobrar uma mudança. Leitura linha a linha, com teto de blocos e de tamanho: uma saída hostil não faz a leitura
 crescer além do tamanho do arquivo.
 """
 
@@ -26,7 +26,8 @@ CHANGE = re.compile(
     r"|instead\b|chang(?:e|ed|ing)[ \t]+to\b|reset[ \t]+to\b|not[ \t]+available|not[ \t]+supported|cannot[ \t]+be[ \t]+used"
     r"|will[ \t]+not[ \t]+be[ \t]+used|no[ \t]+longer",
     re.IGNORECASE)
-ROUTINE = re.compile(r"AutoStart", re.IGNORECASE)
+ROUTINE = re.compile(r"switch(?:ing|ed)?[ \t]+off[ \t]+AutoStart\b|can[ \t]+(?:safely[ \t]+)?be[ \t]+(?:safely[ \t]+)?ignored\b", re.IGNORECASE)
+ARROW = re.compile(r"[ \t]*=+>[ \t]*:?[ \t]*")   # o "===> :" do ORCA entre a causa e o efeito vira " — "
 
 
 def extract(text: str) -> list[str]:
@@ -38,8 +39,8 @@ def extract(text: str) -> list[str]:
     def close() -> None:
         if block:
             joined = " ".join(line.strip() for line in block)
-            if CHANGE.search(joined) and not ROUTINE.search(joined):
-                clean = clean_text(joined)
+            if CHANGE.search(ROUTINE.sub(" ", joined)):
+                clean = clean_text(ARROW.sub(" — ", joined))
                 if clean and clean not in found:
                     found.append(clean)
 
@@ -69,5 +70,5 @@ def add(result: ParseResult, text: str) -> None:
     result.metadata["method_warnings"] = warnings
     result.metadata["effective_method_differs"] = True
     result.warnings.append(
-        "Método efetivo ≠ pedido: o programa avisou que trocou ou desligou algo da entrada ("
+        "Método efetivo ≠ pedido: o programa avisou que trocou ou desligou algo da entrada (texto do ORCA, em inglês: "
         + "; ".join(warnings) + "). Confira antes de comparar com outro cálculo do mesmo protocolo.")
