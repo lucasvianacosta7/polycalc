@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..files import spreadsheet_rows, write_spreadsheet_header
+
 HC_EV_NM = 1239.84198
 VIS = (380.0, 780.0)
 DEFAULT_FWHM_EV = 0.40
@@ -232,8 +234,8 @@ def write_csv(rows: list[dict], path: str | Path) -> Path:
         keys += [k for k in r if k not in keys]
     with open(path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=keys or ["vazio"])
-        writer.writeheader()
-        writer.writerows(rows)
+        write_spreadsheet_header(writer)
+        writer.writerows(spreadsheet_rows(rows))  # nomes de estudo e de fonte vêm de fora: nada vira fórmula
     return path
 
 

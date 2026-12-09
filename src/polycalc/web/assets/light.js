@@ -7,7 +7,7 @@ import { fmtNumber, legend, xyChart } from "./charts.js";
 import { AM15G_CITATION, am15gPoints } from "./am15g.js";
 import { BAND_NAMES, DEFAULT_CUTS, DEFAULT_WINDOW, bandsOf, checkSettings, fmt1, gridOf, metricsOf, parseSpectra, resample,
   scaleForPlot, syntheticExamples, trapz } from "./lightmath.js";
-import { h, helpTip, mount, toast } from "./ui.js";
+import { h, helpTip, mount, spreadsheetSafe, toast } from "./ui.js";
 
 const COLORS = 6;
 const cls = (i) => `series-${(i % COLORS) + 1}`;
@@ -37,6 +37,12 @@ export function lightModel() {   // exportado para teste: tudo o que a tela most
   const absY = lightState.abs ? resample(lightState.abs.pts, grid).y : null;
   const rows = srcs.map((s) => ({ ...s, m: metricsOf(grid, s.y, { cuts: lightState.cuts, absY }) }));
   return { grid, rows, absY, bands: bandsOf(lightState.win, lightState.cuts) };
+}
+
+// Tabela de métricas → CSV (";"). Os nomes das fontes vêm dos arquivos do usuário: nada vira fórmula na planilha.
+export function metricsCsv(t) {   // exportado para teste
+  return [...t.rows].map((r) => [...r.cells].map((c) => `"${spreadsheetSafe(c.textContent.replace(" ▲ maior", "").trim())
+    .replace(/"/g, '""')}"`).join(";")).join("\n");
 }
 
 export function viewLight(app) {
@@ -153,7 +159,7 @@ export function viewLight(app) {
   function exportCsv() {
     const t = document.getElementById("light-metrics");
     if (!t) { toast("Nada para exportar ainda."); return; }
-    const csv = [...t.rows].map((r) => [...r.cells].map((c) => `"${c.textContent.replace(" ▲ maior", "").trim().replace(/"/g, '""')}"`).join(";")).join("\n");
+    const csv = metricsCsv(t);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
     a.download = "metricas-fontes-de-luz.csv";

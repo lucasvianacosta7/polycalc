@@ -245,4 +245,20 @@ await settle(); await settle();
 out.answer.p3ht = items();
 out.answer.note = find(card(), (e) => e.tagName === "p" && e.textContent.startsWith("Níveis do")).map((e) => e.textContent);
 out.answer.chart = find(card(), (e) => e.tagName === "svg").length;
+
+// Tabela baixada do cartão: nome de polímero inventado que a planilha abriria como fórmula sai com o prefixo '.
+const blobs = [];
+URL.createObjectURL = (b) => { blobs.push(b); return "blob:teste"; };
+URL.revokeObjectURL = () => {};
+document.body = new Element("body");
+Element.prototype.click = function () {};
+Element.prototype.remove = function () {};
+const HOSTIL = '=HYPERLINK("x")';
+SC = { ...SCENARIOS.fora, polymers: [HOSTIL], coverage: { 1: [HOSTIL] }, names: { 1: [HOSTIL] },
+  levels: () => [{ polymer: HOSTIL, variant: "truncated", experimental: {}, series: [level(-5, -2)] }] };
+const fx = new Element("div");
+await tabAnalysis({ uid: "PRJ-TESTE-6" }, fx);
+await settle(); await settle();
+find(fx, (e) => e.tagName === "button" && e.textContent === "Baixar tabela (CSV)")[0].fire("click");
+out.answer.csv = blobs.length ? (await blobs[0].text()).replace(/^\ufeff/, "").split("\n") : null;
 console.log(JSON.stringify(out));

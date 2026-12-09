@@ -574,6 +574,9 @@ def test_leigo_r1_item5_answer_card(ux2_screen):
     assert ans["p3ht"][1].startswith("HOMO-5,50 eV") and ans["note"] == ["Níveis do TD-DFT teste/base (orbitais)."]
     assert ans["chart"] == 1
     assert "ultravioleta" in ans["p3ht"][0] and "esta cadeia de" in ans["p3ht"][0]   # 300 nm: fora do visível
+    # CSV baixado: nome inventado que viraria fórmula na planilha ganha o prefixo '; números, mesmo negativos, não
+    assert ans["csv"][0] == "polimero,n_unidades,grandeza,valor,unidade,metodo"
+    assert ans["csv"][2] == '"\'=HYPERLINK(""x"")","1","−IP (HOMO)","-5","eV","xTB"'
 
 
 def test_leigo_r1_png_uses_data_url_allowed_by_the_csp():

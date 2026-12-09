@@ -9,7 +9,8 @@ const web = process.argv[2];
 const url = (f) => pathToFileURL(path.join(web, "assets", f)).href;
 const M = await import(url("lightmath.js"));
 const A = await import(url("am15g.js"));
-const { lightModel, lightState } = await import(url("light.js"));
+const { lightModel, lightState, metricsCsv } = await import(url("light.js"));
+const { spreadsheetSafe } = await import(url("ui.js"));
 
 const g = (x, mu, sg, a = 1) => a * Math.exp(-0.5 * ((x - mu) / sg) ** 2);
 const rows = (f, from = 380, to = 780, step = 2) => { const out = []; for (let x = from; x <= to; x += step) out.push([x, f(x)]); return out; };
@@ -76,4 +77,8 @@ const t0 = Date.now(); const wide = lightModel(); const modelMs = Date.now() - t
 lightState.win = [380, 780];
 const settings = { badOrder: bad.problem, outOfAm: bad2.problem, ok: M.checkSettings([380, 780], [500, 580]) };
 
-console.log(JSON.stringify({ wideRows: wide.rows.length, modelMs, am, amWin, metrics, parsing, modelOut, settings, bands: M.bandsOf([380, 780], [500, 580]) }));
+// Exportação: nomes de fonte inventados que a planilha abriria como fórmula; números, mesmo negativos, ficam iguais.
+const fakeTable = { rows: [["Fonte", '=HYPERLINK("x")', "@soma", "-2+3", "  =x", "LED azul"], ["Pico (nm)", "450", "-1,5", "2e-3", "—", "1 ▲ maior"]]
+  .map((cells) => ({ cells: cells.map((textContent) => ({ textContent })) })) };
+const exportCsv = { csv: metricsCsv(fakeTable), safe: ["-1.5", "+2", "1e-3", "-", "-x", "\rx", "\tx", "=1", "abc", -4, 7].map(spreadsheetSafe) };
+console.log(JSON.stringify({ exportCsv, wideRows: wide.rows.length, modelMs, am, amWin, metrics, parsing, modelOut, settings, bands: M.bandsOf([380, 780], [500, 580]) }));

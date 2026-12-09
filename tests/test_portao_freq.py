@@ -500,7 +500,8 @@ def test_manifest_lists_the_count_and_character(tmp_path):
     out = write_calc_manifest(tmp_path / "pkg", default_config(), {"A_N1": "OLIG-X"})
     row = next(r for r in csv.DictReader(out.open(encoding="utf-8")) if r["etapa"] == "xtb")
     assert row["imaginarias_alem_da_tolerancia"] == "1" and row["portao_passou"] == "False"
-    assert row["carater_modos_imaginarios"].startswith("-45,1 cm⁻¹: rotação de metila")
+    # começa com "-" e não é número: a planilha leria como fórmula, por isso o prefixo '
+    assert row["carater_modos_imaginarios"].startswith("'-45,1 cm⁻¹: rotação de metila")
 
 
 def test_only_carbons_with_three_hydrogens_and_four_bonds_are_methyl():

@@ -523,6 +523,12 @@ export async function downloadSvgAsPng(svg, filename, { scale = 2 } = {}) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
   downloadBlob(blob, filename);
 }
+// Célula de CSV: texto que a planilha abriria como fórmula (começa com = + - @, tabulação ou retorno) ganha o prefixo ';
+// números, mesmo em texto ("-1,5", "2e-3"), ficam como estão.
+export function spreadsheetSafe(c) {
+  const t = String(c);
+  return /^[=+\-@\t\r]/.test(t) && !/^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$/.test(t) ? `'${t}` : t;
+}
 export function downloadBlob(blob, filename) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
