@@ -1516,7 +1516,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                         gmeta["ok"] = False
                         meta["geometry_check"] = gmeta
                         run_obj.run_metadata = meta
-                        set_labels.attach(s, run_obj, f"{SERIES_BOND_LABEL} ({sid})", [it["run_uid"] for it in items])
+                        set_labels.attach(s, run_obj, f"{SERIES_BOND_LABEL}, etapa {sid}", [it["run_uid"] for it in items])
                         if run_obj.status == "completed":
                             run_obj.status = "completed_with_warnings"
                             problems += 1

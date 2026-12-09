@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 from ..db import CalculationRun, Oligomer
 
 KEY = "set_labels"
-STALE = ("O rótulo \"{label}\" foi calculado contra outro conjunto de comparação ({itens}); o conjunto mudou "
-         "depois. Recalcule (importe a série de novo) antes de usar o rótulo.")
+STALE = ("O alerta \"{label}\" foi calculado com {itens} da série, e a série mudou depois. "
+         "Importe a série de novo para refazer a comparação antes de confiar nesse alerta.")
 
 
 def _count(n: int) -> str:

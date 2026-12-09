@@ -476,7 +476,7 @@ def test_series_label_keeps_the_compared_items_and_is_marked_when_the_set_change
     from polycalc.services import set_labels
 
     db, settings, imported, _ = _imported_series_with_bond_alert(tmp_path)
-    label = f"{P.SERIES_BOND_LABEL} (xtb)"
+    label = f"{P.SERIES_BOND_LABEL}, etapa xtb"
 
     def suspect():
         runs = s.scalars(select(CalculationRun).where(CalculationRun.uid.in_(imported["imported"]))).all()
@@ -511,7 +511,9 @@ def test_series_label_keeps_the_compared_items_and_is_marked_when_the_set_change
         entry = by_n[2].run_metadata[set_labels.KEY][0]
         assert entry["recalcular"] is True and entry["itens"] == uids, "a lista dos itens usados fica"
         stale = set_labels.STALE.format(label=label, itens="2 cálculos")
-        assert f'O rótulo "{label}" foi calculado contra outro conjunto de comparação (2 cálculos)' in stale
+        assert stale == (f'O alerta "{label}" foi calculado com 2 cálculos da série, e a série mudou depois. '
+                         "Importe a série de novo para refazer a comparação antes de confiar nesse alerta.")
+        assert "com 1 cálculo da série" in set_labels.STALE.format(label=label, itens=set_labels._count(1))
         assert by_n[2].warnings == [*before, stale] and by_n[2].status == "completed_with_warnings"
         store(1, _xtb_result())
         assert suspect()[2].warnings.count(stale) == 1, "marcado uma vez: o aviso não se repete"
