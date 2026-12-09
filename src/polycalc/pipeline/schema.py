@@ -236,9 +236,19 @@ STAGES: list[dict] = [
             p("swap_energy_tol_kcal", "Troca de geometria: tolerância de energia (kcal/mol)", "number", 0.0, "sugestão",
               # passo de 0,0001 kcal/mol: a tolerância fica na escala da precisão do otimizador
               min=0, max=100, step=0.0001, advanced=True,
-              help="Só age com modo imaginário e reotimização. A geometria nova só fica se mantiver as ligações, "
-                   "sem torção entre anéis trocando de lado e com energia até este valor acima (0: igual ou menor). Se uma "
-                   "conferência falhar, fica a anterior e a etapa espera a sua decisão." + XTB_IMAG_ONLY),
+              help="Só age com reotimização. A geometria nova só fica se mantiver as ligações, sem torção entre anéis "
+                   "trocando de lado e com energia até este valor acima (ou o critério de energia do otimizador, se "
+                   "maior). Se uma falhar, fica a anterior e a etapa espera a sua decisão." + XTB_IMAG_ONLY),
+            p("swap_dihedral_band_deg", "Troca de geometria: faixa indefinida perto de 90° (graus)", "number", 0.0,
+              "sugestão", min=0, max=45, step=0.1, advanced=True,
+              help="Só age com reotimização. Torção entre anéis a menos deste valor de 90°, antes ou depois, fica sem "
+                   "lado (nem syn nem anti): não conta como troca de lado e vira aviso. 0: sem faixa (de 89° para 91° "
+                   "conta como troca)." + XTB_IMAG_ONLY),
+            p("displaced_rmsd_min_A", "Reotimização deslocada: RMSD mínimo (Å)", "number", 0.01, "sugestão", min=0,
+              max=1, step=0.001, advanced=True,
+              help="Só age com reotimização. Avisa se o RMSD entre a partida deslocada e o fim ficar abaixo deste "
+                   "valor (a otimização quase não andou) ou se o fim voltar à geometria de antes. Os RMSD ficam sempre "
+                   "no registro; 0 desliga o aviso." + XTB_IMAG_ONLY),
             p("quad_centered", "Quadrupolo na geometria centrada", "toggle", True, "sugestão",
               show_if={"method": ["gfn2", "gxtb_tblite"]},
               help="Já vem ligado; não precisa mexer. Não muda geometria, espectro, HOMO, LUMO nem gap: refaz dipolo e "

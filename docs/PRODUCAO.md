@@ -107,9 +107,12 @@ script só de biblioteca padrão do Python 3 (`pipeline/swap_guard.py`):
 
 1. mesmas ligações, na mesma ordem de átomos (distância até 1,3 × a soma dos raios covalentes, o fator do RDKit);
 2. cada ligação simples entre dois anéis fica no mesmo quadrante do diedro, syn (|φ| ≤ 90°) ou anti (|φ| > 90°);
-   passar de 170° a −170° não é troca;
-3. a última `TOTAL ENERGY` da saída nova não passa a anterior por mais que `swap_energy_tol_kcal` (kcal/mol,
-   avançado; padrão 0).
+   passar de 170° a −170° não é troca. Com `swap_dihedral_band_deg` (graus, avançado; padrão 0, sem faixa), um diedro
+   a menos desse valor de 90°, antes ou depois, fica "indefinido": não conta como troca e sai como aviso
+   (`dihedrals_undefined`);
+3. a última `TOTAL ENERGY` da saída nova não passa a anterior por mais que a faixa de empate: `swap_energy_tol_kcal`
+   (kcal/mol, avançado; padrão 0) ou, se for maior, o critério de energia do otimizador (`energy convergence` das
+   duas saídas do xtb; `econv_kcal` e `tie_kcal` no registro).
 
 O resultado fica em `.polycalc_swap` (`chave=valor`). Se uma conferência falhar (ou não der para conferir, por
 exemplo sem `python3` no computador de cálculo), a geometria anterior volta, a nova fica em `troca_recusada/`, a etapa
@@ -117,6 +120,13 @@ falha com `POLYCALC_SWAP_REJECT` em `polycalc_swap.log` e o diagnóstico oferece
 é seguir com a geometria anterior. Tudo o que roda nela (a própria etapa e as que partem dela) sai marcado como
 provisório: aviso no cálculo, `geometry_provisional` nos metadados e na planilha de proveniência da exportação e
 `geometria_provisoria` no manifesto. A marca some quando a etapa roda de novo e a troca é aceita.
+
+**Reotimização deslocada, andou?** Sempre que o `hess2` roda, o portão C compara a partida deslocada
+(`hess/xtbhess.xyz`, que agora volta do computador de cálculo) com o fim (`hess2/xtbopt.xyz`) e as duas com a
+geometria de antes (`hess/xtbopt.xyz`): RMSD depois do melhor alinhamento, em `checks.displaced_reopt`. Abaixo de
+`displaced_rmsd_min_A` (Å, avançado; padrão 0,01, o mesmo de "mesma geometria" das geometrias salvas; 0 desliga) o
+cálculo sai com aviso: a otimização praticamente não andou da partida (superfície plana no nível do critério do
+otimizador) ou voltou para a geometria de antes. O limiar vai no `run.sh` (`.polycalc_displaced`).
 
 **Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
 do .zip (em `pipelines/retornos/`, dentro da pasta de dados) ou a outra pasta que você indicou. O
