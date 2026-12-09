@@ -15,6 +15,7 @@ import csv
 import json
 import math
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -119,7 +120,7 @@ def test_higher_energy_alone_rejects_and_the_tolerance_decides(tmp_path):
     code, rec = _guard(tmp_path, toluene_like(), toluene_like(), e_old=-10.0, e_new=-9.99)
     assert code == 1 and (rec["connectivity"], rec["dihedrals"], rec["energy"]) == ("ok", "ok", "fail")
     assert float(rec["delta_kcal"]) == pytest.approx(0.01 * 627.509474, abs=1e-4)
-    assert rec["failed"] == "energia: a nova é 6.2751 kcal/mol mais alta (tolerância 0 kcal/mol)"
+    assert rec["failed"] == "energia: a nova é 6.2751 kcal/mol mais alta, com tolerância 0 kcal/mol"
     assert _guard(tmp_path, toluene_like(), toluene_like(), e_old=-10.0, e_new=-9.99, tol=6.3)[0] == 0
     assert _guard(tmp_path, toluene_like(), toluene_like(), e_old=-10.0, e_new=-9.99, tol=6.2)[0] == 1, \
         "logo acima da tolerância já reprova"
@@ -202,6 +203,7 @@ def test_each_guard_alone_keeps_the_old_geometry_and_asks_for_a_decision(tmp_pat
     assert (stage / "xtbopt.xyz").read_text() == old, "a troca não aconteceu"
     if case != "energia":
         assert (stage / "troca_recusada" / "xtbopt.xyz").read_text() != old, "a nova fica para conferir"
+    assert (stage / "troca_recusada" / "xtb.err").exists(), "o stderr da reotimização recusada fica com ela"
     assert (stage / ".polycalc_hessian").read_text().strip() == "imaginary"
     assert (stage / ".polycalc_status").read_text().strip() == "failed", stdout
     assert (root / "A_N1" / "02_next" / ".polycalc_status").read_text().strip() == "skipped"
@@ -216,6 +218,7 @@ def test_each_guard_alone_keeps_the_old_geometry_and_asks_for_a_decision(tmp_pat
     found = D.diagnose(root, default_config())
     assert [(d.rule, d.stage, d.auto) for d in found] == [("swap_reject", "xtb", False)], "a troca, não o portão"
     assert SAYS[case] in found[0].evidence, "o diagnóstico diz qual conferência falhou"
+    assert found[0].fix.startswith("A linha acima diz qual conferência falhou"), "a evidência fica acima do texto"
     assert service._rejected_gate(stage) is not None, "a liberação à mão vale para a troca recusada"
     checked = gates.gate_xtb(stage, {}, {})
     assert any(f.startswith("troca de geometria recusada (") and SAYS[case] in f for f in checked["failures"])
@@ -267,7 +270,7 @@ def test_release_keeps_the_old_geometry_and_marks_it_provisional(tmp_path, tol, 
     assert sum(REASON in w for w in gate["warnings"]) == 1, "o motivo aparece uma vez"
     cfg = default_config()
     mark = service.provisional_geometry(root, "A_N1", "xtb", cfg)
-    assert mark and mark.startswith("geometria anterior a uma troca recusada em 01_xtb (energia: a nova é")
+    assert mark and mark.startswith("geometria anterior a uma troca recusada na etapa “Otimização xTB” (energia: a nova é")
 
 
 # --------------------------------------------------------------------------- a marca de provisório
@@ -286,7 +289,7 @@ def test_stages_downstream_of_the_old_geometry_are_provisional(tmp_path):
     assert on_xtb, "o padrão tem etapas que partem da geometria do xTB"
     _swap_file(tmp_path / "A_N1" / "01_xtb")
     for sid in on_xtb:
-        assert "troca recusada em 01_xtb (energia: fictícia)" in service.provisional_geometry(tmp_path, "A_N1", sid, cfg)
+        assert "troca recusada na etapa “Otimização xTB” (energia: fictícia)" in service.provisional_geometry(tmp_path, "A_N1", sid, cfg)
     assert service.provisional_geometry(tmp_path, "A_N1", "scan", cfg) is None, "o scan parte do campo de força"
     assert service.provisional_geometry(tmp_path, "A_N1", "ff", cfg) is None
     _swap_file(tmp_path / "A_N1" / "01_xtb", verdict="accept")
@@ -310,7 +313,7 @@ def test_manifest_marks_the_xtb_and_what_used_its_geometry(tmp_path):
     (tmp_path / "A_N1" / "00_ff").mkdir()
     rows = list(csv.DictReader(service.write_calc_manifest(tmp_path, cfg, {"A_N1": "x"}).open(encoding="utf-8")))
     mark = {r["etapa"]: r["geometria_provisoria"] for r in rows}
-    assert mark["xtb"].startswith("geometria anterior a uma troca recusada em 01_xtb")
+    assert mark["xtb"].startswith("geometria anterior a uma troca recusada na etapa “Otimização xTB”")
     assert mark["dft"] == mark["xtb"] and mark["ff"] == ""
     assert next(r for r in rows if r["etapa"] == "xtb")["liberacao_manual_motivo"] == REASON
 
@@ -368,16 +371,21 @@ def test_import_and_export_carry_the_provisional_mark(tmp_path):
         runs = {r.module: r for r in s.scalars(select(CalculationRun).where(CalculationRun.uid.in_(imported["imported"])))}
         downstream = runs["stda"]
         assert downstream.run_metadata["geometry_provisional"].startswith("geometria anterior a uma troca recusada")
-        assert any(w.startswith("Resultado provisório: geometria anterior a uma troca recusada em 01_xtb")
+        assert any(w.startswith("Resultado provisório: geometria anterior a uma troca recusada na etapa “Otimização xTB”")
+                   and w.endswith("Não use como definitivo sem refazer numa geometria nova.")
                    for w in downstream.warnings or [])
         run = runs["xtb"]
         assert not any(w.startswith("Resultado provisório") for w in run.warnings or []), "na própria etapa, o portão avisa"
-        assert run.run_metadata["geometry_provisional"].startswith("geometria anterior a uma troca recusada em 01_xtb")
+        assert run.run_metadata["geometry_provisional"].startswith("geometria anterior a uma troca recusada na etapa “Otimização xTB”")
         assert any("Os resultados na geometria anterior são provisórios" in w for w in run.warnings or [])
         built = datasets.build_dataset(s, project_uid, {"mode": "oligomer", "modules": [{"module": "xtb"}]})
     prov = built["provenance"]
-    assert prov["geometry_provisional"].iloc[0].startswith("geometria anterior a uma troca recusada em 01_xtb")
+    assert prov["geometry_provisional"].iloc[0].startswith("geometria anterior a uma troca recusada na etapa “Otimização xTB”")
     assert prov["geometry_release_reason"].iloc[0] == REASON
+    (stage / "polycalc_swap.log").write_text("POLYCALC_SWAP_REJECT: troca de geometria recusada: energia: fictícia.\n")
+    (stage / ".polycalc_status").write_text("failed\n")
+    item = next(d for d in service.diagnosis(db, settings, pipe["uid"])["diagnoses"] if d["rule"] == "swap_reject")
+    assert item["releasable"] and item["fix"].endswith(service.SWAP_RELEASE_HINT), "aponta o formulário da troca"
 
 
 def test_remote_fetch_brings_the_swap_record_and_its_log():
@@ -388,11 +396,29 @@ def test_remote_fetch_brings_the_swap_record_and_its_log():
 
 
 def test_guard_script_keeps_to_old_python_grammar():
-    """O script roda no python3 do computador de cálculo, que pode ser antigo: nada de sintaxe nova nem math.dist."""
+    """O script roda no python3 do computador de cálculo, que pode ser antigo. O ``ast`` só confere a gramática de 3.7
+    para cima; as buscas pegam o que mais costuma quebrar no 3.6 (f-string e ``math.dist``)."""
     import ast
 
     ast.parse(SWAP_GUARD_PY, feature_version=(3, 7))
-    assert "math.dist(" not in SWAP_GUARD_PY and "print(f" not in SWAP_GUARD_PY
+    assert "math.dist(" not in SWAP_GUARD_PY and not re.search(r"\bf[\"']", SWAP_GUARD_PY), "sem f-string"
+
+
+def test_guard_writes_utf8_whatever_the_locale(tmp_path):
+    """Python 3.6 com LANG=C escreve ASCII no stdout: o motivo com acento não pode se perder."""
+    _guard(tmp_path, toluene_like(), methyl_pulled_off())  # grava os quatro arquivos
+    args = [str(tmp_path / f) for f in ("old.xyz", "old.out", "new.xyz", "new.out")]
+    out = subprocess.run([sys.executable, "-", *args, "0"], input=SWAP_GUARD_PY.encode("utf-8"), capture_output=True,
+                         timeout=60, env={**os.environ, "PYTHONIOENCODING": "ascii", "LC_ALL": "C", "LANG": "C"})
+    assert not out.stderr, out.stderr
+    assert "failed=conectividade (ligação rompida 1-7)" in out.stdout.decode("utf-8").splitlines()
+
+
+def test_cluster_python_runs_isolated():
+    """``python3 -I``: um re.py ou math.py na pasta da etapa não entra no lugar da biblioteca padrão."""
+    prm = {**default_config()["stages"]["xtb"]["params"], "method": "gfn2", "hessian_max_n": 4, "quad_centered": True}
+    script = inputs.xtb_stage_script(prm)
+    assert script.count("python3 -I - ") == 2 and "python3 - " not in script
 
 
 def test_wall_time_does_not_count_the_copy_of_the_old_geometry(tmp_path):
@@ -404,3 +430,30 @@ def test_wall_time_does_not_count_the_copy_of_the_old_geometry(tmp_path):
     (stage / "geometria_anterior" / "xtb.out").write_text(wall)
     (stage / "troca_recusada" / "xtb.out").write_text(wall)
     assert gates.gate_xtb(stage, {}, {})["checks"]["walltime_s"] == 20.0, "a reotimização recusada conta; a cópia não"
+
+
+@requires_bash
+def test_resubmission_without_the_hessian_forgets_the_old_rejected_swap(tmp_path):
+    """Recusa e, depois, reenvio sem hessiana (N acima do limite): o registro antigo não reprova a geometria nova."""
+    root, _ = _swap_package(tmp_path, "energia")
+    stage = root / "A_N1" / "01_xtb"
+    assert gates.rejected_swap(stage)
+    prm = {**default_config()["stages"]["xtb"]["params"], "hessian_max_n": 1, "vipea": False, "quad_centered": False,
+           "max_restarts": 1}
+    run_sh = (root / "run.sh").read_text()
+    start, end = run_sh.index("stage_xtb() {\n"), run_sh.index("\n}\nstage_next() {") + 3
+    (root / "run.sh").write_text(run_sh[:start] + "stage_xtb() {\n" + inputs._indent_stage(inputs.xtb_stage_script(prm))
+                                 + "\n}\n" + run_sh[end:])
+    for item in ("01_xtb", "02_next"):
+        (root / "A_N1" / item / ".polycalc_status").unlink()
+    out = subprocess.run(["bash", str(root / "run.sh")], capture_output=True, text=True, check=True,
+                         env={**os.environ, "XTB": str(tmp_path / "fake" / "xtb"), "FAKE_DIR": str(tmp_path / "fake")})
+    assert (stage / ".polycalc_status").read_text().strip() == "completed", out.stdout
+    assert not any((stage / name).exists() for name in (".polycalc_swap", "geometria_anterior", "troca_recusada"))
+    assert gates.rejected_swap(stage) is None and service.provisional_geometry(root, "A_N1", "xtb", default_config()) is None
+    assert not any("troca" in f for f in gates.gate_xtb(stage, {}, {})["failures"])
+
+
+def test_gxtb_also_forgets_an_old_swap_record():
+    prm = {**default_config()["stages"]["xtb"]["params"], "method": "gxtb"}
+    assert "rm -rf geometria_anterior troca_recusada; rm -f .polycalc_swap" in inputs.xtb_stage_script(prm)

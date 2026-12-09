@@ -131,7 +131,7 @@ RULES: tuple[Rule, ...] = (
          "Depois da reotimização a partir da geometria distorcida, a geometria nova não passou numa das conferências "
          "(mesmas ligações, torções entre anéis do mesmo lado, energia final não mais alta que a anterior). Ela não "
          "substituiu a anterior: a etapa parou na geometria anterior, e a nova ficou na pasta troca_recusada para conferir.",
-         "A linha abaixo diz qual conferência falhou. Reenviar sem mudar nada dá o mesmo resultado. O que rodar na "
+         "A linha acima diz qual conferência falhou. Reenviar sem mudar nada dá o mesmo resultado. O que rodar na "
          "geometria anterior sai marcado como provisório até ser refeito numa geometria nova.", False, ("xtb",)),
     # Sem frequências na saída: o programa parou antes. Quando outra regra explica a parada (memória, SCF, SCC), ela vale.
     Rule("freq_missing", "Frequências não gravadas", "otimizacao",

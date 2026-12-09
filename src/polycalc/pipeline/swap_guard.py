@@ -6,15 +6,18 @@ partir dela. A geometria nova só substitui a anterior se as três conferências
 1. **Conectividade**: o mesmo grafo de ligações, na mesma ordem de átomos. Ligação = distância até ``BOND_FACTOR`` ×
    a soma dos raios covalentes (o fator padrão do RDKit, o mesmo do portão C).
 2. **Diedros entre anéis**: cada ligação simples entre dois anéis (ligação fora de anel com as duas pontas em anel)
-   continua no mesmo quadrante, ``syn`` (|φ| ≤ 90°) ou ``anti`` (|φ| > 90°), a mesma convenção de
+   continua do mesmo lado, ``syn`` (|φ| ≤ 90°) ou ``anti`` (|φ| > 90°), a mesma convenção de
    ``chem.geometry_check``. Passar de 179° para −179° não é troca: os dois são ``anti``. O diedro usa, de cada lado, o
-   vizinho de menor índice dentro do anel, o mesmo nas duas geometrias.
+   vizinho de menor índice dentro do anel, o mesmo nas duas geometrias. Não há faixa em torno de 90°: um diedro quase
+   perpendicular que passa de 89° a 91° conta como troca de lado (recusa segura, que só pede a decisão à mão).
 3. **Energia**: a última ``TOTAL ENERGY`` da saída nova não passa a da anterior por mais que a tolerância (kcal/mol,
    parâmetro da etapa; padrão neutro 0).
 
 Se uma falhar (ou não der para conferir), a troca não acontece: a etapa volta para a geometria anterior e para,
-esperando a decisão do pesquisador. O script roda no computador de cálculo, só com a biblioteca padrão do Python 3,
-e grava ``chave=valor`` (``.polycalc_swap``); sai com 0 quando a troca vale.
+esperando a decisão do pesquisador. Elemento fora da tabela de raios (metais de transição, por exemplo) cai em "não
+deu para conferir": a troca é sempre recusada. O script roda no computador de cálculo, só com a biblioteca padrão
+(escrito para Python 3.6 ou mais novo, chamado com ``python3 -I``), e grava ``chave=valor`` em UTF-8
+(``.polycalc_swap``) seja qual for o locale; sai com 0 quando a troca vale.
 """
 
 from __future__ import annotations
@@ -44,6 +47,12 @@ R = {"H": 0.31, "Li": 1.28, "Be": 0.96, "B": 0.84, "C": 0.76, "N": 0.71, "O": 0.
      "Ga": 1.22, "Ge": 1.20, "As": 1.19, "Se": 1.20, "Br": 1.20, "Sn": 1.39, "Sb": 1.39, "Te": 1.38, "I": 1.39}
 BOND_FACTOR = 1.3
 EH_KCAL = 627.509474
+
+
+def emit(line):
+    # UTF-8 seja qual for o locale (Python 3.6 com LANG=C usaria ASCII e perderia o motivo com acento)
+    sys.stdout.buffer.write((line + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 def read_xyz(path):
@@ -183,20 +192,20 @@ def main(old_xyz, old_out, new_xyz, new_out, tol):
         too_high = delta > tol
         out["energy"] = "fail" if too_high else "ok"
         if too_high:
-            failed.append("energia: a nova é %.4f kcal/mol mais alta (tolerância %g kcal/mol)" % (delta, tol))
+            failed.append("energia: a nova é %.4f kcal/mol mais alta, com tolerância %g kcal/mol" % (delta, tol))
     out["verdict"] = "reject" if failed else "accept"
     if failed:
         out["failed"] = "; ".join(failed)
     for key, value in out.items():
-        print("%s=%s" % (key, str(value).replace("\n", " ")))
+        emit("%s=%s" % (key, str(value).replace("\n", " ")))
     return 1 if failed else 0
 
 
 try:
     code = main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5]))
 except Exception as exc:  # qualquer surpresa recusa a troca, com o motivo
-    print("verdict=reject")
-    print("failed=não deu para conferir (%s: %s)" % (type(exc).__name__, str(exc).replace("\n", " ")))
+    emit("verdict=reject")
+    emit("failed=não deu para conferir (%s: %s)" % (type(exc).__name__, str(exc).replace("\n", " ")))
     code = 1
 sys.exit(code)
 '''

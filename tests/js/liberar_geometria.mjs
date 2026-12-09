@@ -1,6 +1,7 @@
 // Liberação à mão de uma geometria reprovada no portão de frequências: formulário do diagnóstico num DOM mínimo,
 // com API falsa de dados FICTÍCIOS. O botão só acende com motivo escrito; o pedido leva oligômero, etapa e motivo.
 // Uso: node liberar_geometria.mjs <pasta web/assets> [modo] [origem[:empty]]  → imprime um JSON com o que a tela fez.
+// Com RULE=swap_reject no ambiente, a geometria liberável é a de uma troca recusada (texto próprio do formulário).
 // Com origem (modo pacote: package, zip, folder, gone), só conta formulários e diz o aviso de qual pasta foi lida.
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -47,7 +48,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 const posts = [];
 const ITEM = (rule, extra) => ({ rule, auto: false, title: "Geometria reprovada", mol_dir: "MOL_FICT_N1", stage: "xtb",
   file: "01_xtb/polycalc_freq.log", explanation: "x", evidence: "POLYCALC_FREQ_REJECT", fix: "y", manual: [], ...extra });
-const DIAG = { diagnoses: [ITEM("freq_reject", { releasable: true }), ITEM("freq_reject", { mol_dir: "MOL_FICT_N2", releasable: false }),
+const DIAG = { diagnoses: [ITEM(process.env.RULE || "freq_reject", { releasable: true }), ITEM("freq_reject", { mol_dir: "MOL_FICT_N2", releasable: false }),
   ITEM("scf", { auto: true })], plan: { fixed: [], manual: [], changes: [] }, auto_fix: false, auto_left: 0, corrections: [] };
 const [sourceArg, emptyArg] = (process.argv[4] || "").split(":");
 if (sourceArg) DIAG.source = sourceArg;
@@ -94,6 +95,9 @@ out.textarea = { id: area.getAttribute("id"), maxlength: area.getAttribute("maxl
   label: label.textContent, labelFor: label.getAttribute("for"), undo: host.textContent.includes("Não há como desfazer") };
 out.hint = { start: hintOf() };
 out.summary = find(host, (e) => e.tagName === "summary").map((e) => e.textContent);
+out.placeholder = area.getAttribute("placeholder");
+out.intro = find(host, (e) => e.tagName === "details").flatMap((d) => d.childNodes)
+  .filter((e) => e.tagName === "p" && e.className === "small").map((e) => e.textContent);
 out.disabled = { start: button.disabled };
 area.value = "   curto   ";
 await area.fire("input");

@@ -1444,7 +1444,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 if provisional:
                     parsed.metadata["geometry_provisional"] = provisional
                     if gates.rejected_swap(folder) is None:  # na própria etapa, o portão C já avisa
-                        parsed.warnings.append(f"Resultado provisório: {provisional}. Refaça na geometria nova.")
+                        parsed.warnings.append(f"Resultado provisório: {provisional}. Não use como definitivo sem refazer "
+                                               "numa geometria nova.")
                 params = {"pipeline": uid, **config["stages"][sid]["params"]}
                 if method_override:
                     params["method"] = method_override
@@ -2204,7 +2205,7 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
         if d.rule in ("freq_reject", "swap_reject") and d.mol_dir and d.stage in RELEASE_STAGES:
             item["releasable"] = _rejected_gate(root / d.mol_dir / inputs.STAGE_DIRS[d.stage]) is not None
             if item["releasable"]:  # o texto só aponta o formulário quando ele aparece
-                item["fix"] = f"{item['fix']} {RELEASE_HINT}"
+                item["fix"] = f"{item['fix']} {SWAP_RELEASE_HINT if d.rule == 'swap_reject' else RELEASE_HINT}"
         # Trechos dos manuais: as linhas de erro (em inglês, como nos manuais) pesam mais que o título.
         evidence = "\n".join(str(d.evidence).splitlines()[-8:])
         item["manual"] = excerpts_for(settings.home, d.stage, f"{evidence}\n{d.rule.replace('_', ' ')}",
@@ -2361,9 +2362,14 @@ def provisional_geometry(root: Path, mol_dir: str, sid: str, config: dict) -> st
         seen.add(cur)
         why = gates.rejected_swap(root / mol_dir / inputs.STAGE_DIRS[cur])
         if why:
-            return f"geometria anterior a uma troca recusada em {inputs.STAGE_DIRS[cur]} ({why})"
+            return f"geometria anterior a uma troca recusada na etapa “{_stage_title(cur)}” ({why})"
         cur = by_dir.get(deps.get(cur, ""))
     return None
+
+
+def _stage_title(sid: str) -> str:
+    """Nome da etapa como na tela (o título do esquema), não o da pasta."""
+    return next((str(s["title"]) for s in STAGES if s.get("id") == sid), sid)
 
 
 RELEASE_STAGES = ("xtb", "dft")
@@ -2373,6 +2379,8 @@ RELEASE_REASON_MAX = 500
 
 RELEASE_HINT = ("Se o protocolo mantém esta geometria de propósito, use “Liberar esta geometria mesmo assim”, logo "
                 "abaixo, e escreva o motivo.")
+SWAP_RELEASE_HINT = ("Se o protocolo aceita seguir com a geometria anterior, use “Seguir com a geometria anterior mesmo "
+                     "assim”, logo abaixo, e escreva o motivo.")
 
 
 def _release_body(reason: str, mode: str, skipped: int, attempt: str) -> str:
