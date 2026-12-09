@@ -72,7 +72,15 @@ def test_parser_stores_the_record_and_warns_on_restart(tmp_path):
     warning = next(w for w in r.warnings if "reiniciou o SCF" in w)
     assert "−0,050000 Eh" in warning and "antes −100,000000 Eh" in warning and "depois −100,010000 Eh" in warning
     assert "Δ −6,28 kcal/mol: o reinício achou uma solução mais baixa" in warning and "sem conferir esses números" in warning
-    assert "-" not in warning.split("SCF:", 1)[1], "sinal menos tipográfico nos números" and "⟨S²⟩ 0,7500" in warning and orca.BROKEN_SYMMETRY in warning
+    assert "-" not in warning.split("SCF:", 1)[1], "sinal menos tipográfico nos números"
+    assert "⟨S²⟩ final 0,7500" in warning and orca.BROKEN_SYMMETRY in warning
+
+
+def test_restart_to_a_higher_energy_does_not_say_lower(tmp_path):
+    out = tmp_path / "dft.out"
+    out.write_text(RESTART_OUT.replace(_scf_total(-100.01), _scf_total(-99.99)))
+    warning = next(w for w in orca.parse_orca_dft(out).warnings if "reiniciou o SCF" in w)
+    assert "Δ 6,28 kcal/mol)" in warning and "mais baixa" not in warning
 
 
 def test_restart_is_seen_by_the_restart_line_or_by_a_second_analysis():
@@ -99,6 +107,14 @@ def test_after_restart_energy_stays_in_the_geometry_cycle_of_the_analysis():
     rec = orca.extract_stability(opt)
     assert rec["restarted"] is True and rec["energy_after_restart_Eh"] == pytest.approx(-100.01, abs=1e-9)
     assert rec["energy_before_restart_Eh"] == pytest.approx(-100.0, abs=1e-9)
+
+
+def test_restart_line_in_a_later_geometry_step_does_not_count():
+    """A linha de reinício só vale no ciclo de geometria da 1ª análise."""
+    opt = (ECHO.replace("UKS", "RKS") + _cycle(1) + _scf_total(-100.0) + _analysis([-0.05, 0.10], stable=False)
+           + _cycle(2) + "Restart requested: Orbitals will be transformed and reconvergence attempted\n"
+           + _scf_total(-100.2) + _rks_table(RKS) + END)
+    assert orca.extract_stability(opt)["restarted"] is False
 
 
 def test_analysis_in_a_later_geometry_step_is_not_a_restart():

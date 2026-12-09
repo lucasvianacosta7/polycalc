@@ -44,7 +44,7 @@ def test_note_names_the_broken_runs_and_the_other_kinds():
                            "(singleto cujos elétrons α e β ocupam orbitais diferentes); os outros resultados são de "
                            f"{CLOSED_SHELL} ou sem tipo registrado.")
     one = W.mixed_note([("P1", BROKEN_SYMMETRY), ("P2", BROKEN_SYMMETRY), ("Q", "irrestrita")])
-    assert "P1, P2 vêm de função" in one and "o outro resultado é de função irrestrita." in one
+    assert "P1 e P2 vêm de função" in one and "o outro resultado é de função irrestrita." in one
     many = W.mixed_note([(f"P{k}", BROKEN_SYMMETRY) for k in range(7)] + [("Q", CLOSED_SHELL)])
     assert "P0, P1, P2, P3, P4 e mais 2" in many
     assert W.mixed_note([("P1", CLOSED_SHELL), ("P2", CLOSED_SHELL)]) is None
@@ -70,7 +70,7 @@ def test_levels_parity_versus_and_convergence_warn_when_mixed():
     exp = {p: {"Eg_eV": {"mean": 3.0, "std": 0.0, "n": 1}} for p in ("P1", "P2", "P3")}
     assert "P1 (B)" in analysis.versus_experimental(RECORDS, exp, "gap", "Eg_eV", n_units=2)["wavefunction_note"]
     conv = analysis.convergence(RECORDS, "gap", "B")
-    assert "P1 N=2 (B), P1 N=3 (B)" in conv["wavefunction_note"]
+    assert "P1 N=2 (B) e P1 N=3 (B)" in conv["wavefunction_note"]
 
 
 def test_no_note_when_the_compared_runs_share_one_kind():

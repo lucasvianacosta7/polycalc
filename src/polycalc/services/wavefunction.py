@@ -37,7 +37,10 @@ def mixed_note(items: list[tuple[str, str | None]]) -> str | None:
     broken = sorted({name for name, k in items if k == BROKEN_SYMMETRY})
     others = sorted({k or "sem tipo registrado" for _, k in items if k != BROKEN_SYMMETRY})
     n_others = sum(1 for _, k in items if k != BROKEN_SYMMETRY)
-    listed = ", ".join(broken[:SHOWN]) + (f" e mais {len(broken) - SHOWN}" if len(broken) > SHOWN else "")
+    if len(broken) > SHOWN:
+        listed = ", ".join(broken[:SHOWN]) + f" e mais {len(broken) - SHOWN}"
+    else:
+        listed = " e ".join([", ".join(broken[:-1]), broken[-1]]) if len(broken) > 1 else broken[0]
     verb = "vem" if len(broken) == 1 else "vêm"
     rest = "o outro resultado é" if n_others == 1 else "os outros resultados são"
     return (f"Mistura tipos de função de onda: {listed} {verb} de função irrestrita com simetria quebrada (singleto "

@@ -376,7 +376,7 @@ def add_stability(result: ParseResult, text: str, sets: list[dict[str, list[Orbi
     result.warnings.append(
         "A análise de estabilidade achou o SCF instável e o ORCA reiniciou o SCF: menor autovalor da 1ª análise "
         f"{_fmt_eh(record['first_lowest_eigenvalue_Eh'])} Eh; energia antes {_fmt_eh(before)} Eh, depois "
-        f"{_fmt_eh(after)} Eh{delta}; ⟨S²⟩ {_fmt_eh(record['s2'], 4)}; função de onda final: "
+        f"{_fmt_eh(after)} Eh{delta}; ⟨S²⟩ final {_fmt_eh(record['s2'], 4)}; função de onda final: "
         f"{record['final_wavefunction'] or 'não lida'}. Não compare com resultado de camada fechada sem conferir esses números.")
 
 
