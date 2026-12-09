@@ -391,6 +391,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   voltam. No /home em rede, um B97-3c de 12 átomos com 16 processos levava ~30 s por iteração de SCF.
 - `module load` no script de submissão: o job roda em bash simples, sem a função `module`; agora o `/etc/profile` é
   carregado antes quando o perfil tem módulos.
+- Tempo de execução lido das saídas (wall-time do xtb, TOTAL RUN TIME do ORCA), usado pelos portões e por `envio
+  checar --saida-referencia`: uma saída com milhares de quebras de linha seguidas não trava mais a leitura (a busca
+  era quadrática), e número malformado ou com centenas de dígitos conta como "sem tempo", em vez de erro ou duração
+  infinita.
 
 ## [1.1.0] — 2026-11-30
 

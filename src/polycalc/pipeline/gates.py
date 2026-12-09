@@ -38,9 +38,17 @@ def _read(path: Path) -> str:
         return ""
 
 
+# Saída forjada não trava nem derruba a leitura: cada quebra de linha entre "total:" e "* wall-time" é um passo só
+# (linear), e os números têm teto de dígitos (sem "1.2.3" nem centenas de dígitos virando inf)
+_XTB_WALL = re.compile(r"total:(?:[ \t\r]*\n)+[ \t]*\*\s*wall-time:\s+(\d{1,9}) d,\s+(\d{1,9}) h,\s+(\d{1,9}) min,\s+"
+                       r"(\d{1,9}(?:\.\d{1,9})?) sec")
+_ORCA_WALL = re.compile(r"TOTAL RUN TIME:\s+(\d{1,9}) days\s+(\d{1,9}) hours\s+(\d{1,9}) minutes\s+(\d{1,9}) seconds\s+"
+                        r"(\d{1,9}) msec")
+
+
 def xtb_walltime_s(text: str) -> float | None:
     """Tempo de parede total de uma saída do xtb (bloco ``total:``)."""
-    m = re.search(r"total:\s*\n\s*\*\s*wall-time:\s+(\d+) d,\s+(\d+) h,\s+(\d+) min,\s+([\d.]+) sec", text)
+    m = _XTB_WALL.search(text)
     if not m:
         return None
     d, h, mi, sec = (float(x) for x in m.groups())
@@ -236,7 +244,7 @@ def geometry_swap(folder: Path, checks: dict, failures: list[str], warnings: lis
 
 
 def orca_walltime_s(text: str) -> float | None:
-    m = re.search(r"TOTAL RUN TIME:\s+(\d+) days\s+(\d+) hours\s+(\d+) minutes\s+(\d+) seconds\s+(\d+) msec", text)
+    m = _ORCA_WALL.search(text)
     if not m:
         return None
     d, h, mi, sec, ms = (float(x) for x in m.groups())
