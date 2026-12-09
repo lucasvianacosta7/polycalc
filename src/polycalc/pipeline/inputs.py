@@ -13,7 +13,8 @@ Layout do pacote (um diretório por oligômero):
       lumerical/device.lsf
 
 Cada etapa grava ``.polycalc_status`` (running | completed | failed | skipped) e o
-``run.sh`` pula etapas cujo pré-requisito falhou.
+``run.sh`` pula etapas cujo pré-requisito falhou. Etapa morta por sinal fica "failed" com o marcador próprio
+``polycalc_aborted.log``; o run.sh interrompido por sinal grava "aborted" no ``.polycalc_status`` da raiz.
 """
 
 from __future__ import annotations
@@ -61,8 +62,12 @@ NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
 # roda com set -e (o run_stage chama a função fora de qualquer "if" ou "||", senão o bash o ignoraria): um comando que
 # falha para a etapa com o código dele. Falha que pode seguir é explícita e comentada na própria linha: BUSY_OR_GO (só o
 # 75 para a etapa) ou "|| true". BUSY_OR_FAIL mantém o código da falha e repassa o 75.
-BUSY_OR_GO = '|| { [ $? = 75 ] && exit 75; true; }'
+# Código 129 a 192 (128 + número do sinal): o programa foi morto (falta de memória, proteção contra superaquecimento, tempo esgotado,
+# kill). Nem o BUSY_OR_GO segue: a etapa para com esse código e o run_stage a marca como interrompida (ABORTED_LOG).
+BUSY_OR_GO = '|| { r=$?; [ "$r" = 75 ] && exit 75; [ "$r" -gt 128 ] && [ "$r" -le 192 ] && exit "$r"; true; }'
 BUSY_OR_FAIL = '|| { r=$?; [ "$r" = 75 ] && exit 75; (exit "$r"); }'
+# Guarda o código em rc para repassar depois (o 75 e o de sinal sobem só após trazer a saída e limpar o scratch).
+BUSY_OR_KEEP = "|| rc=$?"
 # O computador de cálculo pode não deixar mudar o limite da pilha; a etapa segue com o limite que houver.
 STACK_UNLIMITED = "ulimit -s unlimited 2>/dev/null || true  # pode falhar: segue com o limite de pilha que houver"
 
@@ -640,9 +645,15 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
         '  rm -rf "$w"; mkdir -p "$w"',
         f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
-        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_GO}  # conferido abaixo (término normal)',
-        f"  cp {keep} . 2>/dev/null || true  # padrão sem arquivo não é erro",
+        # o código fica guardado: mesmo morto por sinal, a saída volta à pasta da etapa (o diagnóstico lê a causa) e o
+        # disco do nó é limpo antes de sair; o término normal é conferido abaixo
+        '  rc=0',
+        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_KEEP}  # repassado abaixo',
+        '  if [ "$rc" != 75 ]; then',
+        f"    cp {keep} . 2>/dev/null || true  # padrão sem arquivo não é erro",
+        "  fi",
         '  rm -rf "$w"',
+        '  if [ "$rc" = 75 ] || { [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; }; then exit "$rc"; fi',
         "else",
         f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err {BUSY_OR_FAIL}',
         "fi",
@@ -673,6 +684,11 @@ NO_RESULT_LOG = "polycalc_no_result.log"
 # --vipea depois da otimização do xTB, parado pelo set -e) ou o programa foi interrompido no meio de um resultado escrito
 # aos poucos (md, scan). O diagnóstico tem regra própria para este aviso.
 STEP_FAILED_LOG = "polycalc_step_failed.log"
+# Marcador próprio de aborto: a etapa (ou o run.sh) foi encerrada por um sinal antes do fim. Ela fica "failed", nunca
+# "completed": a retomada roda de novo e o PolyCalc a mostra como pendência a refazer.
+ABORTED_LOG = "polycalc_aborted.log"
+ABORTED_MARK = "POLYCALC_ABORTED"
+PACKAGE_ABORTED = "aborted"   # .polycalc_status da raiz quando o próprio run.sh foi interrompido por um sinal
 
 RUN_HEADER = '''#!/usr/bin/env bash
 # PolyCalc {version} — pacote {uid}
@@ -686,6 +702,29 @@ DFTBPLUS="${{DFTBPLUS:-dftb+}}"
 ORCA="${{ORCA:-orca}}"   # o ORCA paralelo exige o caminho absoluto do executável
 ROOT="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
 echo "running" > "$ROOT/.polycalc_status"
+STAGE_NOW=""   # pasta da etapa que está rodando (para o aviso de aborto)
+ABORTS=0       # etapas interrompidas por sinal nesta rodada
+
+stage_aborted() {{   # $1 = pasta da etapa, $2 = código de saída (128 + número do sinal)
+  local sig; sig="$(kill -l $(( $2 - 128 )) 2>/dev/null || echo "?")"
+  echo "POLYCALC_ABORTED: a etapa foi encerrada pelo sinal $sig (código $2) antes do fim e não conta como concluída; ela fica para refazer." > "$1/polycalc_aborted.log"
+  echo "failed" > "$1/.polycalc_status"
+  ABORTS=$(( ABORTS + 1 ))
+}}
+
+package_aborted() {{   # $1 = sinal recebido pelo próprio run.sh (TERM, INT, HUP)
+  trap - TERM INT HUP   # primeiro: um segundo sinal logo em seguida não entra de novo aqui
+  local code=$(( 128 + $(kill -l "$1") ))
+  if [ -n "$STAGE_NOW" ] && [ "$(cat "$STAGE_NOW/.polycalc_status" 2>/dev/null)" = "running" ]; then
+    stage_aborted "$STAGE_NOW" "$code"
+  fi
+  echo "aborted" > "$ROOT/.polycalc_status"   # nunca "completed": a retomada e a fila não o tratam como concluído
+  echo "PolyCalc: pacote INTERROMPIDO pelo sinal $1 $(date '+%F %T'); não terminou. Rode bash run.sh de novo para refazer o que ficou."
+  exit "$code"
+}}
+trap 'package_aborted TERM' TERM
+trap 'package_aborted INT' INT
+trap 'package_aborted HUP' HUP
 
 scratch_fits() {{   # $1 = disco do nó; compara o espaço livre com a estimativa (MB) gravada no envio ao lado do .inp
   local need free
@@ -746,16 +785,23 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
       echo "skipped" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: pulada ($dep não concluída)"; return
     fi
   done
+  STAGE_NOW="$ROOT/$mol/$dir"   # antes do "running": um sinal a partir daqui marca a etapa como interrompida
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
   rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log" \
-    "$ROOT/$mol/$dir/polycalc_step_failed.log"   # avisos da tentativa anterior
+    "$ROOT/$mol/$dir/polycalc_step_failed.log" "$ROOT/$mol/$dir/polycalc_aborted.log"   # avisos da tentativa anterior
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
   local t0 rc=0; t0=$(date +%s)
   hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true  # só registro: sem ele, a etapa roda igual
   uname -srm > "$ROOT/$mol/$dir/.polycalc_os" 2>/dev/null || true  # idem (sistema, nos metadados de execução)
   # Fora de "if" e de "||": senão o bash ignora o set -e e uma falha no meio da etapa não a pararia.
   ( cd "$ROOT/$mol/$dir" || exit 1; set -e; $fn ); rc=$?
+  # STAGE_NOW fica até o status final: um sinal durante a conferência do resultado ainda marca a etapa (o aviso de
+  # aborto só a marca enquanto ela está "running", então não desfaz um "completed" ou "failed" já gravado)
   echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
+  if [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; then  # morta por sinal: marcador de aborto, nunca "completed" nem resultado
+    stage_aborted "$ROOT/$mol/$dir" "$rc"; echo "[$mol] $dir: INTERROMPIDA por sinal (código $rc); fica para refazer"
+    return
+  fi
   # Código 0 não basta: sem o arquivo de resultado a etapa não conta como concluída e fica para rodar de novo.
   if [ "$rc" = 0 ] && [ -n "$check" ] && ! ( cd "$ROOT/$mol/$dir" && $check ); then
     echo "POLYCALC_NO_RESULT: a etapa terminou sem erro, mas sem o resultado esperado ($want)." > "$ROOT/$mol/$dir/polycalc_no_result.log"
@@ -840,9 +886,18 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
         out.append(f'  run_stage "$MOL" {STAGE_DIRS[stage]} "{deps[stage]}" stage_{stage} result_{stage} '
                    f'{shlex.quote(STAGE_RESULT[stage][0])}')
     out.append("done")
-    out.append('echo "completed" > "$ROOT/.polycalc_status"')
-    out.append('echo "PolyCalc: pacote concluído $(date \'+%F %T\')"')
+    out.append(RUN_FOOTER)
     return "\n".join(out) + "\n"
+
+
+# Fim do run.sh. O fim nunca sai sem aviso quando uma etapa foi morta por sinal: elas não contam como concluídas.
+RUN_FOOTER = f"""echo "completed" > "$ROOT/.polycalc_status"
+if [ "$ABORTS" -gt 0 ]; then
+  echo "PolyCalc: pacote terminou $(date '+%F %T') COM $ABORTS etapa(s) interrompida(s) por sinal; elas não contam \\
+como concluídas e ficam para refazer (veja {ABORTED_LOG} em cada uma). Rode bash run.sh de novo para refazê-las."
+else
+  echo "PolyCalc: pacote concluído $(date '+%F %T')"
+fi"""
 
 
 SCHEDULER_VALUE = re.compile(r"^[A-Za-z0-9_.:@+/-]+$")

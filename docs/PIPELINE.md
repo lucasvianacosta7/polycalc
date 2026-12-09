@@ -65,6 +65,16 @@ O `run.sh` grava `.polycalc_status` em cada etapa e pula etapas cujo pré-requis
 entram no histórico como execuções comuns, com proveniência, checagem de fórmula e SHA-256, e aparecem
 nos datasets.
 
+**Etapa morta por sinal.** Uma etapa encerrada por sinal (código de saída de 129 a 192: falta de memória, proteção
+contra superaquecimento, tempo esgotado, `kill`) nunca conta como concluída: fica `failed` com o marcador próprio
+`polycalc_aborted.log` (`POLYCALC_ABORTED`, com o nome do sinal), aparece como pendência a refazer e roda de novo na
+retomada. A última linha do `run.sh` diz quantas etapas foram interrompidas, em vez de "pacote concluído".
+
+**O próprio `run.sh` interrompido.** Se o `run.sh` recebe TERM, INT ou HUP, ele marca a etapa em curso como
+interrompida, grava `aborted` (nunca `completed`) no `.polycalc_status` da raiz e sai com o código do sinal. O PolyCalc
+trata esse pacote como terminado, importa o que houver e avisa que ele foi interrompido. O `run.ps1` do Windows não tem
+essa marcação.
+
 ## Credenciais de cluster
 
 - Os perfis ficam em `$POLYCALC_HOME/credentials.json`, com permissão 600: host, porta, usuário, chave,

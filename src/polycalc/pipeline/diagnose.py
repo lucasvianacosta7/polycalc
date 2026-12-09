@@ -146,6 +146,15 @@ RULES: tuple[Rule, ...] = (
          "Ela não conta como concluída.",
          "Roda a etapa de novo sem mudar nada; o que já terminou não roda de novo. Se voltar a acontecer, leia as "
          "últimas linhas da saída da etapa.", True, None),
+    # Marcador de aborto do run_stage: a etapa foi morta por um sinal (código 129 a 192). Cede à causa do job (tempo da
+    # fila, memória do nó) e a qualquer outra regra da etapa que explique a parada.
+    Rule("aborted", "Etapa interrompida por sinal", "etapa",
+         r"POLYCALC_ABORTED",
+         "O programa desta etapa foi encerrado por um sinal antes do fim: falta de memória, proteção contra "
+         "superaquecimento da máquina, tempo esgotado ou alguém o interrompeu (kill, Ctrl+C). O que ela gravou ficou pela metade e não conta como "
+         "concluído: a etapa fica para refazer.",
+         "Roda a etapa de novo sem mudar nada; o que já terminou não roda de novo. No pacote, rode `bash run.sh` outra "
+         "vez. Se a interrupção se repetir, resolva a causa antes (memória, temperatura ou tempo da máquina).", True, None),
     # Aviso do run_stage: a etapa saiu com erro depois de gravar o resultado principal. É a regra mais genérica: cede a
     # qualquer outra da etapa que explique a parada. A evidência é a última linha útil das saídas, não o aviso.
     Rule("step_failed", "A etapa parou no meio", "etapa",
@@ -315,7 +324,7 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
 
     for (mol, sid), status in sorted(broken.items()):
         folder = root / mol / inputs.STAGE_DIRS[sid]
-        hits = 0
+        hits, covered = 0, status == "running" and bool(job_level)
         for f in sorted(p for pattern in STAGE_LOGS for p in folder.glob(pattern)):
             text = _tail(f)
             for rule in RULES:
@@ -340,12 +349,16 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
             found[:] = kept
         # Os avisos genéricos são consequência: a causa achada por outra regra da etapa decide. Primeiro cede a "falha no
         # meio", depois "frequências não gravadas".
-        for generic in ("step_failed", "freq_missing"):
+        if job_level and any(d.rule == "aborted" and d.stage == sid and d.mol_dir == mol for d in found):
+            # A causa do job (tempo da fila, memória do nó) já explica o sinal: a etapa fica coberta por ela.
+            found[:] = [d for d in found if not (d.rule == "aborted" and d.stage == sid and d.mol_dir == mol)]
+            hits, covered = hits - 1, True
+        for generic in ("aborted", "step_failed", "freq_missing"):
             if hits > 1:
                 kept = [d for d in found if not (d.rule == generic and d.stage == sid and d.mol_dir == mol)]
                 hits -= len(found) - len(kept)
                 found[:] = kept
-        if not hits and not (status == "running" and job_level):
+        if not hits and not covered:
             file, tail = _last_lines(folder, root)
             found.append(_make(UNKNOWN, sid, mol, file, tail, [sid]))
     if state and not broken and not found:
@@ -449,7 +462,7 @@ def plan(config: dict, diagnoses: list[Diagnosis], profile: dict | None = None) 
         if not d.auto:
             manual.append(d)
             continue
-        if d.rule in ("node_failure", "busy", "no_result"):  # nada a corrigir: só reenviar
+        if d.rule in ("node_failure", "busy", "no_result", "aborted"):  # nada a corrigir: só reenviar
             fixed.append(d)
             continue
         if d.rule == "walltime":
@@ -504,6 +517,8 @@ def reset_failed_stages(root: Path, mol_dirs, config: dict, dry_run: bool = Fals
                     # Aviso da tentativa anterior (gravado aqui na importação): não pode reaparecer no próximo diagnóstico.
                     (f.parent / inputs.NO_RESULT_LOG).unlink(missing_ok=True)
                     (f.parent / inputs.STEP_FAILED_LOG).unlink(missing_ok=True)
+                    # marcador de sinal da tentativa anterior: uma nova falha sem sinal não pode passar por interrompida
+                    (f.parent / inputs.ABORTED_LOG).unlink(missing_ok=True)
                 reset.append(f"{mol}/{inputs.STAGE_DIRS[sid]}")
     if reset and not dry_run:
         (Path(root) / ".polycalc_status").unlink(missing_ok=True)
