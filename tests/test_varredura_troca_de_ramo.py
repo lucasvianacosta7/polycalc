@@ -183,6 +183,7 @@ def test_branch_warning_with_one_point_is_singular(tmp_path):
     folder, *_ = _scan_folder(tmp_path / "scan", {3: -150.0})
     (warning,) = [w for w in parse_xtb_scan(folder).warnings if "Troca de ramo" in w]
     assert "no ponto 3 (diedro de 80°), outra torção" in warning and "nos pontos" not in warning
+    assert "Refaça esse ponto partindo" in warning and "esses pontos" not in warning
 
 
 def test_sign_flip_is_a_branch_switch_and_blocks_the_average(tmp_path):
@@ -246,7 +247,8 @@ def test_points_apart_within_the_limit_are_mixed_and_say_so(tmp_path):
     assert "scan_boltzmann_mean_abs_dihedral_deg" not in [p.key for p in r.properties]
     (warning,) = [w for w in r.warnings if "ramos diferentes entre si" in w]
     assert "nos pontos 3 (diedro de 80°) e 4 (diedro de 110°), outra torção" in warning
-    assert "ou ficam a mais de 30° um do outro" in warning and "se contradizem" in warning
+    assert "muda de lado do plano de um ponto para outro ou difere em mais de 30° entre eles, embora" in warning
+    assert "se contradizem" in warning
     assert "a média térmica não é dada" in warning and "--pontos" in warning
     assert not [w for w in r.warnings if "Troca de ramo" in w]
 
@@ -259,7 +261,7 @@ def test_start_on_the_plane_with_points_on_both_sides_is_mixed_and_says_so(tmp_p
     avg = r.metadata["thermal_average"]
     assert avg["rotulo"] == SB.MIXED and avg["pontos_em_conflito"] == [2, 5]
     (warning,) = [w for w in r.warnings if "ramos diferentes entre si" in w]
-    assert "nos pontos 2 (diedro de 50°) e 5 (diedro de 140°)" in warning and "um do outro" not in warning
+    assert "nos pontos 2 (diedro de 50°) e 5 (diedro de 140°)" in warning and "entre eles" not in warning
 
 
 def test_warning_lists_at_most_eight_points():
@@ -270,6 +272,13 @@ def test_warning_lists_at_most_eight_points():
     assert text.startswith("nos pontos 1 (diedro de 10°), ") and text.endswith("e 8 (diedro de 80°), além de outro ponto")
     more = [{"ponto": k, "dihedral_deg": 10.0} for k in range(1, 12)]
     assert _points_text(more).endswith("e 8 (diedro de 10°), além de outros 3 pontos")
+    from polycalc.parsers.scan import _more_text
+
+    assert (_more_text(0), _more_text(1), _more_text(2)) == ("", ", além de outro ponto", ", além de outros 2 pontos")
+    from polycalc.parsers.scan import _numbers_text
+
+    assert _numbers_text([2]) == "2" and _numbers_text([2, 3, 5]) == "2, 3 e 5"
+    assert _numbers_text(list(range(1, 10))) == "1, 2, 3, 4, 5, 6, 7 e 8, além de outro ponto"
     assert _points_text(pts[:8]).endswith("e 8 (diedro de 80°)")
 
 
