@@ -55,9 +55,28 @@ def xtb_walltime_s(text: str) -> float | None:
     return d * 86400 + h * 3600 + mi * 60 + sec
 
 
+# Custos O17: o número do gradiente e o contador de tentativas são conferidos antes do float()/int(); texto malformado
+# ("1.2.3", "-", dígitos de outros alfabetos, centenas de algarismos) vira "não lido", sem derrubar o portão
+_XTB_GRADIENT = re.compile(r"GRADIENT NORM[ \t]+(\S+)[ \t]+Eh")
+_NUMBER = re.compile(r"\d{1,9}(?:\.\d{1,12})?(?:[Ee][-+]?\d{1,3})?", re.ASCII)  # norma: nunca negativa
+_COUNT = re.compile(r"\d{1,9}", re.ASCII)
+_XTB_CYCLES = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER[ \t]+(\d{1,9})[ \t]+(?:ITERATIONS|CYCLES)", re.ASCII)
+
+
 def xtb_final_gradient(text: str) -> float | None:
-    found = re.findall(r"GRADIENT NORM\s+([-\d.]+)\s+Eh", text)
-    return float(found[-1]) if found else None
+    """Norma do gradiente da última linha ``GRADIENT NORM … Eh``; ``None`` se faltar ou se o número for malformado
+    (nunca cai para uma linha anterior)."""
+    found = _XTB_GRADIENT.findall(text)
+    if not found or not _NUMBER.fullmatch(found[-1]):
+        return None
+    value = float(found[-1])
+    return value if math.isfinite(value) else None
+
+
+def read_count(text: str) -> int | None:
+    """Contador gravado pelo run.sh (ex.: ``.polycalc_attempts``): só algarismos ASCII, no máximo 9."""
+    text = text.strip()
+    return int(text) if _COUNT.fullmatch(text) else None
 
 
 def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
@@ -71,10 +90,9 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     checks["converged"] = "GEOMETRY OPTIMIZATION CONVERGED" in main and not (folder / "NOT_CONVERGED").exists()
     if not checks["converged"]:
         failures.append("otimização xTB sem a mensagem de convergência (ou com NOT_CONVERGED)")
-    attempts = _read(folder / ".polycalc_attempts").strip()
-    checks["attempts"] = int(attempts) if attempts.isdigit() else None
+    checks["attempts"] = read_count(_read(folder / ".polycalc_attempts"))
     checks["final_gradient_Eh_bohr"] = xtb_final_gradient(main)
-    cyc = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+(?:ITERATIONS|CYCLES)", main)
+    cyc = _XTB_CYCLES.search(main)
     checks["cycles"] = int(cyc.group(1)) if cyc else None
     wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))
             if OLD_DIR not in p.relative_to(folder).parts]  # cópias da geometria anterior: o tempo já contou
@@ -251,10 +269,26 @@ def orca_walltime_s(text: str) -> float | None:
     return d * 86400 + h * 3600 + mi * 60 + sec + ms / 1000
 
 
-def _orca_charge_mult(text: str) -> tuple[int | None, int | None]:
-    charge = re.findall(r"Total Charge\s+Charge\s+\.+\s+(-?\d+)", text)
-    mult = re.findall(r"Multiplicity\s+Mult\s+\.+\s+(\d+)", text)
-    return (int(charge[-1]) if charge else None, int(mult[-1]) if mult else None)
+_ORCA_CHARGE = re.compile(r"Total Charge\s+Charge\s+\.+\s+(\S+)")
+_ORCA_MULT = re.compile(r"Multiplicity\s+Mult\s+\.+\s+(\S+)")
+_INT = re.compile(r"-?\d{1,9}", re.ASCII)
+_UNREAD = "?"  # a linha existe, mas o número não é legível
+
+
+def _last_int(pattern: re.Pattern[str], text: str, *, signed: bool) -> int | str | None:
+    """Número da última linha do padrão: ``None`` sem linha nenhuma, ``_UNREAD`` se o último for malformado,
+    gigante (mais de 9 algarismos) ou de outro alfabeto. Nunca volta a uma linha anterior."""
+    found = pattern.findall(text)
+    if not found:
+        return None
+    token = found[-1]
+    if not _INT.fullmatch(token) or (not signed and token.startswith("-")):
+        return _UNREAD
+    return int(token)
+
+
+def _orca_charge_mult(text: str) -> tuple[int | str | None, int | str | None]:
+    return _last_int(_ORCA_CHARGE, text, signed=True), _last_int(_ORCA_MULT, text, signed=False)
 
 
 def _orca_imaginary(text: str) -> int | None:
@@ -291,10 +325,16 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
     failures: list[str] = []
     checks: dict = {}
     charge, mult = _orca_charge_mult(text)
-    checks["charge"], checks["multiplicity"] = charge, mult
-    if charge is not None and charge != want_charge:
+    # Linha presente e número ilegível reprova (Censor, #80 r1): o portão não pode ficar mais frouxo que a leitura
+    checks["charge"] = None if charge == _UNREAD else charge
+    checks["multiplicity"] = None if mult == _UNREAD else mult
+    if charge == _UNREAD:
+        failures.append(f"carga não lida no output (pedido: {want_charge})")
+    elif charge is not None and charge != want_charge:
         failures.append(f"carga {charge} no output (pedido: {want_charge})")
-    if mult is not None and mult != want_mult:
+    if mult == _UNREAD:
+        failures.append(f"multiplicidade não lida no output (pedido: {want_mult})")
+    elif mult is not None and mult != want_mult:
         failures.append(f"multiplicidade {mult} no output (pedido: {want_mult})")
     if re.search(r"(?i)stabperform|stability analysis", text):
         if re.search(r"(?i)\bunstable\b|instability (?:was )?found", text):
