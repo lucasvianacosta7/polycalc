@@ -258,7 +258,7 @@ def test_no_result_message_points_to_the_diagnosis_only_when_it_shows_something(
     result = service.import_results(world["db"], world["settings"], uid, back, announce=False)
     assert result["package_pending"] is True
     [message] = [e for e in _pipe(world, uid)["errors"] if service.NO_RESULT_MARK in e]
-    assert "rode `bash run.sh` outra vez" in message and "Diagnóstico" not in message
+    assert "rode `bash run.sh` e traga" in message and "Diagnóstico" not in message
 
 
 # --------------------------------------------------------------- banco no formato anterior

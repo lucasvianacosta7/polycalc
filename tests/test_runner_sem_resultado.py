@@ -442,10 +442,10 @@ def test_package_still_to_run_points_to_run_sh_not_to_the_diagnosis(tmp_path):
     settings, db, uid, root, dirs = _brought_back(tmp_path, run_sh, n_units=(1, 2))
     assert P.import_results(db, settings, uid, root)["status"] == "ready"
     message = next(e for e in _errors(db, uid) if "sem o arquivo de resultado" in e)
-    assert message.endswith("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta.")
+    assert message.endswith("Para tentar de novo, rode `bash run.sh` e traga a pasta ou o .zip de volta.")
     assert "Diagnóstico" not in message
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
-    assert finished and "rode `bash run.sh` outra vez" in finished[-1]["message"]
+    assert finished and "rode `bash run.sh` e traga" in finished[-1]["message"]
     # Venustas #65: com etapa ainda por rodar, o título não diz que os cálculos terminaram; #69: nem que voltou parte.
     assert finished[-1]["title"] == "Tiofeno: nenhum resultado voltou, falta calcular"
 

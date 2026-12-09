@@ -189,6 +189,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- **`polycalc estudo importar-saidas` sai com código 3 quando há pendência**: etapa interrompida por sinal, etapa sem
+  arquivo de resultado ou `run.sh` interrompido. Antes saía com 0 nesses casos. O texto ganha a linha `PENDENTE:` (com
+  o que fazer) e o `--json` ganha `interrompidas`, `sem_resultado` e `pacote_interrompido` (texto ou `null`).
 - **Empate de energia na troca de geometria**: a faixa passa a ser o maior entre `swap_energy_tol_kcal` e o critério
   de energia do otimizador lido na saída do xtb (`energy convergence`, teto 100 kcal/mol). Com tolerância 0, uma
   diferença dentro do critério do otimizador já conta como empate; a recusa diz qual faixa valeu.

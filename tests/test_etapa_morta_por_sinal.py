@@ -205,7 +205,7 @@ def test_end_text_says_the_action_once():
     both = P.end_text({"package_signal": stopped, "aborted": ["A_N1 · xTB"]})
     assert both.startswith("O run.sh foi interrompido pelo sinal TERM antes do fim: o pacote não terminou. 1 etapa(s) ")
     assert both.count("refazer") == 1 and both.count("não conta") == 1, both
-    assert both.endswith("Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
+    assert both.endswith("Para tentar de novo, abra este cálculo e veja o Diagnóstico.")
     assert P.end_text({"package_signal": stopped}) == stopped, "sozinho, o aviso do run.sh diz a consequência"
     assert P.end_text({}) is None
 
@@ -406,6 +406,9 @@ def test_cli_import_of_a_package_whose_run_sh_was_killed_is_pending_not_ok(tmp_p
     assert code == 3  # EXIT_PARCIAL: só por causa do run.sh interrompido (nenhuma etapa falhou)
     pending = [line for line in text.splitlines() if line.strip().startswith("PENDENTE:")]
     assert len(pending) == 1 and P.PACKAGE_STOPPED in pending[0] and "1 resultado(s) importado(s)" in text
+    assert pending[0].endswith("Rode `bash run.sh` de novo e importe outra vez.")
+    assert pending[0].count("bash run.sh") == 1
 
     code, out, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package), "--json")
     assert code == 3 and out["com_falha"] == 0 and out["interrompidas"] == [] and out["sem_resultado"] == []
+    assert out["pacote_interrompido"].startswith(P.PACKAGE_STOPPED)

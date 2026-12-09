@@ -930,7 +930,8 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
             "com_avisos": by_status["completed_with_warnings"], "suspeitos": suspects,
             "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings,
             "avisos_versao": version_warnings,
-            "interrompidas": list(result.get("aborted") or []), "sem_resultado": list(result.get("no_result") or [])}
+            "interrompidas": list(result.get("aborted") or []), "sem_resultado": list(result.get("no_result") or []),
+            "pacote_interrompido": result.get("package_signal") or None}
     ending = P.end_text(result)  # run.sh interrompido, etapas interrompidas por sinal ou sem resultado
     lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
              f"{by_status['completed_with_warnings']} com aviso"
@@ -938,6 +939,8 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
              + f" · {by_status['failed']} com falha · status {result['status']}"]
     lines += [f"  GEOMETRIA: {w}" for w in geom_warnings]
     lines += [f"  VERSÃO: {w}" for w in version_warnings]
+    if ending and "bash run.sh" not in ending:  # a frase das etapas já traz o que fazer; a do run.sh, não
+        ending += " Rode `bash run.sh` de novo e importe outra vez."
     lines += [f"  PENDENTE: {ending}"] if ending else []
     if not runs:
         lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")

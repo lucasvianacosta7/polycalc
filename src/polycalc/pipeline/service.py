@@ -1360,8 +1360,8 @@ NO_RESULT_MARK = "etapa(s) ficaram sem o arquivo de resultado ("
 def no_result_message(stages: list[str], package_pending: bool = False) -> str:
     """``package_pending``: cálculo em modo pacote cujo Diagnóstico não tem o que mostrar (pacote ainda com etapa por
     rodar, ou a pasta que voltou não serve mais); o caminho é rodar o run.sh de novo e trazer de volta."""
-    again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
-             else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
+    again = ("Para tentar de novo, rode `bash run.sh` e traga a pasta ou o .zip de volta." if package_pending
+             else "Para tentar de novo, abra este cálculo e veja o Diagnóstico.")
     return (f"{len(stages)} {NO_RESULT_MARK}{', '.join(stages[:6])}"
             f"{', …' if len(stages) > 6 else ''}). Elas não contam como concluídas. {again}")
 
@@ -1372,8 +1372,8 @@ ABORTED_TEXT = "etapa(s) interrompida(s) por sinal antes do fim ("
 def aborted_message(stages: list[str], package_pending: bool = False) -> str:
     """Etapas mortas por sinal (falta de memória, proteção contra superaquecimento, tempo esgotado, kill): pendência a
     refazer."""
-    again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
-             else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
+    again = ("Para tentar de novo, rode `bash run.sh` e traga a pasta ou o .zip de volta." if package_pending
+             else "Para tentar de novo, abra este cálculo e veja o Diagnóstico.")
     return (f"{len(stages)} {ABORTED_TEXT}{', '.join(stages[:6])}{', …' if len(stages) > 6 else ''}). Elas não "
             f"contam como concluídas e ficam para refazer. {again}")
 
