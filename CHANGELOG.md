@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Rótulo da geometria** (pedido 0320, itens 4 a 6): cada cálculo de xTB, DFTB+, DFT, sTDA e TD-DFT diz se a
+  geometria em que foi feito é mínimo (frequências sem imaginária além da tolerância), não é mínimo, ponto
+  estacionário não caracterizado (otimizada sem frequências) ou não caracterizada, vindo da etapa que a otimizou.
+  O rótulo e a origem da partida (etapa e SHA-256 da entrada) ficam nos metadados, na proveniência do dataset, no
+  `manifesto_calculos.csv` e no detalhe do cálculo; "não é mínimo" vira selo na lista e aviso em quem usa a geometria.
 - **Escada do SCF, retirada da estabilidade e método efetivo** (pedido 0320, itens 1 a 3): a escada de convergência
   do SCF no reenvio automático não desce quando a mesma etapa (ou o log do job) mostra outra causa do término anormal
   (memória, entrada, multiplicidade, disco, programa ausente, falha de segmentação); a correção para com a causa na

@@ -38,6 +38,7 @@ from ..services.errors import NotFound, ServiceError
 from . import environment as env
 from . import gates, inputs, notify, powershell, scratch, sizing
 from . import patterns as CP
+from . import characterization as CH
 from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
@@ -1576,11 +1577,16 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             if sid == "stda" and config["stages"]["stda"]["params"].get("method") == "both":
                 variants = _parse_stda_both(folder)
             provisional = provisional_geometry(root, mol_dir, sid, config)
+            geo = CH.characterize(root, mol_dir, sid, config)   # rótulo da geometria: segue com toda propriedade
             for method_override, (parsed, roles, elements) in variants:
                 if record := stage_execution(folder, sid, config["stages"][sid]["params"], parsed.metadata.get("execution")):
                     parsed.metadata["execution"] = record
                 if status[mol_dir][sid] == "failed" and not parsed.errors:
                     parsed.warnings.append("O run.sh marcou esta etapa como falha; os valores lidos podem estar incompletos.")
+                if geo:
+                    parsed.metadata["geometry_characterization"] = geo
+                    if note := CH.downstream_warning(geo, sid):
+                        parsed.warnings.append(note)
                 if provisional:
                     parsed.metadata["geometry_provisional"] = provisional
                     if gates.rejected_swap(folder) is None:  # na própria etapa, o portão C já avisa
@@ -1845,6 +1851,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "carater_modos_imaginarios": checks.get("imaginary_character"),
                 "liberacao_manual_motivo": (checks.get("freq_release") or {}).get("reason"),
                 "geometria_provisoria": provisional_geometry(root, mol_dir, sid, config),
+                "caracterizacao_geometria": (CH.characterize(root, mol_dir, sid, config) or {}).get("label"),
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "orbitais_spin": checks.get("orbitais"), "scf_estavel": checks.get("scf_stable"),
                 "funcao_de_onda": checks.get("wavefunction"), **stability_columns(checks.get("scf_stability")),

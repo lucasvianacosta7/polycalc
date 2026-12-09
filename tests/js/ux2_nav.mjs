@@ -247,7 +247,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -718,6 +718,18 @@ console.log(JSON.stringify({
     const badge = methodBadge({ method_warnings: ["WARNING: synthetic option — file /home/x/scratch/a.tmp ignored"] });
     return { none: methodBadge({ method_warnings: [] }), missing: methodBadge({}),
       text: badge?.textContent ?? null, title: badge?.getAttribute?.("title") ?? null };
+  })(),
+  // Pedido 0320, itens 4 a 6: rótulo da geometria. Selo só quando não é mínimo; o texto do detalhe traz a partida.
+  geometry: (() => {
+    const g = (state, label, extra = {}) => ({ geometry_characterization: { state, label, ...extra } });
+    const notMin = g("not_minimum", "não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹",
+      { origin_stage: "ff", origin_sha256: "a".repeat(64) });
+    const badge = geometryBadge(notMin);
+    return { none: geometryBadge({}), min: geometryBadge(g("minimum", "mínimo: x")), unchar: geometryBadge(g("uncharacterized", "y")),
+      text: badge?.textContent ?? null, title: badge?.getAttribute?.("title") ?? null,
+      detail: geometryText(notMin), detailNone: geometryText({}),
+      detailNoSha: geometryText(g("uncharacterized", "ponto estacionário não caracterizado: otimizada por DFT, sem frequências",
+        { origin_stage: "xtb", origin_sha256: null })) };
   })(),
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

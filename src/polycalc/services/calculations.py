@@ -603,6 +603,15 @@ def task_descriptors(db: Database, settings: Settings):
 # Serialização
 # --------------------------------------------------------------------------- #
 
+def _characterization(info: object) -> dict | None:
+    if not isinstance(info, dict) or info.get("state") not in ("minimum", "not_minimum", "uncharacterized"):
+        return None
+    raw = info.get("origin")
+    origin: dict = raw if isinstance(raw, dict) else {}
+    return {"state": info["state"], "label": str(info.get("label") or ""),
+            "origin_stage": origin.get("stage"), "origin_sha256": origin.get("sha256")}
+
+
 def run_dict(run: CalculationRun, deep: bool = False) -> dict:
     o = run.oligomer
     data = {
@@ -616,6 +625,8 @@ def run_dict(run: CalculationRun, deep: bool = False) -> dict:
         "n_units": o.n_units, "n_results": len(run.results), "n_states": len(run.states),
         # selo "método efetivo ≠ pedido": avisos do programa que trocaram ou desligaram algo da entrada
         "method_warnings": list((run.run_metadata or {}).get("method_warnings") or []),
+        # rótulo da geometria (mínimo, não é mínimo, não caracterizada), da etapa que a otimizou
+        "geometry_characterization": _characterization((run.run_metadata or {}).get("geometry_characterization")),
     }
     if deep:
         data["metadata"] = run.run_metadata
