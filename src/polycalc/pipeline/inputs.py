@@ -226,7 +226,7 @@ def xtb_stage_script(prm: dict) -> str:
     if gfnff_min > 0 and prm["method"] != "gfnff":
         lines += [
             f'if [ "$N" -ge {gfnff_min} ]; then',
-            "  mkdir -p gfnff && cp input.xyz gfnff/input.xyz",
+            "  mkdir -p gfnff; cp input.xyz gfnff/input.xyz",
             f'  ( cd gfnff && "$XTB" input.xyz --gfnff --opt normal --chrg {chrg} > gfnff.out 2> gfnff.err ) {BUSY_OR_GO}'
             "  # opcional: se falhar, segue da geometria do campo de força",
             '  if [ -s gfnff/xtbopt.xyz ]; then cp gfnff/xtbopt.xyz input.xyz; echo "GFN-FF antes: ok"; '
@@ -255,16 +255,16 @@ def xtb_stage_script(prm: dict) -> str:
             "fi",
             f'if [ "$N" -le {hess_max} ]; then',
             ' if [ "$reuse" != 1 ]; then',
-            "  rm -rf hess hess2; mkdir -p hess && cp xtbopt.xyz hess/input.xyz",
+            "  rm -rf hess hess2; mkdir -p hess; cp xtbopt.xyz hess/input.xyz",
             f'  ( cd hess && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}'
             "  # conferida abaixo pelo portão de frequências",
             "  if [ -s hess/xtbhess.xyz ]; then",  # o xtb grava a geometria distorcida só quando há frequência imaginária
-            "    mkdir -p hess2 && cp hess/xtbhess.xyz hess2/input.xyz",
+            "    mkdir -p hess2; cp hess/xtbhess.xyz hess2/input.xyz",
             f'    ( cd hess2 && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}'
             "  # conferida logo abaixo e pelo portão",
             "    if [ -s hess2/xtbhess.xyz ] || [ ! -s hess2/xtbopt.xyz ]; then echo imaginary > .polycalc_hessian; else",
-            f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err {BUSY_OR_GO}'
-            "  # se falhar, fica o xtbopt.xyz já aprovado",
+            # reotimização da geometria do hess2: se falhar, a etapa falha (o xtbopt.xyz de antes é o que o hess reprovou)
+            f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err {BUSY_OR_FAIL}',
             "      echo reoptimized > .polycalc_hessian",
             "    fi",
             "  else echo ok > .polycalc_hessian; fi",
@@ -384,16 +384,16 @@ def stda_stage_script(prm: dict, charge: int) -> str:
     if prm["method"] == "both":  # mesma função de onda (wfn.xtb): sTDA e sTD-DFT, cada um com o seu tda.dat
         return "\n".join(head + [
             f'"$STDA" {" ".join(flags)} > stda_tda.out 2>> stda.err {BUSY_OR_FAIL}',
-            "test -s tda.dat && mv tda.dat tda_stda.dat",
+            "test -s tda.dat", "mv tda.dat tda_stda.dat",
             f'"$STDA" {" ".join(flags + ["-rpa"])} > stda_rpa.out 2>> stda.err {BUSY_OR_FAIL}',
-            "test -s tda.dat && mv tda.dat tda_rpa.dat",
-            "cp tda_stda.dat stda_spectrum.dat && cp stda_tda.out stda.out",
+            "test -s tda.dat", "mv tda.dat tda_rpa.dat",
+            "cp tda_stda.dat stda_spectrum.dat", "cp stda_tda.out stda.out",
         ])
     if prm["method"] == "rpa":
         flags.append("-rpa")
     return "\n".join(head + [
         f'"$STDA" {" ".join(flags)} > stda.out 2>> stda.err {BUSY_OR_FAIL}',
-        "test -s tda.dat && cp tda.dat stda_spectrum.dat",
+        "test -s tda.dat", "cp tda.dat stda_spectrum.dat",
     ])
 
 
@@ -613,7 +613,8 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         start,
         'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
-        f'  rm -rf "$w"; mkdir -p "$w" && cp {name}.inp geom.xyz "$w"/',
+        '  rm -rf "$w"; mkdir -p "$w"',
+        f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
         f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_GO}  # conferido abaixo (término normal)',
         f"  cp {keep} . 2>/dev/null || true  # padrão sem arquivo não é erro",
         '  rm -rf "$w"',

@@ -143,8 +143,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   `set -e`, e o estado final dependia só do último comando (ex.: o `--vipea` do xTB falhava e a etapa ficava
   concluída). Agora a etapa roda com `set -e` de verdade; o que pode falhar e seguir está explícito e comentado na
   linha (`|| true` ou a passagem só do código 75). Efeito: etapa que antes terminava "concluída" apesar de um
-  passo intermediário com erro (IP/EA do xTB, `xtb4stda`, conversão da geometria do DFTB+, otimização do g-xTB)
-  agora aparece como falha, com o diagnóstico de sempre.
+  passo intermediário com erro (IP/EA do xTB, `xtb4stda`, conversão da geometria do DFTB+, otimização do g-xTB,
+  espectro que faltou no sTDA, reotimização depois da 2ª hessiana do xTB) agora aparece como falha, com o diagnóstico
+  de sempre. A reotimização que falhava deixava seguir a geometria que a 1ª hessiana tinha reprovado.
 - Aviso de fim: a geometria inicial do campo de força não conta como cálculo; com etapa ainda por rodar no pacote, o
   título diz "parte dos resultados voltou, falta calcular" (ou "nenhum resultado voltou, falta calcular", quando nada
   voltou) em vez de "cálculos terminaram".
