@@ -28,6 +28,9 @@ from .scan_branch import side_of_plane
 
 DEFAULT_THRESHOLD_DEG = TORSION_PATTERNS_NEUTRAL["threshold_deg"]
 DEFAULT_BAND_DEG = TORSION_PATTERNS_NEUTRAL["band_deg"]
+# Folga na comparação com o limiar: o diedro medido carrega ruído de ponto flutuante (~1e-9°), e um Δφ igual ao
+# limiar não pode virar mudança por arredondamento.
+TOLERANCE_DEG = 1e-6
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,11 @@ def quadrant_of(phi: float, band: float) -> str | None:
     if abs(mag - 90.0) <= band:
         return None
     return "anti" if mag > 90.0 else "syn"
+
+
+def above_threshold(delta: float, threshold: float) -> bool:
+    """``|Δφ|`` acima do limiar (estrito, com a folga ``TOLERANCE_DEG``): Δφ igual ao limiar não conta."""
+    return abs(delta) > threshold + TOLERANCE_DEG
 
 
 def _bond(t: Sequence[int]) -> tuple[int, int]:
@@ -89,10 +97,11 @@ def compare(reference: T.Geometry, other: T.Geometry, check: PatternCheck = Patt
         q_ref, q_phi = quadrant_of(ref, check.band_deg), quadrant_of(phi, check.band_deg)
         crossed = q_ref is not None and q_phi is not None and q_ref != q_phi
         chosen = check.chosen is not None and _bond(check.chosen) == _bond(atoms)
+        above = above_threshold(delta, check.threshold_deg)
         rows.append({"atomos": list(atoms), "phi_ref_graus": ref, "phi_graus": phi, "delta_graus": delta,
-                     "acima_do_limiar": abs(delta) > check.threshold_deg, "troca_de_sinal": flipped,
+                     "acima_do_limiar": above, "troca_de_sinal": flipped,
                      "troca_de_quadrante": crossed, "escolhida": chosen,
-                     "mudou": abs(delta) > check.threshold_deg or flipped})
+                     "mudou": above or flipped})
     changed = [r for r in rows if r["mudou"] and not r["escolhida"]]
     warn = bool(changed) if check.chosen is not None else len(changed) > 1
     return {"torcoes": rows, "mudaram": changed, "aviso": warn}

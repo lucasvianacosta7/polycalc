@@ -124,8 +124,11 @@ def _validate_torsion_patterns(tp: object) -> None:
         raise PresetsError(f"'torsion_patterns' só aceita {', '.join(sorted(TORSION_PATTERNS_RANGE))}.")
     for key, value in tp.items():
         low, high, closed = TORSION_PATTERNS_RANGE[key]
-        ok = (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-              and (low <= value if closed else low < value) and value <= high)
+        try:   # um inteiro do JSON grande demais para float lança OverflowError: recusar, nunca derrubar
+            number = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else math.nan
+        except OverflowError:
+            number = math.nan
+        ok = math.isfinite(number) and (low <= number if closed else low < number) and number <= high
         if not ok:
             raise PresetsError(f"'torsion_patterns.{key}' deve ser um número entre {low:g} e {high:g} graus"
                                f"{'' if closed else f' (maior que {low:g})'}.")

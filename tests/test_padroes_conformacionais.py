@@ -142,7 +142,8 @@ def test_presets_accept_only_sane_torsion_patterns():
     presets.validate(_doc({"band_deg": 45.0}))
     for bad in ({"threshold_deg": 0}, {"threshold_deg": 180.5}, {"band_deg": -1}, {"band_deg": 46},
                 {"threshold_deg": True}, {"threshold_deg": "20"}, {"threshold_deg": math.nan},
-                {"threshold_deg": math.inf}, {"outro": 1}, [], None):
+                {"threshold_deg": math.inf}, {"outro": 1}, [], None,
+                {"threshold_deg": 10 ** 400}, {"band_deg": -(10 ** 400)}):
         with pytest.raises(presets.PresetsError, match="torsion_patterns"):
             presets.validate(_doc(bad))
 
@@ -163,6 +164,25 @@ def test_torsion_patterns_read_without_applying(tmp_path, monkeypatch):
     values, origin, note = presets.torsion_patterns(home)
     assert values == presets.TORSION_PATTERNS_NEUTRAL and origin == "generico"
     assert note and note.startswith("Pacote de padrões recusado:")
+
+
+def test_huge_integer_in_the_pack_falls_back_without_crashing(tmp_path, monkeypatch):
+    monkeypatch.delenv("POLYCALC_PRESETS_FILE", raising=False)
+    pack = tmp_path / "p.json"
+    for key in ("threshold_deg", "band_deg"):
+        pack.write_text(json.dumps(_doc({key: 10 ** 400})), encoding="utf-8")
+        monkeypatch.setenv("POLYCALC_PRESETS_FILE", str(pack))
+        values, origin, note = presets.torsion_patterns(tmp_path / "home")
+        assert values == presets.TORSION_PATTERNS_NEUTRAL and origin == "generico"
+        assert note and note.startswith("Pacote de padrões recusado:")
+
+
+@pytest.mark.parametrize("delta,limiar,acima", [
+    (30.0, 30.0, False), (-30.0, 30.0, False), (30.0 + 2e-9, 30.0, False), (-30.0 - 2e-9, 30.0, False),
+    (30.001, 30.0, True), (-30.001, 30.0, True), (29.999, 30.0, False), (180.0, 179.99, True),
+])
+def test_threshold_rule_without_rdkit(delta, limiar, acima):
+    assert CP.above_threshold(delta, limiar) is acima
 
 
 def test_module_defaults_are_the_presets_neutral_ones():
@@ -245,6 +265,13 @@ def test_cli_refuses_bad_options(tmp_path, capsys, no_pack, extra, trecho):
     args = files[:1] if not extra else files
     assert _run(no_pack, *args, "--base", "1", "--comparar", *extra) == 1
     assert trecho in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", [("--escolhida", "9,9,9,9"), ("--limiar", "-5"), ("--faixa-plana", "3")])
+def test_cli_refuses_pattern_options_without_comparar(tmp_path, capsys, no_pack, extra):
+    files = _files(tmp_path, (150.0, 150.0), (30.0, 40.0))
+    assert _run(no_pack, *files, "--base", "1", *extra) == 1
+    assert "só valem com --comparar" in capsys.readouterr().err
 
 
 def test_cli_refuses_a_chosen_torsion_off_the_skeleton_and_other_oligomers(tmp_path, capsys, no_pack):
