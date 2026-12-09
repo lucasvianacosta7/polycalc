@@ -349,7 +349,9 @@ FETCH_PATTERNS = {
                 # voltava com o aviso de origem.
                 "quad.out", "quad/input.xyz", "xtb.err",
                 # Portão de frequências: o caráter de cada modo imaginário é lido da saída da hessiana do xtb.
-                "g98.out"),
+                "g98.out",
+                # Reotimização deslocada: a partida que o xtb gravou, para o RMSD partida × fim do portão C.
+                "hess/xtbhess.xyz"),
     "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
                   "*.hsd", "*.trj", "*.json"),
     "full": None,

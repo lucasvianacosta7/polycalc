@@ -54,7 +54,8 @@ def _rerun(root: Path, tmp_path: Path, extra_env: dict | None = None) -> subproc
 
 @requires_bash
 def test_released_geometry_reuses_the_calculation_and_seeds_the_next_stage(tmp_path):
-    root, _ = _package(tmp_path, [-45.1234, -2.0], [-40.0], tol=None, maxn=None)
+    # o xtb de mentira não mexe na geometria: sem o limiar, o aviso de "não andou" do hess2 também sairia
+    root, _ = _package(tmp_path, [-45.1234, -2.0], [-40.0], tol=None, maxn=None, extra={"displaced_rmsd_min_A": 0})
     stage = root / "A_N1" / "01_xtb"
     assert gates.read_freq_gate(stage)["verdict"] == "reject"
     _release_file(stage, "-45.1234")
