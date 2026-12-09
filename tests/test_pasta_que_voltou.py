@@ -142,6 +142,9 @@ def test_try_again_uses_the_folder_that_came_back(world, tmp_path, source, statu
         assert not (root / stage / "tentativas").exists(), "a pasta original não é a que voltou"
     pipe = _pipe(world, uid)
     assert pipe["status"] == "ready"
+    note = next(n for n in world["client"].get("/api/notifications").json() if "reenviado" in n["title"])
+    assert "Falta calcular 1 etapa(s): baixe o pacote novo e rode `bash run.sh`" in note["message"], note
+    assert "Rodam de novo" not in note["message"], "no modo pacote nada roda no PolyCalc"
     with zipfile.ZipFile(pipe["zip_path"]) as zf:
         assert any(f"{stage}/tentativas/{out['record']['attempt']}/" in n for n in zf.namelist())
 
@@ -302,7 +305,8 @@ def test_screen_says_which_folder_was_read():
     assert run("package")["source"] is None, "a pasta original não precisa de aviso"
     assert run("zip")["source"] == {"kind": "zip", "text": "Saídas lidas do .zip que você trouxe de volta."}
     folder = run("folder")
-    assert folder["source"]["text"] == "Saídas lidas da pasta que você indicou ao trazer os resultados."
+    assert folder["source"]["text"] == ("Saídas lidas da pasta que você indicou ao trazer os resultados. Tentar de novo ou"
+                                        " liberar grava nessa pasta."), "a pessoa sabe que o PolyCalc grava na pasta dela"
     assert folder["sourceClass"] == "small muted" and folder["notes"] == 1, "origem comum: nota discreta, uma só"
     gone = run("gone")
     assert gone["source"] == {"kind": "gone", "text": service.RETURNED_GONE} and gone["forms"] == 1

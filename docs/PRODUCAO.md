@@ -103,8 +103,8 @@ reprovou com os valores lidos (não a que ficou sem frequências).
 **Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
 do .zip (em `pipelines/retornos/`, dentro da pasta de dados, que não é apagada) ou a outra pasta que você indicou. O
 diagnóstico, o "Tentar de novo" e a liberação à mão passam a ler essa pasta; o reenvio grava nela as entradas novas e a
-tentativa anterior (`tentativas/`) e monta o .zip a baixar a partir dela, com o que já foi calculado. Importar de novo
-a pasta original do pacote volta a valer a original. Se a pasta guardada sumiu, deixou de ser pasta ou tem um link que
+tentativa anterior (`tentativas/`) e monta o .zip a baixar a partir dela, com o que já foi calculado. Ao importar de
+novo a pasta original do pacote, ela volta a valer. Se a pasta guardada sumiu, deixou de ser pasta ou tem um link que
 leva para fora dela, vale a pasta original e o diagnóstico avisa: traga o pacote de volta outra vez. O aviso de etapa
 sem resultado só manda abrir o Diagnóstico quando ele tem o que mostrar; senão, manda rodar o `bash run.sh` de novo.
 Banco de versão anterior: a migração só acrescenta a coluna `pipeline_runs.returned_dir` (vazia), e até a próxima

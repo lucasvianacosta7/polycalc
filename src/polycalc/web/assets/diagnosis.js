@@ -90,8 +90,8 @@ function highlight(snippet) {
 // Modo pacote: de qual pasta o diagnóstico leu as saídas (o servidor manda a origem, nunca o caminho).
 export const SOURCE_TEXT = {
   zip: "Saídas lidas do .zip que você trouxe de volta.",
-  folder: "Saídas lidas da pasta que você indicou ao trazer os resultados.",
-  gone: "A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho que leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).",
+  folder: "Saídas lidas da pasta que você indicou ao trazer os resultados. Tentar de novo ou liberar grava nessa pasta.",
+  gone: "A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho quebrado ou que leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).",
 };
 
 function sourceNote(source) {
@@ -108,7 +108,9 @@ export function diagnosisSection(p, reopen, { empty = null } = {}) {
     const aiHost = h("div");
     const retry = plan.fixed.length ? h("button", { onclick: async (e) => {
       e.target.disabled = true;
-      try { await api.post(`/api/pipeline/${p.uid}/retry`); toast("Reenviado: só as etapas que falharam rodam de novo."); reopen(); }
+      try { await api.post(`/api/pipeline/${p.uid}/retry`); toast(p.mode === "package"
+        ? "Pacote atualizado. Falta calcular: baixe o pacote novo e rode `bash run.sh`; o que já terminou não roda de novo."
+        : "Reenviado: só as etapas que falharam rodam de novo."); reopen(); }
       catch (err) { toast(err.message, "error"); e.target.disabled = false; }
     } }, plan.manual.length ? "Corrigir o que dá e reenviar"
       // Computador ocupado (código 75) ou etapa sem resultado, e nada mais: não há o que corrigir, só tentar de novo.

@@ -348,8 +348,13 @@ def test_diagnosis_button_says_try_again_when_nothing_is_fixed():
     assets = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
     out = json.loads(subprocess.run([node, str(js), str(assets)], capture_output=True, text=True, check=True,
                                     timeout=60).stdout)
+    toasts = out.pop("toast")
     assert out == {"no_result": "Tentar de novo", "busy_no_result": "Tentar de novo",
                    "no_result_scf": "Corrigir e reenviar", "with_manual": "Corrigir o que dá e reenviar"}
+    # Venustas #68: no modo pacote nada roda no PolyCalc; o aviso manda baixar o pacote novo e rodar o run.sh.
+    assert toasts["remote"] == "Reenviado: só as etapas que falharam rodam de novo."
+    assert toasts["package"].startswith("Pacote atualizado. Falta calcular: baixe o pacote novo e rode `bash run.sh`")
+    assert "rodam de novo" not in toasts["package"]
 
 
 

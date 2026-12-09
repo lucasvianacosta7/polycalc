@@ -1088,8 +1088,8 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
     return import_results(db, settings, uid, root)
 
 
-RETURNED_GONE = ("A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho que leva para fora "
-                 "dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).")
+RETURNED_GONE = ("A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho quebrado ou que "
+                 "leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).")
 
 
 def _link_leaves(root: Path) -> bool:
@@ -2036,8 +2036,10 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
     _resend(db, settings, uid, root=root, dirs=dirs, mode=mode, new=new, record=record, profile=profile,
             profile_name=profile_name, project_id=project_id, runner=runner, conn=conn, ctx=ctx,
             title=f"reenviado com correção{' automática' if auto else ''}",
-            body=f"{', '.join(record['rules'])}. {what}. Rodam de novo: {len(rerun)} etapa(s); a tentativa "
-                 f"anterior fica em {D.ATTEMPTS_DIR}/{label}.")
+            body=f"{', '.join(record['rules'])}. {what}. "
+                 + (f"Falta calcular {len(rerun)} etapa(s): baixe o pacote novo e rode `bash run.sh`"
+                    if mode == "package" else f"Rodam de novo: {len(rerun)} etapa(s)")
+                 + f"; a tentativa anterior fica em {D.ATTEMPTS_DIR}/{label}.")
     return {"retried": True, "record": record, "plan": plan.as_dict()}
 
 
