@@ -66,6 +66,8 @@ NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
 # kill). Nem o BUSY_OR_GO segue: a etapa para com esse código e o run_stage a marca como interrompida (ABORTED_LOG).
 BUSY_OR_GO = '|| { r=$?; [ "$r" = 75 ] && exit 75; [ "$r" -gt 128 ] && [ "$r" -le 192 ] && exit "$r"; true; }'
 BUSY_OR_FAIL = '|| { r=$?; [ "$r" = 75 ] && exit 75; (exit "$r"); }'
+# Guarda o código em rc para repassar depois (o 75 e o de sinal sobem só após trazer a saída e limpar o scratch).
+BUSY_OR_KEEP = "|| rc=$?"
 # O computador de cálculo pode não deixar mudar o limite da pilha; a etapa segue com o limite que houver.
 STACK_UNLIMITED = "ulimit -s unlimited 2>/dev/null || true  # pode falhar: segue com o limite de pilha que houver"
 
@@ -646,8 +648,10 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         # o código fica guardado: mesmo morto por sinal, a saída volta à pasta da etapa (o diagnóstico lê a causa) e o
         # disco do nó é limpo antes de sair; o término normal é conferido abaixo
         '  rc=0',
-        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) || rc=$?',
-        f'  if [ "$rc" != 75 ]; then cp {keep} . 2>/dev/null || true; fi  # padrão sem arquivo não é erro',
+        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_KEEP}  # repassado abaixo',
+        '  if [ "$rc" != 75 ]; then',
+        f"    cp {keep} . 2>/dev/null || true  # padrão sem arquivo não é erro",
+        "  fi",
         '  rm -rf "$w"',
         '  if [ "$rc" = 75 ] || { [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; }; then exit "$rc"; fi',
         "else",
