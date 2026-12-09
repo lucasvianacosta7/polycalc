@@ -376,7 +376,8 @@ def _synthetic_xtb_out(total_energy_eh: float, gap_ev: float) -> str:
     )
 
 
-def test_pipeline_import_results_flags_dihedral_switch_and_neighbor_bond_delta(tmp_path: Path):
+def _imported_series_with_bond_alert(tmp_path: Path):
+    """Pipeline sintético (tiofeno N=1 e 2, modo pacote) importado com o N=2 girado e com uma ligação esticada."""
     settings = load_settings(tmp_path / "home")
     db = Database(settings.db_url)
     ensure_schema(settings, db.engine)
@@ -440,7 +441,12 @@ def test_pipeline_import_results_flags_dihedral_switch_and_neighbor_bond_delta(t
         (xtb_dir / "xtbopt.xyz").write_text(opt_xyz, encoding="utf-8")
         (xtb_dir / ".polycalc_status").write_text("completed\n", encoding="utf-8")
 
-    imported = P.import_results(db, settings, pipe["uid"], pkg, announce=False)
+    return db, settings, P.import_results(db, settings, pipe["uid"], pkg, announce=False), \
+        lambda: P.import_results(db, settings, pipe["uid"], pkg, announce=False)
+
+
+def test_pipeline_import_results_flags_dihedral_switch_and_neighbor_bond_delta(tmp_path: Path):
+    db, _, imported, _ = _imported_series_with_bond_alert(tmp_path)
     assert len(imported["imported"]) == 2
     assert any("syn" in w and "anti" in w for w in imported["geometry_warnings"])
     assert any(a["suspect_n"] == 2 and a["delta_A"] > 0.05 for a in imported["neighbor_bond_deltas"])
@@ -455,6 +461,98 @@ def test_pipeline_import_results_flags_dihedral_switch_and_neighbor_bond_delta(t
         assert by_n[2].run_metadata["geometry_check"]["dihedrals"]["n_switched"] == 1
         assert len(by_n[2].run_metadata["geometry_check"]["neighbor_bond_deltas"]) >= 1
         assert by_n[2].status == "completed_with_warnings"
+
+
+def _xtb_result(errors: list[str] | None = None, module: str = "xtb") -> ParseResult:
+    pr = ParseResult(module=module, errors=list(errors or []))
+    pr.add("total_energy_Eh", -10.0, "Eh")
+    return pr
+
+
+def test_series_label_keeps_the_compared_items_and_is_marked_when_the_set_changes(tmp_path: Path):
+    """O alerta de ligação contra o vizinho depende da série: guarda os itens e vira "recalcular" quando ela muda."""
+    from sqlalchemy import select
+
+    from polycalc.services import set_labels
+
+    db, settings, imported, _ = _imported_series_with_bond_alert(tmp_path)
+    label = f"{P.SERIES_BOND_LABEL} (xtb)"
+
+    def suspect():
+        runs = s.scalars(select(CalculationRun).where(CalculationRun.uid.in_(imported["imported"]))).all()
+        return {r.oligomer.n_units: r for r in runs}
+
+    def store(n: int, pr: ParseResult) -> None:
+        C.store_parse_result(s, settings, by_n[n].oligomer, pr, file_roles={}, parameters={},
+                             software={"name": "xtb", "version": "0.0.0"}, source_dir=None, copy_files=False,
+                             job_uid=None)
+
+    with db.session() as s:
+        by_n = suspect()
+        uids = sorted(r.uid for r in by_n.values())
+        assert by_n[2].run_metadata[set_labels.KEY] == [
+            {"rotulo": label, "itens": uids, "conjunto": uids, "recalcular": False}]
+        assert set_labels.KEY not in by_n[1].run_metadata, "o rótulo fica só no cálculo marcado"
+        compared = [{"n": n, "calculo": by_n[n].uid} for n in (1, 2)]
+        assert all(a["itens_comparados"] == compared
+                   for a in by_n[2].run_metadata["geometry_check"]["neighbor_bond_deltas"])
+        assert all(a["itens_comparados"] == compared for a in imported["neighbor_bond_deltas"])
+
+        # Outro módulo ou um cálculo com falha não mudam a série comparada.
+        store(1, _xtb_result(module="stda"))
+        store(1, _xtb_result(errors=["falha sintética"]))
+        assert set_labels.refresh(s, by_n[1].oligomer.template_id, "xtb") == []
+        assert suspect()[2].run_metadata[set_labels.KEY][0]["recalcular"] is False
+        before = list(suspect()[2].warnings)
+
+        # Um cálculo novo da série (aqui o N=1 refeito) muda o conjunto: o rótulo do N=2 fica marcado, com aviso.
+        store(1, _xtb_result())
+        by_n = suspect()
+        entry = by_n[2].run_metadata[set_labels.KEY][0]
+        assert entry["recalcular"] is True and entry["itens"] == uids, "a lista dos itens usados fica"
+        stale = set_labels.STALE.format(label=label, itens="2 cálculos")
+        assert f'O rótulo "{label}" foi calculado contra outro conjunto de comparação (2 cálculos)' in stale
+        assert by_n[2].warnings == [*before, stale] and by_n[2].status == "completed_with_warnings"
+        store(1, _xtb_result())
+        assert suspect()[2].warnings.count(stale) == 1, "marcado uma vez: o aviso não se repete"
+
+
+def test_reimport_labels_against_the_runs_in_force_only(tmp_path: Path):
+    """Importar a série de novo substitui os cálculos: o rótulo novo guarda só a série em vigor."""
+    from sqlalchemy import select
+
+    from polycalc.services import set_labels
+
+    db, _, first, reimport = _imported_series_with_bond_alert(tmp_path)
+    second = reimport()
+    with db.session() as s:
+        new = {r.oligomer.n_units: r for r in s.scalars(
+            select(CalculationRun).where(CalculationRun.uid.in_(second["imported"])))}
+        old = {r.oligomer.n_units: r for r in s.scalars(
+            select(CalculationRun).where(CalculationRun.uid.in_(first["imported"])))}
+        uids = sorted(r.uid for r in new.values())
+        assert new[2].run_metadata[set_labels.KEY][0]["conjunto"] == uids
+        assert old[2].superseded and old[2].run_metadata[set_labels.KEY][0]["recalcular"] is True, \
+            "o rótulo antigo foi marcado quando o N=1 foi refeito, antes de o N=2 ser substituído"
+        assert new[2].run_metadata[set_labels.KEY][0]["recalcular"] is False
+
+
+def test_set_label_marks_a_plain_completed_run(tmp_path: Path):
+    """Cálculo sem outro aviso: a marca de recálculo também troca o status para "com avisos"."""
+    from polycalc.services import set_labels
+
+    db, settings, imported, _ = _imported_series_with_bond_alert(tmp_path)
+    with db.session() as s:
+        runs = s.scalars(__import__("sqlalchemy").select(CalculationRun)
+                         .where(CalculationRun.uid.in_(imported["imported"]))).all()
+        first = next(r for r in runs if r.oligomer.n_units == 1)
+        assert first.status == "completed"
+        set_labels.attach(s, first, "rótulo sintético", [r.uid for r in runs])
+        assert set_labels.refresh(s, first.oligomer.template_id, "xtb") == []
+        C.store_parse_result(s, settings, next(r for r in runs if r.oligomer.n_units == 2).oligomer, _xtb_result(),
+                             file_roles={}, parameters={}, software={"name": "xtb"}, source_dir=None,
+                             copy_files=False, job_uid=None)
+        assert first.status == "completed_with_warnings" and first.run_metadata[set_labels.KEY][0]["recalcular"]
 
 
 def test_dataset_analysis_and_cli_flag_series_consistency_outliers(tmp_path: Path, capsys):

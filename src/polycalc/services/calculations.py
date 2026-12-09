@@ -21,6 +21,7 @@ from ..parsers.common import ParseResult, sha256_file
 from ..files import is_within
 from ..parsers.geometry import compare_formula, elements_from_orca_echo, elements_from_xyz
 from ..runners import JobContext
+from . import set_labels
 from .errors import ServiceError
 from .structures import get_oligomer, get_project
 
@@ -166,6 +167,7 @@ def store_parse_result(
         ))
     if run.status != "failed":
         _supersede_previous(s, oligomer, parsed.module, signature, run.id)
+        set_labels.refresh(s, oligomer.template_id, parsed.module)  # a série mudou: rótulo de comparação antigo vence
         _record_timing(s, file_roles, run.uid)
     s.flush()
     return run

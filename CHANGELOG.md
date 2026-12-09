@@ -6,6 +6,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Rótulo que depende de um conjunto de comparação**: o alerta de ligação intra-anel contra o vizinho da série guarda
+  os itens comparados e a série em vigor (`set_labels` nos metadados do cálculo, `itens_comparados` no alerta); quando
+  a série muda (N novo ou cálculo refeito, por qualquer importação), o rótulo é marcado `recalcular` e o cálculo recebe
+  um aviso. Nada é apagado.
 - **Torções de um XYZ pronto** (`polycalc estudo girar-diedros` e `tabela-torcoes`): gira diedros escolhidos de um
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,
