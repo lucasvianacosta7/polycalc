@@ -36,6 +36,27 @@ _INTS = ("processes", "threads_per_process")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
+# Programa de cada etapa (o sTDA pós-processa a função de onda do xTB) e a versão como o parser da etapa a lê: as
+# mesmas expressões de parsers/xtb.py, stda.py, dftb.py e orca.py, para o manifesto e o cálculo importado dizerem
+# a mesma versão.
+STAGE_PROGRAM = {"xtb": "xtb", "md": "xtb", "scan": "xtb", "stda": "stda", "dftb": "DFTB+", "dft": "ORCA",
+                 "tddft": "ORCA"}
+_VERSION = {
+    "xtb": re.compile(r"xtb version\s+(\S+)"),
+    "stda": re.compile(r"Version\s+([\d.]+)"),
+    "DFTB+": re.compile(r"DFTB\+\s+(?:release\s+)?(\d+\.\d+(?:\.\d+)?)"),
+    "ORCA": re.compile(r"Program Version\s+([\d.]+)"),
+}
+
+
+def program_version(program: str, text: str) -> str | None:
+    """Versão que a saída do ``program`` imprime; ``None`` se não imprime (nada é inventado)."""
+
+    pattern = _VERSION.get(program)
+    m = pattern.search(text) if pattern else None
+    return _text(m.group(1)) if m else None
+
+
 def _text(value: str) -> str | None:
     clean = "".join(ch for ch in " ".join(_ANSI.sub("", value).split()) if ch.isprintable()).strip()[:MAX_TEXT]
     return clean or None

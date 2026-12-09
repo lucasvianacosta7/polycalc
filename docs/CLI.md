@@ -106,7 +106,8 @@ formal, declare carga e multiplicidade das etapas quânticas no `--config` e con
 descartar; o diagnóstico de birradical segue no limite fixo de 0,3 eV. A importação também roda a validação
 geométrica pós-otimização (planaridade de anéis aromáticos/fundidos, variação intra-anel entre vizinhos, contatos
 não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante `syn`/`anti`), listada em
-`avisos_geometria`. Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
+`avisos_geometria`. Programa com mais de uma versão entre os cálculos do estudo sai em `avisos_versao` (linha
+`VERSÃO:`). Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
 `avisos_serie` e nos avisos do dataset.
 
 ## Automação

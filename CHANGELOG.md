@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Versão do programa no manifesto e aviso de versões diferentes no estudo**: o `manifesto_calculos.csv` ganha as
+  colunas `programa` e `versao_programa` (lida da saída da etapa como o parser a lê; vazia se a saída não diz). Quando o
+  mesmo programa aparece em mais de uma versão entre os cálculos em vigor de um estudo, o cálculo novo recebe um aviso
+  com as versões, e a importação lista uma linha por programa nos avisos do pipeline, no registro da importação por
+  pasta e em `importar-saidas` (`avisos_versao`, linha `VERSÃO:`).
 - **Torções de um XYZ pronto** (`polycalc estudo girar-diedros` e `tabela-torcoes`): gira diedros escolhidos de um
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,

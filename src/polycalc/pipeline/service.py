@@ -30,7 +30,8 @@ from ..parsers.geometry import compare_formula, elements_from_orca_echo, element
 from ..runners import JobContext, Runner
 from ..services import access
 from ..services import structures as S
-from ..services.calculations import software_from_metadata, store_parse_result
+from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_metadata, store_parse_result,
+                                     version_divergences)
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
 from . import gates, inputs, notify, powershell, sizing
@@ -1520,6 +1521,10 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         pipe.run_uids = [*already, *new_runs]
         if series_bond_alerts:
             pipe.warnings = [*(pipe.warnings or []), *(f"{a['stage']}: {a['message']}" for a in series_bond_alerts)]
+        # Versões no estudo todo (este pipeline e os outros): o aviso de uma importação anterior sai e entra o de agora.
+        version_warnings = version_divergences(s, pipe.project_id)
+        pipe.warnings = [*(w for w in pipe.warnings or [] if not w.startswith(VERSION_DIVERGENCE_PREFIX)),
+                         *version_warnings]
         # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
         # o passo de trazer resultados); só vira concluído quando nada falta.
         missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
@@ -1538,7 +1543,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         result: dict[str, Any] = {
             "missing": missing, "no_result": no_result, "mode": mode, "package_pending": False,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
-            "neighbor_bond_deltas": series_bond_alerts,
+            "neighbor_bond_deltas": series_bond_alerts, "version_warnings": version_warnings,
         }
         profile_name = pipe.profile_name
     if replaced:  # o retorno novo substitui o anterior: o .zip extraído antes sai, se nenhum pipeline o usa
@@ -1596,6 +1601,16 @@ def stage_execution(folder: Path, sid: str, prm: dict, record: dict | None = Non
         threads=int(prm.get("threads") or 1) if sid in OPENMP_STAGES else None)
 
 
+def stage_program(folder: Path, sid: str) -> dict:
+    """Programa da etapa e a versão que a saída dele imprime (``None`` quando a saída não existe ou não diz)."""
+    from ..parsers import execution
+    from ..parsers.common import read_text
+
+    name = execution.STAGE_PROGRAM.get(sid)
+    out = next((folder / f for f in STAGE_OUTPUTS.get(sid, ()) if (folder / f).is_file()), None)
+    return {"name": name, "version": execution.program_version(name, read_text(out)) if name and out else None}
+
+
 def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | None = None,
                         profile: dict | None = None) -> Path:
     """``manifesto_calculos.csv``: uma linha por cálculo (oligômero × etapa) com identidade, entrada, execução e portões.
@@ -1643,6 +1658,9 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                                "dihedrals_deg": ";".join(str(d.get("final_deg")) for d in rep.get("dihedrals") or [])})
             cores = prm.get("nprocs") or prm.get("threads")
             run_info = stage_execution(folder, sid, prm) if sid != "ff" else {}
+            # A geometria de partida (00_ff) é do próprio PolyCalc: a versão é a que gerou o pacote.
+            program = stage_program(folder, sid) if sid != "ff" else \
+                {"name": "PolyCalc", "version": manifest.get("polycalc_version")}
             rows.append({
                 "polimero": monomer.get("name"), "variante": monomer.get("variant"), "n": info.get("n_units"),
                 "inchikey": info.get("inchikey"), "smiles": info.get("smiles"),
@@ -1651,6 +1669,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "geometria_origem": prm.get("geometry") or ("00_ff" if sid in ("xtb", "scan") else None),
                 "sha256_xyz_entrada": sha(folder / MANIFEST_INPUTS.get(sid, "geom.xyz")) if sid != "ff" else sha(folder / "geom.xyz"),
                 "carga": prm.get("charge"), "multiplicidade": prm.get("multiplicity") or (None if "uhf" not in prm else int(prm["uhf"]) + 1),
+                "programa": program["name"], "versao_programa": program["version"],
                 "comando_ou_input": command, "maquina": run_info.get("host") or read(folder / ".polycalc_host") or None,
                 "sistema_operacional": run_info.get("os"), "biblioteca_numerica": run_info.get("numeric_library"),
                 "processos": run_info.get("processes"), "threads_por_processo": run_info.get("threads_per_process"),

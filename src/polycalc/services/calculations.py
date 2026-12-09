@@ -89,6 +89,39 @@ def _supersede_previous(s: Session, oligomer: Oligomer, module: str, signature: 
         run.superseded = True
 
 
+# --------------------------------------------------------------------------- #
+# Versões dos programas dentro de um estudo
+# --------------------------------------------------------------------------- #
+
+VERSION_DIVERGENCE_PREFIX = "Versões diferentes do "
+VERSION_DIVERGENCE = VERSION_DIVERGENCE_PREFIX + "{name} neste estudo: {versions}. Compare valores só entre cálculos da mesma versão."
+
+
+def study_versions(s: Session, project_id: int) -> dict[str, set[str]]:
+    """Versões de cada programa entre os cálculos em vigor do estudo (nem substituídos nem com falha)."""
+
+    stmt = (
+        select(CalculationRun.software)
+        .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+        .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+        .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+        .where(MonomerUnit.project_id == project_id, CalculationRun.superseded.is_not(True),
+               CalculationRun.status != "failed")
+    )
+    found: dict[str, set[str]] = {}
+    for software in s.scalars(stmt):
+        if isinstance(software, dict) and software.get("name") and software.get("version"):
+            found.setdefault(str(software["name"]), set()).add(str(software["version"]))
+    return found
+
+
+def version_divergences(s: Session, project_id: int) -> list[str]:
+    """Um aviso por programa que aparece em mais de uma versão no estudo."""
+
+    return [VERSION_DIVERGENCE.format(name=name, versions=", ".join(sorted(versions)))
+            for name, versions in sorted(study_versions(s, project_id).items()) if len(versions) > 1]
+
+
 def store_parse_result(
     s: Session,
     settings: Settings,
@@ -118,6 +151,12 @@ def store_parse_result(
                 f"A geometria do cálculo ({structure_check['observed']}) não corresponde à fórmula do oligômero "
                 f"({structure_check['expected']}). Confira se a pasta corresponde a esta estrutura/variante."
             )
+    name, version = software.get("name"), software.get("version")
+    if name and version and not parsed.errors:
+        others = study_versions(s, oligomer.template.monomer.project_id).get(str(name), set()) - {str(version)}
+        if others:
+            warnings.append(f"O estudo já tem cálculos do {name} em outra versão ({', '.join(sorted(others))}); "
+                            f"este é da versão {version}. Compare valores só entre cálculos da mesma versão.")
     signature = protocol_signature(parsed.module, software, metadata, parameters)
     run = CalculationRun(
         oligomer_id=oligomer.id, module=parsed.module, mode=mode, parameters=parameters, software=software,
@@ -392,8 +431,12 @@ def task_import_folder(db: Database, settings: Settings):
         missing = preview["n_total"] - preview["n_found"] - preview["n_ambiguous"] - preview["n_outside"]
         if missing:
             ctx.log(f"{missing} oligômero(s) sem pasta correspondente — nada foi importado para eles.")
-        return ("completed_with_warnings" if (problems or missing or preview["n_ambiguous"] or preview["n_outside"])
-                else "completed")
+        with db.session() as s:
+            versions = version_divergences(s, get_project(s, payload["project_uid"]).id)
+        for line in versions:
+            ctx.log(line)
+        return ("completed_with_warnings"
+                if (problems or missing or preview["n_ambiguous"] or preview["n_outside"] or versions) else "completed")
 
     return run
 
