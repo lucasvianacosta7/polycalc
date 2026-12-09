@@ -67,13 +67,15 @@ def _skeleton(geo: T.Geometry) -> list[tuple[int, int, int, int]]:
     return out
 
 
-def compare(reference: T.Geometry, other: T.Geometry, check: PatternCheck = PatternCheck()) -> dict:
+def compare(reference: T.Geometry, other: T.Geometry, check: PatternCheck = PatternCheck(), base: int = 0) -> dict:
     """Compara as torções do esqueleto de ``other`` com as de ``reference``.
 
     Devolve ``torcoes`` (uma linha por torção: átomos, φ nas duas, Δφ, troca de sinal, troca de quadrante, se é a
-    escolhida e se mudou), ``mudaram`` (as que mudaram, sem a escolhida) e ``aviso`` (True quando o par não mede uma
-    torção só). ``T.TorsionError`` se as duas não forem o mesmo oligômero na mesma numeração com as mesmas torções, ou
-    se a escolhida não for uma torção do esqueleto."""
+    escolhida e se mudou), ``mudaram`` (as que mudaram, sem a escolhida), ``escolhida_mudou`` (``None`` sem escolhida)
+    e ``aviso`` (True quando o par não mede uma torção só: outra mudou, ou a escolhida não mudou). ``T.TorsionError`` se
+    as duas não forem o mesmo oligômero na mesma numeração com as mesmas torções, ou se a escolhida não for uma torção
+    do esqueleto; ``base`` só muda os índices escritos nessas mensagens. A escolhida é reconhecida pela ligação
+    central (b-c)."""
     if list(reference.symbols) != list(other.symbols):
         raise T.TorsionError("As duas geometrias não são o mesmo oligômero na mesma numeração (elementos diferentes "
                              "ou em outra ordem).")
@@ -81,13 +83,13 @@ def compare(reference: T.Geometry, other: T.Geometry, check: PatternCheck = Patt
     if [_bond(t) for t in torsions] != [_bond(t) for t in theirs]:
         mine, other_bonds = {_bond(t) for t in torsions}, {_bond(t) for t in theirs}
         only = sorted(mine ^ other_bonds)
-        detail = (f"ligações só numa delas (base 0): {', '.join(f'{b}-{c}' for b, c in only)}" if only
+        detail = (f"ligações só numa delas: {', '.join(f'{b + base}-{c + base}' for b, c in only)}" if only
                   else "as mesmas ligações em outra ordem no esqueleto")
         raise T.TorsionError(f"As duas geometrias não têm a mesma lista de torções entre anéis ({len(torsions)} × "
                              f"{len(theirs)}; {detail}). Alguma ligação se formou ou se rompeu pela distância; "
                              "confira as duas antes de comparar.")
     if check.chosen is not None and not any(_bond(check.chosen) == _bond(t) for t in torsions):
-        raise T.TorsionError(f"A torção escolhida ({T.label(check.chosen)}, base 0) não é uma torção entre anéis do "
+        raise T.TorsionError(f"A torção escolhida ({T.label(check.chosen, base)}) não é uma torção entre anéis do "
                              "esqueleto da referência.")
     rows: list[dict] = []
     for atoms in torsions:
@@ -103,8 +105,9 @@ def compare(reference: T.Geometry, other: T.Geometry, check: PatternCheck = Patt
                      "troca_de_quadrante": crossed, "escolhida": chosen,
                      "mudou": above or flipped})
     changed = [r for r in rows if r["mudou"] and not r["escolhida"]]
-    warn = bool(changed) if check.chosen is not None else len(changed) > 1
-    return {"torcoes": rows, "mudaram": changed, "aviso": warn}
+    chosen_changed = any(r["mudou"] for r in rows if r["escolhida"]) if check.chosen is not None else None
+    warn = bool(changed) or not chosen_changed if check.chosen is not None else len(changed) > 1
+    return {"torcoes": rows, "mudaram": changed, "escolhida_mudou": chosen_changed, "aviso": warn}
 
 
 def warning_text(name_ref: str, name_other: str, result: dict, base: int, chosen_given: bool) -> str | None:
@@ -118,7 +121,11 @@ def warning_text(name_ref: str, name_other: str, result: dict, base: int, chosen
         extra = f", {' e '.join(what)}" if what else ""
         parts.append(f"{T.label(r['atomos'], base)} ({T.fmt_deg(r['phi_ref_graus'])}° → {T.fmt_deg(r['phi_graus'])}°, "
                      f"Δφ = {T.fmt_deg(r['delta_graus'])}°{extra})")
+    if chosen_given and not parts:   # nada além dela mudou, mas ela também não: o par não mede torção nenhuma
+        return (f"{name_other} × {name_ref}: a torção escolhida não mudou entre os padrões, então o par não mede o "
+                "custo dela; refaça a geometria de partida mudando a torção escolhida.")
     lead = ("além da torção escolhida, " + T.plural(len(parts), "outra torção mudou", "outras torções mudaram")
             if chosen_given else "mais de uma torção mudou")
+    fix = "mudando só a torção escolhida" if chosen_given else "mudando só uma torção"
     return (f"{name_other} × {name_ref}: {lead}: {'; '.join(parts)}. Os dois padrões não medem o custo de uma torção "
-            "só; refaça a partida mudando só a torção escolhida.")
+            f"só; refaça a geometria de partida {fix}.")

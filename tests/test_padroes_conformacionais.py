@@ -106,8 +106,30 @@ def test_warning_text_names_the_changed_torsions_in_the_requested_base():
     text = CP.warning_text("anti.xyz", "syn.xyz", result, 1, True)
     assert text and text.startswith("syn.xyz × anti.xyz: além da torção escolhida, 1 outra torção mudou:")
     assert T.label(SECOND, 1) in text and T.label(FIRST, 1) not in text
-    assert "Δφ = " in text and "refaça a partida mudando só a torção escolhida" in text
+    assert "Δφ = " in text and "refaça a geometria de partida mudando só a torção escolhida" in text
     assert CP.warning_text("a", "b", CP.compare(ref, ref), 0, False) is None
+
+
+def test_unchanged_chosen_torsion_warns_and_texts_fit_the_case():
+    ref = _geo(150.0, 150.0)
+    still = CP.compare(ref, _geo(150.0, 150.0), CP.PatternCheck(chosen=FIRST))
+    assert still["aviso"] and still["mudaram"] == [] and still["escolhida_mudou"] is False
+    text = CP.warning_text("a.xyz", "b.xyz", still, 0, True)
+    assert text == ("b.xyz × a.xyz: a torção escolhida não mudou entre os padrões, então o par não mede o custo dela; "
+                    "refaça a geometria de partida mudando a torção escolhida.")
+    moved = CP.compare(ref, _geo(30.0, 150.0), CP.PatternCheck(chosen=FIRST))
+    assert not moved["aviso"] and moved["escolhida_mudou"] is True
+    assert CP.compare(ref, _geo(30.0, 150.0))["escolhida_mudou"] is None
+    both = CP.warning_text("a.xyz", "b.xyz", CP.compare(ref, _geo(30.0, 40.0)), 0, False)
+    assert both and both.endswith("refaça a geometria de partida mudando só uma torção.")
+    assert "escolhida" not in both
+
+
+def test_refusals_write_atoms_in_the_requested_base():
+    ref = _geo(150.0, 150.0)
+    with pytest.raises(T.TorsionError) as exc:
+        CP.compare(ref, ref, CP.PatternCheck(chosen=(0, 1, 2, 3)), 1)
+    assert "A torção escolhida (1-2-3-4) não é" in str(exc.value) and "base" not in str(exc.value)
 
 
 def test_different_atoms_or_torsion_lists_are_refused():
@@ -122,6 +144,9 @@ def test_different_atoms_or_torsion_lists_are_refused():
     broken = T.read_xyz(T.write_xyz(ref.symbols, coords, "sintetica").encode())
     with pytest.raises(T.TorsionError, match=r"mesma lista de torções entre anéis \(2 × 1;"):
         CP.compare(ref, broken)
+    lo, hi = sorted((b, c))
+    with pytest.raises(T.TorsionError, match=rf"ligações só numa delas: {lo + 1}-{hi + 1}\)"):
+        CP.compare(ref, broken, base=1)
 
 
 def test_chosen_must_be_a_skeleton_torsion():
@@ -257,7 +282,7 @@ def test_cli_criteria_from_the_local_pack_and_from_options(tmp_path, capsys, no_
     ((), "pelo menos dois XYZ"),
     (("--escolhida", "1,2,3"), "--escolhida ilegível"),
     (("--escolhida", "0,1,2,3"), "o primeiro átomo é o 1"),
-    (("--limiar", "0"), "--limiar precisa estar entre 0 e 180 graus (maior que 0)"),
+    (("--limiar", "0"), "--limiar precisa ser maior que 0 e no máximo 180 graus."),
     (("--faixa-plana", "nan"), "--faixa-plana precisa estar entre 0 e 45 graus"),
 ])
 def test_cli_refuses_bad_options(tmp_path, capsys, no_pack, extra, trecho):
@@ -265,6 +290,17 @@ def test_cli_refuses_bad_options(tmp_path, capsys, no_pack, extra, trecho):
     args = files[:1] if not extra else files
     assert _run(no_pack, *args, "--base", "1", "--comparar", *extra) == 1
     assert trecho in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("patterns,extra,nota", [
+    (((150.0, 150.0), (150.0, 150.0)), (), "nenhuma torção mudou."),
+    (((150.0, 150.0), (30.0, 150.0)), (), "no máximo uma torção mudou em cada padrão."),
+    (((150.0, 150.0), (30.0, 150.0)), ("--escolhida", _b1(FIRST)), "só a torção escolhida mudou."),
+])
+def test_cli_clean_note_says_what_changed(tmp_path, capsys, no_pack, patterns, extra, nota):
+    files = _files(tmp_path, *patterns)
+    assert _run(no_pack, *files, "--base", "1", "--comparar", *extra) == 0
+    assert f"Padrões comparados com padrao0.xyz: {nota}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("extra", [("--escolhida", "9,9,9,9"), ("--limiar", "-5"), ("--faixa-plana", "3")])
@@ -277,7 +313,8 @@ def test_cli_refuses_pattern_options_without_comparar(tmp_path, capsys, no_pack,
 def test_cli_refuses_a_chosen_torsion_off_the_skeleton_and_other_oligomers(tmp_path, capsys, no_pack):
     files = _files(tmp_path, (150.0, 150.0), (30.0, 40.0))
     assert _run(no_pack, *files, "--base", "1", "--comparar", "--escolhida", "1,2,3,4") == 1
-    assert "não é uma torção entre anéis" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "A torção escolhida (1-2-3-4) não é uma torção entre anéis" in err and "base 0" not in err
     other = tmp_path / "outro.xyz"
     other.write_text(_pattern(150.0, 150.0).replace("\nS ", "\nSe ", 1), encoding="utf-8")
     assert _run(no_pack, files[0], str(other), "--base", "1", "--comparar") == 1

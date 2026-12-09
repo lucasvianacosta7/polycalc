@@ -317,8 +317,8 @@ def add_parser(sub: Any) -> None:
                        help="padrões conformacionais do mesmo oligômero: compara cada XYZ com o 1º (a referência) e "
                             "avisa (código 4) quando mudou outra torção além da escolhida")
     tor_p.add_argument("--escolhida", default=None, metavar="a,b,c,d",
-                       help="com --comparar: a torção que deve mudar entre os padrões (átomos na --base); sem ela, "
-                            "o aviso sai quando mais de uma torção muda")
+                       help="com --comparar: a torção que deve mudar entre os padrões (átomos na --base; vale a "
+                            "ligação central b-c); sem ela, o aviso sai quando mais de uma torção muda")
     tor_p.add_argument("--limiar", type=float, default=None, metavar="GRAUS",
                        help="com --comparar: |Δφ| acima disso conta como mudança (padrão: torsion_patterns do pacote "
                             "de padrões, senão 30)")
@@ -1268,10 +1268,11 @@ def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
         notes += [f"Comparação: limiar {T.fmt_deg(check.threshold_deg)}°, faixa plana {T.fmt_deg(check.band_deg)}° "
                   f"({criteria['texto_origem']})."]
         notes += [criteria["nota"]] if criteria["nota"] else []
+        none_changed = not any(t["mudou"] for c in comparisons for t in c["torcoes"])
         notes += [f"AVISO: {w}" for w in warnings] or [
-            f"Padrões comparados com {Path(args.xyz[0]).name}: nenhuma torção além da escolhida mudou."
-            if check.chosen is not None else
-            f"Padrões comparados com {Path(args.xyz[0]).name}: no máximo uma torção mudou."]
+            f"Padrões comparados com {Path(args.xyz[0]).name}: "
+            + ("só a torção escolhida mudou." if check.chosen is not None
+               else "nenhuma torção mudou." if none_changed else "no máximo uma torção mudou em cada padrão.")]
     data = {"colunas": list(T.CSV_COLUMNS), "linhas": rows, "sem_torcao": [Path(e).name for e in empty]}
     if check is not None:
         data["criterio_comparacao"] = {"limiar_graus": check.threshold_deg, "faixa_plana_graus": check.band_deg,
@@ -1311,8 +1312,9 @@ def _pattern_check(args: argparse.Namespace) -> tuple[Any, dict]:
             presets._validate_torsion_patterns({key: given})
         except presets.PresetsError:
             low, high, closed = presets.TORSION_PATTERNS_RANGE[key]
-            raise Recusado(f"--{opt.replace('_', '-')} precisa estar entre {low:g} e {high:g} graus"
-                           f"{'' if closed else f' (maior que {low:g})'}.") from None
+            name = f"--{opt.replace('_', '-')}"
+            raise Recusado(f"{name} precisa estar entre {low:g} e {high:g} graus." if closed else
+                           f"{name} precisa ser maior que {low:g} e no máximo {high:g} graus.") from None
         values[key], origin = float(given), "opcao"
     chosen = None
     if args.escolhida is not None:
@@ -1338,7 +1340,7 @@ def _compare_patterns(args: argparse.Namespace, geos: list, check: Any) -> tuple
     comparisons, warnings = [], []
     for name, geo in zip(names[1:], geos[1:]):
         try:
-            result = CP.compare(geos[0], geo, check)
+            result = CP.compare(geos[0], geo, check, args.base)
         except T.TorsionError as exc:
             raise Recusado(f"{name} × {names[0]}: {exc}") from exc
         text = CP.warning_text(names[0], name, result, args.base, check.chosen is not None)
