@@ -15,7 +15,9 @@ Ordem de carregamento (:func:`load`):
 Arquivo malformado → nada é aplicado e o motivo fica em :func:`status`.
 
 O pacote só pode mudar ``default``, ``source``, ``help`` e ``options`` de parâmetros que já existem, a base
-padrão e o grupo de funcionais recomendados. Etapa ou parâmetro desconhecido invalida o pacote inteiro.
+padrão, o grupo de funcionais recomendados e os critérios de comparação de padrões conformacionais
+(``torsion_patterns``, lidos por :func:`torsion_patterns` sem aplicar nada). Etapa ou parâmetro desconhecido invalida o
+pacote inteiro.
 
 Opcional: ``experimental_target_scale`` (``{"escala_referencia": "<rótulo>", "ref_vs_vacuo_eV": <número < 0>}``), a
 escala-alvo para comparar HOMO/LUMO experimentais absolutos (``services/experimental.py``). Sem ela, nada é convertido.
@@ -26,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -37,8 +40,13 @@ FORMAT = "polycalc-presets/1"
 FILENAME = "presets.json"
 PARAM_FIELDS = {"default", "source", "help", "options"}
 TOP_FIELDS = {"format", "name", "version", "description", "default_basis", "functionals", "params",
-              "experimental_target_scale"}
+              "experimental_target_scale", "torsion_patterns"}
 SCALE_FIELDS = {"escala_referencia", "ref_vs_vacuo_eV"}
+# Comparação de padrões conformacionais (``chem.conformer_patterns``): padrões genéricos e faixas aceitas no pacote.
+# threshold_deg: |Δφ| acima disso, a torção mudou; band_deg: φ a até isso de 0°/±180° (ou de 90°) não tem lado (ou
+# quadrante), então +178° → -178° não conta como troca de sinal.
+TORSION_PATTERNS_NEUTRAL = {"threshold_deg": 30.0, "band_deg": 5.0}
+TORSION_PATTERNS_RANGE = {"threshold_deg": (0.0, 180.0, False), "band_deg": (0.0, 45.0, True)}  # (mín, máx, aceita mín)
 MAX_SIZE = 2 * 1024 * 1024
 # Valor de opção vindo do pacote: as mesmas regras de um valor de diretiva do escalonador (revisão de segurança B4), sem
 # espaço nem quebra de linha, para nunca chegar cru a um #SBATCH/#PBS ou a um .inp.
@@ -115,6 +123,23 @@ def validate(doc: dict) -> None:
         raise PresetsError("'default_basis' deve ter 'value' (texto) e 'source'.")
     if doc.get("experimental_target_scale") is not None:
         _target_scale(doc["experimental_target_scale"])
+    if "torsion_patterns" in doc:
+        _validate_torsion_patterns(doc["torsion_patterns"])
+
+
+def _validate_torsion_patterns(tp: object) -> None:
+    if not isinstance(tp, dict) or set(tp) - set(TORSION_PATTERNS_RANGE):
+        raise PresetsError(f"'torsion_patterns' só aceita {', '.join(sorted(TORSION_PATTERNS_RANGE))}.")
+    for key, value in tp.items():
+        low, high, closed = TORSION_PATTERNS_RANGE[key]
+        try:   # um inteiro do JSON grande demais para float lança OverflowError: recusar, nunca derrubar
+            number = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else math.nan
+        except OverflowError:
+            number = math.nan
+        ok = math.isfinite(number) and (low <= number if closed else low < number) and number <= high
+        if not ok:
+            raise PresetsError(f"'torsion_patterns.{key}' deve ser um número entre {low:g} e {high:g} graus"
+                               f"{'' if closed else f' (maior que {low:g})'}.")
 
 
 def _target_scale(raw) -> dict:
@@ -219,28 +244,51 @@ def _fail(path: Path, reason: str) -> dict:
     return _STATUS
 
 
-def load(home: Path, *, repo_root: Path | None = None) -> dict:
-    """Carrega o pacote conforme a ordem do módulo e devolve o estado. Nunca impede o PolyCalc de abrir."""
+def _active_file(home: Path, repo_root: Path | None) -> tuple[Path, str] | None:
+    """O arquivo que vale, na ordem do módulo, e a origem (``home`` ou ``repo``); ``None`` sem pacote."""
     installed = Path(home) / "presets" / FILENAME
     if installed.exists():
-        try:
-            data, doc = _read(installed)
-            return _activate(installed, "home", data, doc)
-        except (PresetsError, OSError) as exc:
-            return _fail(installed, str(exc))
+        return installed, "home"
     env_file = os.environ.get("POLYCALC_PRESETS_FILE")
     candidates = [Path(env_file)] if env_file else []
     if repo_root is not None:  # cópia local no clone de desenvolvimento (ignorada pelo git)
         candidates.append(Path(repo_root) / "presets" / FILENAME)
     for dev in candidates:
         if dev.is_file():
-            try:
-                data, doc = _read(dev)
-                return _activate(dev, "repo", data, doc)
-            except (PresetsError, OSError) as exc:
-                return _fail(dev, str(exc))
-    reset()
-    return status()
+            return dev, "repo"
+    return None
+
+
+def load(home: Path, *, repo_root: Path | None = None) -> dict:
+    """Carrega o pacote conforme a ordem do módulo e devolve o estado. Nunca impede o PolyCalc de abrir."""
+    found = _active_file(home, repo_root)
+    if found is None:
+        reset()
+        return status()
+    path, origin = found
+    try:
+        data, doc = _read(path)
+        return _activate(path, origin, data, doc)
+    except (PresetsError, OSError) as exc:
+        return _fail(path, str(exc))
+
+
+def torsion_patterns(home: Path, *, repo_root: Path | None = None) -> tuple[dict[str, float], str, str | None]:
+    """Limiar e faixa plana da comparação de padrões conformacionais: os do pacote que vale (sem aplicar nada nem criar
+    pastas) por cima dos genéricos. Devolve ``(valores, origem, nota)``: origem ``pacote`` ou ``generico``; nota só
+    quando o pacote foi recusado (aí valem os genéricos)."""
+    values = dict(TORSION_PATTERNS_NEUTRAL)
+    found = _active_file(home, repo_root)
+    if found is None:
+        return values, "generico", None
+    try:
+        _, doc = _read(found[0])
+        validate(doc)
+    except (PresetsError, OSError) as exc:
+        return values, "generico", f"Pacote de padrões recusado: {exc} Usando os critérios genéricos de comparação."
+    given = doc.get("torsion_patterns") or {}
+    values.update({k: float(v) for k, v in given.items()})
+    return values, ("pacote" if given else "generico"), None
 
 
 def install(src: Path, home: Path) -> dict:
