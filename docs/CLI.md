@@ -94,15 +94,15 @@ esqueleto por torção do esqueleto (os mesmos quatro átomos). Uma torção **m
   ±180°, o sinal não conta.
 
 A troca de quadrante (syn ↔ anti) sai só como informação. Com `--escolhida a,b,c,d` (átomos na `--base`; vale a
-ligação central b–c), gera aviso qualquer outra torção que mude, ou a própria escolhida não mudar; sem ela, o aviso
-sai quando mais de uma muda. O aviso
-lista as torções, os dois φ e o Δφ, e o código de saída passa a 4; o CSV não muda. Limiar e faixa vêm, nesta ordem, da
+ligação central b–c), há aviso quando outra torção muda ou quando a própria escolhida não muda, e o aviso diz qual
+dos casos é; sem `--escolhida`, o aviso sai quando mais de uma torção muda. O aviso lista as torções que mudaram, os
+dois φ e o Δφ, e o código de saída passa a 4; o CSV não muda. Limiar e faixa vêm, nesta ordem, da
 opção, do pacote de padrões local (`torsion_patterns` no `presets.json`, fora do git) ou dos padrões genéricos; a
 origem sai no aviso e no JSON (`criterio_comparacao`). Com `--json`, cada par vai para `comparacoes`, com as torções
 (`delta_graus`, `acima_do_limiar`, `troca_de_sinal`, `troca_de_quadrante`, `escolhida`, `mudou`). Recusa (código 1)
 quando os dois arquivos não são o mesmo oligômero na mesma numeração, quando a lista de torções difere (uma ligação
-que se formou ou se rompeu pela distância) ou quando a escolhida não é uma torção do esqueleto. `--escolhida`, `--limiar` e `--faixa-plana` sem `--comparar` também
-são recusados.
+que se formou ou se rompeu pela distância) ou quando a escolhida não é uma torção do esqueleto. `--escolhida`, `--limiar` e `--faixa-plana` sem `--comparar`
+também são recusados.
 
 ### Mapa de fragmentos de um oligômero
 

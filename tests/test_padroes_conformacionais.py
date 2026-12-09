@@ -120,6 +120,13 @@ def test_unchanged_chosen_torsion_warns_and_texts_fit_the_case():
     moved = CP.compare(ref, _geo(30.0, 150.0), CP.PatternCheck(chosen=FIRST))
     assert not moved["aviso"] and moved["escolhida_mudou"] is True
     assert CP.compare(ref, _geo(30.0, 150.0))["escolhida_mudou"] is None
+    other = CP.compare(ref, _geo(150.0, 40.0), CP.PatternCheck(chosen=FIRST))   # só a outra mexeu
+    assert other["aviso"] and other["escolhida_mudou"] is False and len(other["mudaram"]) == 1
+    text = CP.warning_text("a.xyz", "b.xyz", other, 1, True)
+    assert text and text.startswith(f"b.xyz × a.xyz: a torção escolhida não mudou, e outra mudou: {T.label(SECOND, 1)} (")
+    assert text.endswith("Os dois padrões não medem o custo da torção escolhida; refaça a geometria de partida "
+                         "mudando só a torção escolhida.")
+    assert "além da torção escolhida" not in text
     both = CP.warning_text("a.xyz", "b.xyz", CP.compare(ref, _geo(30.0, 40.0)), 0, False)
     assert both and both.endswith("refaça a geometria de partida mudando só uma torção.")
     assert "escolhida" not in both
@@ -307,7 +314,7 @@ def test_cli_clean_note_says_what_changed(tmp_path, capsys, no_pack, patterns, e
 def test_cli_refuses_pattern_options_without_comparar(tmp_path, capsys, no_pack, extra):
     files = _files(tmp_path, (150.0, 150.0), (30.0, 40.0))
     assert _run(no_pack, *files, "--base", "1", *extra) == 1
-    assert "só valem com --comparar" in capsys.readouterr().err
+    assert f"{extra[0]} só vale com --comparar" in capsys.readouterr().err
 
 
 def test_cli_refuses_a_chosen_torsion_off_the_skeleton_and_other_oligomers(tmp_path, capsys, no_pack):

@@ -1241,9 +1241,11 @@ def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .chem import torsions as T
     from .files import spreadsheet_rows, write_spreadsheet_header
 
-    if not getattr(args, "comparar", False) and any(getattr(args, k, None) is not None
-                                                     for k in ("escolhida", "limiar", "faixa_plana")):
-        raise Recusado("--escolhida, --limiar e --faixa-plana só valem com --comparar.")
+    given = [f"--{k.replace('_', '-')}" for k in ("escolhida", "limiar", "faixa_plana") if getattr(args, k, None) is not None]
+    if given and not getattr(args, "comparar", False):
+        named = given[0] if len(given) == 1 else f"{', '.join(given[:-1])} e {given[-1]}"
+        raise Recusado(f"{named} só {'vale' if len(given) == 1 else 'valem'} com --comparar "
+                       "(--escolhida, --limiar e --faixa-plana são da comparação entre padrões).")
     check, criteria = _pattern_check(args) if getattr(args, "comparar", False) else (None, {})
     out = _output_file(args.saida, args.sobrescrever, args.xyz) if args.saida else None
     rows: list[dict] = []

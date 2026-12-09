@@ -124,8 +124,13 @@ def warning_text(name_ref: str, name_other: str, result: dict, base: int, chosen
     if chosen_given and not parts:   # nada além dela mudou, mas ela também não: o par não mede torção nenhuma
         return (f"{name_other} × {name_ref}: a torção escolhida não mudou entre os padrões, então o par não mede o "
                 "custo dela; refaça a geometria de partida mudando a torção escolhida.")
+    listed = "; ".join(parts)
+    if chosen_given and result["escolhida_mudou"] is False:   # ela parada e outra mexendo: o par mede a outra
+        others = "outra mudou" if len(parts) == 1 else f"outras {len(parts)} mudaram"
+        return (f"{name_other} × {name_ref}: a torção escolhida não mudou, e {others}: {listed}. Os dois padrões não "
+                "medem o custo da torção escolhida; refaça a geometria de partida mudando só a torção escolhida.")
     lead = ("além da torção escolhida, " + T.plural(len(parts), "outra torção mudou", "outras torções mudaram")
             if chosen_given else "mais de uma torção mudou")
     fix = "mudando só a torção escolhida" if chosen_given else "mudando só uma torção"
-    return (f"{name_other} × {name_ref}: {lead}: {'; '.join(parts)}. Os dois padrões não medem o custo de uma torção "
+    return (f"{name_other} × {name_ref}: {lead}: {listed}. Os dois padrões não medem o custo de uma torção "
             f"só; refaça a geometria de partida {fix}.")
