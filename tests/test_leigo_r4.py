@@ -260,3 +260,9 @@ def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
     assert "aqui coincide com o pico λmax, mas nem sempre coincide" in r4_screen["coincide"]
     assert "não é o pico" not in r4_screen["coincide"]
     assert "1º estado com f ≥ 0,02" in r4_screen["coincide"]   # Censor (#55 r1): o corte vem do espectro (aqui 0,02)
+
+
+def test_unrestricted_transition_note_shows_the_homo_of_each_spin(r4_screen):
+    """Venustas (#84 r1): irrestrito mostra o HOMO α e o β; sem o β lido, um traço; restrito segue com um HOMO só."""
+    assert r4_screen["homoTexts"] == ["HOMO = orbital 2.", "HOMO α = orbital 2, HOMO β = orbital 1.",
+                                      "HOMO α = orbital 2, HOMO β = orbital —."]

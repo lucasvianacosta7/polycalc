@@ -120,7 +120,17 @@ def test_scf_gate_flags_a_negative_global_gap_hidden_by_the_alpha_set():
     """Os dois gaps de spin positivos, mas o vazio β abaixo do ocupado α: o global é negativo e reprova."""
     text = ECHO + _uks_table([(1.0, -0.30), (0.0, -0.10)], [(1.0, -0.50), (0.0, -0.35)]) + END
     failures, checks = gates.gate_scf(text)
-    assert checks["ks_gap_Eh"] == pytest.approx(-0.05) and any("não positivo" in f for f in failures)
+    assert checks["ks_gap_Eh"] == pytest.approx(-0.05) and failures == [
+        "gap entre spins negativo (-0.0500 Eh): LUMO β abaixo do HOMO α (gap α 0.2000 Eh, gap β 0.1500 Eh); "
+        "confira a multiplicidade"]
+    mirrored = ECHO + _uks_table([(1.0, -0.50), (0.0, -0.35)], [(1.0, -0.30), (0.0, -0.10)]) + END
+    assert "LUMO α abaixo do HOMO β" in gates.gate_scf(mirrored)[0][0]
+
+
+def test_scf_gate_negative_gap_inside_one_spin_keeps_the_plain_message():
+    """Um gap de spin negativo é ocupação errada, não troca de spin: a mensagem segue a de antes."""
+    text = ECHO + _uks_table([(1.0, -0.10), (0.0, -0.30)], BETA) + END
+    assert gates.gate_scf(text)[0] == ["gap de Kohn–Sham não positivo (-0.2000 Eh)"]
 
 
 def _excited(pairs: list[str]) -> str:
@@ -171,3 +181,82 @@ def test_spin_title_far_from_the_header_is_still_unrestricted():
     text = _uks_table(ALPHA, BETA).replace("----------------\n                 SPIN UP", "----------------\n\n\n\n\n SPIN UP")
     assert "\n\n\n\n\n SPIN UP" in text
     assert sorted(orca.extract_orbital_sets(text)[0]) == ["alfa", "beta"]
+
+
+# Censor (#84 r1): tabela irrestrita cortada antes do "SPIN DOWN ORBITALS".
+CUT_OUT = ECHO + _uks_table(ALPHA, BETA).split("\n                 SPIN DOWN")[0] + "\n" + END
+
+
+def test_dft_without_the_beta_set_leaves_the_globals_empty_and_says_why(tmp_path):
+    """Sem o β, o global viria só do α (o bug que o PR corrige): fica vazio, com erro próprio, sem o erro genérico."""
+    assert "SPIN UP" in CUT_OUT and "SPIN DOWN" not in CUT_OUT
+    out = tmp_path / "dft.out"
+    out.write_text(CUT_OUT)
+    r = orca.parse_orca_dft(out)
+    p = _props(r)
+    assert (p["HOMO_eV"], p["LUMO_eV"], p["gap_eV"]) == (None, None, None)
+    assert p["gap_alpha_eV"] == pytest.approx(ev(0.20), abs=2e-4) and p["gap_beta_eV"] is None
+    assert len(r.errors) == 1 and "conjunto β" in r.errors[0] and not r.warnings[1:]
+    assert r.status == "failed"
+
+
+def test_scf_gate_fails_an_unrestricted_table_without_beta():
+    failures, checks = gates.gate_scf(CUT_OUT)
+    assert checks["ks_gap_Eh"] is None and checks["ks_gap_alfa_Eh"] == pytest.approx(0.20)
+    assert len(failures) == 1 and "sem o conjunto β" in failures[0]
+
+
+def test_scf_gate_fails_a_non_finite_gap_and_keeps_checks_json_safe():
+    """Custos (#84 r1, O28): energia nan na tabela não pode passar no portão nem ir como NaN para checks."""
+    text = ECHO + _uks_table([(1.0, -0.50), (1.0, -0.30), (0.0, float("nan"))], BETA) + END
+    failures, checks = gates.gate_scf(text)
+    assert failures == ["gap de Kohn–Sham não finito: confira a tabela ORBITAL ENERGIES"]
+    assert checks["ks_gap_alfa_Eh"] is None and checks["ks_gap_beta_Eh"] == pytest.approx(0.26)
+    rks = ECHO + _rks_table([(2.0, -0.50), (0.0, float("inf"))]) + END
+    assert gates.gate_scf(rks)[0] == ["gap de Kohn–Sham não finito: confira a tabela ORBITAL ENERGIES"]
+
+
+def test_scf_gate_reads_the_last_unrestricted_table():
+    """Otimização: duas tabelas irrestritas; o portão usa a última (a da geometria final)."""
+    first = _uks_table([(1.0, -0.40), (0.0, -0.10)], [(1.0, -0.45), (0.0, -0.05)])
+    failures, checks = gates.gate_scf(ECHO + first + _uks_table(ALPHA, BETA) + END)
+    assert not failures and checks["ks_gap_Eh"] == pytest.approx(0.08) and checks["ks_gap_alfa_Eh"] == pytest.approx(0.20)
+
+
+def test_global_frontier_says_where_it_comes_from(tmp_path):
+    """Venustas (#84 r1): HOMO e LUMO globais de saída irrestrita levam a origem; os de camada fechada, não."""
+    out = tmp_path / "dft.out"
+    out.write_text(UKS_OUT)
+    origin = {p.key: p.derived_from for p in orca.parse_orca_dft(out).properties}
+    assert (origin["HOMO_eV"], origin["LUMO_eV"]) == ("max(HOMO α, HOMO β)", "min(LUMO α, LUMO β)")
+    out.write_text(RKS_OUT)
+    origin = {p.key: p.derived_from for p in orca.parse_orca_dft(out).properties}
+    assert (origin["HOMO_eV"], origin["LUMO_eV"], origin["gap_eV"]) == (None, None, "LUMO - HOMO")
+
+
+def test_dft_without_orbital_table_keeps_the_gap_key_and_the_error(tmp_path):
+    """DFT sem tabela: o gap fica gravado vazio (``always``) e o erro genérico continua."""
+    out = tmp_path / "dft.out"
+    out.write_text(ECHO + END)
+    r = orca.parse_orca_dft(out)
+    assert "gap_eV" in _props(r) and _props(r)["gap_eV"] is None
+    assert r.errors == ["Tabela ORBITAL ENERGIES não encontrada ou incompleta."]
+
+
+def test_manifest_has_the_spin_label_of_the_orbitals(tmp_path):
+    """Censor (#84 r1): a coluna ``orbitais_spin`` do manifesto vem do portão do SCF."""
+    import csv
+    import json
+
+    from polycalc.pipeline import inputs, service
+    from polycalc.pipeline.schema import default_config
+
+    cfg = default_config()
+    cfg["stages"]["dft"]["enabled"] = True
+    stage = tmp_path / "A_N1" / inputs.STAGE_DIRS["dft"]
+    stage.mkdir(parents=True)
+    checks = gates.gate_scf(UKS_OUT)[1]
+    (stage / "gate_scf.json").write_text(json.dumps({"gate": "scf", "checks": checks}))
+    rows = list(csv.DictReader(service.write_calc_manifest(tmp_path, cfg, {"A_N1": "x"}).open(encoding="utf-8")))
+    row = next(r for r in rows if r["etapa"] == "dft")
+    assert (row["orbitais_spin"], float(row["gap_ks_Eh"])) == ("irrestrito", pytest.approx(0.08))
