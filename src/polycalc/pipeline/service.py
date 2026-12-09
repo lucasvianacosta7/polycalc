@@ -1586,10 +1586,13 @@ def stage_execution(folder: Path, sid: str, prm: dict, record: dict | None = Non
         path = folder / name
         return (read_text(path).strip() or None) if path.is_file() else None
 
+    # Processos e threads saem dos parâmetros da etapa como estão na importação (não os de quando rodou).
     nprocs = prm.get("nprocs")
+    single = not nprocs and (sid in OPENMP_STAGES or sid == "dftb")  # o run.sh lança sem mpirun: 1 processo
     return execution.complete(
         record, host=job(".polycalc_host"), os_name=job(".polycalc_os"),
-        processes=int(nprocs) if nprocs else (1 if sid in OPENMP_STAGES or sid == "dftb" else None),
+        processes=int(nprocs) if nprocs else (1 if single else None),
+        processes_source=execution.FROM_LAUNCH if single else execution.FROM_PARAMS,
         threads=int(prm.get("threads") or 1) if sid in OPENMP_STAGES else None)
 
 

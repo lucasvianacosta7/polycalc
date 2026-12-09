@@ -177,12 +177,16 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
 O `run.sh` grava a máquina (`.polycalc_host`), o sistema (`.polycalc_os`) e o tempo de parede de cada etapa. Os
 metadados de execução vêm primeiro do cabeçalho da saída do programa (o xTB imprime a máquina e as threads; o ORCA, a
 biblioteca numérica e os processos); o que ela não imprime vem desse registro (máquina e sistema) ou dos parâmetros da
-etapa (processos e threads). O cálculo guarda o mesmo em `execution`, com a fonte de cada campo; campo sem fonte fica
-vazio.
+etapa (processos e threads; nas etapas que o `run.sh` lança sem `mpirun`, 1 processo pelo modo de lançamento). O
+cálculo guarda o mesmo em `execution`, com a fonte de cada campo; campo sem fonte fica vazio. Processos × threads por
+processo dá os núcleos usados; a coluna `nucleos` é o que a etapa pediu. Processos e threads tirados dos parâmetros
+são os da etapa no momento da importação: se a configuração mudou depois de rodar, valem os novos.
 
 Energias do ORCA: `final_energy_Eh` é a `FINAL SINGLE POINT ENERGY` (num TD-DFT pode incluir a excitação da raiz
-seguida, e então os metadados dizem qual raiz) e `scf_ground_energy_Eh` é a energia SCF do estado fundamental. Têm
-nomes e rótulos próprios; uma nunca substitui a outra.
+seguida, e então os metadados dizem qual raiz, além de correções como a dispersão e o gCP) e `scf_ground_energy_Eh` é
+a energia SCF do estado fundamental (o `Total Energy` do bloco `TOTAL SCF ENERGY`, sem dispersão nem gCP). Têm nomes e
+rótulos próprios; uma nunca substitui a outra. Comparar a SCF de um cálculo com a final de outro mistura essas
+correções. Numa saída sem terminação normal, as duas podem ser de geometrias diferentes (os metadados avisam).
 
 ## Estágio 7: `polycalc estagio7`
 

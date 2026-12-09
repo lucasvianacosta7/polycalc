@@ -13,11 +13,12 @@ from __future__ import annotations
 import csv
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from polycalc.modules.registry import MODULES
+from polycalc.modules.registry import MODULES, SCF_GROUND_LABEL
 from polycalc.parsers import execution, orca, xtb
 from polycalc.pipeline import inputs, service
 from polycalc.pipeline.schema import default_config
@@ -79,14 +80,14 @@ ABSORPTION = """
 """
 
 
-def _cis_total(e_scf: float, de: float, root: int) -> str:
+def _cis_total(e_scf: float, de: float, root: int, extra: str = "") -> str:
     return f"""
 ------------------------------------------------------------------------------
                           CIS/TD-DFT TOTAL ENERGY
 ------------------------------------------------------------------------------
 
      E(SCF)  =   {e_scf:.9f} Eh
-     DE(CIS) =      {de:.9f} Eh (Root  {root})
+     DE(CIS) =      {de:.9f} Eh (Root  {root}{extra})
      ----------------------------- ---------
      E(tot)  =   {e_scf + de:.9f} Eh
 """
@@ -126,7 +127,8 @@ def test_tddft_final_and_ground_state_scf_energies_have_different_names(tmp_path
     assert any(n.startswith("A energia final inclui a excitação da raiz 1") for n in parsed.metadata["notes"])
     labels = {o.key: o.label for o in MODULES["tddft"].outputs}
     assert labels["final_energy_Eh"] != labels["scf_ground_energy_Eh"]
-    assert "excitação" in labels["final_energy_Eh"] and labels["scf_ground_energy_Eh"] == "Energia SCF do estado fundamental"
+    assert "excitação" in labels["final_energy_Eh"] and labels["scf_ground_energy_Eh"] == SCF_GROUND_LABEL
+    assert "sem dispersão" in SCF_GROUND_LABEL
 
 
 def test_dft_also_names_the_two_energies_apart(tmp_path):
@@ -150,8 +152,12 @@ ORBITAL ENERGIES
     assert "final_energy_followed_root" not in parsed.metadata and "notes" not in parsed.metadata
     assert parsed.metadata["execution"]["processes"] == 4
     labels = {o.key: o.label for o in MODULES["dft"].outputs}
-    assert labels["final_energy_Eh"] != labels["scf_ground_energy_Eh"]
+    assert labels["final_energy_Eh"] != labels["scf_ground_energy_Eh"] == SCF_GROUND_LABEL
     assert {"final_energy_Eh", "scf_ground_energy_Eh"} <= ENERGY_KEYS, "as duas entram na checagem de saltos da série"
+    cut = orca.parse_orca_dft(_write(tmp_path, "cut.out", text.split("-------------------------   ")[0]))
+    finals = [p for p in cut.properties if p.key == "final_energy_Eh"]
+    assert len(finals) == 1 and finals[0].value is None, "o DFT sempre grava a chave da energia final, mesmo vazia"
+    assert cut.get("scf_ground_energy_Eh") == pytest.approx(-100.25, abs=1e-9)
 
 
 def test_scf_energy_is_the_last_block_and_falls_back_to_the_td_summary(tmp_path):
@@ -165,6 +171,18 @@ def test_scf_energy_is_the_last_block_and_falls_back_to_the_td_summary(tmp_path)
     parsed = orca.parse_orca_tddft(_write(tmp_path, "b.out", no_block))
     assert parsed.get("scf_ground_energy_Eh") == pytest.approx(-100.30, abs=1e-9)
     assert parsed.get("final_energy_Eh") == pytest.approx(-100.15, abs=1e-9)
+    longer = ORCA_HEADER + _scf_block(-100.25) + ABSORPTION + _cis_total(-100.25, 0.15, 3, ", mult 1") + _final(-100.10)
+    parsed = orca.parse_orca_tddft(_write(tmp_path, "e.out", longer))
+    assert parsed.metadata["final_energy_followed_root"] == 3, "o parêntese da raiz pode trazer mais texto"
+    assert not any("terminação normal" in n for n in parsed.metadata["notes"])
+
+
+def test_energies_without_normal_termination_get_a_note(tmp_path):
+    """Saída cortada no meio de uma otimização: a final e a SCF podem ser de ciclos diferentes; os metadados avisam."""
+    text = _tddft_text().replace("****ORCA TERMINATED NORMALLY****", "")
+    parsed = orca.parse_orca_tddft(_write(tmp_path, "calc.out", text))
+    assert parsed.get("final_energy_Eh") is not None and parsed.get("scf_ground_energy_Eh") is not None
+    assert any(n.startswith("Saída sem terminação normal") for n in parsed.metadata["notes"])
 
 
 def test_tddft_without_energies_records_neither(tmp_path):
@@ -219,8 +237,19 @@ def test_header_reading_is_strict():
     far = "\n" * execution.HEADER_LINES + f"hostname : {HOST}\n"
     assert execution.from_output(far) == {}
     assert execution.from_output("omp threads : 0\nMPI processes : 0\n") == {}
-    got = execution.from_output("OS : Sistema\x1b[31m Ficticio 1.0\nBLAS : " + "x" * 500 + "\n")
-    assert got["os"] == "Sistema[31m Ficticio 1.0" and len(got["numeric_library"]) == execution.MAX_TEXT
+    got = execution.from_output("OS : Sistema\x1b[31m Ficticio\x1b[0m 1.0  \nBLAS : " + "x" * 500 + "\n")
+    assert got["os"] == "Sistema Ficticio 1.0" and len(got["numeric_library"]) == execution.MAX_TEXT
+    assert execution.from_output("  Os :   0.000  1.000  2.000\n") == {}, "Os é o ósmio numa tabela de átomos"
+
+
+def test_header_reading_is_linear_on_a_line_of_spaces():
+    """Uma linha com 100 mil espaços entre duas palavras não pode travar a leitura (sem retrocesso quadrático)."""
+    spaces = " " * 100_000
+    start = time.perf_counter()
+    got = execution.from_output(f"OS : a{spaces}b\nBLAS : a{spaces}b\nhostname : a{spaces}b\n")
+    assert time.perf_counter() - start < 1.0
+    assert got == {"os": "a b", "numeric_library": "a b",
+                   "sources": {"os": execution.FROM_OUTPUT, "numeric_library": execution.FROM_OUTPUT}}
 
 
 def test_complete_keeps_the_output_and_fills_only_the_gaps():
@@ -245,6 +274,7 @@ def test_stage_execution_merges_output_job_record_and_parameters(tmp_path):
     got = service.stage_execution(stage, "xtb", {"threads": 8})
     assert (got["host"], got["os"], got["processes"], got["threads_per_process"]) == \
         (HOST, "SistemaFicticio 1.0 x86_64", 1, 6)
+    assert got["sources"]["processes"] == execution.FROM_LAUNCH, "1 processo vem do modo de lançamento, não de um parâmetro"
     dft = tmp_path / "04_dft"
     dft.mkdir()
     (dft / "dft.out").write_text("ORCA sem moldura de processos\n")
@@ -258,7 +288,7 @@ def test_stage_execution_merges_output_job_record_and_parameters(tmp_path):
     (md / "md.out").write_text("saida sem cabecalho de execucao\n")
     got = service.stage_execution(md, "md", {"threads": 3})
     assert got == {"processes": 1, "threads_per_process": 3,
-                   "sources": {"processes": execution.FROM_PARAMS, "threads_per_process": execution.FROM_PARAMS}}
+                   "sources": {"processes": execution.FROM_LAUNCH, "threads_per_process": execution.FROM_PARAMS}}
 
 
 @requires_bash
@@ -281,6 +311,7 @@ def test_manifest_has_the_execution_columns(tmp_path):
     stage.mkdir(parents=True)
     (stage / "xtb.out").write_text(XTB_HEADER, encoding="utf-8")
     (stage / ".polycalc_os").write_text("SistemaFicticio 1.0 x86_64\n")
+    (stage / ".polycalc_host").write_text("outro-no-ficticio\n")  # o cabeçalho da saída vence o registro do job
     (tmp_path / "A_N1" / "00_ff").mkdir()
     rows = list(csv.DictReader(service.write_calc_manifest(tmp_path, cfg, {"A_N1": "x"}).open(encoding="utf-8")))
     row = next(r for r in rows if r["etapa"] == "xtb")
@@ -331,4 +362,4 @@ def test_import_records_the_execution_in_the_calculation(tmp_path):
         assert run.run_metadata["execution"] == {
             "host": HOST, "threads_per_process": 6, "os": "SistemaFicticio 1.0 x86_64", "processes": 1,
             "sources": {"host": execution.FROM_OUTPUT, "threads_per_process": execution.FROM_OUTPUT,
-                        "os": execution.FROM_JOB, "processes": execution.FROM_PARAMS}}
+                        "os": execution.FROM_JOB, "processes": execution.FROM_LAUNCH}}

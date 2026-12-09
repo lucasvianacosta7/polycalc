@@ -14,15 +14,18 @@ FIELDS = ("host", "os", "numeric_library", "processes", "threads_per_process")
 FROM_OUTPUT = "saída do programa"
 FROM_JOB = "registro do job"
 FROM_PARAMS = "parâmetros da etapa"
+FROM_LAUNCH = "modo de lançamento do run.sh"
 
 HEADER_LINES = 400  # o cabeçalho fica no começo; abaixo disso uma linha "host: ..." seria de outra coisa
 MAX_TEXT = 200
 
 _M = re.IGNORECASE | re.MULTILINE
+# Texto livre: "(\S.*)$" e não "(\S.*?)[ \t]*$", que fica quadrático numa linha cheia de espaços (_text tira o fim).
+# "OS" só em maiúsculas: "Os" seria o ósmio.
 _HEADER = (
     ("host", re.compile(r"^[ \t]*(?:hostname|host name|host)[ \t]*[:=][ \t]*(\S+)[ \t]*$", _M)),
-    ("os", re.compile(r"^[ \t]*(?:operating system|OS)[ \t]*[:=][ \t]*(\S.*?)[ \t]*$", _M)),
-    ("numeric_library", re.compile(r"^[ \t]*(?:BLAS/LAPACK|BLAS|LAPACK|math library)[ \t]*[:=][ \t]*(\S.*?)[ \t]*$", _M)),
+    ("os", re.compile(r"^[ \t]*(?:[Oo]perating [Ss]ystem|OS)[ \t]*[:=][ \t]*(\S.*)$", re.MULTILINE)),
+    ("numeric_library", re.compile(r"^[ \t]*(?:BLAS/LAPACK|BLAS|LAPACK|math library)[ \t]*[:=][ \t]*(\S.*)$", _M)),
     ("processes", re.compile(r"^[ \t]*(?:MPI[ -]processes|number of processes)[ \t]*[:=][ \t]*(\d+)[ \t]*$", _M)),
     ("threads_per_process",
      re.compile(r"^[ \t]*(?:omp threads|OpenMP threads|number of threads)[ \t]*[:=][ \t]*(\d+)[ \t]*$", _M)),
@@ -30,10 +33,11 @@ _HEADER = (
 # ORCA imprime o número de processos numa moldura, às vezes depois do eco da entrada.
 _RUNNING_WITH = re.compile(r"running with\s+(\d+)\s+parallel MPI-processes", re.IGNORECASE)
 _INTS = ("processes", "threads_per_process")
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _text(value: str) -> str | None:
-    clean = "".join(ch for ch in " ".join(value.split()) if ch.isprintable()).strip()[:MAX_TEXT]
+    clean = "".join(ch for ch in " ".join(_ANSI.sub("", value).split()) if ch.isprintable()).strip()[:MAX_TEXT]
     return clean or None
 
 
@@ -61,14 +65,15 @@ def from_output(text: str) -> dict:
 
 
 def complete(record: dict | None, *, host: str | None = None, os_name: str | None = None,
-             processes: int | None = None, threads: int | None = None) -> dict:
+             processes: int | None = None, threads: int | None = None, processes_source: str = FROM_PARAMS) -> dict:
     """Completa ``record`` (de ``from_output``) só nos campos vazios: máquina e sistema do registro do job,
-    processos e threads dos parâmetros da etapa. O que veio da saída do programa nunca é trocado."""
+    processos e threads dos parâmetros da etapa (ou, para os processos, do modo como o run.sh lança o programa:
+    ``processes_source``). O que veio da saída do programa nunca é trocado."""
 
     out = {k: v for k, v in (record or {}).items() if k in FIELDS}
     sources = {k: v for k, v in ((record or {}).get("sources") or {}).items() if k in out}
     fallback = (("host", host and _text(host), FROM_JOB), ("os", os_name and _text(os_name), FROM_JOB),
-                ("processes", processes, FROM_PARAMS), ("threads_per_process", threads, FROM_PARAMS))
+                ("processes", processes, processes_source), ("threads_per_process", threads, FROM_PARAMS))
     for key, value, source in fallback:
         if key not in out and value:
             out[key] = value

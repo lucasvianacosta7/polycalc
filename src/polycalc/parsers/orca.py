@@ -58,7 +58,9 @@ _FINAL_ENERGY = re.compile(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)")
 _SCF_BLOCK = re.compile(r"^[ \t]*TOTAL SCF ENERGY[ \t]*$", re.MULTILINE)
 _SCF_TOTAL = re.compile(r"^[ \t]*Total Energy[ \t]*:[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)
 _E_SCF = re.compile(r"^[ \t]*E\(SCF\)[ \t]*=[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)
-_FOLLOWED_ROOT = re.compile(r"^[ \t]*DE\([A-Z-]+\)[ \t]*=[ \t]*-?\d+\.\d+[ \t]+Eh[ \t]*\(Root[ \t]+(\d+)\)", re.MULTILINE)
+# Linha "DE(CIS) = ... Eh (Root n)" do TD-DFT; o parêntese pode trazer mais texto depois do número da raiz.
+_FOLLOWED_ROOT = re.compile(r"^[ \t]*DE\([A-Z-]+\)[ \t]*=[ \t]*-?\d+\.\d+[ \t]+Eh[ \t]*\(Root[ \t]+(\d+)[^)\n]*\)",
+                            re.MULTILINE)
 
 
 def extract_final_energy(text: str) -> float | None:
@@ -95,6 +97,9 @@ def _add_energies(result: ParseResult, text: str, path: Path, *, always: bool) -
         result.metadata.setdefault("notes", []).append(
             f"A energia final inclui a excitação da raiz {int(roots[-1])} (a seguida pelo TD-DFT); a do estado "
             "fundamental é a energia SCF.")
+    if final is not None and scf is not None and not normal_termination(text):
+        result.metadata.setdefault("notes", []).append(
+            "Saída sem terminação normal: a energia final e a SCF podem ser de geometrias diferentes.")
 
 
 def extract_walltime_min(text: str) -> float | None:
