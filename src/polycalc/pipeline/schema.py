@@ -98,10 +98,9 @@ H_AUX = ("Base auxiliar do RI/RIJCOSX. def2/J é a indicada para as bases def2; 
          "Métodos 3c já trazem a sua.")
 H_STAB = ("Roda a análise de estabilidade do SCF (STABPerform). SCF instável ou gap de Kohn–Sham nulo em camada fechada "
           "bloqueia o cálculo, que fica fora das análises.")
-H_STAB_DROP = ("Uma mensagem por linha, copiada da saída do ORCA. Se uma delas aparecer, palavra por palavra, nas saídas "
-               "de uma etapa que falhou, a correção automática repete a etapa sem a análise de estabilidade, a partir "
-               "da entrada original, e guarda a mensagem no cálculo. Só o código de saída não basta. Vazio: a análise "
-               "nunca é retirada. Lida no fim das saídas (últimos 256 kB).")
+H_STAB_DROP = ("Uma mensagem por linha, copiada da saída do ORCA. Se uma delas aparecer, igual, na saída de uma etapa "
+               "que falhou, a correção repete a etapa sem a análise de estabilidade, da entrada original, e guarda a "
+               "mensagem. Só o código de saída não basta. Vazio: nunca retira.")
 STABILITY_DROP_PARAM = "stability_drop_messages"
 STABILITY_DROP_REASON = "stability_dropped_because"
 MAX_DROP_MESSAGES = 20
