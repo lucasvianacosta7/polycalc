@@ -8,6 +8,8 @@
     polycalc estudo exportar ESTUDO --saida PASTA [--formato csv|xlsx|ambos] [--modulo xtb]
     polycalc estudo geometrias exportar|importar|conferir …   # geometrias de partida (reprodutíveis entre máquinas)
     polycalc estudo envio checar --entrada dft.inp [--fila job.pbs] --nos estado.txt [--no ALVO]  # memória e nós
+    polycalc estudo envio checar … [--passadas N --tempo-por-passada HH:MM:SS | --saida-referencia dft.out]
+    polycalc estudo comparar-execucoes a.out b.out [c.out …] [--entrada a.inp --entrada b.inp]  # repetibilidade
 
 Tudo reaproveita os serviços da interface (importação de CSV, lote do pipeline em modo pacote, importação de
 resultados e datasets). Nada aqui pede senha, conecta a cluster ou roda cálculo: o pacote é gerado para rodar
@@ -16,7 +18,7 @@ fora (``bash run.sh`` ou fila do cluster) e a pasta com as saídas volta por ``i
 ``--json`` imprime um único objeto JSON no stdout (erro: ``{"ok": false, "erro": ...}`` no stderr).
 Códigos de saída: 0 sucesso · 1 recusado ou erro (nada ou quase nada feito) · 2 uso incorreto · 3 concluído com
 pendências (linhas recusadas, pacotes que falharam, etapas importadas com falha) · 4 geometria de partida diferente
-da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``).
+da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``) ou execuções comparadas diferentes.
 """
 
 from __future__ import annotations
@@ -54,7 +56,8 @@ def add_parser(sub: Any) -> None:
     est = sub.add_parser("estudo", help="estudos pela linha de comando: criar, importar polímeros, pacote, saídas, exportar",
                          description="Fluxo completo de um estudo sem a interface web (bom para scripts e agentes). "
                                      "Códigos de saída: 0 sucesso, 1 recusado/erro, 2 uso incorreto, "
-                                     "3 concluído com pendências, 4 geometria de partida diferente da salva.")
+                                     "3 concluído com pendências, 4 geometria de partida diferente da salva ou "
+                                     "execuções comparadas diferentes.")
     est.add_argument("--home", default=None, help="diretório de dados do PolyCalc (padrão: POLYCALC_HOME ou ./polycalc_data)")
     est_sub = est.add_subparsers(dest="estudo_command", required=True)
 
@@ -253,7 +256,26 @@ def add_parser(sub: Any) -> None:
     e_chk.add_argument("--folga-mb", default=None, dest="folga_mb", help="folga de memória por processo, em MB")
     e_chk.add_argument("--excluidos", default=None,
                        help="arquivo com nós a recusar (um por linha), somado ao checagem_envio.json local")
+    e_chk.add_argument("--passadas", type=int, default=None,
+                       help="quantas vezes o job repete o cálculo: avisa se o limite de tempo da fila não cobre todas")
+    e_chk.add_argument("--tempo-por-passada", default=None, dest="tempo_por_passada",
+                       help="duração de uma passada (HH:MM:SS, D-HH:MM:SS ou minutos)")
+    e_chk.add_argument("--saida-referencia", default=None, dest="saida_referencia",
+                       help="saída de uma passada já rodada (ORCA ou xtb): o tempo de uma passada sai dela")
     json_flag(e_chk)
+
+    cmp_p = est_sub.add_parser(
+        "comparar-execucoes", help="compara execuções do mesmo cálculo, sub-cálculo por sub-cálculo",
+        description="Compara duas ou mais saídas do mesmo cálculo (ORCA ou xtb) com a primeira: estado de convergência "
+                    "e energias em todas as casas impressas, por job e por ciclo de otimização. Com --entrada, "
+                    "compara também as entradas depois de normalizar o fim de linha (CRLF × LF). Código 4 = diferentes.")
+    cmp_p.add_argument("saidas", nargs="*", help="saídas do programa; a primeira é a referência")
+    cmp_p.add_argument("--entrada", action="append", default=[], help="entrada do cálculo (repita; a 1ª é a referência)")
+    cmp_p.add_argument("--limite-energia", type=float, default=0.0, dest="limite_energia",
+                       help="maior diferença aceita entre energias, em Eh (padrão 0: todas as casas iguais)")
+    cmp_p.add_argument("--limite-ciclos-scf", type=int, default=None, dest="limite_ciclos_scf",
+                       help="maior diferença aceita no número de ciclos do SCF (padrão: não reprova, só tira o 'iguais')")
+    json_flag(cmp_p)
 
 
 # --------------------------------------------------------------------------- #
@@ -372,7 +394,8 @@ def run(args: argparse.Namespace) -> int:
         ensure_schema(settings, db.engine)
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
-                   "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio}[args.estudo_command]
+                   "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio,
+                   "comparar-execucoes": _comparar_execucoes}[args.estudo_command]
         return handler(args, settings, db)
     except Recusado as exc:
         return _fail(args, str(exc))
@@ -881,6 +904,7 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
 
 ENVIO_MAX_BYTES = 2 * 1024 * 1024
 NOS_MAX_BYTES = 20 * 1024 * 1024
+SAIDA_MAX_BYTES = 1024 * 1024 * 1024
 
 
 def _read_text_safe(path_str: str, max_bytes: int, what: str) -> tuple[Path, str]:
@@ -928,9 +952,66 @@ def _envio(args: argparse.Namespace, settings: Any, db: Any) -> int:
         ram = sizing.mem_to_mb(args.ram_no, "g")
         if ram is None or ram <= 0:
             raise Recusado(f"--ram-no ilegível: {args.ram_no!r} (ex.: 64gb).")
+    passes, pass_s = _passadas(args)
     report = sizing.evaluate(jobs, queue=queue, nodes=nodes, target=args.no, node_ram_mb=ram, excluded=excluded,
-                             limit=limit, overhead_mb_per_proc=overhead)
+                             limit=limit, overhead_mb_per_proc=overhead, passes=passes, pass_s=pass_s)
     lines = report.lines()
     if not report.ok:
         return _emit(args, report.as_dict(), ["Envio bloqueado: " + report.errors[0], *lines], EXIT_ERRO)
     return _emit(args, report.as_dict(), lines)
+
+
+def _read_output(path_str: str, what: str) -> tuple[Path, str]:
+    """Saída de programa: pode ser grande e ter bytes fora do UTF-8 (trocados por �); link simbólico é recusado."""
+    raw = Path(path_str).expanduser()
+    if raw.is_symlink():
+        raise Recusado(f"{what} não pode ser um link simbólico: {raw}")
+    p = _input_file(str(raw), SAIDA_MAX_BYTES, what)
+    return p, p.read_bytes().decode("utf-8", errors="replace")
+
+
+def _passadas(args: argparse.Namespace) -> tuple[int | None, float | None]:
+    from .pipeline import gates, sizing
+
+    if args.passadas is None:
+        if args.tempo_por_passada or args.saida_referencia:
+            raise Recusado("--tempo-por-passada e --saida-referencia só valem com --passadas.")
+        return None, None
+    if args.passadas < 1:
+        raise Recusado("--passadas precisa ser 1 ou mais.")
+    if args.tempo_por_passada and args.saida_referencia:
+        raise Recusado("Use --tempo-por-passada ou --saida-referencia, não os dois.")
+    if args.tempo_por_passada:
+        seconds = sizing.duration_s(args.tempo_por_passada)
+        if seconds is None:
+            raise Recusado(f"--tempo-por-passada ilegível: {args.tempo_por_passada!r} (ex.: 02:30:00).")
+        return args.passadas, seconds
+    if args.saida_referencia:
+        p, text = _read_output(args.saida_referencia, "Saída de referência")
+        seconds = gates.orca_walltime_s(text) or gates.xtb_walltime_s(text)
+        if not seconds:
+            raise Recusado(f"{p.name} não traz o tempo total da execução (TOTAL RUN TIME do ORCA ou wall-time do xtb).")
+        return args.passadas, seconds
+    return args.passadas, None
+
+
+def _comparar_execucoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .services import run_compare as rc
+
+    if len(args.saidas) == 1 or len(args.entrada) == 1:
+        raise Recusado("Compare pelo menos duas saídas (ou duas entradas com --entrada).")
+    if not args.saidas and not args.entrada:
+        raise Recusado("Informe as saídas a comparar (e, se quiser, as entradas com --entrada).")
+    try:
+        limits = rc.Limits(args.limite_energia, args.limite_ciclos_scf)
+    except ValueError as exc:
+        raise Recusado(str(exc)) from exc
+    inputs = rc.compare_inputs([(p.name, text) for p, text in (_read_output(e, "Entrada") for e in args.entrada)]) \
+        if args.entrada else None
+    outputs = rc.compare_runs([(p.name, text) for p, text in (_read_output(o, "Saída") for o in args.saidas)],
+                              limits) if args.saidas else None
+    verdicts = [r["veredito"] for r in (inputs, outputs) if r is not None]
+    verdict = rc.DIFERENTES if rc.DIFERENTES in verdicts else (rc.DENTRO if rc.DENTRO in verdicts else rc.IGUAIS)
+    lines = [f"Resultado: {verdict}", *rc.report_lines(outputs, inputs)]
+    data = {"veredito": verdict, "entradas": inputs, "execucoes": outputs}
+    return _emit(args, data, lines, EXIT_DIVERGENTE if verdict == rc.DIFERENTES else EXIT_OK)

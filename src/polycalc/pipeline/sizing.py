@@ -10,6 +10,9 @@ Três partes, todas sem rede (quem chama entrega os textos):
    ``free``. Nó down/offline/drenado (ou em estado desconhecido) e nó da lista de exclusão local são recusados;
    o pedido não pode passar do limite (padrão 75 %) da RAM do nó.
 
+Com um número de passadas (o mesmo cálculo repetido no job) e o tempo de uma passada, avisa quando o limite de tempo
+do script de fila (``walltime``/``--time``) não cobre todas.
+
 A lista de exclusão e o limite ficam num arquivo local, fora do git (``$POLYCALC_HOME/checagem_envio.json``)::
 
     {"limite_ram": 0.75, "folga_mb_por_processo": 0, "nos_excluidos": ["nome-do-no", "prefixo*"]}
@@ -153,6 +156,7 @@ class QueueRequest:
     mem_per_proc_mb: float | None = None
     source: str = ""
     mem_all_node: bool = False
+    walltime_s: float | None = None
 
 
 def _pbs_resources(lines: list[str]) -> dict[str, str]:
@@ -192,6 +196,36 @@ def _strict_mem(value: str | None, default_unit: str, what: str, source: str) ->
     return mb
 
 
+_DURATION = re.compile(r"(?:(\d+)-)?(\d+)(?::(\d+))?(?::(\d+))?")
+
+
+def duration_s(value: str | None, *, bare: str = "min") -> float | None:
+    """Duração em segundos: ``D-HH[:MM[:SS]]``, ``HH:MM:SS``, ``MM:SS`` ou número puro (``bare``: ``min`` como no
+    Slurm, ``s`` como no PBS). Ilegível, zero ou sem limite (``UNLIMITED``) → ``None``."""
+    m = _DURATION.fullmatch(str(value or "").strip())
+    if not m:
+        return None
+    days, a, b, c = (int(x) if x else None for x in m.groups())
+    assert a is not None  # o grupo do meio é obrigatório
+    if days is not None:
+        total = days * 86400 + a * 3600 + (b or 0) * 60 + (c or 0)
+    elif c is not None:
+        total = a * 3600 + (b or 0) * 60 + c
+    elif b is not None:
+        total = a * 60 + b
+    else:
+        total = a if bare == "s" else a * 60
+    return float(total) or None
+
+
+def fmt_duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "?"
+    total = int(round(seconds))
+    hours, rest = divmod(total, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}"
+
+
 def parse_queue_script(text: str, source: str = "") -> QueueRequest | None:
     """Lê as diretivas ``#PBS``/``#SBATCH``. Sem nenhuma das duas → ``None``."""
     lines = text.splitlines()
@@ -208,9 +242,9 @@ def parse_queue_script(text: str, source: str = "") -> QueueRequest | None:
         if mem is not None and res.get("select") is not None:
             mem *= nodes  # no select, mem é por bloco
         pmem = _strict_mem(res.get("pmem") or res.get("pvmem"), "b", "pmem=", source)
-        return QueueRequest("pbs", slots, mem, pmem, source)
+        return QueueRequest("pbs", slots, mem, pmem, source, walltime_s=duration_s(res.get("walltime"), bare="s"))
     if slurm:
-        short_map = {"-n": "--ntasks", "-N": "--nodes", "-c": "--cpus-per-task"}
+        short_map = {"-n": "--ntasks", "-N": "--nodes", "-c": "--cpus-per-task", "-t": "--time"}
         opts: dict[str, str] = {}
         for line in slurm:
             body = line.lstrip()[len("#SBATCH"):].strip()
@@ -244,7 +278,8 @@ def parse_queue_script(text: str, source: str = "") -> QueueRequest | None:
         mem_all_node = mem_raw == 0.0  # no Slurm, --mem=0 pede toda a RAM do nó
         mem = None if mem_all_node else (mem_raw * nodes if mem_raw is not None else None)
         per_cpu = _strict_mem(opts.get("--mem-per-cpu"), "m", "--mem-per-cpu", source)
-        return QueueRequest("slurm", slots, mem, per_cpu, source, mem_all_node=mem_all_node)
+        return QueueRequest("slurm", slots, mem, per_cpu, source, mem_all_node=mem_all_node,
+                            walltime_s=duration_s(opts.get("--time")))
     return None
 
 
@@ -489,6 +524,7 @@ class SizingReport:
     apt_nodes: list[dict] = field(default_factory=list)
     refused_nodes: list[dict] = field(default_factory=list)
     inputs: list[dict] = field(default_factory=list)
+    passes: dict | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -502,7 +538,7 @@ class SizingReport:
                 "limite_ram": self.limit, "fila": self.queue, "no_alvo": self.target,
                 "ram_no_alvo_mb": self.node_ram_mb, "fracao_ram_no_alvo": self.node_fraction,
                 "nos_aptos": self.apt_nodes, "nos_recusados": self.refused_nodes, "entradas": self.inputs,
-                "erros": self.errors, "avisos": self.warnings}
+                "passadas": self.passes, "erros": self.errors, "avisos": self.warnings}
 
     def lines(self) -> list[str]:
         out = ["Dimensionamento do envio:"]
@@ -530,6 +566,10 @@ class SizingReport:
             out.append(f"  nós aptos: {aptos}")
             for n in self.refused_nodes:
                 out.append(f"  recusado {n['no']}: {n['motivo']}")
+        if self.passes:
+            p = self.passes
+            out.append(f"  passadas: {p['passadas']} × {fmt_duration(p['tempo_por_passada_s'])} = "
+                       f"{fmt_duration(p['tempo_total_s'])} (limite do job {fmt_duration(p['limite_s'])})")
         out += [f"  AVISO: {w}" for w in self.warnings]
         out += [f"  BLOQUEIO: {e}" for e in self.errors]
         out.append("  resultado: " + ("apto para envio" if self.ok else "envio bloqueado"))
@@ -559,7 +599,24 @@ def _queue_dict(queue: QueueRequest) -> dict:
                            "memoria_por_processo_mb": queue.mem_per_proc_mb, "arquivo": queue.source}
     if queue.mem_all_node:
         doc["memoria_toda_ram"] = True
+    if queue.walltime_s is not None:
+        doc["tempo_limite_s"] = queue.walltime_s
     return doc
+
+
+def _check_passes(report: SizingReport, queue: QueueRequest | None, passes: int, pass_s: float | None) -> None:
+    """Avisa (não bloqueia) quando o limite de tempo do job não cobre as passadas pedidas."""
+    limit_s = queue.walltime_s if queue is not None else None
+    total = passes * pass_s if pass_s is not None else None
+    report.passes = {"passadas": passes, "tempo_por_passada_s": pass_s, "tempo_total_s": total, "limite_s": limit_s}
+    if total is None:
+        report.warnings.append(f"{passes} passada(s) sem o tempo de uma passada: limite de tempo do job não conferido.")
+    elif limit_s is None:
+        report.warnings.append(f"Script de fila sem limite de tempo legível: não deu para conferir se as {passes} "
+                               "passada(s) cabem no job.")
+    elif total > limit_s:
+        report.warnings.append(f"O limite de tempo do job ({fmt_duration(limit_s)}) não cobre {passes} passada(s) de "
+                               f"{fmt_duration(pass_s)} (total {fmt_duration(total)}).")
 
 
 def _check_queue(queue: QueueRequest, report: SizingReport, jobs: list[JobRequest], overhead: float) -> None:
@@ -638,11 +695,12 @@ def _evaluate_nodes(report: SizingReport, nodes: list[NodeInfo], *, total: float
 def evaluate(jobs: list[JobRequest], *, queue: QueueRequest | None = None, nodes: list[NodeInfo] | None = None,
              target: str | None = None, node_ram_mb: float | None = None, excluded: tuple[str, ...] | list[str] = (),
              limit: float = DEFAULT_LIMIT, overhead_mb_per_proc: float = 0.0,
-             require_node_info: bool = True) -> SizingReport:
+             require_node_info: bool = True, passes: int | None = None, pass_s: float | None = None) -> SizingReport:
     """Junta tudo e devolve o resumo com ``errors`` (bloqueiam o envio) e ``warnings``.
 
     Com ``target``, só aquele nó conta; sem ele, basta um nó apto (no ar, fora da lista de exclusão, com núcleos
-    suficientes e com o pedido dentro do limite da RAM)."""
+    suficientes e com o pedido dentro do limite da RAM). Com ``passes``, avisa se o limite de tempo do job não cobre
+    ``passes × pass_s`` segundos."""
     limit = validate_limit(limit)
     overhead = validate_overhead(overhead_mb_per_proc)
     report = SizingReport(limit=limit, overhead_mb_per_proc=overhead, target=target)
@@ -669,6 +727,8 @@ def evaluate(jobs: list[JobRequest], *, queue: QueueRequest | None = None, nodes
         report.errors.append("Informe o estado dos nós ou a RAM do nó para comparar a memória.")
     else:
         report.warnings.append("Estado dos nós indisponível: memória não comparada com a RAM do nó.")
+    if passes is not None:
+        _check_passes(report, queue, passes, pass_s)
     return report
 
 
