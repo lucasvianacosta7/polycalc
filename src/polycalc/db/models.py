@@ -312,6 +312,9 @@ class PipelineRun(TimestampMixin, Base):
     molecule_dirs: Mapped[dict] = mapped_column(JSON, default=dict)  # pasta -> oligomer uid
     stage_status: Mapped[dict] = mapped_column(JSON, default=dict)
     package_dir: Mapped[str | None] = mapped_column(Text)
+    # Modo pacote: última pasta trazida de volta (caminho absoluto já resolvido), quando não é a ``package_dir``. O
+    # diagnóstico, o reenvio e a liberação leem dela; nula (banco antigo ou pacote importado da própria pasta) = package_dir.
+    returned_dir: Mapped[str | None] = mapped_column(Text)
     zip_path: Mapped[str | None] = mapped_column(Text)
     profile_name: Mapped[str | None] = mapped_column(String(120))
     remote_dir: Mapped[str | None] = mapped_column(Text)

@@ -92,13 +92,23 @@ geometria volta a ser reprovada. A tentativa anterior vai para `tentativas/`, o 
 `.polycalc_freq_release` na pasta da etapa e reenvia a etapa e as que tinham sido puladas. A etapa liberada
 reaproveita o que já foi calculado (a otimização e a hessiana do xTB, a saída do ORCA), sem rodar o programa de novo; as
 puladas rodam pela primeira vez. No modo pacote nada roda no PolyCalc: baixe o pacote novo e rode `bash run.sh`. A
-liberação lê a pasta do pacote neste computador, então vale quando o `run.sh` rodou nela; um pacote trazido de volta em
-.zip ou de outra pasta ainda não mostra o diagnóstico nem o formulário. Não há como desfazer a liberação pela tela.
+liberação, o diagnóstico e o "Tentar de novo" leem a última pasta trazida de volta (veja "Pacote trazido de volta",
+abaixo). Não há como desfazer a liberação pela tela.
 O cálculo importado sai com aviso e o motivo nos metadados do portão (`checks.freq_release`); o manifesto ganha a
 coluna `liberacao_manual_motivo`, a exportação XLSX traz `geometry_release_reason` na planilha de proveniência e o
 histórico de reenvios registra a regra `freq_release`. Não há liberação por configuração nem em lote: a API
 (`POST /api/pipeline/{uid}/release-geometry` com `mol_dir`, `stage` e `reason`) só aceita a etapa que o portão
 reprovou com os valores lidos (não a que ficou sem frequências).
+
+**Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
+do .zip (em `pipelines/retornos/`, dentro da pasta de dados, que não é apagada) ou a outra pasta que você indicou. O
+diagnóstico, o "Tentar de novo" e a liberação à mão passam a ler essa pasta; o reenvio grava nela as entradas novas e a
+tentativa anterior (`tentativas/`) e monta o .zip a baixar a partir dela, com o que já foi calculado. Importar de novo
+a pasta original do pacote volta a valer a original. Se a pasta guardada sumiu, deixou de ser pasta ou tem um link que
+leva para fora dela, vale a pasta original e o diagnóstico avisa: traga o pacote de volta outra vez. O aviso de etapa
+sem resultado só manda abrir o Diagnóstico quando ele tem o que mostrar; senão, manda rodar o `bash run.sh` de novo.
+Banco de versão anterior: a migração só acrescenta a coluna `pipeline_runs.returned_dir` (vazia), e até a próxima
+importação vale a pasta original, como antes.
 
 ## Estágios 4 a 6: DFT, sTDA e TD-DFT
 

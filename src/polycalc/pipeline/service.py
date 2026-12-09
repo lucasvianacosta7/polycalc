@@ -1088,6 +1088,55 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
     return import_results(db, settings, uid, root)
 
 
+RETURNED_GONE = ("A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho que leva para fora "
+                 "dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).")
+
+
+def _link_leaves(root: Path) -> bool:
+    """Algum link simbólico dentro de ``root`` leva para fora dela (ou não se resolve)? Não segue links de pasta."""
+    import os
+
+    for here, dirs, files in os.walk(root):
+        for name in [*dirs, *files]:
+            item = Path(here) / name
+            if item.is_symlink():
+                try:
+                    if not item.resolve(strict=True).is_relative_to(root):
+                        return True
+                except (OSError, RuntimeError):  # link quebrado (pode passar a levar para fora) ou laço de links
+                    return True
+    return False
+
+
+def results_root(settings: Settings, pipe: PipelineRun) -> tuple[Path, str]:
+    """Pasta que o diagnóstico, o reenvio e a liberação leem, e de onde ela veio.
+
+    No modo pacote vale a última pasta trazida de volta (``returned_dir``), se o caminho guardado é absoluto e já
+    resolvido, ainda existe, é pasta e nenhum link dentro dela leva para fora. Origem: ``zip`` (extraída em
+    ``pipelines/retornos``), ``folder`` (outra pasta indicada), ``package`` (a ``package_dir``: outros modos, banco
+    antigo ou pacote importado da própria pasta) ou ``gone`` (a guardada não serve mais; vale a ``package_dir``)."""
+    package = Path(pipe.package_dir or "/nonexistent")
+    if pipe.mode != "package" or not pipe.returned_dir:
+        return package, "package"
+    path = Path(pipe.returned_dir)
+    if not path.is_absolute() or path.resolve() != path or not path.is_dir() or _link_leaves(path):
+        return package, "gone"
+    returns = (settings.home / "pipelines" / "retornos").resolve()
+    return path, "zip" if path.is_relative_to(returns) else "folder"
+
+
+def _diagnosable(db: Database, settings: Settings, uid: str) -> bool:
+    """O Diagnóstico deste pipeline mostra algo agora (a frase de etapa sem resultado só aponta para ele nesse caso)."""
+    from . import diagnose as D
+
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        if pipe.status not in ("failed", "completed_with_warnings"):
+            return False
+        (root, _source), config = results_root(settings, pipe), pipe.config
+    return root.is_dir() and bool(D.diagnose(root, config, config.get("scheduler_state")))
+
+
 NO_RESULT_NAME = {**MODULE_NAME, "scan": "varredura"}
 
 
@@ -1104,8 +1153,8 @@ NO_RESULT_MARK = "etapa(s) ficaram sem o arquivo de resultado ("
 
 
 def no_result_message(stages: list[str], package_pending: bool = False) -> str:
-    """``package_pending``: cálculo em modo pacote. Ali o Diagnóstico não serve: ele lê a pasta original do pacote, não
-    a que voltou (o .zip ou outra pasta), e o reenvio é recusado; o caminho é rodar o run.sh de novo e trazer de volta."""
+    """``package_pending``: cálculo em modo pacote cujo Diagnóstico não tem o que mostrar (pacote ainda com etapa por
+    rodar, ou a pasta que voltou não serve mais); o caminho é rodar o run.sh de novo e trazer de volta."""
     again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
              else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
     return (f"{len(stages)} {NO_RESULT_MARK}{', '.join(stages[:6])}"
@@ -1114,7 +1163,7 @@ def no_result_message(stages: list[str], package_pending: bool = False) -> str:
 
 def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
     """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado."""
-    message = (no_result_message(result["no_result"], package_pending=result.get("mode") == "package")
+    message = (no_result_message(result["no_result"], package_pending=bool(result.get("package_pending")))
                if result.get("no_result") else None)
     if result.get("status") == "failed":
         finalize(db, settings, uid, failure=message)
@@ -1254,11 +1303,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
         # o passo de trazer resultados); só vira concluído quando nada falta.
         missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
-        # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora).
-        errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e)]
-        if no_result:
-            errors.append(no_result_message(no_result, package_pending=mode == "package"))
-        pipe.errors = errors
+        if mode == "package":  # a pasta que voltou passa a ser a lida pelo diagnóstico, reenvio e liberação
+            here = root.resolve()
+            pipe.returned_dir = None if pipe.package_dir and Path(pipe.package_dir).resolve() == here else str(here)
         if mode == "package" and missing:
             pipe.status = "ready"
         elif no_result and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
@@ -1267,11 +1314,20 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
             pipe.finished_at = utcnow()
         result: dict[str, Any] = {
-            "missing": missing, "no_result": no_result, "mode": mode,
+            "missing": missing, "no_result": no_result, "mode": mode, "package_pending": False,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
             "neighbor_bond_deltas": series_bond_alerts,
         }
         profile_name = pipe.profile_name
+    # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora). No modo
+    # pacote, ela só manda ao Diagnóstico quando ele tem o que mostrar; senão, manda rodar o run.sh de novo.
+    result["package_pending"] = mode == "package" and bool(no_result) and not _diagnosable(db, settings, uid)
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e)]
+        if no_result:
+            errors.append(no_result_message(no_result, package_pending=result["package_pending"]))
+        pipe.errors = errors
     try:  # manifesto por cálculo: nunca derruba a importação
         profile = env.get_profile(settings, profile_name) if profile_name else None
         result["manifest"] = str(write_calc_manifest(root, config, dirs, profile=profile))
@@ -1891,7 +1947,8 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
 
     with db.session() as s:
         pipe = get_pipeline(s, uid)
-        config, root, profile_name = pipe.config, Path(pipe.package_dir or "/nonexistent"), pipe.profile_name
+        config, profile_name = pipe.config, pipe.profile_name
+        root, source = results_root(settings, pipe)
     found = D.diagnose(root, config, config.get("scheduler_state"))
     profile = _profile(settings, profile_name)
     plan = D.plan(config, found, profile)
@@ -1910,7 +1967,7 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
         item["manual"] = excerpts_for(settings.home, d.stage, f"{evidence}\n{d.rule.replace('_', ' ')}",
                                       scheduler=(profile or {}).get("scheduler"))
         items.append(item)
-    return {"diagnoses": items, "plan": plan.as_dict(),
+    return {"diagnoses": items, "plan": plan.as_dict(), "source": source,
             "corrections": config.get("corrections") or [], "auto_fix": config.get("auto_fix", True),
             "auto_left": max(0, D.MAX_AUTO_RETRIES - autos)}
 
@@ -1937,7 +1994,7 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
         if pipe.status not in ("failed", "completed_with_warnings"):
             raise ServiceError("Só dá para corrigir um pipeline que terminou com falha.", code="NOT_FAILED")
         config, dirs, mode = copy.deepcopy(pipe.config), dict(pipe.molecule_dirs), pipe.mode
-        root, profile_name, project_id = Path(pipe.package_dir or "/nonexistent"), pipe.profile_name, pipe.project_id
+        (root, source), profile_name, project_id = results_root(settings, pipe), pipe.profile_name, pipe.project_id
     if not root.is_dir():
         raise ServiceError("O pacote deste pipeline não está neste computador.")
     profile = _profile(settings, profile_name)
@@ -1946,7 +2003,8 @@ def retry_pipeline(db: Database, settings: Settings, uid: str, *, auto: bool = F
     if auto and not (rerun and D.should_auto_retry(config, plan)):
         return {"retried": False, "plan": plan.as_dict()}
     if not plan.fixed or not rerun:
-        raise ServiceError("Nenhuma correção automática para estes erros; veja o diagnóstico.", code="NO_FIX",
+        raise ServiceError("Nenhuma correção automática para estes erros; veja o diagnóstico."
+                           + (f" {RETURNED_GONE}" if source == "gone" else ""), code="NO_FIX",
                            detail=[f"{d.title}: {d.fix}" for d in plan.manual])
     new = plan.config
     label = f"{datetime.now():%Y-%m-%d_%H%M}_t{len(config.get('corrections') or []) + 1}"
@@ -2087,7 +2145,7 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
             raise ServiceError("Só dá para liberar uma geometria de um pipeline que terminou com falha ou com avisos.",
                                code="NOT_FAILED")
         config, dirs, mode = copy.deepcopy(pipe.config), dict(pipe.molecule_dirs), pipe.mode
-        root, profile_name, project_id = Path(pipe.package_dir or "/nonexistent"), pipe.profile_name, pipe.project_id
+        (root, source), profile_name, project_id = results_root(settings, pipe), pipe.profile_name, pipe.project_id
     if mol_dir not in dirs:
         raise ServiceError("Oligômero desconhecido neste pipeline.", code="BAD_MOLECULE")
     if not root.is_dir():
@@ -2095,9 +2153,8 @@ def release_geometry(db: Database, settings: Settings, uid: str, *, mol_dir: str
     folder = root / mol_dir / inputs.STAGE_DIRS[stage]
     raw = _rejected_gate(folder)
     if raw is None:
-        raise ServiceError("Esta etapa não tem uma geometria reprovada pelo portão de frequências"
-                           + (" na pasta do pacote deste computador (o que voltou em .zip ou de outra pasta não é lido "
-                              "aqui)." if mode == "package" else "."), code="NOT_REJECTED")
+        raise ServiceError("Esta etapa não tem uma geometria reprovada pelo portão de frequências."
+                           + (f" {RETURNED_GONE}" if source == "gone" else ""), code="NOT_REJECTED")
     values = raw.get("imaginary_cm", "").strip()
     profile = _profile(settings, profile_name)
     stage_dir = f"{mol_dir}/{inputs.STAGE_DIRS[stage]}"

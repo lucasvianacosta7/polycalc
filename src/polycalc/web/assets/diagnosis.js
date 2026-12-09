@@ -87,11 +87,23 @@ function highlight(snippet) {
     part.startsWith("[[") ? h("mark", {}, part.slice(2, -2)) : part);
 }
 
+// Modo pacote: de qual pasta o diagnóstico leu as saídas (o servidor manda a origem, nunca o caminho).
+export const SOURCE_TEXT = {
+  zip: "Saídas lidas do .zip que você trouxe de volta.",
+  folder: "Saídas lidas da pasta que você indicou ao trazer os resultados.",
+  gone: "A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho que leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).",
+};
+
+function sourceNote(source) {
+  const text = SOURCE_TEXT[source];
+  return text ? h("p", { class: `small ${source === "gone" ? "callout warn" : "muted"}`, "data-source": source }, text) : null;
+}
+
 export function diagnosisSection(p, reopen, { empty = null } = {}) {
   if (!FAILED.includes(p.status)) return null;
   const host = h("div", { class: "stack", style: { marginTop: "12px" } }, h("p", { class: "small muted" }, "Lendo as saídas…"));
   api.get(`/api/pipeline/${p.uid}/diagnosis`).then((d) => {
-    if (!d.diagnoses.length) { mount(host, empty); return; }
+    if (!d.diagnoses.length) { mount(host, d.source === "gone" ? sourceNote(d.source) : null, empty); return; }
     const plan = d.plan;
     const aiHost = h("div");
     const retry = plan.fixed.length ? h("button", { onclick: async (e) => {
@@ -113,6 +125,7 @@ export function diagnosisSection(p, reopen, { empty = null } = {}) {
     } }, "Pedir uma segunda opinião à IA");
     mount(host,
       h("h3", {}, "Diagnóstico"),
+      sourceNote(d.source),
       d.diagnoses.map((x) => item(x, p, reopen)),
       plan.changes.length ? h("div", {}, h("p", { class: "small" }, "A correção muda:"), h("ul", { class: "small" }, plan.changes.map(change))) : null,
       h("p", { class: "small muted" },
