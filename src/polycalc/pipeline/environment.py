@@ -382,11 +382,18 @@ def fetch_results(conn, remote: str, local_parent: Path, level: str = "summary",
         raise RemoteError(f"Falha ao buscar resultados: {err.strip() or code}")
     local_parent.mkdir(parents=True, exist_ok=True)
     base = local_parent.resolve()
+    # filter="data" (Python 3.10.12+, 3.11.4+, 3.12): o próprio tarfile recusa caminho absoluto, fora da pasta e
+    # link, e tira setuid e escrita de grupo/outros. Fica junto da conferência abaixo, que vale também onde não há
+    # o filtro (Custos, #69).
+    data_filter = hasattr(tarfile, "data_filter")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         for member in tar.getmembers():
             if not member.isfile() or not (base / member.name).resolve().is_relative_to(base):
                 continue  # só arquivos comuns, e nunca fora da pasta de destino
-            tar.extract(member, local_parent)
+            if data_filter:
+                tar.extract(member, local_parent, filter="data")
+            else:  # pragma: no cover - Python 3.10/3.11 sem a correção de segurança do tarfile
+                tar.extract(member, local_parent)
     return len(data)
 
 
