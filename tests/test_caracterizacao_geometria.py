@@ -101,6 +101,12 @@ def test_origem_da_partida_com_sha(tmp_path):
     xtb = CH.characterize(tmp_path, MOL, "xtb", _cfg())
     assert xtb is not None and xtb["origin"] == {"stage": "ff", "file": "input.xyz", "sha256": None,
                                                  "matches_source": None}
+    # Censor (#96 r2): o geom.gen do DFTB+ é convertido e nunca bate com o xtbopt.xyz; não vira "não é a saída"
+    for sid, name in (("xtb", "xtbopt.xyz"), ("dftb", "geom.gen")):
+        (tmp_path / MOL / inputs.STAGE_DIRS[sid]).mkdir(parents=True, exist_ok=True)
+        (tmp_path / MOL / inputs.STAGE_DIRS[sid] / name).write_text(f"sintetico {sid}\n")
+    dftb = CH.characterize(tmp_path, MOL, "dftb", _cfg(dftb={"task": "sp"}))
+    assert dftb is not None and dftb["origin"]["sha256"] is not None and dftb["origin"]["matches_source"] is None
 
 
 def test_recomeco_da_ultima_geometria_nao_e_a_saida_da_etapa_de_origem(tmp_path):

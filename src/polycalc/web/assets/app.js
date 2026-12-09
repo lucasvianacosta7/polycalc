@@ -1004,7 +1004,7 @@ async function tabCalculations(project, body) {
     { label: "Execução", render: (r) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); showRun(r.uid); } }, h("span", { class: "mono small" }, r.uid)) },
     { label: "Módulo", render: (r) => h("span", { class: "badge mod" }, r.module) },
     { label: "Estrutura", render: (r) => `${r.polymer}${r.variant !== "full" ? ` (${r.variant})` : ""} · N=${r.n_units}` },
-    { label: "Status", render: (r) => h("span", {}, h("span", { title: hidePaths([...r.warnings, ...r.errors].join(" ")) }, badge(r.status)), methodBadge(r), geometryBadge(r)) },
+    { label: "Status", render: (r) => h("span", {}, h("span", { title: hidePaths([...r.warnings, ...r.errors].join(" ")) }, badge(r.status)), methodBadge(r), geometryBadge(r), sameLevelBadge(r)) },
     { label: "Modo", render: (r) => r.mode === "computed" ? "calculado" : "importado" },
     { label: "Protocolo", render: (r) => h("span", { class: "clip small mono", title: r.protocol_signature || "" }, r.protocol_signature || "—") },
     { label: "Resultados", class: "num", render: (r) => r.n_states ? `${r.n_results} + ${r.n_states} estados` : r.n_results },
@@ -1097,6 +1097,38 @@ export function geometryText(r) {
     h("span", { title: `SHA-256 do arquivo de entrada: ${g.origin_sha256}` }, `SHA-256 ${g.origin_sha256.slice(0, 12)}…`));
 }
 
+// Pedido 0320, itens 4b e 5b: com os dois padrões conformacionais no pacote, o mesmo oligômero tem duas estruturas no
+// mesmo nível. Na lista, selo cinza (informação, não alerta) só na que não é a de energia mais baixa; no detalhe, as
+// estruturas lado a lado com as diferenças contra a mais baixa.
+const comma = (v, digits) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits).replace(".", ",") : "—");
+const signed = (v, digits) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? `+${comma(v, digits)}` : comma(v, digits));
+export function sameLevelBadge(r) {
+  const s = r.same_level;
+  if (!s || s.lowest || !s.rows?.length) return null;
+  const low = s.rows[0];
+  const me = s.rows.find((x) => x.uid === r.uid);
+  return h("span", { class: "badge", style: { marginLeft: "4px" },
+    title: `Mesmo oligômero, mesmo nível: a estrutura ${low.pattern} tem energia ${comma(me?.energy_rel_kcal_mol, 2)} `
+      + `kcal/mol mais baixa que esta (${s.pattern}). Veja as duas lado a lado no detalhe.` }, "há estrutura mais baixa");
+}
+export function sameLevelTable(r) {
+  const s = r.same_level;
+  if (!s || !s.rows?.length) return null;
+  const low = s.rows[0];
+  return h("div", { style: { marginTop: "14px" } },
+    h("h3", {}, "Mesmo oligômero no mesmo nível"),
+    h("p", { class: "small muted" }, "Mesmo método e mesmas opções; muda só o padrão conformacional da partida. "
+      + "Diferenças contra a estrutura de energia mais baixa."),
+    table([
+      { label: "Padrão", render: (x) => `${x.pattern}${x.uid === r.uid ? " (este cálculo)" : ""}` },
+      { label: "Energia relativa (kcal/mol)", class: "num",
+        render: (x) => (x === low ? "0 (mais baixa)" : signed(x.energy_rel_kcal_mol, 2)) },
+      { label: "Gap (eV)", class: "num", render: (x) => comma(x.gap_eV, 3) },
+      { label: "Δgap (eV)", class: "num", title: "Gap desta estrutura menos o da de energia mais baixa",
+        render: (x) => (x === low ? "—" : signed(x.delta_gap_eV, 3)) },
+    ], s.rows));
+}
+
 async function showRun(uid) {
   const r = await api.get(`/api/runs/${uid}`);
   const resultsTable = table([
@@ -1112,7 +1144,7 @@ async function showRun(uid) {
   const spectrumHost = h("div");
   openModal(
     h("h2", {}, `${moduleName(r.module)} · ${r.polymer} N=${r.n_units}`),
-    h("p", {}, badge(r.status), methodBadge(r), geometryBadge(r), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
+    h("p", {}, badge(r.status), methodBadge(r), geometryBadge(r), sameLevelBadge(r), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
     [...r.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...r.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
     h("div", { class: "grid two", style: { marginTop: "12px" } },
       h("div", {}, h("h3", {}, "Proveniência"), h("dl", { class: "kv" },
@@ -1129,6 +1161,7 @@ async function showRun(uid) {
       ], r.files, { empty: "Sem arquivos (cálculo interno)." }))),
     r.metadata && Object.keys(r.metadata).length ? h("details", { class: "advanced" }, h("summary", {}, "Metadados extraídos das saídas"),
       h("pre", { class: "log" }, hideJson(r.metadata, 2))) : null,
+    sameLevelTable(r),
     spectrumHost,
     h("h3", { style: { marginTop: "14px" } }, `Resultados (${r.results.length})`), resultsTable,
   );

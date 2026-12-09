@@ -185,6 +185,20 @@ mínimo vinda de outra etapa (estados excitados, por exemplo) ganha um aviso.
 - **xTB com solvente**: a hessiana (`--ohess`) roda em fase gás e reotimiza antes. O rótulo do xTB vale para essa
   geometria em fase gás, não exatamente para a otimizada com solvente que segue adiante.
 
+**Mesmo oligômero, outra estrutura no mesmo nível.** Num pacote com os dois padrões conformacionais (diedro
+`anti+syn`), cada N a partir de 2 tem duas estruturas do mesmo oligômero calculadas no mesmo nível: é a segunda
+partida. Para xTB, DFT e DFTB+, o PolyCalc compara as duas quando ambas têm energia total (mesmo módulo e mesma
+assinatura do protocolo, tirando o padrão; cálculos que falharam ou foram substituídos ficam de fora):
+
+- no detalhe do cálculo, a tabela "Mesmo oligômero no mesmo nível" mostra as estruturas lado a lado, com a energia
+  relativa à mais baixa (kcal/mol), o gap e o Δgap contra a mais baixa (eV);
+- na lista, a estrutura que não é a de energia mais baixa ganha o selo cinza "há estrutura mais baixa" (informação,
+  não alerta), com a diferença na dica;
+- na API, `same_level` em cada cálculo (`pattern`, `lowest` e `rows`).
+
+Estados excitados (sTDA, TD-DFT) não entram: a energia total deles não compara estruturas. O rótulo da geometria
+continua valendo para cada estrutura: "mínimo" diz que não há modo imaginário, não que é a estrutura mais baixa.
+
 **Reotimização deslocada, andou?** Sempre que o `hess2` roda, o portão C compara a partida deslocada
 (`hess/xtbhess.xyz`, que agora volta do computador de cálculo) com o fim (`hess2/xtbopt.xyz`) e as duas com a
 geometria de antes (`hess/xtbopt.xyz`): RMSD depois do melhor alinhamento, em `checks.displaced_reopt`. Abaixo de

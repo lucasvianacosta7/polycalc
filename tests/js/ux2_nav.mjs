@@ -249,7 +249,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText, sameLevelBadge, sameLevelTable } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -708,12 +708,17 @@ RUNS = [{ uid: "RUN-GEO1", module: "stda", polymer: "Sintético", variant: "full
   mode: "imported", warnings: [], errors: [], method_warnings: [], protocol_signature: "", n_results: 0, n_states: 0,
   created_at: "2026-01-01T00:00:00", geometry_characterization: { state: "not_minimum",
     label: "não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹", origin_stage: "xtb",
-    origin_sha256: "b".repeat(64), origin_matches: true } }];
+    origin_sha256: "b".repeat(64), origin_matches: true },
+  same_level: { pattern: "anti", lowest: false, rows: [
+    { uid: "RUN-GEO2", pattern: "syn", energy_rel_kcal_mol: 0, gap_eV: 3.9, delta_gap_eV: 0 },
+    { uid: "RUN-GEO1", pattern: "anti", energy_rel_kcal_mol: 0.627509474, gap_eV: 4, delta_gap_eV: 0.1 }] } }];
 globalThis.location.hash = "#/p/PRJ-SINT1/calculations";
 await route(); await settle(); await settle();
 // Censor (#96 r1, item 4): o selo está ligado à lista e ao detalhe, e o detalhe tem a linha "Geometria"
 const geometryWiring = {
   listBadge: find(appEl, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length,
+  // Pedido 0320, 4b e 5b: o selo "há estrutura mais baixa" também está ligado à lista
+  sameLevelListBadge: find(appEl, (e) => e.tagName === "span" && e.textContent === "há estrutura mais baixa").length,
 };
 find(appEl, (e) => e.tagName === "a" && e.textContent === "RUN-GEO1")[0]
   ?.dispatchEvent({ type: "click", preventDefault() {} });
@@ -721,6 +726,9 @@ await settle(); await settle(); await settle();
 const dts = find(modalBody, (e) => e.tagName === "dt");
 const geoDt = dts.find((e) => e.textContent === "Geometria");
 geometryWiring.detailBadge = find(modalBody, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length;
+geometryWiring.sameLevelRows = find(modalBody, (e) => e.tagName === "h3" && e.textContent === "Mesmo oligômero no mesmo nível")
+  .length ? find(modalBody, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
+    .filter((cells) => cells.length === 4) : null;
 geometryWiring.detailRow = geoDt ? geoDt.parentNode.childNodes[geoDt.parentNode.childNodes.indexOf(geoDt) + 1].textContent : null;
 light.calcOrder = find(appEl, (e) => (e.tagName === "h2" || e.tagName === "h3")
   && ["Tarefas", "Execuções", "Importar resultados de uma pasta", "Módulos disponíveis"].includes(e.textContent)).map((e) => e.textContent);
@@ -754,7 +762,20 @@ console.log(JSON.stringify({
       detailNoSha: text(geometryText(g("uncharacterized", "ponto estacionário não caracterizado: otimizada por DFT, sem frequências",
         { origin_stage: "xtb", origin_sha256: null }))),
       detailRestart: text(geometryText(g("uncharacterized", "ponto estacionário não caracterizado: otimizada por DFT, sem frequências",
-        { origin_stage: "xtb", origin_sha256: null, origin_matches: false }))) };
+        { origin_stage: "xtb", origin_sha256: null, origin_matches: false }))),
+      detailNoOrigin: text(geometryText(g("minimum", "mínimo: x"))) };
+  })(),
+  // Pedido 0320, 4b e 5b: selo só na estrutura que não é a mais baixa; tabela lado a lado no detalhe
+  sameLevel: (() => {
+    const rows = [{ uid: "B", pattern: "syn", energy_rel_kcal_mol: 0, gap_eV: 3.9, delta_gap_eV: 0 },
+      { uid: "A", pattern: "anti", energy_rel_kcal_mol: 1.25, gap_eV: null, delta_gap_eV: null }];
+    const notLow = sameLevelBadge({ uid: "A", same_level: { pattern: "anti", lowest: false, rows } });
+    const table = sameLevelTable({ uid: "B", same_level: { pattern: "syn", lowest: true, rows } });
+    return { none: sameLevelBadge({}), lowest: sameLevelBadge({ uid: "B", same_level: { pattern: "syn", lowest: true, rows } }),
+      text: notLow?.textContent ?? null, cls: notLow?.getAttribute?.("class") ?? null, title: notLow?.getAttribute?.("title") ?? null,
+      tableNone: sameLevelTable({}),
+      cells: find(table, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
+        .filter((c) => c.length) };
   })(),
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

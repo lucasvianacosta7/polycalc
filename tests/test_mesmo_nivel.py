@@ -1,0 +1,123 @@
+"""Outra estrutura do mesmo oligômero no mesmo nível: ΔE e Δgap contra a mais baixa (pedido 0320, itens 4b e 5b).
+
+Só moléculas genéricas (tiofeno gerado pelo RDKit) e saídas de xTB escritas aqui com números redondos; nenhum programa
+de química roda e nenhum valor vem de cálculo.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from polycalc.db import CalculationRun
+from polycalc.db.models import Result
+from polycalc.services import calculations as C
+
+from .test_manifesto_por_padrao import _start
+
+BASE = "xtb 6.6.1 | opt: --gfn 2"
+
+
+def _xtb_out(energy: float, gap: float) -> str:
+    """Saída de xTB mínima que a importação aceita como concluída (números redondos, escritos à mão)."""
+    return ("      * xtb version 6.6.1\n   GEOMETRY OPTIMIZATION CONVERGED AFTER 5 ITERATIONS\n"
+            f"          | TOTAL ENERGY  {energy:.10f} Eh   |\n"
+            f"         | HOMO-LUMO GAP               {gap:.6f} eV   |\n   delta SCC IP (eV):      7.0000\n"
+            "   delta SCC EA (eV):      3.0000\n total:\n * wall-time:     0 d,  0 h,  0 min,  1.234 sec\n")
+
+
+def _run(uid: str, pattern: str | None, energy: float | None, gap: float | None = 4.0, *, module: str = "xtb",
+         oligomer: int = 1, status: str = "completed", superseded: bool = False, base: str = BASE) -> CalculationRun:
+    keys = C.SAME_LEVEL_KEYS.get(module, ("total_energy_Eh", "gap_eV"))
+    results = [Result(key=keys[0], value=energy, status="ok" if energy is not None else "missing"),
+               Result(key=keys[1], value=gap, status="ok" if gap is not None else "missing")]
+    sig = f"{base} | padrão: {pattern}" if pattern else base
+    return CalculationRun(uid=uid, module=module, oligomer_id=oligomer, status=status, superseded=superseded,
+                          protocol_signature=sig, results=results)
+
+
+def test_anti_e_syn_no_mesmo_nivel_saem_lado_a_lado_contra_a_mais_baixa():
+    level = C.same_level([_run("A", "anti", -10.0, 4.0), _run("S", "syn", -10.002, 3.75)])
+    assert set(level) == {"A", "S"}
+    assert (level["S"]["lowest"], level["A"]["lowest"]) == (True, False)
+    assert level["A"]["pattern"] == "anti" and level["A"]["rows"] is level["S"]["rows"]
+    low, other = level["A"]["rows"]
+    assert (low["uid"], low["energy_rel_kcal_mol"], low["delta_gap_eV"]) == ("S", 0.0, 0.0)
+    assert other["uid"] == "A" and other["pattern"] == "anti"
+    assert other["energy_rel_kcal_mol"] == pytest.approx(0.002 * C.EH_TO_KCAL_MOL)
+    assert other["gap_eV"] == 4.0 and other["delta_gap_eV"] == pytest.approx(0.25)
+
+
+def test_so_compara_o_mesmo_nivel_e_o_que_tem_energia():
+    runs = [
+        _run("A", "anti", -10.0),
+        _run("S2", "syn", -10.1, base="xtb 6.6.1 | opt: --gfn 1"),   # outro nível: não entra
+        _run("S3", "syn", -10.1, oligomer=2),                          # outro oligômero
+        _run("S4", "syn", -10.1, status="failed"),
+        _run("S5", "syn", -10.1, superseded=True),
+        _run("S6", "syn", None),                                       # sem energia
+        _run("N", None, -10.1),                                        # pacote de um padrão só
+        _run("T", "syn", -10.1, module="tddft"),                       # energia de estado excitado não compara
+    ]
+    assert C.same_level(runs) == {}
+    level = C.same_level([*runs, _run("S", "syn", -9.9, gap=None)])
+    assert set(level) == {"A", "S"} and level["A"]["lowest"]
+    assert level["S"]["rows"][1]["gap_eV"] is None and level["S"]["rows"][1]["delta_gap_eV"] is None
+
+
+def test_dft_e_dftb_usam_a_energia_de_cada_programa():
+    dft = C.same_level([_run("A", "anti", -500.0, module="dft"), _run("S", "syn", -500.001, module="dft")])
+    assert dft["S"]["lowest"] and dft["A"]["rows"][1]["energy_rel_kcal_mol"] == pytest.approx(0.001 * C.EH_TO_KCAL_MOL)
+    dftb = C.same_level([_run("A", "anti", -20.0, module="dftb"), _run("S", "syn", -19.0, module="dftb")])
+    assert dftb["A"]["lowest"]
+
+
+@pytest.fixture()
+def lab(tmp_path: Path):
+    from polycalc.config import load_settings
+    from polycalc.db import Database
+    from polycalc.db.migrate import ensure_schema
+    from polycalc.services import structures as S
+
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    with db.session() as s:
+        project_uid = S.create_project(s, {"name": "EstudoSintetico", "code": "MN1"}).uid
+    return db, settings, project_uid
+
+
+def test_lista_e_detalhe_levam_a_comparacao(lab):
+    """Pacote sintético com anti e syn: o syn sai com energia mais baixa; a lista e o detalhe trazem as duas."""
+    from polycalc.api.routes.calculations import get_run, list_runs
+    from polycalc.pipeline import service as P
+
+    db, settings, project_uid = lab
+    pipe = _start(lab, [1, 2])
+    with db.session() as s:
+        stored = P.get_pipeline(s, pipe["uid"])
+        dirs = dict(stored.molecule_dirs)
+        pkg = Path(stored.package_dir)
+    energy = {"TioPadroes_N1": (-5.0, 5.0), "TioPadroes_N2_anti": (-10.0, 4.0), "TioPadroes_N2_syn": (-10.001, 3.9)}
+    for d in dirs:
+        xtb = pkg / d / "01_xtb"
+        (xtb / "xtbopt.xyz").write_text((pkg / d / "00_ff" / "geom.xyz").read_text(encoding="utf-8"), encoding="utf-8")
+        (xtb / "xtb.out").write_text(_xtb_out(*energy[d]), encoding="utf-8")
+        (xtb / ".polycalc_status").write_text("completed\n", encoding="utf-8")
+    assert len(P.import_results(db, settings, pipe["uid"], pkg, announce=False)["imported"]) == 3
+    with db.session() as s:
+        listed = {(r["n_units"], (r["same_level"] or {}).get("pattern")): r for r in list_runs(project_uid, s=s)
+                  if r["module"] == "xtb"}
+        assert listed[(1, None)]["same_level"] is None
+        anti, syn = listed[(2, "anti")], listed[(2, "syn")]
+        assert (anti["same_level"]["lowest"], syn["same_level"]["lowest"]) == (False, True)
+        assert [x["pattern"] for x in anti["same_level"]["rows"]] == ["syn", "anti"]
+        assert anti["same_level"]["rows"][1]["energy_rel_kcal_mol"] == pytest.approx(0.001 * C.EH_TO_KCAL_MOL)
+        assert anti["same_level"]["rows"][1]["delta_gap_eV"] == pytest.approx(0.1)
+        detail = get_run(anti["uid"], s=s)
+        assert detail["same_level"] == anti["same_level"]
+        assert get_run(listed[(1, None)]["uid"], s=s)["same_level"] is None
+        runs = list(s.scalars(select(CalculationRun).where(CalculationRun.module == "xtb")))
+        assert len(runs) == 3

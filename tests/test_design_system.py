@@ -682,6 +682,7 @@ def test_rotulo_da_geometria_selo_so_quando_nao_e_minimo(ux2_nav):
                            "campo de força, SHA-256 aaaaaaaaaaaa…")
     assert g["shaTitle"] == [f"SHA-256 do arquivo de entrada: {'a' * 64}"]   # o hash inteiro, na dica
     assert g["detailNone"] == "—"
+    assert g["detailNoOrigin"] == "Mínimo: x"   # Censor (#96 r2): sem a origem, só o rótulo
     assert g["detailNoSha"] == ("Ponto estacionário não caracterizado: otimizada por DFT, sem frequências. Geometria "
                                 "recebida de: xTB")
     # Censor (#96 r1): recomeço da última geometria não é a saída da etapa de origem; a tela não diz que veio dela
@@ -689,10 +690,22 @@ def test_rotulo_da_geometria_selo_so_quando_nao_e_minimo(ux2_nav):
                                   "recebida: não é a saída de xTB (recomeço da última geometria ou pré-otimização)")
 
 
+def test_estruturas_do_mesmo_nivel_selo_e_tabela(ux2_nav):
+    """Pedido 0320, 4b e 5b: selo cinza só na estrutura que não é a mais baixa; no detalhe, as duas lado a lado."""
+    s = ux2_nav["sameLevel"]
+    assert s["none"] is None and s["lowest"] is None and s["tableNone"] is None
+    assert s["text"] == "há estrutura mais baixa" and s["cls"] == "badge"   # informação, não alerta
+    assert s["title"] == ("Mesmo oligômero, mesmo nível: a estrutura syn tem energia 1,25 kcal/mol mais baixa que esta "
+                          "(anti). Veja as duas lado a lado no detalhe.")
+    assert s["cells"] == [["syn (este cálculo)", "0 (mais baixa)", "3,900", "—"], ["anti", "+1,25", "—", "—"]]
+
+
 def test_rotulo_da_geometria_ligado_a_lista_e_ao_detalhe(ux2_nav):
     """Censor (#96 r1, item 4): selo na coluna Status da lista e no cabeçalho do detalhe, e a linha "Geometria"."""
     w = ux2_nav["geometryWiring"]
     assert w["listBadge"] == 1 and w["detailBadge"] == 1
+    assert w["sameLevelListBadge"] == 1   # pedido 0320, 4b e 5b: o selo e a tabela também estão ligados à tela
+    assert w["sameLevelRows"] == [["syn", "0 (mais baixa)", "3,900", "—"], ["anti (este cálculo)", "+0,63", "4,000", "+0,100"]]
     assert w["detailRow"] == ("Não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹. Geometria recebida de: "
                               f"xTB, SHA-256 {'b' * 12}…")
 
