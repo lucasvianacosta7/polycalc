@@ -348,8 +348,13 @@ def test_diagnosis_button_says_try_again_when_nothing_is_fixed():
     assets = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
     out = json.loads(subprocess.run([node, str(js), str(assets)], capture_output=True, text=True, check=True,
                                     timeout=60).stdout)
+    toasts = out.pop("toast")
     assert out == {"no_result": "Tentar de novo", "busy_no_result": "Tentar de novo",
                    "no_result_scf": "Corrigir e reenviar", "with_manual": "Corrigir o que dá e reenviar"}
+    # Venustas #68: no modo pacote nada roda no PolyCalc; o aviso manda baixar o pacote novo e rodar o run.sh.
+    assert toasts["remote"] == "Reenviado: só as etapas que falharam rodam de novo."
+    assert toasts["package"].startswith("Pacote atualizado. Falta calcular: baixe o pacote novo e rode `bash run.sh`")
+    assert "rodam de novo" not in toasts["package"]
 
 
 
@@ -377,7 +382,8 @@ def test_package_brought_back_with_nothing_warns_that_it_failed(tmp_path):
     notes = notify._read(settings)
     assert [n["kind"] for n in notes] == ["failed"], notes
     assert "1 etapa(s) ficaram sem o arquivo de resultado" in notes[0]["message"]
-    assert "rode `bash run.sh` outra vez" in notes[0]["message"] and "Diagnóstico" not in notes[0]["message"]
+    # A pasta que voltou é a que o Diagnóstico lê, e ele mostra a etapa sem resultado: a frase aponta para ele.
+    assert "veja o Diagnóstico" in notes[0]["message"] and "run.sh" not in notes[0]["message"]
 
 
 @pytest.mark.rdkit
@@ -388,10 +394,10 @@ def test_package_brought_back_in_part_says_what_is_missing(tmp_path, clean_xtb_r
     assert P.import_results(db, settings, uid, root)["status"] == "completed_with_warnings"
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
     assert len(finished) == 1 and finished[0]["message"].startswith("1 etapa(s) ficaram sem o arquivo de resultado")
-    assert "rode `bash run.sh` outra vez" in finished[0]["message"] and "Diagnóstico" not in finished[0]["message"], \
-        "o Diagnóstico não lê a pasta que voltou"
+    assert "veja o Diagnóstico" in finished[0]["message"] and "run.sh" not in finished[0]["message"], \
+        "o Diagnóstico lê a pasta que voltou e mostra a etapa sem resultado"
     message = next(e for e in _errors(db, uid) if "sem o arquivo de resultado" in e)
-    assert "rode `bash run.sh` outra vez" in message and "Diagnóstico" not in message
+    assert "veja o Diagnóstico" in message and "run.sh" not in message
 
 
 @pytest.mark.rdkit

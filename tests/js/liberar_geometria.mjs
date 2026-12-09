@@ -1,6 +1,7 @@
 // Liberação à mão de uma geometria reprovada no portão de frequências: formulário do diagnóstico num DOM mínimo,
 // com API falsa de dados FICTÍCIOS. O botão só acende com motivo escrito; o pedido leva oligômero, etapa e motivo.
-// Uso: node liberar_geometria.mjs <pasta web/assets>  → imprime um JSON com o que a tela fez.
+// Uso: node liberar_geometria.mjs <pasta web/assets> [modo] [origem[:empty]]  → imprime um JSON com o que a tela fez.
+// Com origem (modo pacote: package, zip, folder, gone), só conta formulários e diz o aviso de qual pasta foi lida.
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 
@@ -48,6 +49,9 @@ const ITEM = (rule, extra) => ({ rule, auto: false, title: "Geometria reprovada"
   file: "01_xtb/polycalc_freq.log", explanation: "x", evidence: "POLYCALC_FREQ_REJECT", fix: "y", manual: [], ...extra });
 const DIAG = { diagnoses: [ITEM("freq_reject", { releasable: true }), ITEM("freq_reject", { mol_dir: "MOL_FICT_N2", releasable: false }),
   ITEM("scf", { auto: true })], plan: { fixed: [], manual: [], changes: [] }, auto_fix: false, auto_left: 0, corrections: [] };
+const [sourceArg, emptyArg] = (process.argv[4] || "").split(":");
+if (sourceArg) DIAG.source = sourceArg;
+if (emptyArg === "empty") DIAG.diagnoses = [];
 let failPost = null;
 globalThis.fetch = async (url, opts = {}) => {
   let status = 200, data;
@@ -74,6 +78,14 @@ await settle(); await settle();
 const out = {};
 const forms = find(host, (e) => e.tagName === "textarea");
 out.forms = forms.length;
+if (sourceArg) {
+  const note = find(host, (e) => e.getAttribute("data-source") !== null);
+  out.source = note.length ? { kind: note[0].getAttribute("data-source"), text: note[0].textContent } : null;
+  out.notes = note.length;
+  out.sourceClass = note.length ? note[0].className : null;
+  console.log(JSON.stringify(out));
+  process.exit(0);
+}
 const area = forms[0];
 const button = find(host, (e) => e.tagName === "button" && e.textContent === "Liberar e seguir")[0];
 const label = find(host, (e) => e.tagName === "label")[0];

@@ -349,9 +349,9 @@ def test_release_in_package_mode_points_to_run_sh(world):
     info = _rejected(world, uid)
     with world["db"].session() as s:
         s.query(PipelineRun).filter_by(uid=uid).one().mode = "package"
-    with pytest.raises(ServiceError) as exc:  # etapa sem reprovação aqui: diz que o .zip trazido de volta não é lido
+    with pytest.raises(ServiceError) as exc:  # a pasta lida é a que voltou (ou a original): não há o que avisar dela
         service.release_geometry(world["db"], world["settings"], uid, mol_dir=info["mol"], stage="dft", reason=REASON)
-    assert exc.value.code == "NOT_REJECTED" and ".zip" in str(exc.value)
+    assert exc.value.code == "NOT_REJECTED" and str(exc.value).endswith("portão de frequências.")
     service.release_geometry(world["db"], world["settings"], uid, mol_dir=info["mol"], stage="xtb", reason=REASON)
     with world["db"].session() as s:
         assert s.query(PipelineRun).filter_by(uid=uid).one().status == "ready"

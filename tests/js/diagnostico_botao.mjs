@@ -51,7 +51,11 @@ const CASES = {
   with_manual: [["no_result"], ["freq_reject"]],
 };
 let current = null;
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts = {}) => {
+  if (opts.method === "POST" && url.endsWith("/retry")) {
+    const r = JSON.stringify({ retried: true });
+    return { status: 200, ok: true, text: async () => r, json: async () => JSON.parse(r) };
+  }
   if (!url.endsWith("/diagnosis")) throw new Error(`rota não prevista no teste: ${url}`);
   const [fixed, manual] = CASES[current];
   const data = { diagnoses: [...fixed.map((r) => ITEM(r)), ...manual.map((r) => ITEM(r, false))],
@@ -70,6 +74,16 @@ for (const name of Object.keys(CASES)) {
   const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed" }, () => {});
   await settle(); await settle();
   out[name] = walk(host).filter((e) => e.tagName === "button").map((e) => e.textContent)[0];
+}
+// O aviso depois do clique: no modo pacote nada roda aqui, o pacote novo fica para baixar.
+out.toast = {};
+for (const mode of ["remote", "package"]) {
+  current = "no_result";
+  const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed", mode }, () => {});
+  await settle(); await settle();
+  await walk(host).filter((e) => e.tagName === "button")[0].fire("click");
+  await settle();
+  out.toast[mode] = globalThis.document.getElementById("toast").textContent;
 }
 console.log(JSON.stringify(out));
 

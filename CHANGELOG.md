@@ -133,6 +133,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   tarefas recentes.
 
 ### Corrigido
+- **Modo pacote: diagnóstico, "Tentar de novo" e liberação leem a pasta que voltou.** Antes liam só a pasta original
+  do pacote, e um pacote trazido de volta em .zip ou de outra pasta ficava sem diagnóstico. A última pasta importada
+  fica guardada (coluna nova `pipeline_runs.returned_dir`, que aceita nulo; banco antigo segue com a pasta original);
+  ela só vale se ainda existe, é pasta e não tem link que leve para fora dela; senão, vale a original e a tela avisa.
+  O aviso de etapa sem resultado volta a citar o Diagnóstico quando ele tem o que mostrar.
 - Itens leves da rodada R7 (L1–L9):
   - o resumo do passo 3 mostra o SMILES com as pontas e os tamanhos ("1, 2 e 3 unidades"), sem
     "(RDKit, Mordred) (RDKit / Mordred)", e a caixa de lote não repete a variante; no lote, a linha "Estrutura" diz a
