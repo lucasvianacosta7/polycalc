@@ -412,3 +412,24 @@ def test_cli_import_of_a_package_whose_run_sh_was_killed_is_pending_not_ok(tmp_p
     code, out, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package), "--json")
     assert code == 3 and out["com_falha"] == 0 and out["interrompidas"] == [] and out["sem_resultado"] == []
     assert out["pacote_interrompido"].startswith(P.PACKAGE_STOPPED)
+
+    # Etapa interrompida (com e sem o run.sh interrompido): uma ação só, a do pacote, nunca o Diagnóstico da tela.
+    stage = next(package.glob("*/01_xtb"))
+    (stage / ".polycalc_status").write_text("failed\n")
+    (stage / inputs.ABORTED_LOG).write_text(f"{inputs.ABORTED_MARK}: a etapa foi encerrada pelo sinal KILL\n")
+    for root_status in (inputs.PACKAGE_ABORTED, None):
+        if root_status is None:
+            (package / ".polycalc_status").unlink()
+        code, text, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package))
+        (line,) = [x for x in text.splitlines() if x.strip().startswith("PENDENTE:")]
+        assert code == 3 and P.ABORTED_TEXT in line and "Diagnóstico" not in line, line
+        assert line.count("bash run.sh") == 1 and line.endswith("traga a pasta ou o .zip de volta."), line
+        assert (P.PACKAGE_STOPPED in line) == (root_status is not None)
+
+    # Etapa sem o arquivo de resultado: também uma ação só.
+    (stage / inputs.ABORTED_LOG).unlink()
+    (stage / inputs.NO_RESULT_LOG).write_text("o programa saiu sem o arquivo de resultado\n")
+    code, text, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package))
+    (line,) = [x for x in text.splitlines() if x.strip().startswith("PENDENTE:")]
+    assert code == 3 and P.NO_RESULT_MARK in line and "Diagnóstico" not in line, line
+    assert line.count("bash run.sh") == 1 and line.endswith("traga a pasta ou o .zip de volta."), line
