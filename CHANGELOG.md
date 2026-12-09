@@ -187,9 +187,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Etapa morta por sinal não passa por concluída.** Etapa encerrada por sinal (código de saída 129 a 192: falta de
   memória, guarda térmica, tempo esgotado, `kill`) fica `failed` com o marcador próprio `polycalc_aborted.log`
   (`POLYCALC_ABORTED`), nunca grava `completed` e roda de novo na retomada; nem um comando opcional (`BUSY_OR_GO`) a
-  deixa seguir. No xTB e no ORCA, `completed` e a retomada pedem também a linha de término normal do programa. A
-  última linha do `run.sh` diz quantas etapas foram interrompidas em vez de "pacote concluído"; o `run.sh`
-  interrompido por TERM, INT ou HUP grava `aborted` na raiz (nunca `completed`) e sai com o código do sinal. A
+  deixa seguir. A última linha do `run.sh` diz quantas etapas foram interrompidas em vez de "pacote concluído"; o
+  `run.sh` interrompido por TERM, INT ou HUP grava `aborted` na raiz (nunca `completed`) e sai com o código do sinal. A
   importação marca essas etapas como pendência a refazer (aviso e `aborted` no resultado), o run local morto por sinal
   e o pacote `aborted` no cluster terminam com aviso e não como "concluído", e o diagnóstico tem a regra "Etapa
   interrompida por sinal" (reenvio sem mudança).

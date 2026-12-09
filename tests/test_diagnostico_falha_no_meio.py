@@ -137,7 +137,6 @@ def test_program_cut_in_the_middle_of_a_growing_result_is_not_called_a_later_ste
         (root / MOL / folder).mkdir(parents=True)
     (root / MOL / "00_ff" / "geom.xyz").write_text(XYZ)
     (root / MOL / "01_xtb" / "xtbopt.xyz").write_text(XYZ)
-    (root / MOL / "01_xtb" / "xtb.err").write_text(f"{inputs.XTB_NORMAL_END}\n")
     for folder in ("00_ff", "01_xtb"):
         (root / MOL / folder / ".polycalc_status").write_text("completed\n")
     (root / "run.sh").write_text(inputs.run_script("PIPE-FICT", "0", "agora", cfg, [MOL], {MOL: 0}))

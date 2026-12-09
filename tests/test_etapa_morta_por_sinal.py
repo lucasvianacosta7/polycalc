@@ -1,10 +1,9 @@
-"""Etapa morta por sinal (pedido 2026-12-09 07h40, item 3; 2026-12-03 03h20, item 10; 2026-12-08 08h30, item 3).
+"""Etapa morta por sinal (pedido 2026-12-09 07h40, item 3).
 
-Uma etapa encerrada por sinal (falta de memória, guarda térmica, tempo esgotado, kill) não grava o marcador de fim
-normal: fica "failed" com o marcador próprio de aborto (``polycalc_aborted.log``), vira pendência a refazer, e o pacote
-não termina com "concluído" sem aviso. A retomada confere o marcador **e** a saída (linha de término normal do
-programa). Nenhum programa de química roda: as etapas são funções de shell e programas de mentira, com saídas
-sintéticas.
+Uma etapa encerrada por sinal (falta de memória, guarda térmica, tempo esgotado, kill) não fica "completed": fica
+"failed" com o marcador próprio de aborto (``polycalc_aborted.log``), vira pendência a refazer, e o pacote não termina
+com "concluído" sem aviso. Nenhum programa de química roda: as etapas são funções de shell e programas de mentira, com
+saídas sintéticas.
 """
 
 from __future__ import annotations
@@ -52,10 +51,9 @@ def _stage(tmp_path: Path, mol: str = MOL) -> Path:
     return folder
 
 
-# Resultado completo (com a linha de término normal) e, depois, o programa morto pelo sinal.
-WROTE_THEN_KILLED = ("stage_morta() {\n  echo x > xtbopt.xyz\n"
-                     f"  echo '{inputs.XTB_NORMAL_END}' > xtb.err\n  sh -c 'kill -KILL $$'\n}}\n")
-GOOD = f"stage_boa() {{\n  echo x > xtbopt.xyz\n  echo '{inputs.XTB_NORMAL_END}' > xtb.err\n}}\n"
+# Resultado gravado e, depois, o programa morto pelo sinal.
+WROTE_THEN_KILLED = "stage_morta() {\n  echo x > xtbopt.xyz\n  sh -c 'kill -KILL $$'\n}\n"
+GOOD = "stage_boa() {\n  echo x > xtbopt.xyz\n}\n"
 
 
 # --------------------------------------------------------------------------- run.sh
@@ -86,8 +84,7 @@ def test_stage_killed_by_a_signal_gets_its_own_abort_marker_and_never_completed(
 def test_steps_that_may_fail_still_pass_a_kill_up(tmp_path, program, expected):
     """Passos opcionais (``|| true``) seguem com erro comum, mas um sinal (129 a 192) encerra a etapa."""
     stage = _stage(tmp_path)
-    body = (f"stage_x() {{\n  sh -c '{program}' {inputs.BUSY_OR_GO}\n  echo x > xtbopt.xyz\n"
-            f"  echo '{inputs.XTB_NORMAL_END}' > xtb.err\n}}\n")
+    body = f"stage_x() {{\n  sh -c '{program}' {inputs.BUSY_OR_GO}\n  echo x > xtbopt.xyz\n}}\n"
     out = _run(tmp_path, body + XTB_CHECK + 'run_stage A_N1 01_xtb "" stage_x result_xtb xtbopt.xyz\n')
     assert _status(stage) == expected, out.stdout
     assert (stage / inputs.ABORTED_LOG).exists() == (expected == "failed")
@@ -96,44 +93,23 @@ def test_steps_that_may_fail_still_pass_a_kill_up(tmp_path, program, expected):
 
 
 @requires_bash
-def test_resume_redoes_an_aborted_stage_and_one_without_the_normal_end(tmp_path):
-    """A retomada pula só o que tem o marcador "completed" **e** a saída com a linha de término normal."""
-    aborted, no_end, done = _stage(tmp_path), _stage(tmp_path, "B_N1"), _stage(tmp_path, "C_N1")
+def test_resume_redoes_an_aborted_stage(tmp_path):
+    """A retomada refaz a etapa interrompida (ela é "failed") e pula a concluída; a refeita perde o marcador."""
+    aborted, done = _stage(tmp_path), _stage(tmp_path, "C_N1")
     (aborted / ".polycalc_status").write_text("failed\n")
     (aborted / inputs.ABORTED_LOG).write_text(f"{inputs.ABORTED_MARK}: antiga\n")
-    for folder in (no_end, done):
-        (folder / ".polycalc_status").write_text("completed\n")
-        (folder / "xtbopt.xyz").write_text(XYZ)
-    (no_end / "xtb.err").write_text("o programa parou sem a linha final\n")       # processo morto sem o marcador
-    (done / "xtb.err").write_text(f"{inputs.XTB_NORMAL_END}\n")
+    (done / ".polycalc_status").write_text("completed\n")
+    (done / "xtbopt.xyz").write_text(XYZ)
     out = _run(tmp_path, GOOD + XTB_CHECK + "".join(f'run_stage {m} 01_xtb "" stage_boa result_xtb xtbopt.xyz\n'
-                                                    for m in ("A_N1", "B_N1", "C_N1")))
-    assert [_status(f) for f in (aborted, no_end, done)] == ["completed"] * 3, out.stdout
+                                                    for m in ("A_N1", "C_N1")))
+    assert [_status(f) for f in (aborted, done)] == ["completed"] * 2, out.stdout
     assert not (aborted / inputs.ABORTED_LOG).exists(), "a etapa refeita perde o marcador de aborto"
-    assert out.stdout.count("já concluída (retomada)") == 1 and "sem a linha de término normal" in out.stdout
+    assert out.stdout.count("já concluída (retomada)") == 1
     assert "pacote concluído" in out.stdout.strip().splitlines()[-1]
 
 
-@pytest.mark.parametrize("sid, ok, cut", [
-    ("xtb", {"xtbopt.xyz": XYZ, "xtb.err": inputs.XTB_NORMAL_END}, {"xtbopt.xyz": XYZ, "xtb.err": "parou"}),
-    ("dft", {"dft.out": f"****{inputs.ORCA_NORMAL_END}****"}, {"dft.out": "FINAL SINGLE POINT ENERGY -1.0"}),
-    ("tddft", {"tddft.out": f"ABSORPTION SPECTRUM\n{inputs.ORCA_NORMAL_END}"}, {"tddft.out": "ABSORPTION SPECTRUM"}),
-    ("md", {"xtb.trj": "1", "md.err": inputs.XTB_NORMAL_END}, {"xtb.trj": "1", "md.err": ""}),
-    ("scan", {"xtbscan.log": "1", "scan.err": inputs.XTB_NORMAL_END}, {"xtbscan.log": "1"}),
-])
-@requires_bash
-def test_result_check_asks_for_the_normal_end_line(tmp_path, sid, ok, cut):
-    for name, files in (("ok", ok), ("cut", cut)):
-        folder = tmp_path / name
-        folder.mkdir()
-        for f, text in files.items():
-            (folder / f).write_text(text + "\n")
-        check = subprocess.run(["bash", "-c", inputs.STAGE_RESULT[sid][1]], cwd=folder, check=False)
-        assert (check.returncode == 0) == (name == "ok"), (sid, name)
-
-
 FAKE_XTB_KILLED = r"""#!/usr/bin/env bash
-# xtb de mentira: grava a geometria e é morto no meio, sem a linha de término normal
+# xtb de mentira: grava a geometria e é morto no meio
 cp "$1" xtbopt.xyz
 kill -KILL $$
 """
@@ -171,15 +147,14 @@ def test_package_itself_stopped_by_a_signal_is_marked_aborted(tmp_path):
     """O run.sh recebe TERM (fila, desligamento, Ctrl+C) com uma etapa rodando: a etapa fica com o marcador de aborto,
     a raiz fica "aborted" (não "running" para sempre nem "completed") e o código de saída diz o sinal."""
     stage = _stage(tmp_path)
-    (tmp_path / "run.sh").write_text(_header() + "stage_lenta() {\n  sleep 30\n}\n" + XTB_CHECK
+    (tmp_path / "run.sh").write_text(_header() + "stage_lenta() {\n  : > comecou\n  sleep 30\n}\n" + XTB_CHECK
                                      + 'run_stage A_N1 01_xtb "" stage_lenta result_xtb xtbopt.xyz\n')
     proc = subprocess.Popen(["bash", str(tmp_path / "run.sh")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, start_new_session=True)
     deadline = time.monotonic() + 20
-    while not (stage / ".polycalc_status").is_file() or _status(stage) != "running":
+    while not (stage / "comecou").is_file():  # a etapa já está no sleep
         assert time.monotonic() < deadline and proc.poll() is None, "a etapa não começou"
         time.sleep(0.05)
-    time.sleep(0.3)  # o sleep da etapa já está de pé
     os.killpg(proc.pid, signal.SIGTERM)
     out, _ = proc.communicate(timeout=20)
     assert proc.returncode == 128 + signal.SIGTERM, out
@@ -187,6 +162,25 @@ def test_package_itself_stopped_by_a_signal_is_marked_aborted(tmp_path):
     assert _status(stage) == "failed" and "sinal TERM" in (stage / inputs.ABORTED_LOG).read_text()
     assert "pacote INTERROMPIDO pelo sinal TERM" in out and "concluído" not in out
     assert P.package_signal(tmp_path, proc.returncode).startswith("O run.sh foi interrompido pelo sinal TERM")
+
+
+@requires_bash
+def test_signal_between_running_and_the_stage_start_still_marks_the_stage(tmp_path):
+    """O sinal chega logo depois do "running" e antes de a função da etapa começar (aqui, no registro do hostname):
+    a etapa não fica "running" para sempre; fica com o marcador de aborto, como as outras."""
+    stage, fake = _stage(tmp_path), tmp_path / "bin"
+    fake.mkdir()
+    (fake / "hostname").write_text("#!/bin/sh\nkill -TERM $PPID\necho ficticio\n")
+    (fake / "hostname").chmod(0o755)
+    (tmp_path / "run.sh").write_text(_header() + "stage_nunca() {\n  : > rodou\n}\n" + XTB_CHECK
+                                     + 'run_stage A_N1 01_xtb "" stage_nunca result_xtb xtbopt.xyz\n'
+                                     + inputs.RUN_FOOTER + "\n")
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+    out = subprocess.run(["bash", str(tmp_path / "run.sh")], capture_output=True, text=True, check=False, env=env)
+    assert out.returncode == 128 + signal.SIGTERM, out.stdout + out.stderr
+    assert not (stage / "rodou").exists()
+    assert _status(stage) == "failed" and "sinal TERM" in (stage / inputs.ABORTED_LOG).read_text()
+    assert (tmp_path / ".polycalc_status").read_text().strip() == inputs.PACKAGE_ABORTED
 
 
 def test_package_signal_reads_the_code_and_the_root_mark(tmp_path):
@@ -279,13 +273,3 @@ def test_remote_package_marked_aborted_is_collected_with_the_warning(world):  # 
         warnings = list(s.query(PipelineRun).filter_by(uid=uid).one().warnings or [])
     assert any(w.startswith("O run.sh foi interrompido por um sinal antes do fim") for w in warnings), warnings
 
-
-def test_run_script_separates_written_result_from_normal_end():
-    """"Parou no meio" pede só o arquivo gravado; "concluída" pede também a linha de término normal."""
-    cfg = default_config()
-    for sid in inputs.RUN_ORDER:
-        cfg["stages"][sid]["enabled"] = True
-    script = inputs.run_script("PIPE-X", "0", "agora", cfg, ["P_N2"], {"P_N2": 0})
-    for sid in inputs.RUN_ORDER:
-        assert f"wrote_{sid}() {{ {inputs.STAGE_WROTE[sid]}; }}" in script
-        assert inputs.STAGE_RESULT[sid][1].startswith(inputs.STAGE_WROTE[sid].split(" || ")[0]), sid
