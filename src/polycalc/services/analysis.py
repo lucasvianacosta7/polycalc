@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..db import CalculationRun, MonomerUnit, Oligomer, PipelineRun, Project, RepeatUnitTemplate, TimingSample
 from ..parsers.spectra import DEFAULT_SETTINGS, gaussian_broaden
 from ..parsers.timing import classify_keywords
+from . import experimental as exp_data
 from .errors import ServiceError
 from .series_consistency import check_inverse_n_trend
 from .study_keys import study_keys
@@ -411,6 +412,10 @@ def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str
     return {"n_units": n_units, "variant": variant, "polymers": polymers,
             "labels": sorted({x["label"] for p in polymers for x in p["series"]}),
             "wavefunction_note": _wavefunction_note(chosen, (x["run_uid"] for p in polymers for x in p["series"])),
+            # Um item por polímero e nível: com duas variantes o mesmo valor experimental não conta duas vezes.
+            "scale_note": exp_data.scale_note(list({(p["polymer"], q): (p["polymer"], p["experimental"][q])
+                                                    for p in polymers for q in ("homo", "lumo")
+                                                    if q in p["experimental"]}.values())),
             "missing": _missing(records, present, expected, status, n_units=n_units, variant=variant)}
 
 
@@ -445,8 +450,11 @@ def versus_experimental(records: list[dict], exp_summary: dict, quantity: str, e
         series.append({"label": label, "points": points, "stats": result,
                        "reason": None if result else _too_few(len(points))})
     used = [p["run_uid"] for points in by_label.values() for p in points]
+    compared = sorted({p["polymer"] for points in by_label.values() for p in points})
+    note = (exp_data.scale_note([(polymer, exp_summary[polymer][exp_key]) for polymer in compared])
+            if exp_key in exp_data.ABSOLUTE_LEVELS else None)
     return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "series": series,
-            "wavefunction_note": _wavefunction_note(records, used)}
+            "wavefunction_note": _wavefunction_note(records, used), "scale_note": note}
 
 
 def convergence(records: list[dict], quantity: str, label: str, *, variant: str | None = None) -> dict:
