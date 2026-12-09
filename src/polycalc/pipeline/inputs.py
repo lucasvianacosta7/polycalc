@@ -24,7 +24,8 @@ import re
 import shlex
 from typing import cast
 
-from .swap_guard import OLD_DIR, REJECTED_DIR, SWAP_FILE, SWAP_GUARD_PY, SWAP_LOG, swap_energy_tol
+from .swap_guard import (DISPLACED_FILE, OLD_DIR, REJECTED_DIR, SWAP_FILE, SWAP_GUARD_PY, SWAP_LOG, displaced_rmsd_min,
+                         swap_dihedral_band, swap_energy_tol)
 
 STAGE_DIRS = {"ff": "00_ff", "xtb": "01_xtb", "stda": "02_stda", "dftb": "03_dftb", "dft": "04_dft", "tddft": "05_tddft",
               "md": "06_md", "scan": "07_scan"}
@@ -229,7 +230,7 @@ def xtb_stage_script(prm: dict) -> str:
             "fi",
             'if [ "$reuse" != 1 ]; then',
         ]
-    lines += ["rm -f .polycalc_hessian", clean_swap, start]
+    lines += [f"rm -f .polycalc_hessian {DISPLACED_FILE}", clean_swap, start]
     gfnff_min = int(prm.get("gfnff_preopt_min_n") or 0)
     if gfnff_min > 0 and prm["method"] != "gfnff":
         lines += [
@@ -269,6 +270,8 @@ def xtb_stage_script(prm: dict) -> str:
             "  # conferida abaixo pelo portão de frequências",
             "  if [ -s hess/xtbhess.xyz ]; then",  # o xtb grava a geometria distorcida só quando há frequência imaginária
             "    mkdir -p hess2; cp hess/xtbhess.xyz hess2/input.xyz",
+            # limiar do aviso "não andou" do portão C, que compara hess/xtbhess.xyz com hess2/xtbopt.xyz
+            f"    echo rmsd_min_A={displaced_rmsd_min(prm):g} > {DISPLACED_FILE}",
             f'    ( cd hess2 && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}'
             "  # conferida logo abaixo e pelo portão",
             "    if [ -s hess2/xtbhess.xyz ] || [ ! -s hess2/xtbopt.xyz ]; then echo imaginary > .polycalc_hessian; else",
@@ -277,7 +280,7 @@ def xtb_stage_script(prm: dict) -> str:
             # reotimização da geometria do hess2: se falhar, a etapa falha (o xtbopt.xyz de antes é o que o hess reprovou)
             f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err {BUSY_OR_FAIL}',
             f"      if python3 -I - {OLD_DIR}/xtbopt.xyz {OLD_DIR}/xtb.out xtbopt.xyz xtb.out {swap_energy_tol(prm):g} "
-            f"> {SWAP_FILE} 2>> xtb.err <<'POLYCALC_SWAP'",
+            f"{swap_dihedral_band(prm):g} > {SWAP_FILE} 2>> xtb.err <<'POLYCALC_SWAP'",
             SWAP_GUARD_PY.rstrip("\n"),
             "POLYCALC_SWAP",
             f"      then echo reoptimized > .polycalc_hessian; rm -rf {OLD_DIR}",

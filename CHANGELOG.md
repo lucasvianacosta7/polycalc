@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Reotimização deslocada, andou?**: o portão do xTB mede o RMSD (depois do alinhamento) entre a partida deslocada
+  (`hess/xtbhess.xyz`) e o fim (`hess2/xtbopt.xyz`), e entre a geometria de antes e o fim, e avisa quando a
+  otimização praticamente não andou ou voltou para a de antes (`displaced_rmsd_min_A`, padrão 0,01 Å; 0 desliga).
+- **Torção perto de 90° = lado indefinido** no guarda de troca (`swap_dihedral_band_deg`, padrão 0, desligado): o
+  par não conta como troca e o portão avisa.
 - **Torções de um XYZ pronto** (`polycalc estudo girar-diedros` e `tabela-torcoes`): gira diedros escolhidos de um
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,
@@ -159,6 +164,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- **Empate de energia na troca de geometria**: a faixa passa a ser o maior entre `swap_energy_tol_kcal` e o critério
+  de energia do otimizador lido na saída do xtb (`energy convergence`, teto 100 kcal/mol). Com tolerância 0, uma
+  diferença dentro do critério do otimizador já conta como empate; a recusa diz qual faixa valeu.
 - xTB (GFN2 e g-xTB): "Quadrupolo na geometria centrada" vem ligado por padrão. O xtb refere dipolo e quadrupolo à
   origem das coordenadas; com a cópia centrada, o cálculo padrão deixa de terminar em "Atenção" pelo centro de massa
   fora da origem. Energia, HOMO/LUMO, IP/EA e espectro não mudam; as componentes do quadrupolo passam ao referencial
