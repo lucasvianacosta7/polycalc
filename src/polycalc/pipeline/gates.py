@@ -25,6 +25,7 @@ import math
 import re
 from pathlib import Path
 
+from ..parsers.orca import extract_orbital_sets, frontier_from_sets
 from .swap_guard import DISPLACED_FILE, DISPLACED_RMSD_MAX_A, DISPLACED_RMSD_MIN_A, OLD_DIR, REJECTED_DIR, SWAP_FILE
 
 HIGHEST_ROOT_MIN_EV = 3.4
@@ -368,28 +369,30 @@ def _orca_imaginary(text: str) -> int | None:
     return len(re.findall(r"\*+\s*imaginary mode\s*\*+", text))
 
 
-def _orca_ks_gap_eh(text: str) -> float | None:
-    """Gap da última tabela ORBITAL ENERGIES (primeiro orbital vazio − último ocupado), em Eh."""
-    blocks = text.split("ORBITAL ENERGIES")
-    if len(blocks) < 2:
+def _orca_ks_gaps_eh(text: str) -> dict | None:
+    """Gap de Kohn–Sham da última tabela ORBITAL ENERGIES (primeiro orbital vazio − último ocupado), em Eh.
+
+    Saída irrestrita: o gap global (menor vazio − maior ocupado entre os dois spins) e o de cada spin. Antes só o
+    conjunto α era lido, e o gap saía o do spin α como se fosse o da molécula."""
+    sets = extract_orbital_sets(text)
+    if not sets:
         return None
-    last = blocks[-1]
-    occ, virt = None, None
-    for line in last.splitlines()[3:]:
-        parts = line.split()
-        if len(parts) < 4 or not parts[0].isdigit():
-            if occ is not None and virt is not None:
-                break
-            continue
-        try:
-            n, e = float(parts[1]), float(parts[2])
-        except ValueError:
-            continue
-        if n > 0:
-            occ = e
-        elif virt is None and occ is not None:
-            virt = e
-    return None if occ is None or virt is None else virt - occ
+    frontier = frontier_from_sets(sets[-1], unit="Eh")
+
+    def gap(f: dict) -> float | None:
+        return None if f["HOMO"] is None or f["LUMO"] is None else f["LUMO"] - f["HOMO"]
+
+    out = {"spin": frontier["spin"], "gap": gap(frontier)}
+    if frontier["spin"] == "irrestrito":
+        out.update(alfa=gap(frontier["alfa"]), beta=gap(frontier["beta"]), beta_lido=frontier["beta_lido"],
+                   lumo_beta_abaixo=frontier["beta"]["LUMO"] is not None and frontier["alfa"]["HOMO"] is not None
+                   and frontier["beta"]["LUMO"] < frontier["alfa"]["HOMO"])
+    return out
+
+
+def _gap_check(value: float | None) -> float | None:
+    """Gap para ``checks``: arredondado; ``nan``/``inf`` viram None (não são JSON válido para o navegador)."""
+    return None if value is None or not math.isfinite(value) else round(value, 6)
 
 
 def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[str], dict]:
@@ -415,9 +418,25 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
             checks["scf_stable"] = True
         else:
             checks["scf_stable"] = None  # pedida, mas sem conclusão legível no output
-    gap = _orca_ks_gap_eh(text)
-    checks["ks_gap_Eh"] = None if gap is None else round(gap, 6)
-    if gap is not None and gap <= 0:
+    gaps = _orca_ks_gaps_eh(text) or {}
+    gap = gaps.get("gap")
+    unrestricted = gaps.get("spin") == "irrestrito"
+    checks["ks_gap_Eh"] = _gap_check(gap)
+    if unrestricted:  # rótulo e gap de cada spin: o global sozinho não diz de que spin veio
+        checks["orbitais"] = "irrestrito"
+        for spin in ("alfa", "beta"):
+            checks[f"ks_gap_{spin}_Eh"] = _gap_check(gaps[spin])
+    per_spin = [gaps.get("alfa"), gaps.get("beta")] if unrestricted else []
+    if unrestricted and not gaps["beta_lido"]:
+        failures.append("saída irrestrita sem o conjunto β (SPIN DOWN ORBITALS): a tabela de orbitais parece "
+                        "cortada; o gap não pode vir só do spin α")
+    elif any(v is not None and not math.isfinite(v) for v in [gap, *per_spin]):
+        failures.append("gap de Kohn–Sham não finito: confira a tabela ORBITAL ENERGIES")
+    elif gap is not None and gap < 0 and per_spin and all(v is not None and v > 0 for v in per_spin):
+        lower, upper = ("β", "α") if gaps["lumo_beta_abaixo"] else ("α", "β")
+        failures.append(f"gap entre spins negativo ({gap:.4f} Eh): LUMO {lower} abaixo do HOMO {upper} "
+                        f"(gap α {per_spin[0]:.4f} Eh, gap β {per_spin[1]:.4f} Eh); confira a multiplicidade")
+    elif gap is not None and gap <= 0:
         failures.append(f"gap de Kohn–Sham não positivo ({gap:.4f} Eh)")
     elif gap is not None and abs(gap - SUSPECT_GAP_EH) < 1e-6:
         failures.append("gap de Kohn–Sham de exatamente 0,1 Eh: investigar o output antes de usar")

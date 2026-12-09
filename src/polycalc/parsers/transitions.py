@@ -3,7 +3,8 @@
 ORCA (bloco "EXCITED STATES (SINGLETS)"):
     STATE  1:  E=   0.040476 au      1.101 eV ...
         69a ->  70a  :     0.455336 (c=  0.67478606)      ← peso já ao quadrado
-O HOMO é o último orbital ocupado da tabela ORBITAL ENERGIES.
+O HOMO é o último orbital ocupado da tabela ORBITAL ENERGIES. Cálculo irrestrito (pares "a" e "b"): cada spin
+tem o seu HOMO, e os rótulos levam α ou β.
 
 sTDA (tabela "state    eV      nm       fL ..."):
     1    0.141  8814.6     0.0040    38.3489     0.86( 109-> 110)  0.39( 108-> 110)
@@ -29,22 +30,31 @@ def orbital_label(index: int, homo: int) -> str:
     return "LUMO" if index == homo + 1 else f"LUMO+{index - homo - 1}"
 
 
-def _orca_homo(text: str) -> int | None:
-    from .orca import extract_orbital_tables
+def _orca_homos(text: str) -> dict[str, int | None]:
+    """HOMO de cada conjunto da última tabela: ``{"restrito": n}`` ou ``{"alfa": n, "beta": m}``."""
+    from .orca import extract_orbital_sets
 
-    tables = extract_orbital_tables(text)
-    if not tables:
-        return None
-    occupied = [no for no, occ, _e in tables[-1] if occ > 0.5]
-    return max(occupied) if occupied else None
+    sets = extract_orbital_sets(text)
+    if not sets:
+        return {"restrito": None}
+    out: dict[str, int | None] = {}
+    for spin, rows in sets[-1].items():
+        occupied = [o.no for o in rows if o.occ > 0.5]
+        out[spin] = max(occupied) if occupied else None
+    return out
 
 
 def orca_transitions(text: str) -> dict:
-    homo = _orca_homo(text)
+    homos = _orca_homos(text)
+    unrestricted = "alfa" in homos
+    homo = homos["alfa"] if unrestricted else homos["restrito"]
     start = text.find("EXCITED STATES")
     states: dict[int, dict] = {}
+    base: dict = {"homo": homo, "states": states}
+    if unrestricted:
+        base.update(homo_beta=homos["beta"], unrestricted=True)
     if start < 0:
-        return {"homo": homo, "states": states}
+        return base
     current = None
     for line in text[start:].splitlines()[1:]:
         if "EXCITED STATES" in line or "ABSORPTION SPECTRUM" in line:
@@ -56,8 +66,9 @@ def orca_transitions(text: str) -> dict:
             continue
         p = ORCA_PAIR.match(line)
         if p and current is not None:
-            states[current]["pairs"].append((int(p.group(1)), int(p.group(3)), float(p.group(5))))
-    return {"homo": homo, "states": states}
+            spin = p.group(2) if unrestricted else ""  # o spin do orbital de partida
+            states[current]["pairs"].append((int(p.group(1)), int(p.group(3)), float(p.group(5)), spin))
+    return base
 
 
 def stda_transitions(text: str) -> dict:
@@ -80,13 +91,37 @@ def stda_transitions(text: str) -> dict:
 
 
 def labelled(parsed: dict) -> list[dict]:
-    """Estados com cada par já nomeado (HOMO→LUMO…), do maior peso para o menor."""
-    homo = parsed["homo"]
+    """Estados com cada par já nomeado (HOMO→LUMO…), do maior peso para o menor.
+
+    Irrestrito: cada par é nomeado pelo HOMO do seu spin e o rótulo leva α ou β (``HOMO β → LUMO β``)."""
     out = []
     for n, st in sorted(parsed["states"].items()):
         pairs = sorted(st["pairs"], key=lambda p: -p[2])
         out.append({"state": n, "energy_eV": st["energy_eV"], "wavelength_nm": st.get("wavelength_nm"), "f": st.get("f"),
-                    "contributions": [{"from": orbital_label(i, homo) if homo else str(i),
-                                       "to": orbital_label(j, homo) if homo else str(j),
-                                       "from_idx": i, "to_idx": j, "weight": round(w, 4)} for i, j, w in pairs]})
+                    "contributions": [_contribution(parsed, *pair) for pair in pairs]})
     return out
+
+
+SPIN_SYMBOL = {"a": "α", "b": "β"}
+
+
+def _contribution(parsed: dict, i: int, j: int, w: float, spin: str = "") -> dict:
+    homo = parsed.get("homo_beta") if spin == "b" else parsed["homo"]
+    suffix = f" {SPIN_SYMBOL[spin]}" if spin else ""
+    # "is None", não "not homo": HOMO 0 (um só orbital ocupado no spin) também é HOMO
+    names = (str(i), str(j)) if homo is None else (orbital_label(i, homo), orbital_label(j, homo))
+    item = {"from": names[0] + suffix, "to": names[1] + suffix,
+            "from_idx": i, "to_idx": j, "weight": round(w, 4)}
+    if spin:
+        item["spin"] = SPIN_SYMBOL[spin]
+    return item
+
+
+def homo_and_note(parsed: dict) -> dict:
+    """Índice do HOMO e a nota da tela. Irrestrito: também o HOMO β, e a nota diz que cada spin tem o seu."""
+    note = ("Peso de cada par = contribuição na função de onda do estado (ORCA: já ao quadrado; sTDA: amplitude²). "
+            "Rótulos relativos ao HOMO do cálculo.")
+    if not parsed.get("unrestricted"):
+        return {"homo_index": parsed["homo"], "note": note}
+    return {"homo_index": parsed["homo"], "homo_index_beta": parsed.get("homo_beta"),
+            "note": note.replace("ao HOMO do cálculo.", "ao HOMO de cada spin: cálculo irrestrito, α e β têm HOMO próprio.")}

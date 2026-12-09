@@ -6,6 +6,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Valores por spin em saída irrestrita do ORCA (UKS/UHF)**: HOMO, LUMO e gap de cada spin (`HOMO_alpha_eV`,
+  `gap_beta_eV`…), com o global (maior ocupado e menor vazio entre os dois spins) e a origem declarada; o portão do
+  SCF grava `ks_gap_alfa_Eh` e `ks_gap_beta_Eh`, e o `manifesto_calculos.csv` ganha a coluna `orbitais_spin`. Na aba
+  de transições, cada par é nomeado pelo HOMO do seu spin e a nota mostra o HOMO α e o β.
 - **Alerta que depende de um conjunto de comparação**: o alerta de ligação intra-anel contra o vizinho da série guarda
   os itens comparados e a série em vigor (`set_labels` nos metadados do cálculo, `itens_comparados` no alerta); quando
   a série muda (N novo ou cálculo refeito, por qualquer importação), o alerta é marcado `recalcular` e o cálculo recebe
@@ -205,6 +209,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- **Saída irrestrita do ORCA lida só pelo spin α**: a leitura parava em `SPIN DOWN ORBITALS`, e o HOMO, o LUMO e o
+  gap do spin α saíam como se fossem da molécula toda (no parser e no portão do SCF). Agora os dois conjuntos são
+  lidos; sem o β (saída cortada), os globais ficam vazios com erro e o portão reprova. Gap não finito também reprova.
 - Comparador: contador de job ou de ciclo de otimização com mais de 9 algarismos não vira marca, e a frase de
   convergência com contador de ciclos de mais de 9 algarismos não é lida (estado "sem registro"), em vez de derrubar o
   comando (Custos O19). `comparar-execucoes` só lê arquivos: não cria a pasta `--home` nem o banco.
