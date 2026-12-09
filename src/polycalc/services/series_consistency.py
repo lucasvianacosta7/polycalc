@@ -24,7 +24,7 @@ DEFAULT_ENERGY_JUMP_KCAL_MOL = 5.0
 DEFAULT_TREND_RESIDUAL_EV = 0.15
 MIN_SERIES_POINTS = 3
 
-ENERGY_KEYS = frozenset({"total_energy_Eh", "final_energy_Eh"})
+ENERGY_KEYS = frozenset({"total_energy_Eh", "final_energy_Eh", "scf_ground_energy_Eh"})
 ELECTRONIC_KEYS = frozenset({
     "hl_gap_eV",
     "fundamental_gap_eV",

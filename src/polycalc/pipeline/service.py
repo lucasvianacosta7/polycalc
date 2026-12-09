@@ -1439,6 +1439,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 variants = _parse_stda_both(folder)
             provisional = provisional_geometry(root, mol_dir, sid, config)
             for method_override, (parsed, roles, elements) in variants:
+                if record := stage_execution(folder, sid, config["stages"][sid]["params"], parsed.metadata.get("execution")):
+                    parsed.metadata["execution"] = record
                 if status[mol_dir][sid] == "failed" and not parsed.errors:
                     parsed.warnings.append("O run.sh marcou esta etapa como falha; os valores lidos podem estar incompletos.")
                 if provisional:
@@ -1563,6 +1565,35 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
 MANIFEST_INPUTS = {"xtb": "input.xyz", "stda": "geom.xyz", "dftb": "geom.gen", "dft": "geom.xyz", "tddft": "geom.xyz",
                    "md": "geom.xyz", "scan": "dimero.xyz"}
 MANIFEST_COMMAND = {"xtb": "xtb.out", "dft": "dft.inp", "tddft": "tddft.inp", "stda": "stda.out", "md": "md.inp", "scan": "scan.inp"}
+# Saída de cada etapa cujo cabeçalho traz os metadados de execução (a primeira que existir)
+STAGE_OUTPUTS = {"xtb": ("xtb.out",), "stda": ("stda.out", "stda_tda.out", "stda_rpa.out"), "dftb": ("dftb.out",),
+                 "dft": ("dft.out",), "tddft": ("tddft.out",), "md": ("md.out",), "scan": ("scan.out",)}
+# Etapas que o run.sh lança sem mpirun e com OMP_NUM_THREADS = parâmetro "threads"
+OPENMP_STAGES = frozenset({"xtb", "stda", "md", "scan"})
+
+
+def stage_execution(folder: Path, sid: str, prm: dict, record: dict | None = None) -> dict:
+    """Metadados de execução da etapa (``parsers.execution``): o cabeçalho da saída do programa (``record``, se o
+    parser já leu), completado pelo registro do run.sh (máquina e sistema) e pelos parâmetros da etapa."""
+    from ..parsers import execution
+    from ..parsers.common import read_text
+
+    if not record:
+        out = next((folder / f for f in STAGE_OUTPUTS.get(sid, ()) if (folder / f).is_file()), None)
+        record = execution.from_output(read_text(out)) if out else {}
+
+    def job(name: str) -> str | None:
+        path = folder / name
+        return (read_text(path).strip() or None) if path.is_file() else None
+
+    # Processos e threads saem dos parâmetros da etapa como estão na importação (não os de quando rodou).
+    nprocs = prm.get("nprocs")
+    single = not nprocs and (sid in OPENMP_STAGES or sid == "dftb")  # o run.sh lança sem mpirun: 1 processo
+    return execution.complete(
+        record, host=job(".polycalc_host"), os_name=job(".polycalc_os"),
+        processes=int(nprocs) if nprocs else (1 if single else None),
+        processes_source=execution.FROM_LAUNCH if single else execution.FROM_PARAMS,
+        threads=int(prm.get("threads") or 1) if sid in OPENMP_STAGES else None)
 
 
 def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | None = None,
@@ -1611,6 +1642,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 checks.update({"connectivity_preserved": rep.get("connectivity_ok"), "electrons_even": rep.get("electrons_even"),
                                "dihedrals_deg": ";".join(str(d.get("final_deg")) for d in rep.get("dihedrals") or [])})
             cores = prm.get("nprocs") or prm.get("threads")
+            run_info = stage_execution(folder, sid, prm) if sid != "ff" else {}
             rows.append({
                 "polimero": monomer.get("name"), "variante": monomer.get("variant"), "n": info.get("n_units"),
                 "inchikey": info.get("inchikey"), "smiles": info.get("smiles"),
@@ -1619,7 +1651,9 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "geometria_origem": prm.get("geometry") or ("00_ff" if sid in ("xtb", "scan") else None),
                 "sha256_xyz_entrada": sha(folder / MANIFEST_INPUTS.get(sid, "geom.xyz")) if sid != "ff" else sha(folder / "geom.xyz"),
                 "carga": prm.get("charge"), "multiplicidade": prm.get("multiplicity") or (None if "uhf" not in prm else int(prm["uhf"]) + 1),
-                "comando_ou_input": command, "maquina": read(folder / ".polycalc_host") or None,
+                "comando_ou_input": command, "maquina": run_info.get("host") or read(folder / ".polycalc_host") or None,
+                "sistema_operacional": run_info.get("os"), "biblioteca_numerica": run_info.get("numeric_library"),
+                "processos": run_info.get("processes"), "threads_por_processo": run_info.get("threads_per_process"),
                 "perfil": (profile or {}).get("name"), "nucleos": cores, "memoria": (profile or {}).get("mem"),
                 "tempo_parede_s": checks.get("walltime_s") or (float(read(folder / ".polycalc_wall_s"))
                                                               if read(folder / ".polycalc_wall_s").isdigit() else None),

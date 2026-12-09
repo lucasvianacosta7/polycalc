@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import cast
 
 from ..chem.valence import valence_report_for_file, valence_warnings
+from . import execution
 from .common import ParseResult, extract_numbers, read_text
 from .geometry import center_of_mass, read_xyz_block
 
@@ -353,6 +354,8 @@ def parse_xtb_run(main_out: str | Path | None, props_out: str | Path | None = No
     if main_text:
         main_out = cast("str | Path", main_out)  # há texto, então há arquivo
         result.metadata.update(extract_run_metadata(main_text))
+        if record := execution.from_output(main_text):
+            result.metadata["execution"] = record
         result.add("total_energy_Eh", _last(r"TOTAL ENERGY\s+([-+]?\d*\.\d+)\s+Eh", main_text), "Eh",
                    source_file=Path(main_out).name)
         result.add("hl_gap_eV", _last(r"HOMO-LUMO GAP\s+([-+]?\d*\.\d+)\s+eV", main_text), "eV",
