@@ -643,9 +643,13 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
         '  rm -rf "$w"; mkdir -p "$w"',
         f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
-        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_GO}  # conferido abaixo (término normal)',
-        f"  cp {keep} . 2>/dev/null || true  # padrão sem arquivo não é erro",
+        # o código fica guardado: mesmo morto por sinal, a saída volta à pasta da etapa (o diagnóstico lê a causa) e o
+        # disco do nó é limpo antes de sair; o término normal é conferido abaixo
+        '  rc=0',
+        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) || rc=$?',
+        f'  if [ "$rc" != 75 ]; then cp {keep} . 2>/dev/null || true; fi  # padrão sem arquivo não é erro',
         '  rm -rf "$w"',
+        '  if [ "$rc" = 75 ] || { [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; }; then exit "$rc"; fi',
         "else",
         f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err {BUSY_OR_FAIL}',
         "fi",
@@ -705,13 +709,13 @@ stage_aborted() {{   # $1 = pasta da etapa, $2 = código de saída (128 + númer
 }}
 
 package_aborted() {{   # $1 = sinal recebido pelo próprio run.sh (TERM, INT, HUP)
+  trap - TERM INT HUP   # primeiro: um segundo sinal logo em seguida não entra de novo aqui
   local code=$(( 128 + $(kill -l "$1") ))
   if [ -n "$STAGE_NOW" ] && [ "$(cat "$STAGE_NOW/.polycalc_status" 2>/dev/null)" = "running" ]; then
     stage_aborted "$STAGE_NOW" "$code"
   fi
   echo "aborted" > "$ROOT/.polycalc_status"   # nunca "completed": a retomada e a fila não o tratam como concluído
   echo "PolyCalc: pacote INTERROMPIDO pelo sinal $1 $(date '+%F %T'); não terminou. Rode bash run.sh de novo para refazer o que ficou."
-  trap - "$1"
   exit "$code"
 }}
 trap 'package_aborted TERM' TERM
@@ -773,7 +777,8 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   uname -srm > "$ROOT/$mol/$dir/.polycalc_os" 2>/dev/null || true  # idem (sistema, nos metadados de execução)
   # Fora de "if" e de "||": senão o bash ignora o set -e e uma falha no meio da etapa não a pararia.
   ( cd "$ROOT/$mol/$dir" || exit 1; set -e; $fn ); rc=$?
-  STAGE_NOW=""
+  # STAGE_NOW fica até o status final: um sinal durante a conferência do resultado ainda marca a etapa (o aviso de
+  # aborto só a marca enquanto ela está "running", então não desfaz um "completed" ou "failed" já gravado)
   echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
   if [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; then  # morta por sinal: marcador de aborto, nunca "completed" nem resultado
     stage_aborted "$ROOT/$mol/$dir" "$rc"; echo "[$mol] $dir: INTERROMPIDA por sinal (código $rc); fica para refazer"

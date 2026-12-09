@@ -1478,6 +1478,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     new_runs, problems = [], 0
     no_result: list[str] = []
     aborted: list[str] = []
+    # run.sh interrompido fora de uma etapa ("aborted" na raiz, sem marcador em etapa nenhuma): também é aviso de fim
+    stopped = package_signal(root)
     geom_warnings: list[str] = []
     series_ring_bonds: dict[str, list[dict[str, Any]]] = {}
     for mol_dir, ouid in dirs.items():
@@ -1602,6 +1604,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         pipe.run_uids = [*already, *new_runs]
         if series_bond_alerts:
             pipe.warnings = [*(pipe.warnings or []), *(f"{a['stage']}: {a['message']}" for a in series_bond_alerts)]
+        # o aviso de run.sh interrompido vale só para esta importação (a de uma tentativa anterior sai)
+        pipe.warnings = [*(w for w in pipe.warnings or [] if not str(w).startswith(PACKAGE_STOPPED)),
+                         *([stopped] if stopped else [])]
         # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
         # o passo de trazer resultados); só vira concluído quando nada falta.
         missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
@@ -1620,7 +1625,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         result: dict[str, Any] = {
             "missing": missing, "no_result": no_result, "aborted": aborted, "mode": mode, "package_pending": False,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
-            "neighbor_bond_deltas": series_bond_alerts,
+            "neighbor_bond_deltas": series_bond_alerts, **({"package_signal": stopped} if stopped else {}),
         }
         profile_name = pipe.profile_name
     if replaced:  # o retorno novo substitui o anterior: o .zip extraído antes sai, se nenhum pipeline o usa
@@ -2422,6 +2427,7 @@ def _resend(db: Database, settings: Settings, uid: str, *, root: Path, dirs: dic
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         pipe.config, pipe.errors, pipe.finished_at, pipe.status = new, [], None, "preparing"
+        pipe.warnings = [w for w in pipe.warnings or [] if not str(w).startswith(PACKAGE_STOPPED)]  # era da tentativa anterior
         pipe.stage_status = read_stage_status(root, dirs, new)
         name, project_uid = pipe.name, s.get(Project, pipe.project_id).uid
     notify.add(settings, "retried", f"{name}: {title}", body,

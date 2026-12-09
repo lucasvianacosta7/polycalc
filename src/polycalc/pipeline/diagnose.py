@@ -517,6 +517,8 @@ def reset_failed_stages(root: Path, mol_dirs, config: dict, dry_run: bool = Fals
                     # Aviso da tentativa anterior (gravado aqui na importação): não pode reaparecer no próximo diagnóstico.
                     (f.parent / inputs.NO_RESULT_LOG).unlink(missing_ok=True)
                     (f.parent / inputs.STEP_FAILED_LOG).unlink(missing_ok=True)
+                    # marcador de sinal da tentativa anterior: uma nova falha sem sinal não pode passar por interrompida
+                    (f.parent / inputs.ABORTED_LOG).unlink(missing_ok=True)
                 reset.append(f"{mol}/{inputs.STAGE_DIRS[sid]}")
     if reset and not dry_run:
         (Path(root) / ".polycalc_status").unlink(missing_ok=True)

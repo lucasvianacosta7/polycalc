@@ -291,3 +291,121 @@ def test_remote_package_marked_aborted_is_collected_with_the_warning(world):  # 
         warnings = list(s.query(PipelineRun).filter_by(uid=uid).one().warnings or [])
     assert any(w.startswith("O run.sh foi interrompido por um sinal antes do fim") for w in warnings), warnings
 
+
+
+# --------------------------------------------------------------------------- rodada 2 (Censor r1)
+
+def test_resend_clears_the_abort_mark_of_the_previous_attempt(tmp_path):
+    """Sem isso, uma nova falha sem sinal (ou o reenvio que morre antes da etapa) passaria por interrompida."""
+    stage = _stage(tmp_path)
+    (stage / ".polycalc_status").write_text("failed\n")
+    (stage / inputs.ABORTED_LOG).write_text(f"{inputs.ABORTED_MARK}: a etapa foi encerrada pelo sinal KILL\n")
+    assert D.reset_failed_stages(tmp_path, [MOL], default_config()) == [f"{MOL}/01_xtb"]
+    assert not (stage / inputs.ABORTED_LOG).exists()
+
+
+@requires_bash
+@pytest.mark.parametrize("rc, aborted", [(137, True), (1, False)], ids=["sinal", "erro_comum"])
+def test_orca_in_node_scratch_killed_brings_the_output_back_and_cleans_the_node(tmp_path, rc, aborted):
+    """ORCA morto por sinal no disco do nó: a saída volta à pasta da etapa (o diagnóstico lê a causa) e o disco do nó
+    fica limpo; a etapa fica interrompida. Erro comum: a mesma cópia e limpeza, e falha sem marcador de sinal."""
+    from .test_etapa_set_e import _orca_package
+
+    stage, out = _orca_package(tmp_path, scratch=True, finish=False, rc=rc)
+    assert _status(stage) == "failed", out
+    assert (stage / "dft.out").is_file() and "VIBRATIONAL FREQUENCIES" in (stage / "dft.out").read_text(), out
+    assert list((tmp_path / "scratch").iterdir()) == [], "nada fica no disco do nó"
+    assert (stage / inputs.ABORTED_LOG).is_file() is aborted, out
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_stale_package_stopped_warning_goes_away_on_the_next_import(tmp_path):
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, f"#!/usr/bin/env bash\n{MARK_ABORTED}exit 0\n")
+    old = "O run.sh foi interrompido pelo sinal TERM antes do fim: o pacote não terminou e o que faltou fica para refazer."
+    with db.session() as s:
+        s.query(PipelineRun).filter_by(uid=uid).one().warnings = [old, "outro aviso"]
+    P._run_local(db, settings, uid, root, dirs, config, ctx)
+    with db.session() as s:
+        warnings = list(s.query(PipelineRun).filter_by(uid=uid).one().warnings or [])
+    assert old not in warnings and "outro aviso" in warnings, warnings
+
+
+@pytest.mark.rdkit
+def test_package_import_reads_the_root_abort_mark(tmp_path):
+    """run.sh interrompido fora de uma etapa (só "aborted" na raiz): a importação do pacote avisa, não sai "concluído"."""
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, "#!/usr/bin/env bash\nexit 0\n")
+    (root / ".polycalc_status").write_text(f"{inputs.PACKAGE_ABORTED}\n")
+    result = P.import_results(db, settings, uid, root, announce=False)
+    assert result["package_signal"].startswith("O run.sh foi interrompido por um sinal antes do fim")
+    assert result["status"] != "completed"
+    with db.session() as s:
+        warnings = list(s.query(PipelineRun).filter_by(uid=uid).one().warnings or [])
+    assert [w for w in warnings if w.startswith(P.PACKAGE_STOPPED)] == [result["package_signal"]], warnings
+    assert P.end_text(result).startswith(result["package_signal"])
+    (root / ".polycalc_status").write_text("completed\n")
+    again = P.import_results(db, settings, uid, root, announce=False)
+    with db.session() as s:
+        warnings = list(s.query(PipelineRun).filter_by(uid=uid).one().warnings or [])
+    assert "package_signal" not in again and not [w for w in warnings if w.startswith(P.PACKAGE_STOPPED)], warnings
+
+
+@pytest.mark.rdkit
+def test_note_package_signal_never_leaves_a_plain_completed(tmp_path):
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, "#!/usr/bin/env bash\nexit 0\n")
+    with db.session() as s:
+        s.query(PipelineRun).filter_by(uid=uid).one().status = "completed"
+    result: dict = {}
+    P._note_package_signal(db, uid, result, P._stopped_text(signal.SIGTERM))
+    assert result["status"] == "completed_with_warnings"
+    with db.session() as s:
+        assert s.query(PipelineRun).filter_by(uid=uid).one().status == "completed_with_warnings"
+
+
+@pytest.mark.rdkit
+def test_aborted_stage_outside_the_rerun_stays_pending(tmp_path):
+    """Reenvio de outras etapas: a interrompida que não entrou no reenvio continua na lista de pendências."""
+    settings, db, uid, root, dirs, config, ctx = _local(tmp_path, "#!/usr/bin/env bash\nexit 0\n")
+    mol = next(iter(dirs))
+    stage = root / mol / "01_xtb"
+    (stage / ".polycalc_status").write_text("failed\n")
+    (stage / inputs.ABORTED_LOG).write_text(f"{inputs.ABORTED_MARK}: a etapa foi encerrada pelo sinal KILL\n")
+    with db.session() as s:
+        pipe = s.query(PipelineRun).filter_by(uid=uid).one()
+        pipe.config = {**pipe.config, "corrections": [{"rerun": [f"{mol}/99_outra"]}]}
+    result = P.import_results(db, settings, uid, root, announce=False)
+    assert result["aborted"] == [f"{mol} · {P.NO_RESULT_NAME['xtb']}"]
+
+
+def test_cli_import_of_a_package_whose_run_sh_was_killed_is_pending_not_ok(tmp_path, monkeypatch, capsys,
+                                                                           neutral_presets):
+    """``polycalc estudo importar-saidas``: tudo o que terminou entra, mas o run.sh interrompido aparece como
+    PENDENTE e o código de saída é o de importação parcial (nunca 0 com o aviso escondido)."""
+    import json
+
+    from .test_cli_estudo import CSV, cli, only_xtb_config, write_outputs
+
+    pytest.importorskip("rdkit")
+    monkeypatch.delenv("POLYCALC_DB_URL", raising=False)
+    monkeypatch.delenv("POLYCALC_PRESETS_FILE", raising=False)
+    home = str(tmp_path / "dados")
+    code, out, _ = cli(capsys, "estudo", "--home", home, "criar", "Estudo sintético", "--json")
+    study = out["estudo"]["uid"]
+    polymers = tmp_path / "polimeros.csv"
+    polymers.write_text(CSV, encoding="utf-8")
+    assert cli(capsys, "estudo", "--home", home, "importar-polimeros", study, str(polymers), "--json")[0] == 0
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(only_xtb_config()), encoding="utf-8")
+    code, out, _ = cli(capsys, "estudo", "--home", home, "pacote", study, "--config", str(config), "--n", "1",
+                       "--json")
+    package = next(Path(p["pasta"]) for p in out["pacotes"] if p["nome"] == "TH")
+    write_outputs(package)
+    (package / ".polycalc_status").write_text(f"{inputs.PACKAGE_ABORTED}\n")
+
+    code, text, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package))
+    assert code == 3  # EXIT_PARCIAL: só por causa do run.sh interrompido (nenhuma etapa falhou)
+    pending = [line for line in text.splitlines() if line.strip().startswith("PENDENTE:")]
+    assert len(pending) == 1 and P.PACKAGE_STOPPED in pending[0] and "1 resultado(s) importado(s)" in text
+
+    code, out, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package), "--json")
+    assert code == 3 and out["com_falha"] == 0 and out["interrompidas"] == [] and out["sem_resultado"] == []

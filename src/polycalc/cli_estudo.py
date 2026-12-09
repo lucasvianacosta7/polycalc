@@ -927,16 +927,19 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
     geom_warnings = list(result.get("geometry_warnings") or [])
     data = {"estudo": study, "pipeline": uid, "status": result["status"], "importados": len(runs),
             "com_avisos": by_status["completed_with_warnings"], "suspeitos": suspects,
-            "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings}
+            "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings,
+            "interrompidas": list(result.get("aborted") or []), "sem_resultado": list(result.get("no_result") or [])}
+    ending = P.end_text(result)  # run.sh interrompido, etapas interrompidas por sinal ou sem resultado
     lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
              f"{by_status['completed_with_warnings']} com aviso"
              + (f" ({suspects} suspeito(s))" if suspects else "")
              + f" · {by_status['failed']} com falha · status {result['status']}"]
     lines += [f"  GEOMETRIA: {w}" for w in geom_warnings]
+    lines += [f"  PENDENTE: {ending}"] if ending else []
     if not runs:
         lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")
         return _emit(args, data, lines, EXIT_PARCIAL)
-    return _emit(args, data, lines, EXIT_PARCIAL if by_status["failed"] else EXIT_OK)
+    return _emit(args, data, lines, EXIT_PARCIAL if by_status["failed"] or ending else EXIT_OK)
 
 
 def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
