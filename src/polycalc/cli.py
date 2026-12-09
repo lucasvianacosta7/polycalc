@@ -5,6 +5,7 @@
     polycalc db upgrade       # atualiza o banco (com backup, no SQLite)
     polycalc timing scan PASTA   # lê os tempos de parede das saídas de uma pasta (base da estimativa)
     polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
+    polycalc limpar-retornos [--apagar]   # pastas de retorno (.zip extraídos) que nenhum cálculo usa e quanto liberam
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
 
@@ -59,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
     db_cmd = sub.add_parser("db", help="banco de dados")
     db_sub = db_cmd.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("upgrade", help="atualiza o banco para a versão desta instalação")
+
+    limpar = sub.add_parser("limpar-retornos", help="pastas de retorno (.zip extraídos) que nenhum cálculo usa")
+    limpar.add_argument("--apagar", action="store_true", help="apaga de fato (sem isto, só mostra quanto liberaria)")
+    limpar.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
 
     presets_cmd = sub.add_parser("presets", help="pacote de padrões do laboratório (fora do git)")
     presets_sub = presets_cmd.add_subparsers(dest="presets_command", required=True)
@@ -310,6 +315,35 @@ def main(argv: list[str] | None = None) -> int:
             print(exc, file=sys.stderr)
             return 1
         print(f"Banco atualizado. Backup em {backup}" if backup else "O banco já está na versão mais recente.")
+        return 0
+
+    if args.command == "limpar-retornos":
+        from pathlib import Path
+
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from .config import load_settings
+        from .db import Database
+        from .pipeline import service as P
+
+        settings = load_settings(Path(args.home)) if args.home else load_settings()
+        try:
+            db = Database(settings.db_url)
+            leftovers = P.unused_returns(db, settings)
+            freed = P.remove_returns(db, settings, [f for f, _ in leftovers]) if args.apagar else 0
+        except (SQLAlchemyError, OSError) as exc:  # banco antigo (sem returned_dir: rode polycalc db upgrade) ou disco
+            print(f"Recusado: {exc}", file=sys.stderr)
+            return 1
+        for folder, size in leftovers:
+            print(f"  {folder.name}  {size / 1e6:.1f} MB")
+        total = sum(size for _, size in leftovers)
+        if not leftovers:
+            print("Nenhuma pasta de retorno sem uso (as de menos de 24 h ficam).")
+        elif args.apagar:
+            print(f"{len(leftovers)} pasta(s) apagada(s): {freed / 1e6:.1f} MB liberados.")
+        else:
+            print(f"{len(leftovers)} pasta(s) sem uso: liberaria {total / 1e6:.1f} MB. Nada foi apagado; "
+                  "rode com --apagar para apagar.")
         return 0
 
     if args.command == "presets":

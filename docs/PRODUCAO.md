@@ -101,14 +101,28 @@ histórico de reenvios registra a regra `freq_release`. Não há liberação por
 reprovou com os valores lidos (não a que ficou sem frequências).
 
 **Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
-do .zip (em `pipelines/retornos/`, dentro da pasta de dados, que não é apagada) ou a outra pasta que você indicou. O
-diagnóstico, o "Tentar de novo" e a liberação à mão passam a ler essa pasta; o reenvio grava nela as entradas novas e a
-tentativa anterior (`tentativas/`) e monta o .zip a baixar a partir dela, com o que já foi calculado. Ao importar de
+do .zip (em `pipelines/retornos/`, dentro da pasta de dados) ou a outra pasta que você indicou. O
+diagnóstico, o "Tentar de novo", a liberação à mão e a árvore, a leitura de arquivo e o download do pacote passam a ler
+essa pasta; o reenvio grava nela as entradas novas e a tentativa anterior (`tentativas/`) e monta o .zip a baixar a
+partir dela, com o que já foi calculado. O .zip, a árvore e a leitura de arquivo só levam o que é do pacote (`run.sh`,
+`LEIA-ME.txt`, `manifest.json`, `manifesto_calculos.csv`, `submit_*.sh`, `tools/`, `lumerical/` e as pastas dos
+oligômeros); outro arquivo deixado na pasta indicada fica de fora, e links não entram. Ao importar de
 novo a pasta original do pacote, ela volta a valer. Se a pasta guardada sumiu, deixou de ser pasta ou tem um link que
-leva para fora dela, vale a pasta original e o diagnóstico avisa: traga o pacote de volta outra vez. O aviso de etapa
+leva para fora dela, vale a pasta original e o diagnóstico avisa: traga o pacote de volta outra vez. A pasta indicada
+com subpasta sem permissão de leitura ou com mais de 100 000 arquivos e pastas é recusada na importação. O aviso de etapa
 sem resultado só manda abrir o Diagnóstico quando ele tem o que mostrar; senão, manda rodar o `bash run.sh` de novo.
 Banco de versão anterior: a migração só acrescenta a coluna `pipeline_runs.returned_dir` (vazia), e até a próxima
 importação vale a pasta original, como antes.
+
+Computador compartilhado: quem tem acesso ao cálculo pela tela pode usar "Tentar de novo" ou a liberação, e isso grava
+na pasta indicada (com o usuário do sistema que roda o PolyCalc). Indique uma pasta só do pacote, não uma pasta pessoal.
+
+**Espaço em disco dos retornos:** cada .zip trazido de volta é extraído em `pipelines/retornos/`. Quando um retorno
+novo do mesmo cálculo o substitui, a pasta extraída antes é apagada (uma pasta que você indicou nunca é). Para as que
+sobraram (cálculos de versões anteriores ou importações recusadas), `polycalc limpar-retornos` mostra as pastas que
+nenhum cálculo usa e quanto liberariam, sem apagar nada; `polycalc limpar-retornos --apagar` apaga. A limpeza não segue
+links, não sai de `pipelines/retornos/` e deixa as pastas de menos de 24 h. Os resultados importados ficam no banco; o
+que sai é a cópia extraída do .zip.
 
 ## Estágios 4 a 6: DFT, sTDA e TD-DFT
 

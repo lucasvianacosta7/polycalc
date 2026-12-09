@@ -200,32 +200,38 @@ async def import_zip(uid: str, request: Request, file: UploadFile = File(...)):
     return await run_in_threadpool(P.import_results_zip, app.state.db, app.state.settings, uid, file.file)
 
 
-@router.get("/pipeline/{uid}/download")
-def download(uid: str, request: Request):
-    import shutil
-
-    settings = request.app.state.settings
+def _package_folder(request: Request, uid: str) -> tuple[Path, frozenset[str], str | None]:
+    """Pasta lida pelas rotas do pacote: a mesma do diagnóstico (``results_root``, conferida a cada pedido: no modo
+    pacote, a que voltou; senão, a original), os nomes do topo que são do pacote e o .zip guardado (Custos, #68)."""
     with request.app.state.db.session() as s:
         pipe = P.get_pipeline(s, uid)
-        if not pipe.package_dir or not Path(pipe.package_dir).is_dir():
+        if not pipe.package_dir:  # sem pacote ainda: Path("") seria a pasta onde o servidor rodou
             raise NotFound("O pacote ainda não foi gerado.")
-        zip_path = pipe.zip_path
-        if not zip_path or not Path(zip_path).is_file():
-            zip_path = shutil.make_archive(str(settings.home / "pipelines" / f"polycalc_{uid}"), "zip",
-                                           Path(pipe.package_dir).parent, Path(pipe.package_dir).name)
-            pipe.zip_path = zip_path
+        root, _source = P.results_root(request.app.state.settings, pipe)
+        return root.resolve(), P.package_members(pipe.molecule_dirs or {}), pipe.zip_path
+
+
+@router.get("/pipeline/{uid}/download")
+def download(uid: str, request: Request):
+    settings = request.app.state.settings
+    root, members, zip_path = _package_folder(request, uid)
+    if not root.is_dir():
+        raise NotFound("O pacote ainda não foi gerado.")
+    pipelines = (settings.home / "pipelines").resolve()
+    if not zip_path or not Path(zip_path).is_file() or not Path(zip_path).resolve().is_relative_to(pipelines):
+        zip_path = P.package_zip(settings, uid, root, members)
+        with request.app.state.db.session() as s:
+            P.get_pipeline(s, uid).zip_path = zip_path
     return FileResponse(zip_path, media_type="application/zip", filename=Path(zip_path).name)
 
 
 @router.get("/pipeline/{uid}/file", response_class=PlainTextResponse)
 def package_file(uid: str, path: str, request: Request):
-    with request.app.state.db.session() as s:
-        pipe = P.get_pipeline(s, uid)
-        if not pipe.package_dir:  # sem pacote ainda: Path("") seria a pasta onde o servidor rodou
-            raise NotFound("O pacote ainda não foi gerado.")
-        root = Path(pipe.package_dir).resolve()
+    root, members, _zip = _package_folder(request, uid)
     target = (root / path).resolve()
-    if root not in target.parents or not target.is_file():
+    # Depois do resolve(): o arquivo fica dentro da pasta (um link não leva para fora) e é do pacote (lista branca).
+    if not target.is_relative_to(root) or target == root or target.relative_to(root).parts[0] not in members \
+            or not target.is_file():
         raise NotFound("Arquivo não encontrado no pacote.")
     if target.stat().st_size > 2_000_000:
         raise ServiceError("Arquivo grande demais para visualização; baixe o pacote.")
@@ -234,13 +240,18 @@ def package_file(uid: str, path: str, request: Request):
 
 @router.get("/pipeline/{uid}/tree")
 def package_tree(uid: str, request: Request):
-    with request.app.state.db.session() as s:
-        pipe = P.get_pipeline(s, uid)
-        root = Path(pipe.package_dir) if pipe.package_dir else None
-    if root is None or not root.is_dir():
+    try:
+        root, members, _zip = _package_folder(request, uid)
+    except NotFound:
         return []
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*")
-                  if p.is_file() and not p.name.startswith(".") and p.stat().st_size < 2_000_000)
+    if not root.is_dir():
+        return []
+    try:  # só o que é do pacote, sem seguir links e com teto de entradas (Custos, #68 O2/O5)
+        return sorted(str(Path(e.path).relative_to(root)) for e in P.walk_folder(root, members)
+                      if e.is_file(follow_symlinks=False) and not e.name.startswith(".")
+                      and e.stat(follow_symlinks=False).st_size < 2_000_000)
+    except P.FolderScanError as exc:
+        raise ServiceError(str(exc)) from exc
 
 
 # ------------------------------- ambiente ------------------------------- #

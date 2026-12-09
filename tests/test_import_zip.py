@@ -76,6 +76,20 @@ def test_zip_from_download_finds_the_package_folder(fake_pipeline, tmp_path):
     assert not list(root.parents[1].glob("envio.zip"))                          # o .zip enviado não fica guardado
 
 
+@pytest.mark.parametrize("package_dir", ["", "/"])
+def test_zip_without_a_package_name_goes_to_a_folder_of_its_own(fake_pipeline, tmp_path, monkeypatch, package_dir):
+    """Censor (#69, B4): sem nome de pacote (vazio ou raiz), a extração vai para <retorno>/conteudo, nunca para a
+    própria pasta de retorno (onde fica o envio.zip)."""
+    monkeypatch.setattr(P, "get_pipeline", lambda s, uid: SimpleNamespace(
+        molecule_dirs={"Poli_N1": "OLI-1"}, config=default_config(), package_dir=package_dir))
+    data = _zip(tmp_path / "s.zip", {"Poli_N1/01_xtb/xtb.out": b"ok",
+                                     "Poli_N1/01_xtb/.polycalc_status": b"completed\n"}).read_bytes()
+    P.import_results_zip(fake_pipeline.db, fake_pipeline.settings, "PIPE-X", io.BytesIO(data))
+    root = fake_pipeline.seen["root"]
+    assert root.name == "conteudo" and (root / "Poli_N1").is_dir()
+    assert root.parent.parent == fake_pipeline.settings.home / "pipelines" / "retornos"
+
+
 def test_zip_of_another_calculation_or_broken_is_refused(fake_pipeline, tmp_path):
     other = _zip(tmp_path / "o.zip", {"pac/Outro_N1/x.out": b"ok"}).read_bytes()
     with pytest.raises(ServiceError, match="não tem as pastas deste cálculo"):

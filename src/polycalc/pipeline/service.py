@@ -1094,21 +1094,101 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
 RETURNED_GONE = ("A pasta que voltou do cálculo não está mais neste computador (ou tem um atalho quebrado ou que "
                  "leva para fora dela); por isso vale a pasta original do pacote. Traga o pacote de volta outra vez (.zip ou pasta).")
 
+# O que é do pacote (Custos, #68 O5): o .zip refeito, a árvore e a leitura de arquivo só tocam nestes nomes do topo
+# da pasta, mais as pastas dos oligômeros (``molecule_dirs``, que guardam também as ``tentativas/``). Um arquivo alheio
+# deixado na pasta indicada (anotação, planilha, chave) não vai para o .zip nem aparece na tela.
+PACKAGE_FILES = frozenset({"run.sh", "run.ps1", "run.log", "LEIA-ME.txt", "manifest.json", "manifesto_calculos.csv",
+                           "submit_slurm.sh", "submit_pbs.sh", ".polycalc_status"})
+PACKAGE_DIRS = frozenset({"tools", "lumerical"})
+# Teto da varredura de uma pasta (Custos, #68 O2): arquivos e pastas; o .zip aceita ZIP_MAX_FILES itens, mais as
+# pastas que eles criam.
+FOLDER_MAX_ENTRIES = 2 * ZIP_MAX_FILES
+FOLDER_TOO_BIG = (f"A pasta tem mais de {FOLDER_MAX_ENTRIES} arquivos e pastas: indique só a pasta do pacote "
+                  "(a que tem o run.sh).")
+FOLDER_UNREADABLE = "Uma subpasta desta pasta não pode ser lida (sem permissão de leitura): confira as permissões."
 
-def _link_leaves(root: Path) -> bool:
-    """Algum link simbólico dentro de ``root`` leva para fora dela (ou não se resolve)? Não segue links de pasta."""
+
+class FolderScanError(Exception):
+    """A varredura parou: subpasta que não se lê (Custos, #68 O3) ou entradas demais (O2). A mensagem vai para a tela."""
+
+
+def walk_folder(root: Path, top: frozenset[str] | None = None, limit: int | None = None):
+    """Entradas (``os.DirEntry``) de ``root`` e subpastas, sem seguir links de pasta e sem sair de ``root``.
+
+    ``top``: só estes nomes do topo (lista branca). Subpasta que não se lê ou mais de ``limit`` entradas param a
+    varredura com ``FolderScanError``: antes, ``os.walk`` pulava em silêncio a subpasta sem permissão (e um link lá
+    dentro não era conferido) e percorria qualquer tamanho a cada diagnóstico."""
     import os
 
-    for here, dirs, files in os.walk(root):
-        for name in [*dirs, *files]:
-            item = Path(here) / name
-            if item.is_symlink():
+    limit = FOLDER_MAX_ENTRIES if limit is None else limit
+    pending, seen = [root], 0
+    while pending:
+        here = pending.pop()
+        try:
+            with os.scandir(here) as it:
+                entries = sorted(it, key=lambda e: e.name)  # ordem fixa: o mesmo .zip para a mesma pasta
+        except OSError as exc:
+            raise FolderScanError(FOLDER_UNREADABLE) from exc
+        for entry in entries:
+            if top is not None and here == root and entry.name not in top:
+                continue
+            seen += 1
+            if seen > limit:
+                raise FolderScanError(FOLDER_TOO_BIG)
+            yield entry
+            if entry.is_dir(follow_symlinks=False):
+                pending.append(Path(entry.path))
+
+
+def package_members(mol_dirs) -> frozenset[str]:
+    """Nomes do topo da pasta que são do pacote (lista branca)."""
+    return PACKAGE_FILES | PACKAGE_DIRS | frozenset(mol_dirs)
+
+
+def _link_leaves(root: Path) -> bool:
+    """Algum link simbólico dentro de ``root`` leva para fora dela (ou não se resolve)? Não segue links de pasta.
+
+    A pasta inteira, não só a lista branca: nada lá dentro aponta para fora. Pasta que não se lê até o fim ou grande
+    demais conta como insegura (não dá para conferir)."""
+    try:
+        for entry in walk_folder(root):
+            if entry.is_symlink():
                 try:
-                    if not item.resolve(strict=True).is_relative_to(root):
+                    if not Path(entry.path).resolve(strict=True).is_relative_to(root):
                         return True
                 except (OSError, RuntimeError):  # link quebrado (pode passar a levar para fora) ou laço de links
                     return True
+    except FolderScanError:
+        return True
     return False
+
+
+def package_zip(settings: Settings, uid: str, root: Path, members: frozenset[str]) -> str:
+    """Refaz ``pipelines/polycalc_<uid>.zip`` a partir de ``root`` só com ``members`` no topo (``package_members``:
+    o que é do pacote; Custos, #68 O5).
+
+    Mesmo formato do ``make_archive`` (uma pasta por cima com o nome de ``root``, permissões guardadas: o run.sh
+    continua executável). Links não entram: o pacote do PolyCalc não tem links, e um link (mesmo para dentro) só
+    serviria para levar ao .zip algo de fora da lista. Escreve ao lado e troca no fim: um .zip pela metade nunca fica
+    no lugar do bom."""
+    import os
+    import zipfile
+
+    target = settings.home / "pipelines" / f"polycalc_{uid}.zip"
+    partial = target.with_name(target.name + ".parcial")
+    try:
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(root, root.name)
+            for entry in walk_folder(root, members):
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False) or entry.is_file(follow_symlinks=False):  # link não é nenhum dos dois
+                    zf.write(path, str(PurePosixPath(root.name, *path.relative_to(root).parts)))
+        os.replace(partial, target)
+    except FolderScanError as exc:
+        raise ServiceError(f"{exc} O pacote não foi refeito.") from exc
+    finally:
+        partial.unlink(missing_ok=True)
+    return str(target)
 
 
 def results_root(settings: Settings, pipe: PipelineRun) -> tuple[Path, str]:
@@ -1126,6 +1206,80 @@ def results_root(settings: Settings, pipe: PipelineRun) -> tuple[Path, str]:
         return package, "gone"
     returns = (settings.home / "pipelines" / "retornos").resolve()
     return path, "zip" if path.is_relative_to(returns) else "folder"
+
+
+RETURNS_MIN_AGE_S = 24 * 3600  # a limpeza não toca num retorno recente (pode ser um .zip que ainda está chegando)
+
+
+def _returns_base(settings: Settings) -> Path | None:
+    """``pipelines/retornos`` resolvida, ou ``None`` se não existe ou é um link (a limpeza nunca sai dela)."""
+    base = settings.home / "pipelines" / "retornos"
+    return None if base.is_symlink() or not base.is_dir() else base.resolve()
+
+
+def _unused_return(base: Path, folder: Path, used: list[Path]) -> bool:
+    """``folder`` é uma pasta de retorno (filha direta de ``base``, pasta de verdade e não link) que nenhum pipeline
+    usa: nenhuma ``returned_dir`` é ela ou fica dentro dela."""
+    return (folder.parent == base and not folder.is_symlink() and folder.is_dir()
+            and not any(u == folder or u.is_relative_to(folder) for u in used))
+
+
+def _returns_in_use(db: Database) -> list[Path]:
+    with db.session() as s:
+        return [Path(p) for p in s.scalars(select(PipelineRun.returned_dir).where(PipelineRun.returned_dir.is_not(None)))]
+
+
+def _tree_bytes(folder: Path) -> int:
+    """Bytes dos arquivos de ``folder`` (sem seguir links: um link conta o próprio tamanho, não o do alvo)."""
+    import os
+
+    total = 0
+    for here, _dirs, files in os.walk(folder):  # os.walk não entra em link de pasta
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(here, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def unused_returns(db: Database, settings: Settings, *, min_age_s: float = RETURNS_MIN_AGE_S) -> list[tuple[Path, int]]:
+    """Pastas de ``pipelines/retornos`` que nenhum pipeline usa, com mais de ``min_age_s`` segundos, e o tamanho."""
+    base = _returns_base(settings)
+    if base is None:
+        return []
+    used, now = _returns_in_use(db), time.time()
+    return [(folder, _tree_bytes(folder)) for folder in sorted(base.iterdir())
+            if _unused_return(base, folder, used) and now - folder.lstat().st_mtime >= min_age_s]
+
+
+def remove_returns(db: Database, settings: Settings, folders: list[Path]) -> int:
+    """Apaga as pastas de retorno pedidas que, conferidas de novo agora, nenhum pipeline usa. Devolve os bytes liberados.
+
+    Só filhas diretas de ``pipelines/retornos`` (resolvida, não link); ``shutil.rmtree`` apaga os links lá dentro sem
+    seguir para onde apontam."""
+    base = _returns_base(settings)
+    if base is None:
+        return 0
+    used, freed = _returns_in_use(db), 0
+    for folder in folders:
+        if _unused_return(base, Path(folder), used):
+            size = _tree_bytes(Path(folder))
+            shutil.rmtree(folder)
+            freed += size
+    return freed
+
+
+def _drop_replaced_return(db: Database, settings: Settings, old: str) -> None:
+    """Um retorno novo do mesmo pipeline substituiu ``old``: se ``old`` é um .zip extraído em ``pipelines/retornos`` e
+    nenhum pipeline o usa mais, a pasta sai (o disco não enche a cada volta). Uma pasta indicada pela pessoa nunca sai."""
+    base, path = _returns_base(settings), Path(old)
+    if base is None or path == base or not path.is_relative_to(base):
+        return
+    try:
+        remove_returns(db, settings, [base / path.relative_to(base).parts[0]])
+    except OSError as exc:  # a limpeza nunca derruba a importação
+        logging.getLogger("polycalc.pipeline").warning("pasta de retorno antiga não foi apagada: %s", exc)
 
 
 def _diagnosable(db: Database, settings: Settings, uid: str) -> bool:
@@ -1187,9 +1341,17 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         pipe = get_pipeline(s, uid)
         root = Path(cast("Path | str", root or pipe.package_dir))
         config, dirs, mode = pipe.config, dict(pipe.molecule_dirs), pipe.mode
-        already = set(pipe.run_uids or [])
+        already, package = set(pipe.run_uids or []), pipe.package_dir
     if not root.is_dir():
         raise ServiceError(f"Pasta de resultados não encontrada: {root}")
+    if mode == "package" and not (package and Path(package).resolve() == root.resolve()):
+        # A pasta trazida de volta vira a lida e gravada depois: subpasta que não se lê ou pasta grande demais é
+        # recusada já aqui, com o motivo, em vez de cair depois em "a pasta que voltou não serve" (Custos, #68 O2/O3).
+        try:
+            for _entry in walk_folder(root):
+                pass
+        except FolderScanError as exc:
+            raise ServiceError(f"{exc} Nada foi importado.") from exc
     gap_thr = xtb_gap_suspect_eV if xtb_gap_suspect_eV is not None else config.get("xtb_gap_suspect_eV")
     status = read_stage_status(root, dirs, config)
     # Depois de um reenvio (E17) só entram as etapas que rodaram de novo; as outras já foram importadas.
@@ -1307,9 +1469,11 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         # Pacote trazido de volta com etapas ainda por rodar: continua "pacote pronto: falta calcular" (a janela mantém
         # o passo de trazer resultados); só vira concluído quando nada falta.
         missing = [f"{m} · {sid}" for m, per in status.items() for sid, st in per.items() if sid != "ff" and st == "pending"]
+        replaced = pipe.returned_dir
         if mode == "package":  # a pasta que voltou passa a ser a lida pelo diagnóstico, reenvio e liberação
             here = root.resolve()
             pipe.returned_dir = None if pipe.package_dir and Path(pipe.package_dir).resolve() == here else str(here)
+        replaced = replaced if replaced and replaced != pipe.returned_dir else None
         if mode == "package" and missing:
             pipe.status = "ready"
         elif no_result and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
@@ -1323,6 +1487,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             "neighbor_bond_deltas": series_bond_alerts,
         }
         profile_name = pipe.profile_name
+    if replaced:  # o retorno novo substitui o anterior: o .zip extraído antes sai, se nenhum pipeline o usa
+        _drop_replaced_return(db, settings, replaced)
     # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora). No modo
     # pacote, ela só manda ao Diagnóstico quando ele tem o que mostrar; senão, manda rodar o run.sh de novo.
     result["package_pending"] = mode == "package" and bool(no_result) and not _diagnosable(db, settings, uid)
@@ -2084,7 +2250,7 @@ def _resend(db: Database, settings: Settings, uid: str, *, root: Path, dirs: dic
     notify.add(settings, "retried", f"{name}: {title}", body,
                project_uid=project_uid, pipeline_uid=uid, link=f"#/p/{project_uid}")
     if mode == "package":
-        zip_path = shutil.make_archive(str(settings.home / "pipelines" / f"polycalc_{uid}"), "zip", root.parent, root.name)
+        zip_path = package_zip(settings, uid, root, package_members(dirs))  # só o que é do pacote, não tudo o que está na pasta
         _set(db, uid, zip_path=zip_path, status="ready")
     elif mode == "local":
         if ctx is not None:
