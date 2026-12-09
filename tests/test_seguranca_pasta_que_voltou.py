@@ -77,17 +77,20 @@ def test_scheduler_logs_at_the_top_are_shown_but_not_zipped(world, tmp_path):
     for name in ("polycalc-123.log", "slurm-456.out", "pc-7.o89"):
         (back / name).write_text(f"log fictício do agendador: {name}\n")
     (back / "outro.log").write_text("log alheio\n")
+    (back / "planilha.e1.xlsx").write_text("não é log do PBS\n")  # Custos, #70 O10
+    (back / "polycalc.e4242").write_text("log de erro fictício do PBS\n")
     make_symlink(back / "polycalc-999.log", back / ALIEN)  # link com nome de log: não aparece nem lê o alvo
     _alien(back)
     c = world["client"]
     tree = c.get(f"/api/pipeline/{uid}/tree").json()
-    assert {"polycalc-123.log", "slurm-456.out", "pc-7.o89"} <= set(tree), "o log do job é o primeiro a olhar"
-    assert "outro.log" not in tree and "polycalc-999.log" not in tree
+    assert {"polycalc-123.log", "slurm-456.out", "pc-7.o89", "polycalc.e4242"} <= set(tree), \
+        "o log do job é o primeiro a olhar"
+    assert "outro.log" not in tree and "polycalc-999.log" not in tree and "planilha.e1.xlsx" not in tree
     assert "polycalc-123.log" in c.get(f"/api/pipeline/{uid}/file", params={"path": "polycalc-123.log"}).text
     for path in ("outro.log", "polycalc-999.log"):
         assert c.get(f"/api/pipeline/{uid}/file", params={"path": path}).status_code == 404, path
     with zipfile.ZipFile(service.package_zip(world["settings"], uid, back, service.package_members([mol]))) as zf:
-        assert not any(n.endswith((".log", ".out", ".o89")) and n.count("/") == 1 for n in zf.namelist()), \
+        assert not any(n.endswith((".log", ".out", ".o89", ".e4242")) and n.count("/") == 1 for n in zf.namelist()), \
             "o .zip refeito leva só o pacote"
 
 
@@ -206,6 +209,21 @@ def test_a_rezip_that_fails_midway_keeps_the_previous_zip(world, tmp_path, monke
     assert not list(target.parent.glob("*.parcial")), "nada pela metade sobra"
 
 
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="permissão de arquivo: conferida no Unix sem root")
+def test_a_file_that_cannot_be_read_gives_a_screen_error_when_zipping(world, tmp_path):
+    uid, root, mol = T._package(world)
+    locked = root / mol / "fechado.txt"
+    locked.write_text("arquivo fictício\n")
+    locked.chmod(0)
+    try:
+        with pytest.raises(service.ServiceError, match="Não deu para montar o .zip.*O pacote não foi refeito"):
+            service.package_zip(world["settings"], uid, root, service.package_members([mol]))
+    finally:
+        locked.chmod(0o644)
+    assert not list((world["settings"].home / "pipelines").glob("*.parcial"))
+
+
 def test_two_rezips_at_once_do_not_share_the_half_written_file(world, tmp_path):
     uid, root, mol = T._package(world)
     target = world["settings"].home / "pipelines" / f"polycalc_{uid}.zip"
@@ -227,16 +245,17 @@ def _calls(monkeypatch) -> list:
 
 @pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                     reason="permissão de pasta: conferida no Unix sem root")
+@pytest.mark.parametrize("what", ["fechada", "fechado.txt"])  # subpasta ou arquivo sem leitura (Censor, #70 r2)
 @pytest.mark.parametrize("action", ["retry", "release"])
-def test_a_folder_that_cannot_be_zipped_leaves_the_calculation_as_it_was(world, tmp_path, monkeypatch, action):
+def test_a_folder_that_cannot_be_zipped_leaves_the_calculation_as_it_was(world, tmp_path, monkeypatch, action, what):
     uid, root, mol = T._package(world)
     case = "no_result" if action == "retry" else "reject"  # o que cada ação corrige
     T._bring_back(world, uid, root, mol, "original", case, tmp_path)  # a original não passa pelo teto na importação
     T._status(world, uid, "failed")
     before = T._pipe(world, uid)
     sent = _calls(monkeypatch)
-    locked = root / mol / "fechada"
-    locked.mkdir()
+    locked = root / mol / what
+    locked.mkdir() if what == "fechada" else locked.write_text("arquivo fictício\n")
     locked.chmod(0)
     try:
         with pytest.raises(service.ServiceError, match="sem permissão de leitura.*nada mudou no cálculo"):
@@ -248,14 +267,14 @@ def test_a_folder_that_cannot_be_zipped_leaves_the_calculation_as_it_was(world, 
         assert after["status"] == "failed" and after["corrections"] == before["corrections"]
         assert not sent, "nenhum aviso de reenvio"
         assert not (root / mol / inputs.STAGE_DIRS["xtb"] / "tentativas").exists(), "nada arquivado"
-        locked.chmod(0o755)
+        locked.chmod(0o755 if what == "fechada" else 0o644)
         if action == "retry":
             service.retry_pipeline(world["db"], world["settings"], uid)
         else:
             service.release_geometry(world["db"], world["settings"], uid, mol_dir=mol, stage="xtb", reason=T.REASON)
         assert T._pipe(world, uid)["status"] == "ready" and sent, "com a permissão de volta, funciona"
     finally:
-        locked.chmod(0o755)
+        locked.chmod(0o755 if what == "fechada" else 0o644)
 
 
 def test_resend_builds_the_zip_before_changing_the_state_or_warning(world, tmp_path, monkeypatch):
@@ -293,6 +312,11 @@ def test_too_many_entries_is_refused_at_import_and_makes_the_folder_unusable_lat
     for i in range(6):
         (copy / f"mais_{i}.txt").write_text("x")
     assert service.diagnosis(world["db"], world["settings"], uid)["source"] == "gone", "cresceu além do teto"
+
+
+def test_the_ceiling_text_says_the_number():
+    assert service.FOLDER_MAX_ENTRIES == 100_000
+    assert service.FOLDER_TOO_BIG == "A pasta tem mais de 100 mil arquivos e pastas."
 
 
 def test_the_original_package_is_not_checked_against_the_ceiling(world, tmp_path, monkeypatch):
@@ -487,6 +511,19 @@ def test_cleanup_command_shows_what_it_frees_and_only_deletes_when_asked(world, 
     assert "2.0 MB liberados" in capsys.readouterr().out and not old.exists()
     assert cli.main(["limpar-retornos", "--home", home]) == 0
     assert "Nenhuma pasta de retorno sem uso" in capsys.readouterr().out
+
+
+def test_cleanup_command_on_an_old_database_says_to_upgrade(world, monkeypatch, capsys):
+    from sqlalchemy.exc import OperationalError
+
+    from polycalc import cli
+
+    def old_db(*_a, **_k):
+        raise OperationalError("SELECT returned_dir", {}, Exception("no such column"))
+
+    monkeypatch.setattr(service, "unused_returns", old_db)
+    assert cli.main(["limpar-retornos", "--home", str(world["settings"].home)]) == 1
+    assert "rode polycalc db upgrade" in capsys.readouterr().err
 
 
 def test_cleanup_command_counts_only_what_it_really_deleted(world, tmp_path, monkeypatch, capsys):

@@ -1106,6 +1106,7 @@ PACKAGE_DIRS = frozenset({"tools", "lumerical"})
 FOLDER_MAX_ENTRIES = 2 * ZIP_MAX_FILES
 FOLDER_TOO_BIG = f"A pasta tem mais de {FOLDER_MAX_ENTRIES // 1000} mil arquivos e pastas."
 FOLDER_UNREADABLE = "Uma subpasta desta pasta não pode ser lida (sem permissão de leitura): confira as permissões."
+FILE_UNREADABLE = "Um arquivo desta pasta não pode ser lido (sem permissão de leitura): confira as permissões."
 
 
 class FolderScanError(Exception):
@@ -1150,24 +1151,32 @@ def scheduler_logs(root: Path) -> frozenset[str]:
     busca remota os grava ao lado do run.sh. A árvore e a leitura de arquivo os mostram (Censor, #70 r1); o .zip
     refeito não os leva (são do job que passou, não do pacote)."""
     import os
+    import re
     from fnmatch import fnmatchcase
 
     from . import diagnose as D
 
+    def is_log(name: str) -> bool:  # "*.e[0-9]*" do PBS só como sufixo ".e<número>" (Custos, #70 O10)
+        return any(re.search(r"\.e\d+$", name) if pattern == "*.e[0-9]*" else fnmatchcase(name, pattern)
+                   for pattern in D.JOB_LOGS)
+
     try:
         with os.scandir(root) as it:
-            return frozenset(e.name for e in it if e.is_file(follow_symlinks=False)
-                             and any(fnmatchcase(e.name, pattern) for pattern in D.JOB_LOGS))
+            return frozenset(e.name for e in it if e.is_file(follow_symlinks=False) and is_log(e.name))
     except OSError:
         return frozenset()
 
 
 def check_package_folder(root: Path, members: frozenset[str]) -> None:
     """Antes de mexer em qualquer coisa no reenvio ou na liberação: se o .zip novo não poderia ser montado (subpasta
-    sem leitura, entradas demais), recusa com o cálculo como estava (Venustas, #70 r1)."""
+    sem leitura, entradas demais, arquivo sem leitura), recusa com o cálculo como estava (Venustas, #70 r1; Censor,
+    #70 r2)."""
+    import os
+
     try:
-        for _entry in walk_folder(root, members):
-            pass
+        for entry in walk_folder(root, members):
+            if entry.is_file(follow_symlinks=False) and not os.access(entry.path, os.R_OK):
+                raise FolderScanError(FILE_UNREADABLE)
     except FolderScanError as exc:
         raise ServiceError(f"{exc} O pacote não foi refeito; nada mudou no cálculo.") from exc
 
@@ -1217,6 +1226,8 @@ def package_zip(settings: Settings, uid: str, root: Path, members: frozenset[str
         os.replace(partial, target)
     except FolderScanError as exc:
         raise ServiceError(f"{exc} O pacote não foi refeito.") from exc
+    except OSError as exc:  # arquivo que não se lê, disco cheio: erro na tela, não erro cru do servidor
+        raise ServiceError(f"Não deu para montar o .zip do pacote ({exc.strerror or exc}). O pacote não foi refeito.") from exc
     finally:
         partial.unlink(missing_ok=True)
     return str(target)

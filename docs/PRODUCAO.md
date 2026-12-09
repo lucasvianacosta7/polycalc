@@ -112,7 +112,8 @@ novo a pasta original do pacote, ela volta a valer. Se a pasta guardada sumiu, d
 leva para fora dela, vale a pasta original e o diagnóstico avisa: corrija a pasta ou traga o pacote de volta outra
 vez. A pasta indicada com subpasta sem permissão de leitura ou com mais de 100 mil arquivos e pastas é recusada na
 importação (e, se ficar assim depois, também vale a original). O "Tentar de novo" e a liberação conferem a pasta antes
-de mexer em qualquer coisa: se o .zip novo não puder ser montado, recusam e o cálculo fica como estava. O aviso de etapa
+de mexer em qualquer coisa: se o .zip novo não puder ser montado (subpasta ou arquivo sem leitura, arquivos demais),
+recusam e o cálculo fica como estava. O aviso de etapa
 sem resultado só manda abrir o Diagnóstico quando ele tem o que mostrar; senão, manda rodar o `bash run.sh` de novo.
 Banco de versão anterior: a migração só acrescenta a coluna `pipeline_runs.returned_dir` (vazia), e até a próxima
 importação vale a pasta original, como antes.
