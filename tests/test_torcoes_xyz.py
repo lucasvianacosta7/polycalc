@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import time
 from pathlib import Path
 
@@ -175,6 +176,7 @@ def test_ring_bond_is_refused(tmp_path, capsys):
     ("5,4,6,10=nan", "ilegível"),
     ("5,4,6,10=1e400", "ilegível"),
     ("5,4,6,10=" + "9" * 50, "ilegível"),
+    ("5,4,6,10=12345", "ilegível"),
     ("5,4,6,10=３０", "ilegível"),
 ])
 def test_bad_requests_are_refused(tmp_path, capsys, diedro, trecho):
@@ -252,13 +254,70 @@ def test_output_rules(tmp_path, capsys):
     assert _girar(tmp_path, xyz, f"{_b1(S_C_C_S)}=40") == 1, "a origem antiga também não é substituída sem pedir"
     assert _girar(tmp_path, xyz, f"{_b1(S_C_C_S)}=40", extra=("--sobrescrever",)) == 0
     assert abs(dihedral_deg(_coords(tmp_path / "girado.xyz"), *S_C_C_S) - 40) < 1e-6
+    assert _girar(tmp_path, xyz, d, saida="b.xyz") == 1
+    assert "cairia em cima do XYZ de entrada b.xyz" in capsys.readouterr().err, "antes do 'já existe'"
     assert _girar(tmp_path, xyz, d, saida="b.xyz", extra=("--sobrescrever",)) == 1
-    assert "próprio XYZ" in capsys.readouterr().err
+    assert "cairia em cima" in capsys.readouterr().err
     make_symlink(tmp_path / "link.xyz", tmp_path / "alvo.xyz")
     assert _girar(tmp_path, xyz, d, saida="link.xyz", extra=("--sobrescrever",)) == 1
     assert not (tmp_path / "alvo.xyz").exists()
     assert _girar(tmp_path, xyz, d, saida="nada/g.xyz") == 1
     assert "não existe" in capsys.readouterr().err
+
+
+def test_output_never_lands_on_the_input(tmp_path, capsys):
+    """Com --sobrescrever, nem a saída nem a origem podem cair na entrada: outra caixa (APFS), link físico ou a origem
+    com o nome da entrada; o mesmo para a --saida da tabela."""
+    text = _xyz(BITIOFENO)
+    d = f"{_b1(S_C_C_S)}=20"
+    xyz = _write(tmp_path, "But.xyz", text)
+    os.link(xyz, tmp_path / "fisico.xyz")
+    targets = ["fisico.xyz"] + (["but.xyz"] if (tmp_path / "but.xyz").exists() else [])
+    for name in targets:
+        assert _girar(tmp_path, xyz, d, saida=name, extra=("--sobrescrever",)) == 1, name
+        assert "A saída cairia em cima do XYZ de entrada But.xyz" in capsys.readouterr().err
+        assert _tabela(str(xyz), "--base", "1", "--saida", str(tmp_path / name), "--sobrescrever") == 1, name
+        assert "cairia em cima" in capsys.readouterr().err
+    other = _write(tmp_path, "outro.xyz", text)
+    assert _tabela(str(other), str(xyz), "--base", "1", "--saida", str(xyz), "--sobrescrever") == 1
+    assert "cairia em cima do XYZ de entrada But.xyz" in capsys.readouterr().err
+    src = _write(tmp_path, "m.origem.json", text)
+    assert _girar(tmp_path, src, d, saida="m.xyz", extra=("--sobrescrever",)) == 1
+    assert "A origem cairia em cima do XYZ de entrada m.origem.json" in capsys.readouterr().err
+    assert not (tmp_path / "m.xyz").exists()
+    assert xyz.read_text(encoding="utf-8") == text and src.read_text(encoding="utf-8") == text
+
+
+def test_minus_180_is_written_as_180(tmp_path, capsys):
+    """A convenção é (-180, 180]: o JSON, a tela e a tabela nunca mostram -180."""
+    xyz = _write(tmp_path, "b.xyz", _xyz(BITIOFENO))
+    assert _girar(tmp_path, xyz, f"{_b1(S_C_C_S)}=-180", extra=("--json",)) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["diedros"][0]["alvo_graus"] == 180.0
+    assert abs(doc["diedros"][0]["depois_graus"]) == pytest.approx(180, abs=1e-6)
+    assert _girar(tmp_path, xyz, f"{_b1(S_C_C_S)}=-180", saida="g2.xyz") == 0
+    assert "-180" not in capsys.readouterr().out
+    assert T.fmt_deg(-179.996) == "180.00" and T.fmt_deg(-0.001) == "0.00" and T.fmt_deg(-179.99) == "-179.99"
+    assert T.round_deg(-179.9999999) == 180.0 and T.round_deg(-180.0) == 180.0 and T.round_deg(-179.5) == -179.5
+    assert math.copysign(1.0, T.round_deg(-1e-9)) == 1.0, "sem -0.0"
+
+
+@pytest.mark.parametrize("medida, no_json", [(-179.9999999, 180.0), (-179.996, -179.996)])
+def test_measure_just_below_minus_180_is_shown_as_180(tmp_path, capsys, monkeypatch, medida, no_json):
+    """Se a releitura der quase -180° (o mesmo ângulo que 180°), a tela mostra 180.00 e o JSON nunca -180."""
+    real = T.rotated_xyz
+
+    def near(*args, **kwargs):
+        text, done = real(*args, **kwargs)
+        done[0]["depois_graus"] = medida
+        return text, done
+
+    monkeypatch.setattr(T, "rotated_xyz", near)
+    xyz = _write(tmp_path, "b.xyz", _xyz(BITIOFENO))
+    assert _girar(tmp_path, xyz, f"{_b1(S_C_C_S)}=180") == 0
+    assert "→ 180.00°" in capsys.readouterr().out
+    record = json.loads((tmp_path / "girado.origem.json").read_text(encoding="utf-8"))
+    assert record["diedros"][0]["depois_graus"] == no_json
 
 
 def test_json_output(tmp_path, capsys):
@@ -283,10 +342,52 @@ def test_json_output(tmp_path, capsys):
     ("2\nx\nC 0 0 0\nC 1.5 nan 0\n", "três coordenadas"),
     ("2\nx\nC 0 0 0\nC 1.5 0 inf\n", "três coordenadas"),
     ("2\nx\nC 0 0 0\nC 1.5 0\n", "três coordenadas"),
+    ("2\nx\nC 0 0 0\n", "diz 2 átomos e há 1 linha de átomo"),
+    ("1\nx\n", "diz 1 átomo e há 0 linhas de átomo"),
+    ("2\nx\nC 0 0 0\nC 1.5 0 0\n2\ny\nC 0 0 0\nC 1.6 0 0\n", "linha 5: há texto depois da última linha de átomo"),
+    ("1\nx\nC 0 0 0\n\n  \nfim\n", "linha 6: há texto depois"),
+    ("2\nx\nC 0 0 0\nC 0.49 0 0\n", "linhas 3 e 4: átomos sobrepostos"),
 ])
 def test_bad_xyz_is_refused(text, trecho):
     with pytest.raises(T.TorsionError, match=trecho):
         T.read_xyz(text.encode())
+
+
+def test_blank_lines_after_the_atoms_are_fine():
+    geo = T.read_xyz(b"2\nx\nC 0 0 0\nC 0.5 0 0\n\n   \n")
+    assert geo.symbols == ["C", "C"] and geo.adj == [{1}, {0}]
+
+
+def test_overlapping_atoms_are_refused_fast():
+    """XYZ forjado com tudo no mesmo ponto: recusado logo, sem as n²/2 ligações."""
+    text = "\n".join(["2000", "forjado", *["C 0 0 0"] * 2000]) + "\n"
+    start = time.perf_counter()
+    with pytest.raises(T.TorsionError, match="sobrepostos"):
+        T.read_xyz(text.encode())
+    assert time.perf_counter() - start < 1
+
+
+def _crowd(k: int, center: int) -> bytes:
+    """Um C (na posição ``center``) com k vizinhos C numa esfera de 1,5 Å (Fibonacci): todos ligados a ele, nenhum
+    sobreposto."""
+    ring = []
+    for i in range(k):
+        z = 1 - 2 * (i + 0.5) / k
+        r, t = math.sqrt(1 - z * z), math.pi * (3 - math.sqrt(5)) * i
+        ring.append(f"C {1.5 * r * math.cos(t):.6f} {1.5 * r * math.sin(t):.6f} {1.5 * z:.6f}")
+    rows = [*ring[:center], "C 0 0 0", *ring[center:]]
+    return ("\n".join([str(k + 1), "esfera", *rows]) + "\n").encode()
+
+
+@pytest.mark.parametrize("where", ["primeiro", "meio", "último"])
+def test_atom_with_too_many_bonds_is_refused(where):
+    """O teto vale para as ligações vindas de antes, de depois e das duas juntas (centro no meio: 8 + 9)."""
+    k = T.MAX_NEIGHBORS
+    center = {"primeiro": 0, "meio": k // 2, "último": k}[where]
+    assert len(T.read_xyz(_crowd(k, min(center, k))).adj[center]) == k
+    center = {"primeiro": 0, "meio": k // 2, "último": k + 1}[where]
+    with pytest.raises(T.TorsionError, match=f"linha {center + 3}: átomo com mais de {k} ligações"):
+        T.read_xyz(_crowd(k + 1, center))
 
 
 def test_xyz_file_guards(tmp_path, capsys):
@@ -328,11 +429,12 @@ def test_table_columns_and_order(tmp_path, capsys):
     assert _girar(tmp_path, b, f"{_b1(S_C_C_S)}=-147.5") == 0
     girado = tmp_path / "girado.xyz"
     assert _tabela(str(t), str(girado), "--base", "1", "--saida", str(tmp_path / "tab.csv")) == 0, capsys.readouterr()
+    assert "Tabela: 3 torções de 2 arquivos em" in capsys.readouterr().out
     text = (tmp_path / "tab.csv").read_text(encoding="utf-8")
     assert text.splitlines()[0] == ",".join(COLUNAS)
     assert list(T.CSV_COLUMNS) == COLUNAS, "colunas e ordem estáveis"
     rows = _rows(tmp_path / "tab.csv")
-    assert [r["arquivo"] for r in rows] == [str(t), str(t), str(girado)], "arquivos na ordem dada"
+    assert [r["arquivo"] for r in rows] == ["t.xyz", "t.xyz", "girado.xyz"], "só o nome, na ordem dada"
     assert [r["parte"] for r in rows] == ["esqueleto"] * 3
     last = rows[-1]
     assert (last["atomo_a"], last["atomo_b"], last["atomo_c"], last["atomo_d"]) == ("5", "4", "6", "10")
@@ -383,9 +485,11 @@ def test_side_chains_and_fused_rings(tmp_path, capsys):
     assert _tabela(*map(str, files), "--base", "1") == 0
     out = capsys.readouterr()
     rows = list(csv.DictReader(io.StringIO(out.out)))
-    assert [r["arquivo"] for r in rows] == [str(files[0]), str(files[1])]
+    assert [r["arquivo"] for r in rows] == ["0.xyz", "1.xyz"]
     assert rows[0]["elementos"] == "S-C-C-S" and rows[1]["elementos"].endswith("C-C-S")
     assert f"Sem torção entre anéis: {files[2]}" in out.err
+    assert _tabela(*map(str, files), "--base", "1", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["sem_torcao"] == ["2.xyz"]
 
 
 def test_lateral_rings_only_on_request(tmp_path, capsys):
@@ -419,6 +523,7 @@ def test_table_output_rules(tmp_path, capsys):
     b = _write(tmp_path, "b.xyz", _xyz(BITIOFENO))
     out = tmp_path / "t.csv"
     assert _tabela(str(b), "--base", "1", "--saida", str(out)) == 0
+    assert "Tabela: 1 torção de 1 arquivo em" in capsys.readouterr().out
     assert _tabela(str(b), "--base", "1", "--saida", str(out)) == 1
     assert "--sobrescrever" in capsys.readouterr().err
     assert _tabela(str(b), "--base", "1", "--saida", str(out), "--sobrescrever") == 0

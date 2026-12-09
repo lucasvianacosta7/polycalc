@@ -10,7 +10,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,
   ligações e ângulos antes e depois); e tabela em CSV, de vários XYZ, das torções entre anéis do esqueleto, com a base
-  dos índices declarada, os 4 átomos, φ, |φ|, desvio do plano, quadrante e o SHA-256 de cada arquivo.
+  dos índices declarada, os 4 átomos, φ, |φ|, desvio do plano, quadrante e o SHA-256 de cada arquivo (só o nome do
+  arquivo, sem a pasta). Recusa XYZ com mais de um quadro, átomos sobrepostos ou com ligações demais, e saída ou
+  origem que cairia em cima de uma entrada (mesmo com outra caixa ou link físico).
 - **Comparador de execuções** (`polycalc estudo comparar-execucoes`): compara duas ou mais execuções do mesmo cálculo
   com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência e nas energias em
   todas as casas impressas, com limites configuráveis (`--limite-energia`, padrão 0, e `--limite-ciclos-scf`). As

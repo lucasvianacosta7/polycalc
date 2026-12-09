@@ -29,9 +29,11 @@ import math
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -291,7 +293,7 @@ def add_parser(sub: Any) -> None:
     rot_p.add_argument("--base", type=int, choices=[0, 1], required=True,
                        help="base dos índices dos átomos: 1 = o 1º átomo do XYZ é o 1; 0 = é o 0")
     rot_p.add_argument("--diedro", action="append", required=True, metavar="a,b,c,d=GRAUS",
-                       help="diedro e ângulo-alvo em graus, ex.: 4,3,5,9=30 (repita para girar vários)")
+                       help="diedro e ângulo-alvo em graus, ex.: 5,4,6,10=30 (repita para girar vários)")
     rot_p.add_argument("--saida", required=True, help="XYZ girado a gravar")
     rot_p.add_argument("--sobrescrever", action="store_true", help="substitui a saída e a origem se já existirem")
     json_flag(rot_p)
@@ -1082,13 +1084,21 @@ def _read_xyz_file(path_str: str) -> Any:
         raise Recusado(f"{p.name}: {exc}") from exc
 
 
-def _output_file(path_str: str, overwrite: bool) -> Path:
-    """Arquivo a gravar: pasta já existente, sem link simbólico e sem substituir nada sem --sobrescrever."""
+def _output_file(path_str: str, overwrite: bool, inputs: Sequence[str], what: str = "A saída") -> Path:
+    """Arquivo a gravar: pasta já existente, sem link simbólico, nunca um dos XYZ de entrada (nem pelo mesmo arquivo
+    com outra caixa ou por link físico: ``samefile``) e sem substituir nada sem --sobrescrever."""
     p = Path(path_str).expanduser()
     if p.is_symlink():
-        raise Recusado(f"A saída não pode ser um link simbólico: {p}")
-    if p.exists() and (p.is_dir() or not overwrite):
-        raise Recusado(f"Já existe (use --sobrescrever): {p}" if not p.is_dir() else f"A saída é uma pasta: {p}")
+        raise Recusado(f"{what} não pode ser um link simbólico: {p}")
+    if p.exists():
+        if p.is_dir():
+            raise Recusado(f"{what} é uma pasta: {p}")
+        for item in inputs:
+            src = Path(item).expanduser()
+            if src.exists() and os.path.samefile(p, src):
+                raise Recusado(f"{what} cairia em cima do XYZ de entrada {src.name}: escolha outro nome.")
+        if not overwrite:
+            raise Recusado(f"Já existe (use --sobrescrever): {p}")
     if not p.parent.resolve().is_dir():
         raise Recusado(f"Pasta da saída não existe: {p.parent}")
     return p
@@ -1103,24 +1113,22 @@ def _girar_diedros(args: argparse.Namespace, settings: Any, db: Any) -> int:
     for item in args.diedro:
         m = _DIEDRO.fullmatch(item)
         if not m:
-            raise Recusado(f"--diedro ilegível: {item!r} (use a,b,c,d=GRAUS, ex.: 4,3,5,9=30).")
+            raise Recusado(f"--diedro ilegível: {item!r} (use a,b,c,d=GRAUS, ex.: 5,4,6,10=30).")
         atoms = [int(g) - base for g in m.groups()[:4]]
         if min(atoms) < 0:
             raise Recusado(f"--diedro {item}: com --base 1 o primeiro átomo é o 1, não o 0.")
         requests.append(T.Request((atoms[0], atoms[1], atoms[2], atoms[3]), float(m.group(5))))
     geo = _read_xyz_file(args.entrada)
-    out = _output_file(args.saida, args.sobrescrever)
-    origin = _output_file(str(out.with_suffix(".origem.json")), args.sobrescrever)
-    if out.resolve() == Path(args.entrada).expanduser().resolve():
-        raise Recusado("A saída não pode ser o próprio XYZ de entrada.")
+    out = _output_file(args.saida, args.sobrescrever, [args.entrada])
+    origin = _output_file(str(out.with_suffix(".origem.json")), args.sobrescrever, [args.entrada], "A origem")
     try:
         text, done = T.rotated_xyz(geo, requests, f"PolyCalc girar-diedros; entrada sha256 {geo.sha256}", base)
     except T.TorsionError as exc:
         raise Recusado(str(exc)) from exc
     data = text.encode("utf-8")
     rows = [{"atomos": [i + base for i in r["atomos"]], "ligacao": [i + base for i in r["ligacao"]],
-             "antes_graus": round(r["antes_graus"], 6), "alvo_graus": round(r["alvo_graus"], 6),
-             "depois_graus": round(r["depois_graus"], 6), "atomos_movidos": r["atomos_movidos"]} for r in done]
+             "antes_graus": T.round_deg(r["antes_graus"]), "alvo_graus": T.round_deg(r["alvo_graus"]),
+             "depois_graus": T.round_deg(r["depois_graus"]), "atomos_movidos": r["atomos_movidos"]} for r in done]
     record = {"programa": "PolyCalc", "versao": __version__, "comando": "estudo girar-diedros",
               "medida": "geometry_check.dihedral_deg: convenção do RDKit, graus em (-180, 180], relida no XYZ gravado",
               "lado_girado": "o menor lado da ligação central (empate: o lado do 3º átomo), em bloco",
@@ -1131,8 +1139,9 @@ def _girar_diedros(args: argparse.Namespace, settings: Any, db: Any) -> int:
     out.write_bytes(data)
     origin.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [f"Girado: {out} (origem em {origin.name})", f"Índices na base {base}."]
-    lines += [f"  {'-'.join(map(str, r['atomos']))}: {r['antes_graus']:.2f}° → {r['depois_graus']:.2f}° "
-              f"(alvo {r['alvo_graus']:.2f}°; {r['atomos_movidos']} átomos movidos)" for r in rows]
+    lines += [f"  {'-'.join(map(str, r['atomos']))}: {T.fmt_deg(r['antes_graus'])}° → {T.fmt_deg(r['depois_graus'])}° "
+              f"(alvo {T.fmt_deg(r['alvo_graus'])}°; {T.plural(r['atomos_movidos'], 'átomo movido', 'átomos movidos')})"
+              for r in rows]
     return _emit(args, {**record, "arquivo_saida": str(out), "arquivo_origem": str(origin)}, lines)
 
 
@@ -1143,11 +1152,12 @@ def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .chem import torsions as T
     from .files import spreadsheet_rows, write_spreadsheet_header
 
-    out = _output_file(args.saida, args.sobrescrever) if args.saida else None
+    out = _output_file(args.saida, args.sobrescrever, args.xyz) if args.saida else None
     rows: list[dict] = []
     empty: list[str] = []
     for item in args.xyz:
-        found = T.table_rows(item, _read_xyz_file(item), args.base, include_lateral=args.incluir_laterais)
+        # Só o nome, sem a pasta: a tabela vai para fora (tese, colegas); o sha256_xyz desfaz nomes repetidos.
+        found = T.table_rows(Path(item).name, _read_xyz_file(item), args.base, include_lateral=args.incluir_laterais)
         if not found:
             empty.append(item)
         rows += found
@@ -1156,12 +1166,13 @@ def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
     write_spreadsheet_header(writer)
     writer.writerows(spreadsheet_rows(rows))
     notes = [f"Sem torção entre anéis: {e}" for e in empty]
-    data = {"colunas": list(T.CSV_COLUMNS), "linhas": rows, "sem_torcao": empty}
+    data = {"colunas": list(T.CSV_COLUMNS), "linhas": rows, "sem_torcao": [Path(e).name for e in empty]}
     if out is not None:
         with open(out, "w", encoding="utf-8", newline="") as fh:
             fh.write(buffer.getvalue())
         return _emit(args, {**data, "arquivo_saida": str(out)},
-                     [f"Tabela: {len(rows)} torções de {len(args.xyz)} arquivos em {out} (índices na base {args.base}).",
+                     [f"Tabela: {T.plural(len(rows), 'torção', 'torções')} de "
+                      f"{T.plural(len(args.xyz), 'arquivo', 'arquivos')} em {out} (índices na base {args.base}).",
                       *notes])
     if getattr(args, "json", False):
         return _emit(args, data, [])

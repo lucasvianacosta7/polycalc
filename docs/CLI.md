@@ -57,7 +57,11 @@ arquivos: não criam a pasta `--home` nem o banco.
   encostarem (ligação nova) ou se afastarem, o comando recusa e não grava nada;
 - `SAIDA.origem.json` guarda o SHA-256 da entrada e da saída, a base dos índices e, por diedro, os átomos, a
   ligação, o ângulo antes, o alvo, o ângulo depois e quantos átomos se moveram. O título do XYZ gravado traz o
-  SHA-256 da entrada. Saída e origem só são substituídas com `--sobrescrever`; a saída não pode ser a entrada.
+  SHA-256 da entrada. Saída e origem só são substituídas com `--sobrescrever` e nunca caem em cima da entrada
+  (nem pelo mesmo nome com outra caixa ou por link físico); o mesmo vale para a `--saida` da tabela.
+
+O XYZ tem de ter uma geometria só: um 2º quadro (trajetória de otimização) ou qualquer texto depois dos átomos é
+recusado. Átomos a menos de 0,5 Å um do outro ou com mais de 16 ligações pela distância também são recusados.
 
 `tabela-torcoes` escreve uma linha por ligação direta entre dois sistemas de anéis (anéis fundidos contam como um
 sistema só). Entram as do esqueleto, o caminho mais longo de anel em anel, na ordem do caminho; anéis pendurados fora
@@ -65,9 +69,11 @@ dele só entram com `--incluir-laterais` (`parte` = `lateral`). Cadeias sem anel
 ligados por uma ponte de átomos fora de anel (como um vinileno) não dão torção: o arquivo sem nenhuma torção é
 avisado. Em cada ponta, o átomo do diedro é o vizinho no próprio anel de maior número atômico (empate: menor
 índice), como S–C–C–S num bitiofeno. Quando duas pontas do esqueleto empatam no comprimento, fica a de menores
-índices.
+índices. Num trímero com um anel pendurado no anel do meio (uma fenila, por exemplo), os três caminhos têm o mesmo
+comprimento e esse anel pode entrar no esqueleto no lugar de uma ponta: use `--incluir-laterais` e confira os
+átomos de cada linha.
 
-Colunas, nesta ordem: `arquivo` (como digitado), `sha256_xyz`, `base_indices`, `parte`, `atomo_a`, `atomo_b`,
+Colunas, nesta ordem: `arquivo` (só o nome, sem a pasta), `sha256_xyz`, `base_indices`, `parte`, `atomo_a`, `atomo_b`,
 `atomo_c`, `atomo_d`, `elementos`, `phi_graus`, `abs_phi_graus`, `desvio_do_plano_graus` (distância ao plano mais
 próximo: min(|φ|, 180° − |φ|)) e `quadrante` (`syn` até 90°, `anti` acima, pelo valor impresso). Ângulos com 2
 casas. Texto que a planilha leria como fórmula ganha o prefixo `'`, como nas outras tabelas. Sem `--saida`, o CSV

@@ -28,6 +28,8 @@ from .geometry_check import dihedral_deg
 from .vibmode import BOND_FACTOR, COVALENT_RADII, SYMBOLS
 
 MAX_ATOMS = 10_000
+MIN_DISTANCE = 0.5  # Å; átomos mais próximos que isso não são uma molécula
+MAX_NEIGHBORS = 16  # ligações por átomo; com o teto, o total de ligações cresce como n, nunca n²
 CHECK_TOL_DEG = 1e-3  # a medida depois da rotação tem de bater com o alvo (a conta é exata até ~1e-10)
 CSV_COLUMNS = ("arquivo", "sha256_xyz", "base_indices", "parte", "atomo_a", "atomo_b", "atomo_c", "atomo_d",
                "elementos", "phi_graus", "abs_phi_graus", "desvio_do_plano_graus", "quadrante")
@@ -35,6 +37,10 @@ CSV_COLUMNS = ("arquivo", "sha256_xyz", "base_indices", "parte", "atomo_a", "ato
 
 class TorsionError(ValueError):
     """Pedido recusado, com mensagem para quem chamou."""
+
+
+def plural(k: int, one: str, many: str) -> str:
+    return f"{k} {one if k == 1 else many}"
 
 
 @dataclass
@@ -51,7 +57,8 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def read_xyz(data: bytes) -> Geometry:
-    """XYZ de uma molécula: contagem, título e uma linha por átomo (símbolo e três coordenadas finitas)."""
+    """XYZ de uma molécula: contagem, título e uma linha por átomo (símbolo e três coordenadas finitas). Um 2º
+    quadro (trajetória) ou qualquer linha depois dos átomos é recusado, para a geometria lida não ser a errada."""
     text = data.decode("utf-8", errors="replace")
     lines = text.splitlines()
     head = lines[0].split() if lines else []
@@ -59,9 +66,14 @@ def read_xyz(data: bytes) -> Geometry:
         raise TorsionError("XYZ sem a contagem de átomos na 1ª linha.")
     n = int(head[0])
     if not 1 <= n <= MAX_ATOMS:
-        raise TorsionError(f"XYZ com {n} átomos: aceito de 1 a {MAX_ATOMS}.")
+        raise TorsionError(f"XYZ com {plural(n, 'átomo', 'átomos')}: aceito de 1 a {MAX_ATOMS}.")
     if len(lines) < 2 + n:
-        raise TorsionError(f"XYZ incompleto: a 1ª linha diz {n} átomos e há {max(0, len(lines) - 2)} linhas de átomo.")
+        raise TorsionError(f"XYZ incompleto: a 1ª linha diz {plural(n, 'átomo', 'átomos')} e há "
+                           f"{plural(max(0, len(lines) - 2), 'linha', 'linhas')} de átomo.")
+    extra = next((k for k, line in enumerate(lines[2 + n:], start=3 + n) if line.strip()), None)
+    if extra is not None:
+        raise TorsionError(f"XYZ, linha {extra}: há texto depois da última linha de átomo (mais de um quadro, como "
+                           "numa trajetória?). Grave só a geometria desejada.")
     symbols: list[str] = []
     coords: list[list[float]] = []
     for k, line in enumerate(lines[2:2 + n], start=3):
@@ -88,15 +100,32 @@ def write_xyz(symbols: Sequence[str], coords: np.ndarray, title: str) -> str:
 
 
 def bonds(symbols: Sequence[str], coords: np.ndarray) -> list[set[int]]:
-    """Ligações pelas distâncias (mesmos raios e fator do caráter dos modos); uma linha por vez, sem matriz n × n."""
+    """Ligações pelas distâncias (mesmos raios e fator do caráter dos modos); uma linha por vez, sem matriz n × n.
+    Átomos sobrepostos (< ``MIN_DISTANCE``) ou com mais de ``MAX_NEIGHBORS`` ligações são recusados: sem isso, um
+    XYZ forjado com todos os átomos no mesmo ponto daria n²/2 ligações (memória e tempo ao quadrado)."""
     radii = np.array([COVALENT_RADII.get(s, 1.5) for s in symbols])
     adj: list[set[int]] = [set() for _ in symbols]
     for a in range(len(symbols) - 1):
         dist = np.linalg.norm(coords[a + 1:] - coords[a], axis=1)
-        for b in np.nonzero(dist <= BOND_FACTOR * (radii[a] + radii[a + 1:]))[0]:
-            adj[a].add(a + 1 + int(b))
-            adj[a + 1 + int(b)].add(a)
+        close = np.nonzero(dist < MIN_DISTANCE)[0]
+        if close.size:
+            gap = f"{MIN_DISTANCE:g}".replace(".", ",")
+            raise TorsionError(f"XYZ, linhas {a + 3} e {a + 4 + int(close[0])}: átomos sobrepostos (a menos de "
+                               f"{gap} Å um do outro).")
+        hits = [a + 1 + int(b) for b in np.nonzero(dist <= BOND_FACTOR * (radii[a] + radii[a + 1:]))[0]]
+        if len(adj[a]) + len(hits) > MAX_NEIGHBORS:
+            raise _crowded(a)
+        for b in hits:
+            if len(adj[b]) >= MAX_NEIGHBORS:
+                raise _crowded(b)
+            adj[a].add(b)
+            adj[b].add(a)
     return adj
+
+
+def _crowded(atom: int) -> TorsionError:
+    return TorsionError(f"XYZ, linha {atom + 3}: átomo com mais de {MAX_NEIGHBORS} ligações pela distância; isso não "
+                        "parece uma molécula.")
 
 
 def bond_set(adj: Sequence[set[int]]) -> set[tuple[int, int]]:
@@ -348,10 +377,16 @@ def describe(phi: float) -> dict:
     return {"abs_phi_graus": mag, "desvio_do_plano_graus": min(mag, 180.0 - mag), "quadrante": "anti" if mag > 90.0 else "syn"}
 
 
-def _fmt(value: float) -> str:
-    """Duas casas, sem o "-0.00" de um ângulo negativo minúsculo."""
+def fmt_deg(value: float) -> str:
+    """Duas casas, sem "-0.00" e sem "-180.00" (a convenção é (-180, 180])."""
     text = f"{value:.2f}"
-    return "0.00" if text == "-0.00" else text
+    return {"-0.00": "0.00", "-180.00": "180.00"}.get(text, text)
+
+
+def round_deg(value: float, places: int = 6) -> float:
+    """Arredonda um ângulo para o JSON sem sair de (-180, 180] e sem -0.0."""
+    r = round(value, places) + 0.0
+    return 180.0 if r == -180.0 else r
 
 
 def table_rows(name: str, geo: Geometry, base: int, *, include_lateral: bool = False) -> list[dict]:
@@ -359,11 +394,11 @@ def table_rows(name: str, geo: Geometry, base: int, *, include_lateral: bool = F
     rows = []
     for t in inter_ring_torsions(geo, include_lateral=include_lateral):
         a, b, c, d = t["atomos"]
-        phi = float(_fmt(t["phi_graus"]))  # |φ| e quadrante do valor impresso, para a linha não se contradizer
+        phi = float(fmt_deg(t["phi_graus"]))  # |φ| e quadrante do valor impresso, para a linha não se contradizer
         info = describe(phi)
         rows.append({"arquivo": name, "sha256_xyz": geo.sha256, "base_indices": base, "parte": t["parte"],
                      "atomo_a": a + base, "atomo_b": b + base, "atomo_c": c + base, "atomo_d": d + base,
                      "elementos": "-".join(geo.symbols[i] for i in (a, b, c, d)),
-                     "phi_graus": _fmt(phi), "abs_phi_graus": _fmt(info["abs_phi_graus"]),
-                     "desvio_do_plano_graus": _fmt(info["desvio_do_plano_graus"]), "quadrante": info["quadrante"]})
+                     "phi_graus": fmt_deg(phi), "abs_phi_graus": fmt_deg(info["abs_phi_graus"]),
+                     "desvio_do_plano_graus": fmt_deg(info["desvio_do_plano_graus"]), "quadrante": info["quadrante"]})
     return rows
