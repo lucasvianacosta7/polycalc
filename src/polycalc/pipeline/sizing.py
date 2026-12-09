@@ -572,7 +572,8 @@ class SizingReport:
                        f"{fmt_duration(p['tempo_total_s'])} (limite do job {fmt_duration(p['limite_s'])})")
         out += [f"  AVISO: {w}" for w in self.warnings]
         out += [f"  BLOQUEIO: {e}" for e in self.errors]
-        out.append("  resultado: " + ("apto para envio" if self.ok else "envio bloqueado"))
+        ok = "apto para envio" + {0: "", 1: " (com aviso)"}.get(len(self.warnings), " (com avisos)")
+        out.append("  resultado: " + (ok if self.ok else "envio bloqueado"))
         return out
 
 
@@ -609,13 +610,16 @@ def _check_passes(report: SizingReport, queue: QueueRequest | None, passes: int,
     limit_s = queue.walltime_s if queue is not None else None
     total = passes * pass_s if pass_s is not None else None
     report.passes = {"passadas": passes, "tempo_por_passada_s": pass_s, "tempo_total_s": total, "limite_s": limit_s}
+    many = passes != 1
+    count = f"{passes} passada{'s' if many else ''}"
     if total is None:
-        report.warnings.append(f"{passes} passada(s) sem o tempo de uma passada: limite de tempo do job não conferido.")
+        report.warnings.append(f"Sem o tempo de cada passada ({count}): limite de tempo do job não conferido.")
     elif limit_s is None:
         what = "Script de fila sem limite de tempo legível" if queue is not None else "Sem script de fila (--fila)"
-        report.warnings.append(f"{what}: não deu para conferir se as {passes} passada(s) cabem no job.")
+        report.warnings.append(f"{what}: não deu para conferir se {'as ' if many else 'a '}{count} "
+                               f"{'cabem' if many else 'cabe'} no job.")
     elif total > limit_s:
-        report.warnings.append(f"O limite de tempo do job ({fmt_duration(limit_s)}) não cobre {passes} passada(s) de "
+        report.warnings.append(f"O limite de tempo do job ({fmt_duration(limit_s)}) não cobre {count} de "
                                f"{fmt_duration(pass_s)} (total {fmt_duration(total)}).")
 
 

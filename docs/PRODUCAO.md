@@ -182,11 +182,12 @@ cálculo guarda o mesmo em `execution`, com a fonte de cada campo; campo sem fon
 processo dá os núcleos usados; a coluna `nucleos` é o que a etapa pediu. Processos e threads tirados dos parâmetros
 são os da etapa no momento da importação: se a configuração mudou depois de rodar, valem os novos.
 
-Energias do ORCA: `final_energy_Eh` é a `FINAL SINGLE POINT ENERGY` (num TD-DFT pode incluir a excitação da raiz
-seguida, e então os metadados dizem qual raiz, além de correções como a dispersão e o gCP) e `scf_ground_energy_Eh` é
-a energia SCF do estado fundamental (o `Total Energy` do bloco `TOTAL SCF ENERGY`, sem dispersão nem gCP). Têm nomes e
-rótulos próprios; uma nunca substitui a outra. Comparar a SCF de um cálculo com a final de outro mistura essas
-correções. Numa saída sem terminação normal, as duas podem ser de geometrias diferentes (os metadados avisam).
+Energias do ORCA: `final_energy_Eh` é a `FINAL SINGLE POINT ENERGY`, que inclui as correções somadas depois do SCF
+(dispersão, gCP e, em alguns métodos 3c, como HF-3c e B97-3c, a correção SRB); num TD-DFT ela pode incluir
+também a excitação da raiz seguida, e então os metadados dizem qual raiz. `scf_ground_energy_Eh` é a energia SCF do estado fundamental (o
+`Total Energy` do bloco `TOTAL SCF ENERGY`, sem essas correções). Têm nomes e rótulos próprios; uma nunca substitui
+a outra. Comparar a SCF de um cálculo com a final de outro mistura essas correções. Numa saída sem terminação
+normal, as duas podem ser de geometrias diferentes (os metadados avisam).
 
 ## Estágio 7: `polycalc estagio7`
 

@@ -749,7 +749,7 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   else
     if [ "$rc" = 75 ]; then  # EX_TEMPFAIL: o programa esperou a vez no computador de cálculo e saiu sem rodar
       echo "POLYCALC_BUSY: computador de cálculo ocupado (código 75); esta etapa não rodou." > "$ROOT/$mol/$dir/polycalc_busy.log"
-    elif [ -n "$check" ] && ( cd "$ROOT/$mol/$dir" && $check ); then  # o resultado principal existe: um passo depois dele falhou
+    elif [ -n "$check" ] && ( cd "$ROOT/$mol/$dir" && $check ); then  # resultado gravado, mas a etapa saiu com erro depois
       echo "POLYCALC_STEP_FAILED: a etapa saiu com erro (código $rc) depois de gravar $want." > "$ROOT/$mol/$dir/polycalc_step_failed.log"
       # As datas dos arquivos se perdem no .zip: a ordem das saídas (da mais recente) vai no aviso, para o diagnóstico
       echo "saidas: $(cd "$ROOT/$mol/$dir" && ls -t -- *.err *.out *.log */*.err */*.out 2>/dev/null | grep -v '^polycalc_' | head -n 8 | tr '\\n' ' ')" >> "$ROOT/$mol/$dir/polycalc_step_failed.log"

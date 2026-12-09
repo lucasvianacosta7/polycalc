@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,14 @@ def test_inputs_that_really_differ_say_where(tmp_path, capsys):
     home = str(tmp_path / "home")
     assert cli_main(["estudo", "--home", home, "comparar-execucoes", "--entrada", str(a), "--entrada", str(b)]) == 4
     assert "a partir da linha 2" in capsys.readouterr().out
+    (tmp_path / "x").mkdir()
+    (tmp_path / "y").mkdir()
+    same_name = _write(tmp_path / "x", "a.inp", INPUT), _write(tmp_path / "y", "a.inp", other)
+    assert cli_main(["estudo", "--home", home, "comparar-execucoes", "--entrada", str(same_name[0]),
+                     "--entrada", str(same_name[1])]) == 4
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == (f"Entradas (referência {same_name[0]}; fim de linha, quebra final e marca BOM normalizados):")
+    assert out[2].startswith(f"  {same_name[1]}: diferentes"), "mesmo nome em pastas diferentes: vale o caminho digitado"
 
 
 def test_outputs_that_differ_only_in_line_endings_are_equal(tmp_path, capsys):
@@ -244,11 +253,73 @@ def test_cli_report_lists_only_what_differs(tmp_path, capsys):
     assert out[2] == f"  {rep_}: diferentes", "mesmo nome de arquivo em pastas diferentes: vale o caminho digitado"
 
 
+def _gxtb(cycles: int, total: str = "-20.123456789012") -> str:
+    """Saída sintética no formato do g-xTB: tabela do SCC sem frase de convergência, depois as energias."""
+    rows = "".join(f"{i:>7d}     {total}  -1.2345678E-0{i % 9}   1.0000000E-0{i % 9}\n" for i in range(1, cycles + 1))
+    return ("g-xTB ficticio\n\n  cycle        total energy    energy error   density error\n\n" + rows +
+            "\n  electronic energy   -20.000000000001 Eh\n  total energy        " + total + " Eh\n")
+
+
+def test_gxtb_scc_table_gives_cycles_but_not_the_state():
+    """Achado A: o g-xTB não imprime "convergence criteria satisfied"; os ciclos vêm da tabela, o estado fica sem
+    registro."""
+    (sub,) = rc.subcalculations(_gxtb(14))
+    assert sub.scf_cycles == 14 and sub.scf is None, "sem frase de falha não quer dizer 'convergiu'"
+    assert sub.energies == {"electronic energy (g-xTB)": "-20.000000000001", "total energy (g-xTB)": "-20.123456789012"}
+    assert rc.compare_runs([("a", _gxtb(14)), ("b", _gxtb(14))])["veredito"] == rc.IGUAIS
+    cycles = rc.compare_runs([("a", _gxtb(14)), ("b", _gxtb(16))])
+    assert cycles["veredito"] == rc.DENTRO
+    assert cycles["comparacoes"][0]["subcalculos"][0]["notas"] == ["ciclos do SCF: 14 × 16"]
+    assert rc.compare_runs([("a", _gxtb(14)), ("b", _gxtb(16))], rc.Limits(scf_cycles=1))["veredito"] == rc.DIFERENTES
+    energy = rc.compare_runs([("a", _gxtb(14)), ("b", _gxtb(14, "-20.123456789013"))])
+    assert energy["veredito"] == rc.DIFERENTES, "a última casa da energia do g-xTB conta"
+    (two_tables,) = rc.subcalculations(_gxtb(30) + _gxtb(3))
+    assert two_tables.scf_cycles == 3, "vale a última tabela"
+    dashed = _gxtb(5).replace("density error\n\n", "density error\n  " + "-" * 60 + "\n")
+    assert rc.subcalculations(dashed)[0].scf_cycles == 5, "linha de traços entre o cabeçalho e a tabela"
+    header_only = "  cycle        total energy    energy error   density error\n  sem linhas\n"
+    assert rc.subcalculations(header_only)[0].scf_cycles is None
+    after_blank = _gxtb(5).replace("\n\n  electronic", "\n\n     99     -1.0   -1.0E-01   1.0E-01\n  electronic")
+    assert rc.subcalculations(after_blank)[0].scf_cycles == 5, "a tabela acaba na primeira linha em branco"
+    after_text = _gxtb(5).replace("\n\n  electronic", "\n  fim da tabela\n     99  a  b  c\n  electronic")
+    assert rc.subcalculations(after_text)[0].scf_cycles == 5, "a tabela acaba na primeira linha que não é ciclo"
+    short_row = _gxtb(5).replace("\n\n  electronic", "\n     6  texto\n  electronic")
+    assert rc.subcalculations(short_row)[0].scf_cycles == 5, "linha com número mas sem as 4 colunas não é ciclo"
+    (table_only,) = rc.subcalculations(_gxtb(3).split("\n\n  electronic")[0])
+    assert not table_only.energies and not table_only.empty, "só os ciclos já é algo lido"
+    no_table = _gxtb(14).replace("  cycle  ", "  ciclo  ")  # cabeçalho irreconhecível: mesmas energias, sem ciclos
+    one_side = rc.compare_runs([("a", _gxtb(14)), ("b", no_table)])
+    assert one_side["veredito"] == rc.DENTRO, "ciclos lidos só de um lado não dão 'iguais'"
+    assert one_side["comparacoes"][0]["subcalculos"][0]["notas"] == ["ciclos do SCF: 14 × não lido"]
+    xtb = "   *** convergence criteria satisfied after 9 iterations ***\n"
+    assert rc.subcalculations(xtb + _gxtb(4))[0].scf_cycles == 9, "frase de convergência do xtb vence a tabela"
+
+
+def test_gxtb_table_reading_does_not_copy_the_rest_of_the_output():
+    """Custos O16: depois do cabeçalho, a leitura anda linha a linha, sem copiar nem quebrar em lista o resto."""
+    text = "  cycle        total energy    energy error   density error\n" + "\n" * 2_000_000 + "     1  a  b  c\n"
+    tracemalloc.start()
+    try:
+        assert rc._gxtb_cycles(text) == 1
+        assert rc._gxtb_cycles(text[:-1]) == 1, "a última linha, sem quebra no fim, também conta inteira"
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 10 * 2**20, peak  # a lista de 2 milhões de linhas passaria de 100 MB
+
+
 def test_reading_is_linear_on_long_lines():
     """Linhas enormes (saída forjada) não podem travar a leitura."""
     junk = ("|" + " " * 50_000) * 4 + "\n" + "Total Energy" + " " * 100_000 + "\n" + "SCF CONVERGED AFTER" + " " * 100_000
     start = time.perf_counter()
     assert rc.subcalculations(junk)[0].empty
+    assert time.perf_counter() - start < 1.0
+    header = "  cycle        total energy    energy error   density error\n"
+    forged = header * 20_000 + ("  1 " + " " * 100_000 + "x\n") * 3 + header + "1 a b c\n" * 50_000
+    start = time.perf_counter()
+    assert rc.subcalculations(forged)[0].scf_cycles == 1
+    for name in ("total energy", "electronic energy"):
+        assert rc.subcalculations(name + " " * 200_000 + "\n")[0].empty
     assert time.perf_counter() - start < 1.0
 
 
@@ -284,20 +355,31 @@ def test_passes_that_do_not_fit_the_time_limit_warn_before_sending():
     queue = sizing.parse_queue_script(PBS + "#PBS -l walltime=02:00:00\n")
     report = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=5, pass_s=1800)
     assert report.ok, "é aviso, não bloqueio"
-    assert report.warnings == ["O limite de tempo do job (2:00:00) não cobre 5 passada(s) de 0:30:00 (total 2:30:00)."]
+    assert report.warnings == ["O limite de tempo do job (2:00:00) não cobre 5 passadas de 0:30:00 (total 2:30:00)."]
+    assert report.lines()[-1] == "  resultado: apto para envio (com aviso)"
     assert report.as_dict()["passadas"] == {"passadas": 5, "tempo_por_passada_s": 1800, "tempo_total_s": 9000,
                                             "limite_s": 7200}
     assert "  passadas: 5 × 0:30:00 = 2:30:00 (limite do job 2:00:00)" in report.lines()
     fits = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=4, pass_s=1800)
     assert fits.warnings == [], "4 × 30 min = 2 h cabe no limite de 2 h"
+    assert fits.lines()[-1] == "  resultado: apto para envio", "sem aviso, sem ressalva"
     no_limit = sizing.evaluate([job], queue=sizing.parse_queue_script(PBS),
                                node_ram_mb=16 * 1024, passes=2, pass_s=60)
     assert no_limit.warnings == ["Script de fila sem limite de tempo legível: não deu para conferir se as 2 "
-                                 "passada(s) cabem no job."]
+                                 "passadas cabem no job."]
     no_queue = sizing.evaluate([job], node_ram_mb=16 * 1024, passes=2, pass_s=60)
-    assert no_queue.warnings == ["Sem script de fila (--fila): não deu para conferir se as 2 passada(s) cabem no job."]
+    assert no_queue.warnings == ["Sem script de fila (--fila): não deu para conferir se as 2 passadas cabem no job."]
     no_time = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=2)
-    assert no_time.warnings == ["2 passada(s) sem o tempo de uma passada: limite de tempo do job não conferido."]
+    assert no_time.warnings == ["Sem o tempo de cada passada (2 passadas): limite de tempo do job não conferido."]
+    # singular: 1 passada
+    one = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=1, pass_s=3 * 3600)
+    assert one.warnings == ["O limite de tempo do job (2:00:00) não cobre 1 passada de 3:00:00 (total 3:00:00)."]
+    one_no_queue = sizing.evaluate([job], node_ram_mb=16 * 1024, passes=1, pass_s=60)
+    assert one_no_queue.warnings == ["Sem script de fila (--fila): não deu para conferir se a 1 passada cabe no job."]
+    one_no_time = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=1)
+    assert one_no_time.warnings == ["Sem o tempo de cada passada (1 passada): limite de tempo do job não conferido."]
+    one_no_time.warnings.append("outro aviso")
+    assert one_no_time.lines()[-1] == "  resultado: apto para envio (com avisos)"
     assert sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024).as_dict()["passadas"] is None
 
 
@@ -309,7 +391,7 @@ def test_cli_envio_checar_with_passes(tmp_path, capsys):
             "--ram-no", "16gb"]
     assert cli_main([*base, "--passadas", "3", "--saida-referencia", str(ref)]) == 0
     out = capsys.readouterr().out
-    assert "AVISO: O limite de tempo do job (1:00:00) não cobre 3 passada(s) de 0:30:00 (total 1:30:00)." in out
+    assert "AVISO: O limite de tempo do job (1:00:00) não cobre 3 passadas de 0:30:00 (total 1:30:00)." in out
     assert cli_main([*base, "--passadas", "2", "--tempo-por-passada", "00:30:00", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
     assert doc["avisos"] == [] and doc["passadas"]["tempo_total_s"] == 3600 and doc["fila"]["tempo_limite_s"] == 3600
