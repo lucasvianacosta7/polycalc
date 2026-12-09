@@ -59,13 +59,26 @@ function releaseForm(d, p, reopen) {
     reason, hint, h("div", { class: "row" }, go));
 }
 
+// Falha num passo intermediário (o resultado principal existe, um passo seguinte falhou): diz quais etapas foram puladas
+// por dependerem desta. Elas rodam quando esta for refeita.
+const STAGE_NAME = { xtb: "xTB", stda: "sTDA", dftb: "DFTB+", dft: "DFT", tddft: "TD-DFT", md: "dinâmica", scan: "varredura" };
+export function skippedText(d) {
+  if (d.rule !== "step_failed") return null;
+  const names = ((d.data && d.data.skipped) || []).map((sid) => STAGE_NAME[sid] || sid);
+  if (!names.length) return "Nenhuma etapa dependia desta: nada foi pulado.";
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names.at(-1)}` : names[0];
+  return names.length > 1 ? `Etapas puladas por dependerem desta: ${list}.` : `Etapa pulada por depender desta: ${list}.`;
+}
+
 function item(d, p, reopen) {
+  const skipped = skippedText(d);
   return h("div", { class: `callout ${d.auto ? "warn" : "fail"}` },
     h("div", { class: "row" }, h("strong", {}, d.title), h("span", { class: "spacer" }),
       h("span", { class: "small" }, d.auto ? "correção automática" : "decisão sua")),
     h("div", { class: "small muted" }, where(d)),
     h("p", { class: "small" }, d.explanation),
     h("pre", { class: "code" }, hidePaths(d.evidence)),
+    skipped ? h("p", { class: "small", "data-skipped": "" }, skipped) : null,
     h("p", { class: "small" }, h("strong", {}, "O que fazer: "), d.fix),
     releaseForm(d, p, reopen),
     manualRefs(d.manual));

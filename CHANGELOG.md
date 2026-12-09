@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Diagnóstico da falha no meio da etapa**: quando a etapa sai com erro depois de gravar o resultado principal (um
+  passo intermediário falhou, por exemplo o IP/EA verticais depois da otimização do xTB, ou o programa foi
+  interrompido no meio de um resultado escrito aos poucos), o `run.sh` grava o aviso `polycalc_step_failed.log` com o
+  código e a ordem das saídas (da mais recente). O diagnóstico, antes "Falha sem assinatura conhecida", agora diz que
+  a etapa parou no meio, mostra a última linha útil da saída e lista as etapas puladas por dependerem dela. Sem correção automática; qualquer regra mais específica da etapa vale
+  antes. Pacotes gerados antes desta versão continuam como antes.
 - **`<nome>.sobre.json` ao lado do CSV e do XLSX** (R7, M7 opção a): cada exportação de dataset grava também as
   linhas da aba `sobre` (data, versão, configuração, avisos e, quando há colunas `_in_window`, a faixa do λmax) num
   JSON, para quem usa só o CSV. Em Dados → Datasets exportados, o link "Sobre (JSON)" aparece ao lado de

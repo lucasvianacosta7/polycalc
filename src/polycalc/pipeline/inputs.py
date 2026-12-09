@@ -644,6 +644,10 @@ STAGE_RESULT = {
     "scan": ("xtbscan.log", "test -e .not_applicable || test -s xtbscan.log"),
 }
 NO_RESULT_LOG = "polycalc_no_result.log"
+# A etapa saiu com erro (que não o 75) depois de gravar o resultado principal: um passo intermediário falhou (ex.: o
+# --vipea depois da otimização do xTB, parado pelo set -e) ou o programa foi interrompido no meio de um resultado escrito
+# aos poucos (md, scan). O diagnóstico tem regra própria para este aviso.
+STEP_FAILED_LOG = "polycalc_step_failed.log"
 
 RUN_HEADER = '''#!/usr/bin/env bash
 # PolyCalc {version} — pacote {uid}
@@ -704,7 +708,8 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
     fi
   done
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
-  rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log"   # avisos da tentativa anterior
+  rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log" \
+    "$ROOT/$mol/$dir/polycalc_step_failed.log"   # avisos da tentativa anterior
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
   local t0 rc=0; t0=$(date +%s)
   hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true  # só registro: sem ele, a etapa roda igual
@@ -721,6 +726,10 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   else
     if [ "$rc" = 75 ]; then  # EX_TEMPFAIL: o programa esperou a vez no computador de cálculo e saiu sem rodar
       echo "POLYCALC_BUSY: computador de cálculo ocupado (código 75); esta etapa não rodou." > "$ROOT/$mol/$dir/polycalc_busy.log"
+    elif [ -n "$check" ] && ( cd "$ROOT/$mol/$dir" && $check ); then  # o resultado principal existe: um passo depois dele falhou
+      echo "POLYCALC_STEP_FAILED: a etapa saiu com erro (código $rc) depois de gravar $want." > "$ROOT/$mol/$dir/polycalc_step_failed.log"
+      # As datas dos arquivos se perdem no .zip: a ordem das saídas (da mais recente) vai no aviso, para o diagnóstico
+      echo "saidas: $(cd "$ROOT/$mol/$dir" && ls -t -- *.err *.out *.log */*.err */*.out 2>/dev/null | grep -v '^polycalc_' | head -n 8 | tr '\\n' ' ')" >> "$ROOT/$mol/$dir/polycalc_step_failed.log"
     fi
     echo "failed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: FALHOU"
   fi
@@ -750,12 +759,10 @@ def _indent_stage(body: str) -> str:
     return "\n".join(lines)
 
 
-def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs: list[str],
-               charges: dict[str, int]) -> str:
+def stage_dependencies(config: dict) -> dict[str, str]:
+    """Pasta de que cada etapa depende (a da geometria de partida): o run.sh pula a etapa quando ela não terminou."""
     st = config["stages"]
-    enabled = [s for s in RUN_ORDER if st[s]["enabled"]]
-    out = [RUN_HEADER.format(uid=uid, version=version, created=created)]
-    deps = {
+    return {
         "xtb": "00_ff",
         "stda": STAGE_DIRS[st["stda"]["params"]["geometry"]],
         "dftb": STAGE_DIRS[st["dftb"]["params"]["geometry"]],
@@ -764,6 +771,14 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
         "md": STAGE_DIRS[st["md"]["params"]["geometry"]],
         "scan": "00_ff",
     }
+
+
+def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs: list[str],
+               charges: dict[str, int]) -> str:
+    st = config["stages"]
+    enabled = [s for s in RUN_ORDER if st[s]["enabled"]]
+    out = [RUN_HEADER.format(uid=uid, version=version, created=created)]
+    deps = stage_dependencies(config)
     for stage in enabled:
         prm = st[stage]["params"]
         if stage == "xtb":
