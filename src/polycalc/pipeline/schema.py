@@ -233,6 +233,11 @@ STAGES: list[dict] = [
               step=0.1, advanced=True, help=H_IMAG_TOL + XTB_IMAG_ONLY),
             p("imag_max_count", "Portão de frequências: imaginárias aceitas", "number", 0, "sugestão", min=0, step=1,
               advanced=True, help=H_IMAG_COUNT + XTB_IMAG_ONLY),
+            p("swap_energy_tol_kcal", "Troca de geometria: tolerância de energia (kcal/mol)", "number", 0.0, "sugestão",
+              min=0, max=100, step=0.01, advanced=True,
+              help="Depois da reotimização, a geometria nova só substitui a anterior com as mesmas ligações, sem torção "
+                   "entre anéis trocando de lado (syn ↔ anti) e com energia até este valor acima da anterior (0: igual "
+                   "ou menor). Se não, fica a anterior e a etapa espera a sua decisão." + XTB_IMAG_ONLY),
             p("quad_centered", "Quadrupolo na geometria centrada", "toggle", True, "sugestão",
               show_if={"method": ["gfn2", "gxtb_tblite"]},
               help="Já vem ligado; não precisa mexer. Não muda geometria, espectro, HOMO, LUMO nem gap: refaz dipolo e "

@@ -279,6 +279,7 @@ if [ "${FAIL_FIRST_OPT:-0}" = 1 ] && [ "$here" = 01_xtb ] && [ ! -e "$FAKE_DIR/f
 fi
 cp "$1" xtbopt.xyz
 echo "   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS ***"
+echo "          | TOTAL ENERGY  -10.0000000000 Eh   |"  # a mesma energia: a troca depois da reotimização passa
 [ "$here" = quad ] && echo "molecular quadrupole (traceless)"
 case " $* " in *" --ohess "*)
   if [ "$here" = hess ] && [ "${HESS_IMAG:-0}" = 1 ]; then

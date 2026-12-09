@@ -100,6 +100,23 @@ histórico de reenvios registra a regra `freq_release`. Não há liberação por
 (`POST /api/pipeline/{uid}/release-geometry` com `mol_dir`, `stage` e `reason`) só aceita a etapa que o portão
 reprovou com os valores lidos (não a que ficou sem frequências).
 
+**Troca de geometria depois da reotimização** (xTB): quando o `--ohess` acha modo imaginário e a segunda hessiana
+(na geometria distorcida) não acha, o `run.sh` reotimiza a partir dela e confere a troca antes de aceitá-la, com um
+script só de biblioteca padrão do Python 3 (`pipeline/swap_guard.py`):
+
+1. mesmas ligações, na mesma ordem de átomos (distância até 1,3 × a soma dos raios covalentes, o fator do RDKit);
+2. cada ligação simples entre dois anéis fica no mesmo quadrante do diedro, syn (|φ| ≤ 90°) ou anti (|φ| > 90°);
+   passar de 170° a −170° não é troca;
+3. a última `TOTAL ENERGY` da saída nova não passa a anterior por mais que `swap_energy_tol_kcal` (kcal/mol,
+   avançado; padrão 0).
+
+O resultado fica em `.polycalc_swap` (`chave=valor`). Se uma conferência falhar (ou não der para conferir, por
+exemplo sem `python3` no computador de cálculo), a geometria anterior volta, a nova fica em `troca_recusada/`, a etapa
+falha com `POLYCALC_SWAP_REJECT` em `polycalc_swap.log` e o diagnóstico oferece a liberação à mão, como acima: liberar
+é seguir com a geometria anterior. Tudo o que roda nela (a própria etapa e as que partem dela) sai marcado como
+provisório: aviso no cálculo, `geometry_provisional` nos metadados e na planilha de proveniência da exportação e
+`geometria_provisoria` no manifesto. A marca some quando a etapa roda de novo e a troca é aceita.
+
 **Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
 do .zip (em `pipelines/retornos/`, dentro da pasta de dados) ou a outra pasta que você indicou. O
 diagnóstico, o "Tentar de novo", a liberação à mão e a árvore, a leitura de arquivo e o download do pacote passam a ler

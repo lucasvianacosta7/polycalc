@@ -124,6 +124,15 @@ RULES: tuple[Rule, ...] = (
          "Abra o cálculo importado: a mensagem que começa com “Portão C” (xTB) ou “Portão D” (DFT) mostra os valores e o "
          "caráter de cada modo. Reenviar sem mudar nada dá o mesmo resultado: faça um novo cálculo partindo de outra "
          "geometria ou, se o seu critério permitir, com outro limite em Avançado.", False, ("xtb", "dft")),
+    # Troca de geometria recusada (pipeline.swap_guard): a etapa voltou para a geometria anterior. Quando o portão também
+    # reprova, vale esta: a decisão pedida é sobre a troca.
+    Rule("swap_reject", "Troca de geometria recusada", "otimizacao",
+         r"POLYCALC_SWAP_REJECT",
+         "Depois da reotimização a partir da geometria distorcida, a geometria nova não passou numa das conferências "
+         "(mesmas ligações, torções entre anéis do mesmo lado, energia final não mais alta que a anterior). Ela não "
+         "substituiu a anterior: a etapa parou na geometria anterior, e a nova ficou na pasta troca_recusada para conferir.",
+         "A linha abaixo diz qual conferência falhou. Reenviar sem mudar nada dá o mesmo resultado. O que rodar na "
+         "geometria anterior sai marcado como provisório até ser refeito numa geometria nova.", False, ("xtb",)),
     # Sem frequências na saída: o programa parou antes. Quando outra regra explica a parada (memória, SCF, SCC), ela vale.
     Rule("freq_missing", "Frequências não gravadas", "otimizacao",
          r"POLYCALC_FREQ_MISSING",
@@ -325,6 +334,10 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
                 elif hit:
                     found.append(_make(rule, sid, mol, f.relative_to(root).as_posix(), hit[0], [sid], hit[1]))
                     hits += 1
+        if any(d.rule == "swap_reject" and d.stage == sid and d.mol_dir == mol for d in found):
+            kept = [d for d in found if not (d.rule == "freq_reject" and d.stage == sid and d.mol_dir == mol)]
+            hits -= len(found) - len(kept)
+            found[:] = kept
         # Os avisos genéricos são consequência: a causa achada por outra regra da etapa decide. Primeiro cede a "falha no
         # meio", depois "frequências não gravadas".
         for generic in ("step_failed", "freq_missing"):

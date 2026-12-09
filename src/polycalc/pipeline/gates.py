@@ -24,6 +24,8 @@ import math
 import re
 from pathlib import Path
 
+from .swap_guard import OLD_DIR, REJECTED_DIR, SWAP_FILE
+
 HIGHEST_ROOT_MIN_EV = 3.4
 EH_TO_EV = 27.211386245988
 SUSPECT_GAP_EH = 0.1
@@ -66,7 +68,8 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     checks["final_gradient_Eh_bohr"] = xtb_final_gradient(main)
     cyc = re.search(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+(\d+)\s+(?:ITERATIONS|CYCLES)", main)
     checks["cycles"] = int(cyc.group(1)) if cyc else None
-    wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))]
+    wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))
+            if OLD_DIR not in p.relative_to(folder).parts]  # cópias da geometria anterior: o tempo já contou
     checks["walltime_s"] = round(sum(w for w in wall if w), 3) if any(wall) else None
     gap = features.get("hl_gap_eV")
     checks["hl_gap_eV"] = gap
@@ -91,6 +94,7 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     checks["hessian"] = hess or None
     if not freq_gate(folder, checks, failures, warnings) and hess == "imaginary":
         failures.append("frequência imaginária depois da reotimização a partir da geometria distorcida")
+    geometry_swap(folder, checks, failures, warnings)
     return {"gate": "C", "passed": not failures, "failures": failures, "warnings": warnings, "checks": checks}
 
 
@@ -189,6 +193,46 @@ def freq_gate(folder: Path, checks: dict, failures: list[str], warnings: list[st
     failures.append(f"{gate['count']} modo(s) imaginário(s) além de {tol} cm⁻¹ ({detail}); esta etapa aceita até "
                     f"{gate['max_count']}. A geometria não seguiu para as etapas seguintes")
     return True
+
+
+def read_geometry_swap(folder: Path) -> dict | None:
+    """``.polycalc_swap``: as três guardas da troca de geometria depois da reotimização (``swap_guard``).
+
+    Pacotes anteriores e etapas sem reotimização não têm o arquivo."""
+    text = _read(folder / SWAP_FILE)
+    if "verdict=" not in text:
+        return None
+    return {k.strip(): v.strip() for k, v in (line.split("=", 1) for line in text.splitlines() if "=" in line)}
+
+
+def rejected_swap(folder: Path) -> str | None:
+    """Por que a troca de geometria desta etapa foi recusada (None quando não houve recusa)."""
+    swap = read_geometry_swap(folder)
+    if swap is None or swap.get("verdict") == "accept":
+        return None
+    return swap.get("failed") or "conferência sem detalhe"
+
+
+def geometry_swap(folder: Path, checks: dict, failures: list[str], warnings: list[str]) -> None:
+    """Troca recusada: a etapa ficou na geometria anterior. Sem liberação à mão, reprova; com ela, segue com aviso, e
+    o que rodou nessa geometria fica provisório até ser refeito na nova (a nova está em ``troca_recusada/``)."""
+    swap = read_geometry_swap(folder)
+    if swap is None:
+        return
+    checks["geometry_swap"] = swap
+    why = rejected_swap(folder)
+    if why is None:
+        return
+    release = read_freq_release(folder)
+    if release is None or not release["reason"]:
+        failures.append(f"troca de geometria recusada ({why}); ficou a geometria anterior, à espera da decisão do "
+                        "pesquisador")
+        return
+    if "freq_release" not in checks:
+        checks["freq_release"] = release
+        warnings.append(f"Geometria anterior liberada à mão. Motivo: {release['reason']}")
+    warnings.append(f"Troca de geometria recusada ({why}). Os resultados na geometria anterior são provisórios até "
+                    f"serem refeitos na nova (em {REJECTED_DIR}/).")
 
 
 def orca_walltime_s(text: str) -> float | None:
