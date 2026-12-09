@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Andamento do TD-DFT** (pedido 2012, item 2): `polycalc estudo andamento-tddft SAIDA.out` lê o Davidson do ORCA 6
+  (TDA, RPA e os dois blocos com tripletos), terminado ou em andamento, e diz se convergiu, não convergiu, foi
+  interrompido ou segue. Em andamento, estima uma faixa de iterações e de tempo que faltam pelos vetores processados
+  em cada iteração (a iteração 0 e a reconstrução do espaço processam mais) e pela queda do resíduo, limitada pelo
+  máximo de iterações; sem tendência de queda, só o mínimo. O tempo é o que o ORCA informa por iteração.
 - **Comparação entre padrões conformacionais** (pedido 2012, item 1b): `polycalc estudo tabela-torcoes --comparar`
   compara cada XYZ com o 1º, torção do esqueleto por torção, e avisa (código 4) quando outra torção além da escolhida
   (`--escolhida`) mudou, ou mais de uma sem ela. Mudou = |Δφ| circular acima do limiar, ou troca de sinal fora da
