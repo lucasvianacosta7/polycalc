@@ -191,7 +191,12 @@ que sai é a cópia extraída do .zip.
   `Cadeia maior a partir de N` troca a base e o número de raízes a partir daquele N. `Modo` também oferece sTDA e
   sTD-DFT sobre o SCF do próprio ORCA.
   **Portões E e F**: carga e multiplicidade lidas do output, SCF estável, gap de Kohn–Sham positivo e diferente de
-  0,1 Eh exato, e raiz mais alta acima de 3,4 eV.
+  0,1 Eh exato, e raiz mais alta acima de 3,4 eV. Saída irrestrita (dois conjuntos de spin, α e β): o gap do portão
+  é o global (menor orbital vazio − maior ocupado entre os dois spins), o de cada spin fica em `ks_gap_alfa_Eh` e
+  `ks_gap_beta_Eh`, e o manifesto marca `orbitais_spin = irrestrito`. O portão reprova uma tabela irrestrita sem o
+  conjunto β (saída cortada), um gap não finito e um gap global negativo; quando só o gap entre spins é negativo (o
+  vazio de um spin abaixo do ocupado do outro, com os dois gaps por spin positivos), a falha diz isso e pede conferir
+  a multiplicidade.
 
 Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
 em `gate_*.json` na pasta da etapa.
@@ -205,7 +210,9 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
 - cálculo: programa e versão (`programa`, `versao_programa`), comando ou input, carga e multiplicidade;
 - execução: máquina, sistema operacional, biblioteca numérica, processos simultâneos, threads por processo, núcleos,
   memória e tempo de parede;
-- resultado: portão, falhas, gradiente, ciclos, tentativas, raízes e raiz mais alta.
+- resultado: portão, falhas, gradiente, ciclos, tentativas, raízes e raiz mais alta, gap de Kohn–Sham
+  (`gap_ks_Eh`; em saída irrestrita, o global entre os dois spins) e o tipo dos orbitais (`orbitais_spin`:
+  `irrestrito` com dois conjuntos de spin, vazio em camada fechada).
 
 O `run.sh` grava a máquina (`.polycalc_host`), o sistema (`.polycalc_os`) e o tempo de parede de cada etapa. Os
 metadados de execução vêm primeiro do cabeçalho da saída do programa (o xTB imprime a máquina e as threads; o ORCA, a

@@ -615,6 +615,4 @@ def run_transitions(s: Session, run_uid: str) -> dict:
         if known is not None:
             st["f"] = known.oscillator_strength if st["f"] is None else st["f"]
             st["wavelength_nm"] = st["wavelength_nm"] or known.wavelength_nm
-    return {"run_uid": run.uid, "module": run.module, "homo_index": parsed["homo"], "states": states,
-            "note": "Peso de cada par = contribuição na função de onda do estado (ORCA: já ao quadrado; sTDA: amplitude²). "
-                    "Rótulos relativos ao HOMO do cálculo."}
+    return {"run_uid": run.uid, "module": run.module, "states": states, **T.homo_and_note(parsed)}

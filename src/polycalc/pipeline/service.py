@@ -1704,7 +1704,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "liberacao_manual_motivo": (checks.get("freq_release") or {}).get("reason"),
                 "geometria_provisoria": provisional_geometry(root, mol_dir, sid, config),
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
-                "gap_ks_Eh": checks.get("ks_gap_Eh"), "scf_estavel": checks.get("scf_stable"),
+                "gap_ks_Eh": checks.get("ks_gap_Eh"), "orbitais_spin": checks.get("orbitais"), "scf_estavel": checks.get("scf_stable"),
                 "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
             })
     out = root / "manifesto_calculos.csv"

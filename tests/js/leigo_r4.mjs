@@ -108,7 +108,7 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap, transitionShares, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares, pairCategory, homoText, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
 const { spectrumChart, SPECTRUM_Y_LABEL } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
@@ -188,6 +188,11 @@ out.reasonOk = warningReasons({ status: "completed", warnings: [], errors: [], r
 out.shares = [transitionShares([{ weight: 0.5 }, { weight: 0.2 }, { weight: 0.1 }]),
   transitionShares([{ weight: 0.7 }, { weight: 0.35 }]), transitionShares([]),
   transitionShares([{ weight: 0.285 }, { weight: 0.285 }, { weight: 0.425 }])];
+// Cálculo irrestrito: o par de cada spin tem a cor do par sem spin; par fora da lista vai para "outros".
+out.pairCats = [{ from: "HOMO", to: "LUMO" }, { from: "HOMO β", to: "LUMO β" }, { from: "HOMO−1 α", to: "LUMO+1 α" },
+  { from: "HOMO−3", to: "LUMO" }, { from: "7", to: "8" }].map(pairCategory);
+out.homoTexts = [homoText({ homo_index: 2 }), homoText({ homo_index: 2, homo_index_beta: 1 }),
+  homoText({ homo_index: 2, homo_index_beta: null })];
 // 7) R5 (menor 1): quando a 1ª permitida é o próprio pico, o cartão diz que coincide (e que nem sempre coincide).
 COINCIDE = true;
 THRESHOLD = 0.02;

@@ -249,9 +249,20 @@ def test_r5_transition_shares_are_weight_times_100_with_the_rest(r4_screen):
     assert sum(rounded["shares"]) + rounded["rest"] == 100          # maiores restos: 28,5 + 28,5 + 42,5 não vira 101 %
 
 
+def test_unrestricted_pairs_keep_the_colour_of_the_pair(r4_screen):
+    """Irrestrito: "HOMO β→LUMO β" pinta como HOMO→LUMO, e não cai em "outros pares" só pelo rótulo do spin."""
+    assert r4_screen["pairCats"] == [0, 0, 3, 4, 4]
+
+
 def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
     """R5 (menor 1): "(não é o pico λmax)" só quando não é; quando a 1ª permitida é o pico, o texto diz que coincide."""
     assert r4_screen["coincide"].startswith("Gap óptico3,10 eV")
     assert "aqui coincide com o pico λmax, mas nem sempre coincide" in r4_screen["coincide"]
     assert "não é o pico" not in r4_screen["coincide"]
     assert "1º estado com f ≥ 0,02" in r4_screen["coincide"]   # Censor (#55 r1): o corte vem do espectro (aqui 0,02)
+
+
+def test_unrestricted_transition_note_shows_the_homo_of_each_spin(r4_screen):
+    """Venustas (#84 r1): irrestrito mostra o HOMO α e o β; sem o β lido, um traço; restrito segue com um HOMO só."""
+    assert r4_screen["homoTexts"] == ["HOMO = orbital 2.", "HOMO α = orbital 2, HOMO β = orbital 1.",
+                                      "HOMO α = orbital 2, HOMO β = orbital —."]
