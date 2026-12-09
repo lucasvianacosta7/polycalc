@@ -169,6 +169,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- Comparador: contador de job, de ciclo de otimização ou de ciclos do SCF com mais de 9 algarismos é ignorado, em vez
+  de derrubar o comando (Custos O19). `comparar-execucoes` só lê arquivos: não cria a pasta `--home` nem o banco.
+- Tempo do xtb na importação: o teto de 9 algarismos vale também nas horas e nos minutos (teste novo).
 - Comparador: lê o número de ciclos do SCC do g-xTB (tabela `cycle  total energy  energy error  density error`); o
   estado de convergência desse SCC fica "sem registro" (a tela só o mostra quando o outro lado tem estado). Ciclos
   lidos numa saída e não na outra entram na nota ("14 × não lido") e o resultado fica `dentro dos limites`, não

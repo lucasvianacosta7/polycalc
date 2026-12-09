@@ -383,16 +383,23 @@ def _study_row(p: Any) -> dict:
 # Comandos
 # --------------------------------------------------------------------------- #
 
+# Comandos que só leem arquivos: não criam a pasta --home nem abrem o banco
+_SEM_BANCO = frozenset({"comparar-execucoes"})
+
+
 def run(args: argparse.Namespace) -> int:
     from .config import load_settings
     from .db import Database
     from .db.migrate import MigrationError, ensure_schema
     from .services.errors import ServiceError
 
-    settings = load_settings(Path(args.home) if args.home else None)
+    settings: Any = None
+    db: Any = None
     try:
-        db = Database(settings.db_url)
-        ensure_schema(settings, db.engine)
+        if args.estudo_command not in _SEM_BANCO:
+            settings = load_settings(Path(args.home) if args.home else None)
+            db = Database(settings.db_url)
+            ensure_schema(settings, db.engine)
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
                    "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio,

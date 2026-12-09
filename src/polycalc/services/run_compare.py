@@ -33,8 +33,9 @@ _RANK = {IGUAIS: 0, DENTRO: 1, DIFERENTES: 2}
 CONVERGED = "convergiu"
 NOT_CONVERGED = "não convergiu"
 
-_JOB = re.compile(r"JOB NUMBER[ \t]+(\d+)")
-_CYCLE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE[ \t]+(\d+)")
+# Contadores com no máximo 9 algarismos (Custos O19): número forjado gigante não vira marca nem derruba o int()
+_JOB = re.compile(r"JOB NUMBER[ \t]+(\d{1,9})(?!\d)")
+_CYCLE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE[ \t]+(\d{1,9})(?!\d)")
 _ENERGIES = (
     ("SCF (Total Energy)", re.compile(r"^[ \t]*Total Energy[ \t]*:[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)),
     ("E(tot) do TD-DFT", re.compile(r"^[ \t]*E\(tot\)[ \t]*=[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)),
@@ -46,13 +47,13 @@ _ENERGIES = (
     ("total energy (g-xTB)", re.compile(r"^[ \t]*total energy[ \t]*(?:[:=][ \t]*)?(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)),
 )
 # SCF do ORCA e SCC do xtb
-_SCF_OK = re.compile(r"SCF CONVERGED AFTER[ \t]+(\d+)[ \t]+CYCLES|convergence criteria satisfied after[ \t]+(\d+)[ \t]+"
-                     r"iterations")
+_SCF_OK = re.compile(r"SCF CONVERGED AFTER[ \t]+(\d{1,9})[ \t]+CYCLES|convergence criteria satisfied after[ \t]+(\d{1,9})"
+                     r"[ \t]+iterations")
 _SCF_FAIL = re.compile(r"SCF NOT CONVERGED|convergence criteria cannot be satisfied|"
                        r"Self consistent charge iterator did not converge|SCC (?:is )?not converged")
 # g-xTB: cabeçalho da tabela do SCC e cada linha "ciclo  energia  erro  erro"
 _GXTB_TABLE = re.compile(r"^[ \t]*cycle[ \t]+total energy[ \t]+energy error[ \t]+density error[ \t]*$", re.MULTILINE)
-_GXTB_ROW = re.compile(r"[ \t]*(\d+)[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]*")
+_GXTB_ROW = re.compile(r"[ \t]*(\d{1,9})[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]*")
 _OPT_OK = re.compile(r"THE OPTIMIZATION HAS CONVERGED|GEOMETRY OPTIMIZATION CONVERGED")
 _OPT_FAIL = re.compile(r"optimization did not converge|FAILED TO CONVERGE GEOMETRY OPTIMIZATION", re.IGNORECASE)
 
