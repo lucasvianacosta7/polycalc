@@ -240,6 +240,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- **Formato de `diedros_finais` no `manifesto_calculos.csv`** (pedido 2012, item 1a): antes, só o ângulo das junções
+  na pré-otimização; agora, todas as torções entre anéis do esqueleto no formato `a-b-c-d:φ` (átomos na base 1, φ com
+  sinal, separadas por `;`), depois de cada otimização. Quem lê manifestos antigos deve tratar os dois formatos.
+  `padrao_conformacional` fica vazio quando nenhum diedro foi pedido.
 - **`polycalc estudo importar-saidas` sai com código 3 quando há pendência**: etapa interrompida por sinal, etapa sem
   arquivo de resultado ou `run.sh` interrompido. Antes saía com 0 nesses casos. O texto ganha a linha `PENDENTE:` (com
   o que fazer) e o `--json` ganha `interrompidas`, `sem_resultado` e `pacote_interrompido` (texto ou `null`).

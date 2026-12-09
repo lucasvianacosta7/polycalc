@@ -327,16 +327,18 @@ def project_status(s: Session, project: Project) -> dict[str, dict]:
             continue
         state = ("running" if pipe.status in PIPELINE_ACTIVE else "ready" if pipe.status == PIPELINE_PACKAGE_READY
                  else "done" if pipe.status in PIPELINE_DONE else "failed" if pipe.status == "failed" else "none")
-        running = sorted({(sid, _n_of(mol)) for mol, stages in (pipe.stage_status or {}).items()
-                          for sid, st in (stages or {}).items() if st == "running"}, key=lambda x: (x[1] or 0, x[0]))
+        running = sorted({(sid, *_n_of(mol)) for mol, stages in (pipe.stage_status or {}).items()
+                          for sid, st in (stages or {}).items() if st == "running"},
+                         key=lambda x: (x[1] or 0, x[2] or "", x[0]))
         out[name] = {"polymer": name, "state": state, "pipeline_uid": pipe.uid,
-                     "running": [{"stage": sid, "n_units": n} for sid, n in running]}
+                     "running": [{"stage": sid, "n_units": n, "pattern": pat} for sid, n, pat in running]}
     return out
 
 
-def _n_of(mol_dir: str) -> int | None:
-    m = re.search(r"_N(\d+)$", mol_dir or "")
-    return int(m.group(1)) if m else None
+def _n_of(mol_dir: str) -> tuple[int | None, str | None]:
+    """N e padrão conformacional da pasta (``<nome>_N<n>`` ou ``<nome>_N<n>_anti|syn``)."""
+    m = re.search(r"_N(\d+)(?:_(anti|syn))?$", mol_dir or "")
+    return (int(m.group(1)), m.group(2)) if m else (None, None)
 
 
 def overview(records: list[dict], exp_summary: dict, status: dict[str, dict] | None = None) -> dict:

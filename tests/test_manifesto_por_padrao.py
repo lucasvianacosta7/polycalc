@@ -61,6 +61,8 @@ def test_padrao_da_pasta_so_num_pacote_com_os_dois():
     one = validate_config(single)[0]
     assert CP.requested(one) == () and CP.dir_pattern("X_N2_syn", one) is None
     assert CP.pattern_label("Tio_N2", one) == "syn"   # um padrão só: o diedro pedido, para a linha dizer qual foi
+    assert CP.pattern_label("Tio_N2", validate_config(_config([1, 2], dihedral="tabela"))[0]) == "tabela"
+    assert CP.pattern_label("Tio_N2", validate_config(_config([1, 2], dihedral="none"))[0]) is None   # nada pedido
     whole = validate_config(_config([1, 2], builder="whole"))[0]
     assert CP.requested(whole) == () and CP.pattern_label("Tio_N2", whole) is None
     off = validate_config(_config([1, 2], ff=False))[0]
@@ -70,19 +72,20 @@ def test_padrao_da_pasta_so_num_pacote_com_os_dois():
 def test_padrao_sem_geometria_em_nenhum_n_e_listado():
     full = validate_config(_config([1, 2, 3]))[0]
     dirs = ["Tio_N1", "Tio_N2_anti", "Tio_N2_syn", "Tio_N3_anti", "Tio_N3_syn"]
-    assert CP.without_tasks(dirs, dirs, full) == []
-    assert CP.without_tasks(dirs, ["Tio_N1", "Tio_N3_anti", "Tio_N2_syn"], full) == []
-    assert CP.without_tasks(dirs, ["Tio_N1", "Tio_N2_anti", "Tio_N3_anti"], full) == ["syn"]
-    assert CP.without_tasks(dirs, ["Tio_N1"], full) == ["anti", "syn"]
-    assert CP.without_tasks(["Tio_N1"], ["Tio_N1"], full) == ["anti", "syn"]
+    assert CP.without_tasks(dirs, full) == []
+    assert CP.without_tasks(["Tio_N1", "Tio_N3_anti", "Tio_N2_syn"], full) == []
+    assert CP.without_tasks(["Tio_N1", "Tio_N2_anti", "Tio_N3_anti"], full) == ["syn"]
+    assert CP.without_tasks(["Tio_N1"], full) == ["anti", "syn"]
+    assert CP.without_tasks([], full) == ["anti", "syn"]
 
 
 def test_opcao_aparece_na_tela_e_recusa_so_n_1():
     ff = next(s for s in STAGES if s["id"] == "ff")
     option = next(o for o in next(p for p in ff["params"] if p["key"] == "dihedral")["options"] if o["value"] == CP.BOTH)
-    assert "uma pasta por padrão" in option["note"]
+    assert "uma pasta por padrão" in option["note"] and "N = 1" in option["note"] and "pasta só" in option["note"]
     _, errors, _ = validate_config(_config([1]))
-    assert any("precisam de algum N a partir de 2" in e for e in errors)
+    assert any("precisam de algum N a partir de 2" in e and "Inclua um N a partir de 2 ou escolha anti ou syn" in e
+               for e in errors)
     assert not validate_config(_config([1, 2]))[1]
     assert not validate_config(_config([1], dihedral="anti"))[1]   # um padrão só com N = 1 segue como antes
 
@@ -100,6 +103,24 @@ def _tertiofeno(phi1: float, phi2: float) -> bytes:
     first, second = [tuple(t["atomos"]) for t in T.inter_ring_torsions(geo) if t["parte"] == "esqueleto"]
     coords, _ = T.rotate_dihedrals(geo, [T.Request(first, phi1), T.Request(second, phi2)])
     return T.write_xyz(geo.symbols, coords, "sintetica").encode()
+
+
+def test_torcao_de_anel_lateral_fica_fora():
+    """Um fenil pendurado no anel do meio: a torção dele é entre anéis, mas não é do esqueleto, e não entra."""
+    mol = Chem.AddHs(Chem.MolFromSmiles("c1ccc(s1)-c1cc(-c2ccccc2)c(s1)-c1cccs1"))
+    assert AllChem.EmbedMolecule(mol, randomSeed=7) == 0
+    conf = mol.GetConformer()
+    rows = [f"{a.GetSymbol()} {conf.GetAtomPosition(i).x:.6f} {conf.GetAtomPosition(i).y:.6f} "
+            f"{conf.GetAtomPosition(i).z:.6f}" for i, a in enumerate(mol.GetAtoms())]
+    xyz = ("\n".join([str(mol.GetNumAtoms()), "sintetica", *rows]) + "\n").encode()
+    every = T.inter_ring_torsions(T.read_xyz(xyz), include_lateral=True)
+    lateral = [T.label(t["atomos"], 1) for t in every if t["parte"] == "lateral"]
+    skeleton = [T.label(t["atomos"], 1) for t in every if t["parte"] == "esqueleto"]
+    assert len(lateral) == 1 and len(skeleton) == 2
+    text = CP.signed_torsions(xyz)
+    assert text is not None and [p.split(":")[0] for p in text.split(";")] == skeleton
+    ref = CP.reference(xyz)
+    assert ref is not None and len(ref.torsions) == 2 and CP.signed_torsions(ref) == text   # lida uma vez, igual
 
 
 def test_todas_as_torcoes_entre_aneis_saem_com_sinal_e_atomos_na_base_1():
@@ -237,6 +258,7 @@ def test_padrao_sem_nenhuma_geometria_trava_o_pacote(lab, monkeypatch):
         text = " ".join(stored.errors or [])
     assert "O padrão syn ficou sem nenhuma geometria de partida" in text and "Nada foi gravado" in text
     assert "TioSemSyn_N2_syn: geometria sintética recusada" in text
+    assert text.rstrip().endswith("Troque a semente aleatória da pré-otimização ou escolha só o outro padrão.")
     assert not (settings.home / "pipelines" / pipe["uid"]).exists()
 
 
@@ -269,3 +291,118 @@ def test_pacote_de_um_padrao_continua_com_os_nomes_de_antes(lab):
         runs = list(s.scalars(select(CalculationRun).where(CalculationRun.module == "ff")))
         assert not any("padrão" in (r.protocol_signature or "") for r in runs)
         assert not any("conformer_pattern" in (r.parameters or {}) for r in runs)
+
+
+# --------------------------------------------------------------------------- otimização, alerta da série e andamento
+
+
+def _write_xtb(pkg: Path, dirs, change=None) -> None:
+    """Saídas de xTB escritas aqui; ``change(pasta, xyz)`` devolve a geometria "otimizada" (sem ele, a de partida)."""
+    for d in dirs:
+        xtb = pkg / d / "01_xtb"
+        start = (pkg / d / "00_ff" / "geom.xyz").read_text(encoding="utf-8")
+        (xtb / "xtbopt.xyz").write_text(change(d, start) if change else start, encoding="utf-8")
+        (xtb / "xtb.out").write_text(_xtb_out(-10.0, 4.0), encoding="utf-8")
+        (xtb / ".polycalc_status").write_text("completed\n", encoding="utf-8")
+
+
+def test_diedros_finais_medem_a_torcao_que_a_otimizacao_girou(lab):
+    """Censor r1, item 2: a geometria otimizada gira a torção; o manifesto mede a nova, com sinal, nas mesmas posições."""
+    db, settings, _ = lab
+    pipe = _start(lab, [1, 2], name="TioGiro")
+    with db.session() as s:
+        stored = P.get_pipeline(s, pipe["uid"])
+        dirs = dict(stored.molecule_dirs)
+    pkg = Path(stored.package_dir)
+
+    def rotate(d: str, start: str) -> str:
+        if d != "TioGiro_N2_anti":
+            return start
+        geo = T.read_xyz(start.encode())
+        (atoms,) = [tuple(t["atomos"]) for t in T.inter_ring_torsions(geo) if t["parte"] == "esqueleto"]
+        coords, _ = T.rotate_dihedrals(geo, [T.Request(atoms, -100.0)])
+        return T.write_xyz(geo.symbols, coords, "girada")
+
+    _write_xtb(pkg, dirs, rotate)
+    P.import_results(db, settings, pipe["uid"], pkg, announce=False)
+    with open(pkg / "manifesto_calculos.csv", encoding="utf-8") as fh:
+        rows = {(r["etapa"], r["n"], r["padrao_conformacional"]): r for r in csv.DictReader(fh)}
+    turned = rows[("xtb", "2", "anti")]
+    (start,) = turned["diedros_partida"].split(";")
+    assert abs(float(start.split(":")[1])) > 90                                  # partida anti
+    assert turned["diedros_finais"] == f"{start.split(':')[0]}:-100.00"         # mesmos átomos, ângulo novo com sinal
+    assert rows[("ff", "2", "anti")]["diedros_finais"] == turned["diedros_partida"]
+    kept = rows[("xtb", "2", "syn")]
+    assert kept["diedros_finais"] == kept["diedros_partida"]
+
+
+def test_alerta_de_ligacao_da_serie_fica_no_padrao_que_desviou(lab, monkeypatch):
+    """Censor r1, item 3: só a série syn tem ligação intra-anel discrepante; N = 1 entra nas duas comparações."""
+    from polycalc.chem import geometry_check as GC
+    from polycalc.services import set_labels
+
+    db, settings, _ = lab
+    pipe = _start(lab, [1, 2, 3], name="TioLig")
+    with db.session() as s:
+        stored = P.get_pipeline(s, pipe["uid"])
+        dirs = dict(stored.molecule_dirs)
+    pkg = Path(stored.package_dir)
+    smiles = {o["dir"]: o["smiles"] for o in json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))["oligomers"]}
+
+    def stretch(d: str, start: str) -> str:
+        if d != "TioLig_N3_syn":
+            return start
+        geo = T.read_xyz(start.encode())
+        bond = next(b for b in GC.check_optimized_geometry(start, smiles[d])["ring_bonds"] if b["elements"] == ["C", "C"])
+        u, v = bond["atoms"]
+        coords = geo.coords.copy()
+        step = coords[v] - coords[u]
+        coords[v] += 0.09 * step / float((step ** 2).sum() ** 0.5)
+        return T.write_xyz(geo.symbols, coords, "esticada")
+
+    series: list[list[str]] = []
+    real = GC.compare_series_ring_bonds
+
+    def spy(items, **kwargs):
+        series.append(sorted(it["label"] for it in items))
+        return real(items, **kwargs)
+
+    monkeypatch.setattr(GC, "compare_series_ring_bonds", spy)
+    _write_xtb(pkg, dirs, stretch)
+    imported = P.import_results(db, settings, pipe["uid"], pkg, announce=False)
+    assert sorted(series) == [["TioLig_N1", "TioLig_N2_anti", "TioLig_N3_anti"],
+                              ["TioLig_N1", "TioLig_N2_syn", "TioLig_N3_syn"]]
+    alerts = imported["neighbor_bond_deltas"]
+    assert alerts and all(a["conformer_pattern"] == "syn" and a["suspect_label"] == "TioLig_N3_syn" for a in alerts)
+    with db.session() as s:
+        pipe_row = P.get_pipeline(s, pipe["uid"])
+        assert any(w.startswith("xtb (syn): ") for w in pipe_row.warnings)
+        assert not any(w.startswith("xtb (anti): ") for w in pipe_row.warnings)
+        runs = list(s.scalars(select(CalculationRun).where(CalculationRun.module == "xtb")))
+        marked = [r for r in runs if set_labels.KEY in (r.run_metadata or {})]
+        assert [r.parameters.get("conformer_pattern") for r in marked] == ["syn"]
+        assert marked[0].oligomer.n_units == 3
+        assert [e["rotulo"] for e in marked[0].run_metadata[set_labels.KEY]] == [
+            f"{P.SERIES_BOND_LABEL}, etapa xtb (syn)"]
+
+
+def test_andamento_diz_n_e_padrao_de_cada_pasta(lab):
+    """Censor r1, item 1: a etapa rodando sai com o N e o padrão da pasta, em ordem de N e depois de padrão."""
+    from polycalc.db import Project
+
+    db, _, project_uid = lab
+    pipe = _start(lab, [1, 2, 3], name="TioAnda")
+    with db.session() as s:
+        stored = P.get_pipeline(s, pipe["uid"])
+        stored.status = "running"
+        stored.stage_status = {"TioAnda_N1": {"xtb": "completed"}, "TioAnda_N3_syn": {"xtb": "running"},
+                               "TioAnda_N2_syn": {"xtb": "running"}, "TioAnda_N2_anti": {"xtb": "running"},
+                               "TioAnda_N3_anti": {"xtb": "pending"}}
+    with db.session() as s:
+        project = s.scalars(select(Project).where(Project.uid == project_uid)).one()
+        status = A.project_status(s, project)["TioAnda"]
+    assert status["state"] == "running"
+    assert status["running"] == [{"stage": "xtb", "n_units": 2, "pattern": "anti"},
+                                 {"stage": "xtb", "n_units": 2, "pattern": "syn"},
+                                 {"stage": "xtb", "n_units": 3, "pattern": "syn"}]
+    assert A._n_of("TioAnda_N1") == (1, None) and A._n_of("sem_numero") == (None, None)

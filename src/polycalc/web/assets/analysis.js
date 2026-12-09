@@ -859,7 +859,7 @@ export function coverageStrip(ov) {
   const names = (xs) => andList(xs.map((x) => x.polymer));
   const byStages = new Map();
   for (const x of running) {
-    const stages = x.running.map((r) => `${STAGE_NAME[r.stage] || r.stage}${r.n_units ? `, N = ${r.n_units}` : ""}`).join("; ");
+    const stages = x.running.map((r) => `${STAGE_NAME[r.stage] || r.stage}${r.n_units ? `, N = ${r.n_units}${r.pattern ? ` · ${r.pattern}` : ""}` : ""}`).join("; ");
     byStages.set(stages, [...(byStages.get(stages) || []), x]);
   }
   const parts = [`${done.length} de ${status.length} polímeros concluídos`];

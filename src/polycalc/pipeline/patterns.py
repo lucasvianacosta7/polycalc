@@ -14,7 +14,10 @@ de partida (``00_ff/geom.xyz``) e, nas mesmas quatro posições, depois de cada 
 from __future__ import annotations
 
 import re
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable, NamedTuple
+
+if TYPE_CHECKING:
+    from ..chem.torsions import Geometry
 
 BOTH = "anti+syn"
 PATTERNS = ("anti", "syn")
@@ -53,41 +56,58 @@ def dir_pattern(mol_dir: str, config: dict) -> str | None:
 
 def pattern_label(mol_dir: str, config: dict) -> str | None:
     """O que vai na coluna ``padrao_conformacional``: o padrão da pasta; num pacote de um padrão só, o diedro pedido
-    na construção por unidades; vazio sem construção por unidades ou em N = 1 de um pacote com os dois."""
+    na construção por unidades (``anti``, ``syn`` ou ``tabela``); vazio sem diedro pedido (``none``), sem construção
+    por unidades ou em N = 1 de um pacote com os dois."""
     if requested(config):
         return dir_pattern(mol_dir, config)
     enabled, prm = _ff(config)
-    return (prm.get("dihedral") or "none") if enabled and prm.get("builder") == "units" else None
+    dihedral = prm.get("dihedral")
+    return dihedral if enabled and prm.get("builder") == "units" and dihedral and dihedral != "none" else None
 
 
-def without_tasks(dirs: Iterable[str], built: Iterable[str], config: dict) -> list[str]:
+def without_tasks(built: Iterable[str], config: dict) -> list[str]:
     """Padrões pedidos sem nenhuma pasta com geometria de partida (``built``: as pastas que deram certo)."""
-    patterns = requested(config)
     ok = {dir_pattern(d, config) for d in built}
-    present = {dir_pattern(d, config) for d in dirs}
-    return [p for p in patterns if p not in ok or p not in present]
+    return [p for p in requested(config) if p not in ok]
 
 
-def signed_torsions(start: bytes, final: bytes | None = None) -> str | None:
+class Reference(NamedTuple):
+    """Geometria de partida lida uma vez e as quatro posições de cada torção entre anéis do esqueleto (base 0)."""
+
+    geometry: Geometry
+    torsions: tuple[tuple[int, int, int, int], ...]
+
+
+def reference(start: bytes) -> Reference | None:
+    """A partida de uma pasta, para medir as torções nela e em cada geometria otimizada sem relê-la; ``None`` se não
+    puder ser lida ou sem torção entre anéis do esqueleto."""
+    from ..chem import torsions as T
+
+    try:
+        geo = T.read_xyz(start)
+        atoms = tuple((int(a), int(b), int(c), int(d)) for t in T.inter_ring_torsions(geo)
+                      if t["parte"] == "esqueleto" for a, b, c, d in [t["atomos"]])
+    except T.TorsionError:
+        return None
+    return Reference(geo, atoms) if atoms else None
+
+
+def signed_torsions(start: bytes | Reference, final: bytes | None = None) -> str | None:
     """Torções entre anéis do esqueleto da geometria de partida, ``a-b-c-d:φ`` (base 1, φ com sinal, duas casas),
     separadas por ``;``. Com ``final``, as mesmas quatro posições medidas nela. ``None`` se alguma geometria não puder
     ser lida, se as duas não tiverem os mesmos elementos na mesma ordem, ou sem torção entre anéis."""
     from ..chem import torsions as T
 
+    ref = reference(start) if isinstance(start, bytes) else start
+    if ref is None:
+        return None
     try:
-        ref = T.read_xyz(start)
-        geo = T.read_xyz(final) if final is not None else ref
-        if list(geo.symbols) != list(ref.symbols):
+        geo = T.read_xyz(final) if final is not None else ref.geometry
+        if list(geo.symbols) != list(ref.geometry.symbols):
             return None
-        parts = []
-        for t in T.inter_ring_torsions(ref):
-            if t["parte"] != "esqueleto":
-                continue
-            atoms = tuple(int(i) for i in t["atomos"])
-            parts.append(f"{T.label(atoms, 1)}:{_signed(T.measure(geo.coords, atoms))}")
+        return ";".join(f"{T.label(atoms, 1)}:{_signed(T.measure(geo.coords, atoms))}" for atoms in ref.torsions)
     except T.TorsionError:
         return None
-    return ";".join(parts) or None
 
 
 def _signed(phi: float) -> str:

@@ -743,7 +743,7 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
             if dirty and can_save:
                 to_save.append(entry)
         # Nenhum padrão pedido sai com zero cálculos: se um deles falhou em todos os N, nada é gravado.
-        empty = CP.without_tasks(olig, [d for d, g in geometries.items() if not isinstance(g, GeometryError)], config)
+        empty = CP.without_tasks([d for d, g in geometries.items() if not isinstance(g, GeometryError)], config)
         if empty:
             failures = "; ".join(f"{d}: {geometries[d]}" for d in olig
                                  if CP.dir_pattern(d, config) in empty and isinstance(geometries.get(d), GeometryError))
@@ -751,7 +751,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                      else f"Os padrões {' e '.join(empty)} ficaram")
             raise ServiceError(f"{which} sem nenhuma geometria de partida, e o pacote sairia sem cálculo "
                                f"{'desse padrão' if len(empty) == 1 else 'desses padrões'}. Nada foi gravado. "
-                               f"Falhas: {failures or 'nenhuma pasta desse padrão'}.", code="PATTERN_WITHOUT_TASKS")
+                               f"Falhas: {failures or 'nenhuma pasta desse padrão'}. Troque a semente aleatória da pré-otimização"
+                               f"{' ou escolha só o outro padrão' if len(empty) == 1 else ''}.",
+                               code="PATTERN_WITHOUT_TASKS")
         for entry in to_save:
             try:
                 G.save_entry(settings.home, project_uid, entry)
@@ -1789,7 +1791,8 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
     for mol_dir in dirs:
         info = olig.get(mol_dir, {})
         start = _safe_read_within(root, root / mol_dir / inputs.STAGE_DIRS["ff"] / "geom.xyz", _MAX_GEOM_BYTES)
-        start_torsions = CP.signed_torsions(start.encode()) if start else None
+        ref = CP.reference(start.encode()) if start else None   # a partida é lida uma vez por pasta
+        start_torsions = CP.signed_torsions(ref) if ref else None
         for sid in ("ff", *EXEC_STAGES):
             if sid != "ff" and not config["stages"].get(sid, {}).get("enabled"):
                 continue
@@ -1847,7 +1850,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "funcao_de_onda": checks.get("wavefunction"), **stability_columns(checks.get("scf_stability")),
                 "conectividade_ok": checks.get("connectivity_preserved"),
                 "padrao_conformacional": CP.pattern_label(mol_dir, config), "diedros_partida": start_torsions,
-                "diedros_finais": _final_torsions(root, folder, sid, start, start_torsions),
+                "diedros_finais": _final_torsions(root, folder, sid, ref, start_torsions),
                 # o próprio arquivo declara a base dos átomos: lido na base 0, cada diedro sairia errado
                 "base_indices_diedros": 1 if start_torsions else None,
             })
@@ -1860,14 +1863,15 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
     return out
 
 
-def _final_torsions(root: Path, folder: Path, sid: str, start: str | None, start_torsions: str | None) -> str | None:
+def _final_torsions(root: Path, folder: Path, sid: str, ref: CP.Reference | None,
+                    start_torsions: str | None) -> str | None:
     """Torções entre anéis com sinal depois da otimização da etapa, nas posições da geometria de partida: a própria
     ``00_ff/geom.xyz`` na pré-otimização, a geometria otimizada no xTB e no DFT; vazio nas outras etapas."""
     if sid == "ff":
         return start_torsions
     fname = _OPT_GEOM_FILES.get(sid)
-    final = _safe_read_within(root, folder / fname, _MAX_GEOM_BYTES) if fname and start else None
-    return CP.signed_torsions(cast(str, start).encode(), final.encode()) if final else None
+    final = _safe_read_within(root, folder / fname, _MAX_GEOM_BYTES) if fname and ref else None
+    return CP.signed_torsions(ref, final.encode()) if ref and final else None
 
 
 PARTIAL_NOT_FETCHED = "(e não consegui baixar os resultados parciais)"

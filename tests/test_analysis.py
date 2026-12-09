@@ -318,7 +318,7 @@ def test_ux2_only_quantum_modules_reach_the_charts(client, lab_1b):
     assert ov["default_n"] == 1 and ov["coverage"]["1"]["spectra_polymers"] == ["P3HT"]
     assert ov["pending"] == ["D18"]
     d18 = next(x for x in ov["status"] if x["polymer"] == "D18")
-    assert d18["state"] == "running" and d18["running"] == [{"stage": "tddft", "n_units": 1}]
+    assert d18["state"] == "running" and d18["running"] == [{"stage": "tddft", "n_units": 1, "pattern": None}]
     lv = client.get(f"/api/projects/{lab_1b}/analysis/levels?n_units=1").json()
     assert [p["polymer"] for p in lv["polymers"]] == ["P3HT", "PTQ10"]
     assert lv["missing"] == [{"polymer": "D18", "reason": "running"}]
