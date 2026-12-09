@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Mapa de fragmentos de um oligômero** (`polycalc estudo mapa-fragmentos` e `conferir-mapa-aneis`): diz que átomos
+  de um XYZ pronto pertencem a cada unidade repetitiva. Regra oficial (elo-ponte): cortes nas pontes do grafo que
+  separam unidades inteiras, cada pedaço conferido contra o grafo da unidade de referência (`[*:1]`/`[*:2]`); a
+  unidade que não casa é recusada. Caminho alternativo por sistemas de anéis, só com uma conferência registrada
+  (JSON com SHA-256) que concordou com o mapa oficial num XYZ em que os dois saem. O mapa grava a regra, o SHA-256 do
+  XYZ e o do próprio mapa e, no caminho alternativo, a conferência usada.
 - **Torções de um XYZ pronto** (`polycalc estudo girar-diedros` e `tabela-torcoes`): gira diedros escolhidos de um
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,

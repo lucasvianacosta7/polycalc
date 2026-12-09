@@ -12,6 +12,8 @@
     polycalc estudo comparar-execucoes a.out b.out [c.out …] [--entrada a.inp --entrada b.inp]  # repetibilidade
     polycalc estudo girar-diedros ENTRADA.xyz --base 1 --diedro a,b,c,d=GRAUS --saida SAIDA.xyz  # XYZ pronto
     polycalc estudo tabela-torcoes a.xyz [b.xyz …] --base 1 [--saida tabela.csv]  # torções entre anéis
+    polycalc estudo mapa-fragmentos o.xyz --unidade SMILES --base 1 --saida mapa.json [--por-aneis --conferencia C]
+    polycalc estudo conferir-mapa-aneis o.xyz --unidade SMILES --base 1 --saida conf.json  # antes de --por-aneis
 
 Tudo reaproveita os serviços da interface (importação de CSV, lote do pipeline em modo pacote, importação de
 resultados e datasets). Nada aqui pede senha, conecta a cluster ou roda cálculo: o pacote é gerado para rodar
@@ -312,6 +314,41 @@ def add_parser(sub: Any) -> None:
                        help="inclui as torções de anéis pendurados fora do esqueleto (parte = lateral)")
     json_flag(tor_p)
 
+    unidade_help = "unidade repetitiva de referência, com [*:1] e [*:2] (ex.: [*:1]c1ccc([*:2])s1)"
+    map_p = est_sub.add_parser(
+        "mapa-fragmentos", help="mapa de fragmentos de um oligômero (XYZ pronto): os átomos de cada unidade",
+        description="Corta o XYZ nas pontes do grafo que separam unidades inteiras (k unidades + 1 H da ponta) e "
+                    "confere que cada pedaço tem o grafo da unidade de referência (regra oficial, elo-ponte). Se a "
+                    "unidade não casa, recusa; com --por-aneis e uma conferência que concordou, usa os sistemas de "
+                    "anéis (k por unidade, no sentido que repete a assinatura conferida). Grava MAPA.json com a "
+                    "regra, o SHA-256 da entrada e do mapa e, no caminho por anéis, a conferência usada. Só lê e "
+                    "grava arquivos: não abre o banco.")
+    map_p.add_argument("entrada", help="XYZ do oligômero (pontas com H)")
+    map_p.add_argument("--unidade", required=True, help=unidade_help)
+    map_p.add_argument("--base", type=int, choices=[0, 1], required=True, help="base dos índices escritos no mapa")
+    map_p.add_argument("--saida", required=True, help="mapa a gravar (JSON)")
+    map_p.add_argument("--por-aneis", action="store_true", dest="por_aneis",
+                       help="se a unidade não casar, usa o caminho por sistemas de anéis (pede --conferencia)")
+    map_p.add_argument("--conferencia", default=None, metavar="CONF.json",
+                       help="conferência gravada por conferir-mapa-aneis que concordou, com a mesma unidade")
+    map_p.add_argument("--sobrescrever", action="store_true", help="substitui o mapa se já existir")
+    json_flag(map_p)
+
+    conf_p = est_sub.add_parser(
+        "conferir-mapa-aneis", help="confere o caminho por anéis contra o mapa oficial num XYZ em que os dois saem",
+        description="No mesmo XYZ, faz o mapa oficial (elo-ponte) e o mapa por sistemas de anéis e diz se k sistemas "
+                    "seguidos dão exatamente as unidades oficiais e se o caminho por anéis, só com k e a assinatura "
+                    "(elementos sem H de cada sistema), refaz o mapa oficial. Grava CONF.json com o resultado "
+                    "(concorda ou discorda, com o motivo) e o seu SHA-256; mapa-fragmentos --por-aneis só aceita "
+                    "uma conferência que concordou. Discorda: código 4. Só lê e grava arquivos: não abre o banco.")
+    conf_p.add_argument("entrada", help="XYZ do oligômero em que o mapa oficial sai")
+    conf_p.add_argument("--unidade", required=True, help=unidade_help)
+    conf_p.add_argument("--base", type=int, choices=[0, 1], required=True,
+                        help="base dos índices escritos na conferência")
+    conf_p.add_argument("--saida", required=True, help="conferência a gravar (JSON)")
+    conf_p.add_argument("--sobrescrever", action="store_true", help="substitui a conferência se já existir")
+    json_flag(conf_p)
+
 
 # --------------------------------------------------------------------------- #
 # Saída
@@ -418,7 +455,8 @@ def _study_row(p: Any) -> dict:
 # --------------------------------------------------------------------------- #
 
 # Comandos que só leem arquivos: não criam a pasta --home nem abrem o banco
-_SEM_BANCO = frozenset({"comparar-execucoes", "girar-diedros", "tabela-torcoes"})
+_SEM_BANCO = frozenset({"comparar-execucoes", "girar-diedros", "tabela-torcoes", "mapa-fragmentos",
+                        "conferir-mapa-aneis"})
 
 
 def run(args: argparse.Namespace) -> int:
@@ -438,7 +476,8 @@ def run(args: argparse.Namespace) -> int:
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
                    "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio,
                    "comparar-execucoes": _comparar_execucoes, "girar-diedros": _girar_diedros,
-                   "tabela-torcoes": _tabela_torcoes}[args.estudo_command]
+                   "tabela-torcoes": _tabela_torcoes, "mapa-fragmentos": _mapa_fragmentos,
+                   "conferir-mapa-aneis": _conferir_mapa_aneis}[args.estudo_command]
         return handler(args, settings, db)
     except Recusado as exc:
         return _fail(args, str(exc))
@@ -1180,3 +1219,134 @@ def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
         print(note, file=sys.stderr)
     sys.stdout.write(buffer.getvalue())
     return EXIT_OK
+
+
+# --------------------------------------------------------------------------- #
+# Mapa de fragmentos de um oligômero (XYZ pronto)
+# --------------------------------------------------------------------------- #
+
+CONFERENCIA_MAX_BYTES = 1024 * 1024
+CMD_CONFERIR = "estudo conferir-mapa-aneis"
+CMD_MAPA = "estudo mapa-fragmentos"
+
+
+def _unidade(smiles: str) -> Any:
+    from .chem import fragments as F
+
+    try:
+        return F.unit_reference(smiles)
+    except F.FragmentError as exc:
+        raise Recusado(str(exc)) from exc
+
+
+def _conferir_mapa_aneis(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from . import __version__
+    from .chem import fragments as F
+
+    geo = _read_xyz_file(args.entrada)
+    unit = _unidade(args.unidade)
+    out = _output_file(args.saida, args.sobrescrever, [args.entrada], "A conferência")
+    try:
+        found = F.confer(geo, unit)
+    except F.FragmentError as exc:
+        raise Recusado(f"{exc} A conferência precisa de um XYZ em que o mapa oficial e o caminho por anéis saiam."
+                       ) from exc
+    base = args.base
+    record: dict[str, Any] = {
+        "programa": "PolyCalc", "versao": __version__, "comando": CMD_CONFERIR,
+        "unidade": {"smiles": unit.smiles, "canonico": unit.canonical},
+        "regra_oficial": F.RULE_BRIDGE, "regra_alternativa": F.RULE_RINGS, "base_indices": base,
+        "entrada": {"arquivo": Path(args.entrada).name, "sha256": geo.sha256},
+        **{k: v for k, v in found.items() if k != "atomos_divergentes"},
+        "atomos_divergentes": [a + base for a in found["atomos_divergentes"]],
+    }
+    record["sha256_conferencia"] = F.digest(record)
+    out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    agree = found["resultado"] == F.AGREE
+    lines = [f"Conferência: {found['resultado']} ({out})"]
+    if agree:
+        lines.append(f"{found['unidades']} unidades, {found['sistemas_por_unidade']} sistema(s) de anéis por unidade; "
+                     f"assinatura {' + '.join(found['assinatura'])}.")
+    else:
+        lines.append(f"Motivo: {found['motivo']} O caminho por anéis não vale para esta unidade.")
+    return _emit(args, {**record, "arquivo_saida": str(out)}, lines, EXIT_OK if agree else EXIT_DIVERGENTE)
+
+
+def _ler_conferencia(path_str: str, unit: Any) -> dict[str, Any]:
+    """Conferência gravada por ``conferir-mapa-aneis``: íntegra (SHA-256), que concordou e da mesma unidade."""
+    from .chem import fragments as F
+
+    p = _input_file(path_str, CONFERENCIA_MAX_BYTES, "Conferência")
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise Recusado(f"Conferência ilegível ({p.name}): não é um JSON.") from exc
+    if not isinstance(doc, dict) or doc.get("comando") != CMD_CONFERIR:
+        raise Recusado(f"{p.name} não é uma conferência gravada por polycalc {CMD_CONFERIR}.")
+    stored = doc.pop("sha256_conferencia", None)
+    if stored != F.digest(doc):
+        raise Recusado(f"{p.name} foi alterada depois de gravada (o SHA-256 não confere): refaça a conferência.")
+    if doc.get("resultado") != F.AGREE:
+        raise Recusado(f"A conferência {p.name} discordou do mapa oficial: o caminho por anéis não vale para esta "
+                       "unidade.")
+    if not isinstance(doc.get("unidade"), dict) or doc["unidade"].get("canonico") != unit.canonical:
+        raise Recusado(f"A conferência {p.name} é de outra unidade de referência.")
+    per_unit, signature = doc.get("sistemas_por_unidade"), doc.get("assinatura")
+    if (not isinstance(per_unit, int) or isinstance(per_unit, bool) or per_unit < 1 or not isinstance(signature, list)
+            or len(signature) != per_unit or not all(isinstance(s, str) for s in signature)):
+        raise Recusado(f"A conferência {p.name} não traz o número de sistemas por unidade e a assinatura.")
+    return {**doc, "sha256_conferencia": stored, "arquivo": p.name}
+
+
+def _mapa_fragmentos(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from . import __version__
+    from .chem import fragments as F
+
+    if args.conferencia and not args.por_aneis:
+        raise Recusado("--conferencia só vale com --por-aneis.")
+    if args.por_aneis and not args.conferencia:
+        raise Recusado("--por-aneis pede --conferencia CONF.json (gravada por polycalc estudo conferir-mapa-aneis "
+                       "num XYZ em que o mapa oficial também sai).")
+    geo = _read_xyz_file(args.entrada)
+    unit = _unidade(args.unidade)
+    conference = _ler_conferencia(args.conferencia, unit) if args.por_aneis else None
+    out = _output_file(args.saida, args.sobrescrever, [args.entrada], "O mapa")
+    official_failure = None
+    try:
+        found = F.map_by_unit(geo, unit)
+    except F.FragmentError as exc:
+        if conference is None:
+            raise Recusado(f"{exc} Caminho alternativo: --por-aneis --conferencia CONF.json (gravada por polycalc "
+                           "estudo conferir-mapa-aneis num XYZ em que os dois caminhos saem).") from exc
+        official_failure = str(exc)
+        try:
+            found = F.map_by_rings(geo, conference["sistemas_por_unidade"], conference["assinatura"])
+        except F.FragmentError as exc2:
+            raise Recusado(f"Mapa oficial: {exc} Por anéis: {exc2}") from exc2
+    base = args.base
+    record: dict[str, Any] = {
+        "programa": "PolyCalc", "versao": __version__, "comando": CMD_MAPA, "regra": found.rule,
+        "unidade": {"smiles": unit.smiles, "canonico": unit.canonical}, "base_indices": base,
+        "entrada": {"arquivo": Path(args.entrada).name, "sha256": geo.sha256},
+        "n_unidades": len(found.fragments),
+        "fragmentos": [{"unidade": k + 1, "atomos": [a + base for a in frag]} for k, frag in enumerate(found.fragments)],
+    }
+    if conference is None or official_failure is None:
+        record["pontes_cortadas"] = [[a + base, b + base] for a, b in found.cuts]
+    else:
+        record["mapa_oficial"] = official_failure
+        record["atomos_em_empate"] = found.ties
+        record["conferencia"] = {"arquivo": conference["arquivo"], "sha256_conferencia": conference["sha256_conferencia"],
+                                 "entrada_sha256": (conference.get("entrada") or {}).get("sha256"),
+                                 "sistemas_por_unidade": conference["sistemas_por_unidade"],
+                                 "assinatura": conference["assinatura"]}
+    record["sha256_mapa"] = F.digest(record)
+    out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    how = "regra oficial (elo-ponte)" if official_failure is None else "caminho por sistemas de anéis"
+    lines = [f"Mapa: {len(found.fragments)} unidades pela {how} em {out} (índices na base {base})."]
+    if conference is not None and official_failure is not None:
+        lines.append(f"O mapa oficial não saiu: {official_failure} Usada a conferência {conference['arquivo']}.")
+    elif args.por_aneis:
+        lines.append("O mapa oficial saiu: o caminho por anéis não foi usado.")
+    lines += [f"  unidade {k + 1}: {len(frag)} átomos" for k, frag in enumerate(found.fragments)]
+    return _emit(args, {**record, "arquivo_saida": str(out)}, lines)
