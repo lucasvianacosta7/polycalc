@@ -255,7 +255,7 @@ def test_output_rules(tmp_path, capsys):
     assert _girar(tmp_path, xyz, f"{_b1(S_C_C_S)}=40", extra=("--sobrescrever",)) == 0
     assert abs(dihedral_deg(_coords(tmp_path / "girado.xyz"), *S_C_C_S) - 40) < 1e-6
     assert _girar(tmp_path, xyz, d, saida="b.xyz") == 1
-    assert "cairia em cima do XYZ de entrada b.xyz" in capsys.readouterr().err, "antes do 'já existe'"
+    assert "cairia em cima do arquivo de entrada b.xyz" in capsys.readouterr().err, "antes do 'já existe'"
     assert _girar(tmp_path, xyz, d, saida="b.xyz", extra=("--sobrescrever",)) == 1
     assert "cairia em cima" in capsys.readouterr().err
     make_symlink(tmp_path / "link.xyz", tmp_path / "alvo.xyz")
@@ -275,15 +275,15 @@ def test_output_never_lands_on_the_input(tmp_path, capsys):
     targets = ["fisico.xyz"] + (["but.xyz"] if (tmp_path / "but.xyz").exists() else [])
     for name in targets:
         assert _girar(tmp_path, xyz, d, saida=name, extra=("--sobrescrever",)) == 1, name
-        assert "A saída cairia em cima do XYZ de entrada But.xyz" in capsys.readouterr().err
+        assert "A saída cairia em cima do arquivo de entrada But.xyz" in capsys.readouterr().err
         assert _tabela(str(xyz), "--base", "1", "--saida", str(tmp_path / name), "--sobrescrever") == 1, name
         assert "cairia em cima" in capsys.readouterr().err
     other = _write(tmp_path, "outro.xyz", text)
     assert _tabela(str(other), str(xyz), "--base", "1", "--saida", str(xyz), "--sobrescrever") == 1
-    assert "cairia em cima do XYZ de entrada But.xyz" in capsys.readouterr().err
+    assert "cairia em cima do arquivo de entrada But.xyz" in capsys.readouterr().err
     src = _write(tmp_path, "m.origem.json", text)
     assert _girar(tmp_path, src, d, saida="m.xyz", extra=("--sobrescrever",)) == 1
-    assert "A origem cairia em cima do XYZ de entrada m.origem.json" in capsys.readouterr().err
+    assert "A origem cairia em cima do arquivo de entrada m.origem.json" in capsys.readouterr().err
     assert not (tmp_path / "m.xyz").exists()
     assert xyz.read_text(encoding="utf-8") == text and src.read_text(encoding="utf-8") == text
 
