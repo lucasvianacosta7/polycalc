@@ -447,6 +447,17 @@ def test_cli_conferencia_sem_os_dados_do_agrupamento_e_recusada(tmp_path: Path,
         assert _cli("mapa-fragmentos", str(xyz), "--unidade", TIOFENO, "--base", "1", "--saida",
                     str(tmp_path / "mapa.json"), "--por-aneis", "--conferencia", str(forged)) == 1
         assert "número de sistemas por unidade" in capsys.readouterr().err
+    for units in (2, 1, True, "3", None):  # conferência forjada num XYZ pequeno demais (hash recalculado)
+        record = _load(conf)
+        record.pop("sha256_conferencia")
+        record["unidades"] = units
+        record["sha256_conferencia"] = F.digest(record)
+        forged = _write(tmp_path, "forjada.json", json.dumps(record))
+        capsys.readouterr()
+        assert _cli("mapa-fragmentos", str(xyz), "--unidade", TIOFENO, "--base", "1", "--saida",
+                    str(tmp_path / "mapa.json"), "--por-aneis", "--conferencia", str(forged)) == 1
+        assert f"pelo menos {F.MIN_CONFER_UNITS} unidades: refaça a conferência." in capsys.readouterr().err
+    assert not (tmp_path / "mapa.json").exists()
 
 
 def test_cli_opcoes_do_caminho_alternativo_andam_juntas(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

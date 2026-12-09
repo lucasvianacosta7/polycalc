@@ -127,7 +127,7 @@ $ polycalc estudo mapa-fragmentos metilas.xyz --unidade '[*:1]c1ccc([*:2])s1' --
     --por-aneis --conferencia conf.json
 Mapa: 4 unidades pelo caminho por sistemas de anéis em mapa.json (índices na base 1).
 O mapa oficial não saiu. A composição do XYZ não é n × unidade de referência + 2 H das pontas: … Usada a conferência conf.json.
-  unidade 1: 8 átomos
+  unidade 1: 11 átomos
   …
 ```
 

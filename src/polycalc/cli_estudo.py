@@ -1298,6 +1298,10 @@ def _ler_conferencia(path_str: str, unit: Any) -> dict[str, Any]:
     if (not isinstance(per_unit, int) or isinstance(per_unit, bool) or per_unit < 1 or not isinstance(signature, list)
             or len(signature) != per_unit or not all(isinstance(s, str) for s in signature)):
         raise Recusado(f"A conferência {p.name} não traz o número de sistemas por unidade e a assinatura.")
+    units = doc.get("unidades")
+    if not isinstance(units, int) or isinstance(units, bool) or units < F.MIN_CONFER_UNITS:
+        raise Recusado(f"A conferência {p.name} não foi feita num XYZ de pelo menos {F.MIN_CONFER_UNITS} unidades: "
+                       "refaça a conferência.")
     return {**doc, "sha256_conferencia": stored, "arquivo": p.name}
 
 
