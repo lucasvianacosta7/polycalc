@@ -197,6 +197,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- **`polycalc estudo importar-saidas` sai com código 3 quando há pendência**: etapa interrompida por sinal, etapa sem
+  arquivo de resultado ou `run.sh` interrompido. Antes saía com 0 nesses casos. O texto ganha a linha `PENDENTE:` (com
+  o que fazer) e o `--json` ganha `interrompidas`, `sem_resultado` e `pacote_interrompido` (texto ou `null`).
 - **Portão do SCF com análise instável:** continua reprovando, e a falha agora diz quando o ORCA reiniciou o SCF e
   qual função de onda saiu (o autovalor, as energias e ⟨S²⟩ ficam no registro).
 - **Empate de energia na troca de geometria**: a faixa passa a ser o maior entre `swap_energy_tol_kcal` e o critério
@@ -219,6 +222,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- **Etapa morta por sinal não passa por concluída.** Etapa encerrada por sinal (código de saída 129 a 192: falta de
+  memória, proteção contra superaquecimento, tempo esgotado, `kill`) fica `failed` com o marcador próprio
+  `polycalc_aborted.log` (`POLYCALC_ABORTED`), nunca grava `completed` e roda de novo na retomada; nem um comando
+  opcional do pacote a deixa seguir. A última linha do `run.sh` diz quantas etapas foram interrompidas em vez de "pacote
+  concluído"; o `run.sh` interrompido por TERM, INT ou HUP grava `aborted` na raiz (nunca `completed`) e sai com o
+  código do sinal. A importação marca essas etapas como pendência a refazer (aviso e `aborted` no resultado), o run
+  local morto por sinal e o pacote `aborted` no cluster terminam com aviso e não como "concluído", e o diagnóstico tem a
+  regra "Etapa interrompida por sinal" (reenvio sem mudança).
 - **Saída irrestrita do ORCA lida só pelo spin α**: a leitura parava em `SPIN DOWN ORBITALS`, e o HOMO, o LUMO e o
   gap do spin α saíam como se fossem da molécula toda (no parser e no portão do SCF). Agora os dois conjuntos são
   lidos; sem o β (saída cortada), os globais ficam vazios com erro e o portão reprova. Gap não finito também reprova.

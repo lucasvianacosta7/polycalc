@@ -929,17 +929,25 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
     data = {"estudo": study, "pipeline": uid, "status": result["status"], "importados": len(runs),
             "com_avisos": by_status["completed_with_warnings"], "suspeitos": suspects,
             "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings,
-            "avisos_versao": version_warnings}
+            "avisos_versao": version_warnings,
+            "interrompidas": list(result.get("aborted") or []), "sem_resultado": list(result.get("no_result") or []),
+            "pacote_interrompido": result.get("package_signal") or None}
+    # run.sh interrompido, etapas interrompidas por sinal ou sem resultado. Na CLI não há "este cálculo" para abrir:
+    # a frase das etapas é sempre a do pacote (rodar o run.sh e trazer de volta).
+    ending = P.end_text({**result, "package_pending": True})
     lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
              f"{by_status['completed_with_warnings']} com aviso"
              + (f" ({suspects} suspeito(s))" if suspects else "")
              + f" · {by_status['failed']} com falha · status {result['status']}"]
     lines += [f"  GEOMETRIA: {w}" for w in geom_warnings]
     lines += [f"  VERSÃO: {w}" for w in version_warnings]
+    if ending and not (result.get("aborted") or result.get("no_result")):  # só o run.sh interrompido: sem a ação
+        ending += " Rode `bash run.sh` de novo e importe outra vez."
+    lines += [f"  PENDENTE: {ending}"] if ending else []
     if not runs:
         lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")
         return _emit(args, data, lines, EXIT_PARCIAL)
-    return _emit(args, data, lines, EXIT_PARCIAL if by_status["failed"] else EXIT_OK)
+    return _emit(args, data, lines, EXIT_PARCIAL if by_status["failed"] or ending else EXIT_OK)
 
 
 def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:

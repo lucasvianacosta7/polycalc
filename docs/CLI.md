@@ -165,7 +165,10 @@ descartar; o diagnóstico de birradical segue no limite fixo de 0,3 eV. A import
 geométrica pós-otimização (planaridade de anéis aromáticos/fundidos, variação intra-anel entre vizinhos, contatos
 não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante `syn`/`anti`), listada em
 `avisos_geometria`. Programa com mais de uma versão entre os cálculos do estudo sai em `avisos_versao` e na linha
-`VERSÃO:`, que diz o programa e as versões (ex.: `VERSÃO: Versões diferentes do xTB neste estudo: 8.8.8, 9.9.9. …`). Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
+`VERSÃO:`, que diz o programa e as versões (ex.: `VERSÃO: Versões diferentes do xTB neste estudo: 8.8.8, 9.9.9. …`). Etapa interrompida por sinal, etapa sem
+arquivo de resultado ou `run.sh` interrompido viram a linha `PENDENTE:`, que diz o que ficou para refazer e o que
+fazer, e os campos `interrompidas`, `sem_resultado` e `pacote_interrompido` (texto ou `null`); nesses casos o
+comando sai com o código 3, mesmo sem etapa com falha. Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
 `avisos_serie` e nos avisos do dataset.
 
 ## Automação
@@ -181,7 +184,7 @@ não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante
 | 0 | sucesso |
 | 1 | recusado ou erro (estudo inexistente, caminho inválido, configuração incompleta, nada importado do CSV, envio bloqueado em `envio checar`) |
 | 2 | uso incorreto (opção desconhecida, argumento faltando) |
-| 3 | concluído com pendências (linhas do CSV recusadas, pacotes que falharam, etapas importadas com falha ou nenhuma etapa concluída) |
+| 3 | concluído com pendências (linhas do CSV recusadas, pacotes que falharam, etapas importadas com falha, nenhuma etapa concluída, etapa interrompida ou sem resultado, `run.sh` interrompido) |
 | 4 | geometria de partida diferente da salva no estudo (`pacote --regerar-geometrias` ou `geometrias conferir`) ou execuções diferentes em `comparar-execucoes` |
 
 ## Caminhos aceitos
