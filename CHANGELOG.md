@@ -16,6 +16,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   etapa, só de leitura. `polycalc estudo partida-da-referencia` grava a segunda partida dos pontos escolhidos a partir
   da geometria de referência (partida, restrição do diedro e origem com SHA-256), contra a histerese (a diferença
   entre ir e voltar na varredura).
+- **Registro da análise de estabilidade do SCF** (ORCA, `STABPerform`): menor autovalor de cada análise (com
+  sinal) e veredito; quando o ORCA reinicia o SCF, também o menor autovalor da 1ª análise, a energia antes e depois do
+  reinício, ⟨S²⟩ e o tipo final da função de onda, nos metadados do cálculo, no `gate_*.json` e em colunas novas do
+  `manifesto_calculos.csv`, com aviso no cálculo. Lê o formato do ORCA 6 e o antigo.
+- **Tipo da função de onda em cada cálculo do ORCA** (camada fechada, restrita de camada aberta, irrestrita ou
+  irrestrita com simetria quebrada) e aviso quando uma comparação junta simetria quebrada com outro tipo: Níveis de energia,
+  Método × método, Cálculo × experimento, Custo × precisão, Convergência com N e datasets (aviso no relatório e coluna
+  `funcao_de_onda`).
 - **Valores por spin em saída irrestrita do ORCA (UKS/UHF)**: HOMO, LUMO e gap de cada spin (`HOMO_alpha_eV`,
   `gap_beta_eV`…), com o global (maior ocupado e menor vazio entre os dois spins) e a origem declarada; o portão do
   SCF grava `ks_gap_alfa_Eh` e `ks_gap_beta_Eh`, e o `manifesto_calculos.csv` ganha a coluna `orbitais_spin`. Na aba
@@ -199,6 +207,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- **Portão do SCF com análise instável:** continua reprovando, e a falha agora diz quando o ORCA reiniciou o SCF e
+  qual função de onda saiu (o autovalor, as energias e ⟨S²⟩ ficam no registro).
 - **Empate de energia na troca de geometria**: a faixa passa a ser o maior entre `swap_energy_tol_kcal` e o critério
   de energia do otimizador lido na saída do xtb (`energy convergence`, teto 100 kcal/mol). Com tolerância 0, uma
   diferença dentro do critério do otimizador já conta como empate; a recusa diz qual faixa valeu.

@@ -159,6 +159,11 @@ function phaseOf(prm) {
     : `com solvente implícito ${SOLVATION_NAME[solv] || solv.toUpperCase()}${prm.solvent ? ` (${hidePaths(String(prm.solvent))})` : ""}`;
 }
 // Venustas (#55 r1): a fase vem das duas execuções (níveis e espectro); diferentes ou só uma conhecida, diz de qual é.
+// Pedido 0820 A3: comparação que junta função de onda de simetria quebrada com outro tipo avisa (texto do servidor).
+export function wavefunctionNote(data) {
+  return data && data.wavefunction_note ? h("div", { class: "callout warn small", role: "note" }, data.wavefunction_note) : null;
+}
+
 export function calculatedLine({ n, formula = null, variant = null, ends = null, prm = null, specPrm = null, methods = [] }) {
   const parts = [formula ? `${formula} (${units(n)})` : units(n), VARIANT_TEXT[variant], ENDS_TEXT[ends]];
   const lv = phaseOf(prm), sp = phaseOf(specPrm);
@@ -434,6 +439,7 @@ export async function tabAnalysis(project, body) {
       chartHead("Níveis de energia (HOMO e LUMO)", levelToggle("Níveis de energia", methods, st.levelMethod, (id) => { st.levelMethod = id; draw(); })),
       h("div", { class: "analysis-controls" }, nPicker(), variantPicker(),
         hasExp ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.showExp, onchange: (e) => { st.showExp = e.target.checked; draw(); } }), "mostrar experimental") : null),
+      wavefunctionNote(data),
       st.levelMethod ? null : h("div", {}, h("label", {}, "Protocolos (até 6)"), checks),
       hasExp && st.showExp ? legend([{ label: "Experimental", cls: "experimental", dashed: true }]) : null,
       data.missing ? whyNote(data.missing, "Sem HOMO/LUMO")
@@ -572,6 +578,7 @@ export async function tabAnalysis(project, body) {
       h("div", { class: "analysis-controls" }, quantityPicker(allowed),
         picker("Eixo x", labels.map((l) => [l, l]), st.x, (v) => { st.x = v; draw(); }),
         picker("Eixo y", labels.map((l) => [l, l]), st.y, (v) => { st.y = v; draw(); }), nPicker(), variantPicker()),
+      wavefunctionNote(data),
       data.stats ? statCards(data.stats) : h("div", { class: "callout warn" }, data.reason),
       xyChart({ diagonal: true, xLabel: `${q.label} — ${st.x} (eV)`, yLabel: `${q.label} — ${st.y} (eV)`,
         ariaLabel: `Paridade de ${q.label}: ${st.y} contra ${st.x}, ${data.points.length} polímeros`,
@@ -623,6 +630,7 @@ export async function tabAnalysis(project, body) {
       h("div", { class: "analysis-controls" },
         picker("Grandeza calculada", allowed.map((v) => [v, ov.quantities[v].label]), st.quantity, (v) => { st.quantity = v; st.expKey = null; draw(); }),
         picker("Medida experimental", ov.experimental_keys.map((k) => [k, EXP_LABEL[k] || k]), st.expKey, (v) => { st.expKey = v; draw(); }), nPicker(), variantPicker()),
+      wavefunctionNote(data),
       legend(series),
       xyChart({ diagonal: true, series, xLabel: `${expName} (medido)`, yLabel: `${q.label} (calculado, eV)`,
         ariaLabel: `${q.label} calculado contra ${expName}, ${data.series.length} protocolos` }),
@@ -673,6 +681,7 @@ export async function tabAnalysis(project, body) {
         picker("Protocolo", labels.map((l) => [l, l]), st.convLabel, (v) => { st.convLabel = v; draw(); }),
         picker("Eixo x", [["inv", "1/N (com reta ajustada)"], ["n", "N"]], st.xAxis, (v) => { st.xAxis = v; draw(); }),
         picker("Polímero", [["", "todos"], ...data.polymers.map((p) => [p.polymer, p.polymer])], st.convPolymer, (v) => { st.convPolymer = v; draw(); }), variantPicker()),
+      wavefunctionNote(data),
       shown.length <= 8 ? legend(series) : null,
       xyChart({ series, lines, xLabel: inv ? "1/N" : "Número de unidades (N)", yLabel: `${q.label} (eV)`,
         xDomain: inv ? [0, Math.max(1.02, ...series.flatMap((sr) => sr.points.map((p) => p.x)))] : undefined,
@@ -700,6 +709,7 @@ export async function tabAnalysis(project, body) {
       h("div", { class: "analysis-controls" },
         picker("Grandeza calculada", allowed.map((v) => [v, ov.quantities[v].label]), st.quantity, (v) => { st.quantity = v; st.expKey = null; draw(); }),
         picker("Medida experimental", ov.experimental_keys.map((k) => [k, EXP_LABEL[k] || k]), st.expKey, (v) => { st.expKey = v; draw(); }), nPicker(), variantPicker()),
+      wavefunctionNote(data),
       xyChart({ logX: true, xLabel: "Tempo de parede mediano (escala log)", yLabel: "MAE contra o experimental (eV)", xTickFormat: (v) => fmtDuration(v), xTicks: TIME_TICKS,
         ariaLabel: `Custo contra precisão de ${points.length} protocolos`,
         series: points.map((r, i) => ({ label: r.label, cls: seriesClass(i), points: [{ x: r.median_walltime_s, y: r.mae, text: r.label, title: `${r.label}: ${fmtDuration(r.median_walltime_s)} · MAE ${fmtNumber(r.mae, 3)} eV` }] })) }),
