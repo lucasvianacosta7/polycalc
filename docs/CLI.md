@@ -50,7 +50,8 @@ de CPU). Em andamento, sai uma faixa de iterações e de tempo que faltam no blo
   (`Rebuilding the expansion space`), o aumento do espaço nas outras;
 - custo por vetor: teto pelas iterações ≥ 1, piso incluindo a iteração 0 (que processa 3 × raízes de uma vez);
 - iterações que faltam: a queda do log do resíduo e da maior variação de energia nas últimas 4 iterações, até a
-  tolerância do cabeçalho: o mínimo pela maior queda entre duas iterações seguidas, o máximo pela menor queda ou
+  tolerância do cabeçalho (entre resíduo e energia, o mínimo vem da série mais rápida e o máximo da mais lenta):
+  o mínimo pela maior queda entre duas iterações seguidas, o máximo pela menor queda ou
   pela tendência (mínimos quadrados) da janela, a mais lenta; cada iteração futura processa um vetor por raiz e, se o
   espaço passar do máximo, a reconstrução entra no custo;
 - o `Maximum number of iterations` corta a faixa (e vira o teto quando não há tendência de queda); sem limite e sem

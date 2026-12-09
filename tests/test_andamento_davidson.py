@@ -273,7 +273,7 @@ def test_cli_refuses_no_davidson_and_symlinks(tmp_path, capsys):
     assert _run(str(tmp_path / "nao_existe.out")) == 1
 
 
-@pytest.mark.parametrize(("seconds", "text"), [(89, "89 s"), (90, "2 min"), (5369, "89 min"), (5370, "1 h 30 min"),
+@pytest.mark.parametrize(("seconds", "text"), [(89, "89 s"), (89.6, "90 s"), (89.99, "90 s"), (90, "2 min"), (5369, "89 min"), (5370, "1 h 30 min"),
                                                (7170, "2 h 00 min"), (7180, "2 h 00 min"), (7199, "2 h 00 min"),
                                                (7140, "1 h 59 min")])
 def test_duration_never_prints_sixty_minutes(seconds, text):
@@ -316,3 +316,23 @@ def test_cli_states_explain_themselves(tmp_path, capsys):
     assert "Estado: interrompido (o ORCA terminou com erro" in capsys.readouterr().out
     assert _run(str(_file(tmp_path, "nao_convergiu.out"))) == 0
     assert "Estado: não convergiu (o ORCA" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["1e300", "1e308", "0", "-4", "2000000"])
+def test_absurd_header_counts_are_ignored(value):
+    text = _mini([1e-2, 1e-3, 5e-4], maxiter=value).replace(
+        "Number of roots to be determined               ...      4",
+        f"Number of roots to be determined               ...    {value}")
+    st = _status(text)
+    assert st["raizes"] is None and st["limite_de_iteracoes"] is None
+    assert st["estimativa"]["faltam_s"] is None   # sem raízes não há custo: sem base, sem traceback
+
+
+def test_one_iteration_limit_reads_in_the_singular(tmp_path, capsys):
+    text = _text("nao_convergiu.out")
+    import re
+    one = re.sub(r"(Maximum number of iterations\s+\.\.\.\s+)\d+", r"\g<1>1", text)
+    out = tmp_path / "um.out"
+    out.write_text(one, encoding="utf-8")
+    assert _run(str(out)) == 0
+    assert "limite de 1 iteração deste bloco" in capsys.readouterr().out

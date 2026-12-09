@@ -48,6 +48,7 @@ RESIDUAL_WINDOW = 4   # últimas iterações usadas na queda do resíduo
 # Acima disso a extrapolação não tem base (resíduo quase parado, tolerância absurda): vira "sem estimativa" e nenhum
 # laço passa daqui, nem com um Maximum number of iterations enorme no arquivo.
 MAX_STEPS = 10_000
+MAX_HEADER_COUNT = 1_000_000   # raízes, tamanho do espaço e limite de iterações acima disso são ignorados
 
 
 @dataclass
@@ -118,7 +119,11 @@ def parse(lines: Iterable[str]) -> dict:
             value = _number(m.group(2))
             if value is not None:
                 key = _HEADER_KEYS[m.group(1)]
-                cur.header[key] = int(value) if key in ("nroots", "maxdim", "maxiter") else value
+                if key in ("nroots", "maxdim", "maxiter"):   # fora de 1 a 10^6 não é um valor do ORCA: ignora
+                    if 1 <= value <= MAX_HEADER_COUNT:
+                        cur.header[key] = int(value)
+                else:
+                    cur.header[key] = value
             continue
         if (m := _ITER.match(line)):
             it = Iteration(k=int(m.group(1)))

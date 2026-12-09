@@ -1154,7 +1154,7 @@ def _comparar_execucoes(args: argparse.Namespace, settings: Any, db: Any) -> int
 
 
 def _duration(seconds: float) -> str:
-    if round(seconds) < 90:
+    if seconds < 90:   # até 89,99 s: "90 s", nunca "1 min"
         return f"{seconds:.0f} s"
     minutes = round(seconds / 60)   # arredonda antes de separar as horas: nunca "1 h 60 min"
     if minutes < 90:
@@ -1193,8 +1193,8 @@ def _andamento_tddft(args: argparse.Namespace, settings: Any, db: Any) -> int:
     else:
         state = _ESTADOS[st["estado"]] + {
             "convergiu": f" pelo critério de {st['convergencia']}" if st["convergencia"] else "",
-            "nao_convergiu": (f" (o ORCA chegou ao limite de {st['limite_de_iteracoes']} iterações deste bloco sem "
-                              "convergir)" if st["limite_de_iteracoes"] else " (o ORCA parou este bloco sem convergir)"),
+            "nao_convergiu": (f" (o ORCA chegou ao limite de {_plural(st['limite_de_iteracoes'], 'iteração', 'iterações')}"
+                              " deste bloco sem convergir)" if st["limite_de_iteracoes"] else " (o ORCA parou este bloco sem convergir)"),
             "interrompido": " (o ORCA terminou com erro, error termination, antes de acabar este bloco)",
         }.get(st["estado"], "")
     lines = [f"{path.name}: {kind}{roots}; bloco {st['bloco']} de {st['blocos_esperados']} ({st['tipo_do_bloco']}).",
