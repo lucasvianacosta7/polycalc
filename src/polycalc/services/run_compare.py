@@ -7,7 +7,8 @@ SCC do xtb) só tira o "iguais". As entradas são comparadas depois de normaliza
 quebra de linha no fim do arquivo) e de tirar a marca BOM do UTF-8.
 
 No g-xTB o SCC sai como tabela (``cycle  total energy  energy error  density error``), sem frase de convergência: o
-número de ciclos é lido da última linha da tabela e o estado fica "não lido" (nunca "convergiu" por falta de aviso).
+número de ciclos é lido da última linha da tabela e o estado fica "sem registro" (nunca "convergiu" por falta de
+aviso).
 
 Sub-cálculo: cada job de uma entrada com vários jobs do ORCA (``JOB NUMBER n``) e, dentro dele, cada ciclo de uma
 otimização (``GEOMETRY OPTIMIZATION CYCLE n``). Sem essas marcas (ponto único, saída do xtb), a saída inteira é um
@@ -106,7 +107,11 @@ def _gxtb_cycles(text: str) -> int | None:
     if last is None:
         return None
     cycles = None
-    for line in text[last.end():].split("\n"):
+    pos, size = last.end(), len(text)
+    while pos < size:  # linha a linha, sem copiar o resto da saída (a tabela acaba na 1ª linha que não é ciclo)
+        end = text.find("\n", pos)
+        end = size if end < 0 else end
+        line, pos = text[pos:end], end + 1
         bare = line.strip()
         if not bare or not bare.strip("-="):
             if cycles is None:
@@ -162,6 +167,10 @@ def _worst(*verdicts: str) -> str:
     return max(verdicts, key=_RANK.__getitem__, default=IGUAIS)
 
 
+def _cycles_text(cycles: int | None) -> str:
+    return "não lido" if cycles is None else str(cycles)
+
+
 def compare_subcalc(ref: SubCalc, other: SubCalc, limits: Limits) -> tuple[str, list[str]]:
     verdict, notes = IGUAIS, []
     if ref.label != other.label:
@@ -171,7 +180,10 @@ def compare_subcalc(ref: SubCalc, other: SubCalc, limits: Limits) -> tuple[str, 
         if a != b:
             verdict = DIFERENTES
             notes.append(f"{what}: {a or 'sem registro'} × {b or 'sem registro'}")
-    if ref.scf_cycles is not None and other.scf_cycles is not None and ref.scf_cycles != other.scf_cycles:
+    if ref.scf == other.scf and (ref.scf_cycles is None) != (other.scf_cycles is None):  # g-xTB com × sem tabela
+        verdict = _worst(verdict, DENTRO)
+        notes.append(f"ciclos do SCF: {_cycles_text(ref.scf_cycles)} × {_cycles_text(other.scf_cycles)}")
+    elif ref.scf_cycles is not None and other.scf_cycles is not None and ref.scf_cycles != other.scf_cycles:
         gap = abs(ref.scf_cycles - other.scf_cycles)
         over = limits.scf_cycles is not None and gap > limits.scf_cycles
         verdict = _worst(verdict, DIFERENTES if over else DENTRO)

@@ -613,7 +613,7 @@ def _check_passes(report: SizingReport, queue: QueueRequest | None, passes: int,
     many = passes != 1
     count = f"{passes} passada{'s' if many else ''}"
     if total is None:
-        report.warnings.append(f"{count} sem o tempo de uma passada: limite de tempo do job não conferido.")
+        report.warnings.append(f"Sem o tempo de cada passada ({count}): limite de tempo do job não conferido.")
     elif limit_s is None:
         what = "Script de fila sem limite de tempo legível" if queue is not None else "Sem script de fila (--fila)"
         report.warnings.append(f"{what}: não deu para conferir se {'as ' if many else 'a '}{count} "

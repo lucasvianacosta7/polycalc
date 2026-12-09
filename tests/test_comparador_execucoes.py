@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -260,7 +261,8 @@ def _gxtb(cycles: int, total: str = "-20.123456789012") -> str:
 
 
 def test_gxtb_scc_table_gives_cycles_but_not_the_state():
-    """Achado A: o g-xTB não imprime "convergence criteria satisfied"; os ciclos vêm da tabela, o estado fica não lido."""
+    """Achado A: o g-xTB não imprime "convergence criteria satisfied"; os ciclos vêm da tabela, o estado fica sem
+    registro."""
     (sub,) = rc.subcalculations(_gxtb(14))
     assert sub.scf_cycles == 14 and sub.scf is None, "sem frase de falha não quer dizer 'convergiu'"
     assert sub.energies == {"electronic energy (g-xTB)": "-20.000000000001", "total energy (g-xTB)": "-20.123456789012"}
@@ -281,10 +283,29 @@ def test_gxtb_scc_table_gives_cycles_but_not_the_state():
     assert rc.subcalculations(after_blank)[0].scf_cycles == 5, "a tabela acaba na primeira linha em branco"
     after_text = _gxtb(5).replace("\n\n  electronic", "\n  fim da tabela\n     99  a  b  c\n  electronic")
     assert rc.subcalculations(after_text)[0].scf_cycles == 5, "a tabela acaba na primeira linha que não é ciclo"
+    short_row = _gxtb(5).replace("\n\n  electronic", "\n     6  texto\n  electronic")
+    assert rc.subcalculations(short_row)[0].scf_cycles == 5, "linha com número mas sem as 4 colunas não é ciclo"
     (table_only,) = rc.subcalculations(_gxtb(3).split("\n\n  electronic")[0])
     assert not table_only.energies and not table_only.empty, "só os ciclos já é algo lido"
+    no_table = _gxtb(14).replace("  cycle  ", "  ciclo  ")  # cabeçalho irreconhecível: mesmas energias, sem ciclos
+    one_side = rc.compare_runs([("a", _gxtb(14)), ("b", no_table)])
+    assert one_side["veredito"] == rc.DENTRO, "ciclos lidos só de um lado não dão 'iguais'"
+    assert one_side["comparacoes"][0]["subcalculos"][0]["notas"] == ["ciclos do SCF: 14 × não lido"]
     xtb = "   *** convergence criteria satisfied after 9 iterations ***\n"
     assert rc.subcalculations(xtb + _gxtb(4))[0].scf_cycles == 9, "frase de convergência do xtb vence a tabela"
+
+
+def test_gxtb_table_reading_does_not_copy_the_rest_of_the_output():
+    """Custos O16: depois do cabeçalho, a leitura anda linha a linha, sem copiar nem quebrar em lista o resto."""
+    text = "  cycle        total energy    energy error   density error\n" + "\n" * 2_000_000 + "     1  a  b  c\n"
+    tracemalloc.start()
+    try:
+        assert rc._gxtb_cycles(text) == 1
+        assert rc._gxtb_cycles(text[:-1]) == 1, "a última linha, sem quebra no fim, também conta inteira"
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 10 * 2**20, peak  # a lista de 2 milhões de linhas passaria de 100 MB
 
 
 def test_reading_is_linear_on_long_lines():
@@ -349,14 +370,14 @@ def test_passes_that_do_not_fit_the_time_limit_warn_before_sending():
     no_queue = sizing.evaluate([job], node_ram_mb=16 * 1024, passes=2, pass_s=60)
     assert no_queue.warnings == ["Sem script de fila (--fila): não deu para conferir se as 2 passadas cabem no job."]
     no_time = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=2)
-    assert no_time.warnings == ["2 passadas sem o tempo de uma passada: limite de tempo do job não conferido."]
+    assert no_time.warnings == ["Sem o tempo de cada passada (2 passadas): limite de tempo do job não conferido."]
     # singular: 1 passada
     one = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=1, pass_s=3 * 3600)
     assert one.warnings == ["O limite de tempo do job (2:00:00) não cobre 1 passada de 3:00:00 (total 3:00:00)."]
     one_no_queue = sizing.evaluate([job], node_ram_mb=16 * 1024, passes=1, pass_s=60)
     assert one_no_queue.warnings == ["Sem script de fila (--fila): não deu para conferir se a 1 passada cabe no job."]
     one_no_time = sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024, passes=1)
-    assert one_no_time.warnings == ["1 passada sem o tempo de uma passada: limite de tempo do job não conferido."]
+    assert one_no_time.warnings == ["Sem o tempo de cada passada (1 passada): limite de tempo do job não conferido."]
     one_no_time.warnings.append("outro aviso")
     assert one_no_time.lines()[-1] == "  resultado: apto para envio (com avisos)"
     assert sizing.evaluate([job], queue=queue, node_ram_mb=16 * 1024).as_dict()["passadas"] is None

@@ -12,7 +12,6 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   entradas (`--entrada`) são comparadas depois de normalizar o fim de linha (CRLF × LF) e tirar a marca BOM. `envio
   checar` ganha `--passadas` com `--tempo-por-passada` ou `--saida-referencia` e avisa quando o limite de tempo do job
   não cobre as passadas.
-
 - **Metadados de execução em cada cálculo**: máquina, sistema operacional, biblioteca numérica, processos simultâneos
   e threads por processo, lidos do cabeçalho da saída do programa e, no que ela não imprime, do registro do `run.sh`
   (que agora grava também `.polycalc_os`) ou dos parâmetros da etapa. Ficam no cálculo (`execution`, com a fonte de
@@ -171,9 +170,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 
 ### Corrigido
 - Comparador: lê o número de ciclos do SCC do g-xTB (tabela `cycle  total energy  energy error  density error`); o
-  estado de convergência desse SCC fica "não lido".
+  estado de convergência desse SCC fica "sem registro" (a tela só o mostra quando o outro lado tem estado). Ciclos
+  lidos numa saída e não na outra entram na nota ("14 × não lido") e o resultado fica `dentro dos limites`, não
+  `iguais`.
 - Rótulo de `scf_ground_energy_Eh`: a energia SCF fica sem todas as correções somadas depois do SCF (dispersão, gCP e,
-  nos métodos compostos 3c, SRB), não só sem dispersão e gCP.
+  em alguns métodos 3c, como HF-3c e B97-3c, SRB), não só sem dispersão e gCP.
 - `xtb.swap_energy_tol_kcal` aceita passo de 0,0001 kcal/mol.
 - Falha no meio de uma etapa para a etapa: o `run_stage` chamava a etapa à esquerda de `||`, onde o bash ignora o
   `set -e`, e o estado final dependia só do último comando (ex.: o `--vipea` do xTB falhava e a etapa ficava
