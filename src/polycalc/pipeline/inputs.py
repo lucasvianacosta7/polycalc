@@ -54,11 +54,14 @@ SCHEDULER_ENV = "[ -r /etc/profile ] && . /etc/profile >/dev/null 2>&1; "
 # Sem IP/EA verticais: GFN-FF não tem níveis eletrônicos; o --vipea do xtb não foi validado com o g-xTB (--gxtb).
 NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
 
-# Código 75 (EX_TEMPFAIL): o programa (ou o lançador do computador de cálculo) esperou a vez e saiu sem rodar. O run_stage
-# chama a etapa dentro de um "if", onde o bash ignora o set -e: por isso cada chamada de programa repassa o 75 com exit
-# explícito. BUSY_OR_GO fica no lugar do antigo "|| true" (outra falha segue); BUSY_OR_FAIL mantém o código da falha.
+# Código 75 (EX_TEMPFAIL): o programa (ou o lançador do computador de cálculo) esperou a vez e saiu sem rodar. A etapa
+# roda com set -e (o run_stage chama a função fora de qualquer "if" ou "||", senão o bash o ignoraria): um comando que
+# falha para a etapa com o código dele. Falha que pode seguir é explícita e comentada na própria linha: BUSY_OR_GO (só o
+# 75 para a etapa) ou "|| true". BUSY_OR_FAIL mantém o código da falha e repassa o 75.
 BUSY_OR_GO = '|| { [ $? = 75 ] && exit 75; true; }'
 BUSY_OR_FAIL = '|| { r=$?; [ "$r" = 75 ] && exit 75; (exit "$r"); }'
+# O computador de cálculo pode não deixar mudar o limite da pilha; a etapa segue com o limite que houver.
+STACK_UNLIMITED = "ulimit -s unlimited 2>/dev/null || true  # pode falhar: segue com o limite de pilha que houver"
 
 
 def xtb_args(prm: dict, *, opt: bool) -> list[str]:
@@ -191,7 +194,7 @@ def xtb_stage_script(prm: dict) -> str:
     Portão C no próprio script: só sai "completed" com "GEOMETRY OPTIMIZATION CONVERGED" na última tentativa e sem o
     arquivo NOT_CONVERGED. Cada tentativa fica em ``xtb_<i>.out``; ``xtb.out`` é a última (a que o PolyCalc lê).
     """
-    lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", "ulimit -s unlimited 2>/dev/null || true",
+    lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", STACK_UNLIMITED,
              "rm -f .polycalc_freq_gate polycalc_freq.log"]
     start = _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")
     if prm["method"] == "gxtb":
@@ -202,7 +205,7 @@ def xtb_stage_script(prm: dict) -> str:
             f'echo {int(prm["uhf"])} > .UHF',
             " ".join(['"$XTB" input.xyz --driver "$GXTB -grad -c xtbdriver.xyz" --opt', shlex.quote(prm["opt_level"]),
                       *xtb_cycles(prm), "> xtb.out 2> xtb.err", BUSY_OR_FAIL]),
-            f'"$GXTB" -c xtbopt.xyz > gxtb_final.out 2>> xtb.err {BUSY_OR_GO}',
+            f'"$GXTB" -c xtbopt.xyz > gxtb_final.out 2>> xtb.err {BUSY_OR_GO}  # ponto final extra; vale o xtbopt.xyz',
             "test -s xtbopt.xyz",
         ]
         return "\n".join(lines)
@@ -223,8 +226,9 @@ def xtb_stage_script(prm: dict) -> str:
     if gfnff_min > 0 and prm["method"] != "gfnff":
         lines += [
             f'if [ "$N" -ge {gfnff_min} ]; then',
-            "  mkdir -p gfnff && cp input.xyz gfnff/input.xyz",
-            f'  ( cd gfnff && "$XTB" input.xyz --gfnff --opt normal --chrg {chrg} > gfnff.out 2> gfnff.err ) {BUSY_OR_GO}',
+            "  mkdir -p gfnff; cp input.xyz gfnff/input.xyz",
+            f'  ( cd gfnff && "$XTB" input.xyz --gfnff --opt normal --chrg {chrg} > gfnff.out 2> gfnff.err ) {BUSY_OR_GO}'
+            "  # opcional: se falhar, segue da geometria do campo de força",
             '  if [ -s gfnff/xtbopt.xyz ]; then cp gfnff/xtbopt.xyz input.xyz; echo "GFN-FF antes: ok"; '
             'else echo "GFN-FF antes: falhou; seguindo da geometria do campo de força"; fi',
             "fi",
@@ -234,7 +238,8 @@ def xtb_stage_script(prm: dict) -> str:
         "inp=input.xyz; ok=0; : > xtb.err",
         f"for i in $(seq 1 {attempts}); do",
         "  rm -f NOT_CONVERGED xtbopt.xyz",
-        f'  "$XTB" "$inp" {xtb_flags(prm, opt=True)} > "xtb_$i.out" 2> "xtb_$i.err" {BUSY_OR_GO}',
+        f'  "$XTB" "$inp" {xtb_flags(prm, opt=True)} > "xtb_$i.out" 2> "xtb_$i.err" {BUSY_OR_GO}'
+        "  # sem convergir, a próxima tentativa recomeça da última geometria",
         '  cp "xtb_$i.out" xtb.out; cat "xtb_$i.err" >> xtb.err; echo "$i" > .polycalc_attempts',
         '  if grep -q "GEOMETRY OPTIMIZATION CONVERGED" "xtb_$i.out" && [ ! -e NOT_CONVERGED ]; then ok=1; break; fi',
         '  if [ -s xtbopt.xyz ]; then cp xtbopt.xyz "restart_$i.xyz"; elif [ -s xtblast.xyz ]; then cp xtblast.xyz "restart_$i.xyz"; '
@@ -250,20 +255,23 @@ def xtb_stage_script(prm: dict) -> str:
             "fi",
             f'if [ "$N" -le {hess_max} ]; then',
             ' if [ "$reuse" != 1 ]; then',
-            "  rm -rf hess hess2; mkdir -p hess && cp xtbopt.xyz hess/input.xyz",
-            f'  ( cd hess && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}',
+            "  rm -rf hess hess2; mkdir -p hess; cp xtbopt.xyz hess/input.xyz",
+            f'  ( cd hess && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}'
+            "  # conferida abaixo pelo portão de frequências",
             "  if [ -s hess/xtbhess.xyz ]; then",  # o xtb grava a geometria distorcida só quando há frequência imaginária
-            "    mkdir -p hess2 && cp hess/xtbhess.xyz hess2/input.xyz",
-            f'    ( cd hess2 && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}',
+            "    mkdir -p hess2; cp hess/xtbhess.xyz hess2/input.xyz",
+            f'    ( cd hess2 && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}'
+            "  # conferida logo abaixo e pelo portão",
             "    if [ -s hess2/xtbhess.xyz ] || [ ! -s hess2/xtbopt.xyz ]; then echo imaginary > .polycalc_hessian; else",
-            f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err {BUSY_OR_GO}',
+            # reotimização da geometria do hess2: se falhar, a etapa falha (o xtbopt.xyz de antes é o que o hess reprovou)
+            f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err {BUSY_OR_FAIL}',
             "      echo reoptimized > .polycalc_hessian",
             "    fi",
             "  else echo ok > .polycalc_hessian; fi",
             " fi",
             # Portão de liberação: a geometria semeada é a do hess (ok/imaginary) ou a do hess2 (reoptimized)
             '  if [ "$(cat .polycalc_hessian)" = reoptimized ]; then hd=hess2; else hd=hess; fi',
-            f'  freq_gate "$hd/g98.out" g98 {_imag_limits(prm, XTB_IMAG_TOL_CM)} || exit 1',  # o set -e não vale aqui
+            f'  freq_gate "$hd/g98.out" g98 {_imag_limits(prm, XTB_IMAG_TOL_CM)} || exit 1',  # sai sozinho, sem depender do set -e
             "fi",
         ]
     if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
@@ -281,7 +289,8 @@ def xtb_stage_script(prm: dict) -> str:
             CENTER_XYZ_PY.rstrip("\n"),
             "POLYCALC_CENTER",
             "then",
-            f'  ( cd quad && "$XTB" input.xyz {sp} > ../quad.out 2> xtb.err ) {BUSY_OR_GO}',
+            f'  ( cd quad && "$XTB" input.xyz {sp} > ../quad.out 2> xtb.err ) {BUSY_OR_GO}'
+            "  # extra: sem ele, fica o quadrupolo da otimização",
             '  grep -q "molecular quadrupole" quad.out 2>/dev/null || echo "quadrupolo centrado: o xtb não imprimiu o quadrupolo" >> xtb.err',
             'else echo "quadrupolo centrado: python3 indisponível, XYZ ilegível ou elemento sem massa na tabela do '
             'centrador (H, B, C, N, O, F, Si, P, S, Cl, Se, Br, I); quadrupolo fica o da otimização" >> xtb.err; fi',
@@ -316,7 +325,7 @@ def md_stage_script(prm: dict) -> str:
     geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
     return "\n".join([
         f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
-        "ulimit -s unlimited 2>/dev/null || true",
+        STACK_UNLIMITED,
         f"cp {geom} geom.xyz",
         f'"$XTB" {" ".join(shlex.quote(t) for t in xtb_md_args(prm))} > md.out 2> md.err {BUSY_OR_FAIL}',
         "test -s xtb.trj",
@@ -349,7 +358,7 @@ def scan_stage_script(prm: dict) -> str:
                                                         "solvation": "none", "extra_args": "", "cycles": 0}, opt=True))
     return "\n".join([
         f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
-        "ulimit -s unlimited 2>/dev/null || true",
+        STACK_UNLIMITED,
         'if [ ! -s scan.inp ]; then echo "varredura só no dímero (N = 2)" > .not_applicable; exit 0; fi',
         "cp ../00_ff/geom.xyz dimero.xyz",
         f'"$XTB" dimero.xyz {method} --input scan.inp > scan.out 2> scan.err {BUSY_OR_FAIL}',
@@ -368,23 +377,23 @@ def stda_stage_script(prm: dict, charge: int) -> str:
         flags.append("-t")
     head = [
         f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
-        "ulimit -s unlimited 2>/dev/null || true",
+        STACK_UNLIMITED,
         f"cp {geom} geom.xyz",
         f'"$XTB4STDA" geom.xyz -chrg {int(charge)} > xtb4stda.out 2> stda.err {BUSY_OR_FAIL}',
     ]
     if prm["method"] == "both":  # mesma função de onda (wfn.xtb): sTDA e sTD-DFT, cada um com o seu tda.dat
         return "\n".join(head + [
             f'"$STDA" {" ".join(flags)} > stda_tda.out 2>> stda.err {BUSY_OR_FAIL}',
-            "test -s tda.dat && mv tda.dat tda_stda.dat",
+            "test -s tda.dat", "mv tda.dat tda_stda.dat",
             f'"$STDA" {" ".join(flags + ["-rpa"])} > stda_rpa.out 2>> stda.err {BUSY_OR_FAIL}',
-            "test -s tda.dat && mv tda.dat tda_rpa.dat",
-            "cp tda_stda.dat stda_spectrum.dat && cp stda_tda.out stda.out",
+            "test -s tda.dat", "mv tda.dat tda_rpa.dat",
+            "cp tda_stda.dat stda_spectrum.dat", "cp stda_tda.out stda.out",
         ])
     if prm["method"] == "rpa":
         flags.append("-rpa")
     return "\n".join(head + [
         f'"$STDA" {" ".join(flags)} > stda.out 2>> stda.err {BUSY_OR_FAIL}',
-        "test -s tda.dat && cp tda.dat stda_spectrum.dat",
+        "test -s tda.dat", "cp tda.dat stda_spectrum.dat",
     ])
 
 
@@ -604,15 +613,16 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         start,
         'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
-        f'  rm -rf "$w"; mkdir -p "$w" && cp {name}.inp geom.xyz "$w"/',
-        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_GO}',
-        f"  cp {keep} . 2>/dev/null || true",
+        '  rm -rf "$w"; mkdir -p "$w"',
+        f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
+        f'  ( cd "$w" && "$ORCA" {name}.inp > {name}.out 2> {name}.err ) {BUSY_OR_GO}  # conferido abaixo (término normal)',
+        f"  cp {keep} . 2>/dev/null || true  # padrão sem arquivo não é erro",
         '  rm -rf "$w"',
         "else",
         f'  "$ORCA" {name}.inp > {name}.out 2> {name}.err {BUSY_OR_FAIL}',
         "fi",
         *(["fi"] if reuse else []),
-        # o set -e não vale dentro da função da etapa: cada conferência sai sozinha, e o portão só roda depois do término normal
+        # cada conferência sai sozinha (sem depender do set -e), e o portão só roda depois do término normal
         f"grep -q 'ORCA TERMINATED NORMALLY' {name}.out || exit 1", f"{check} || exit 1",
         *([f"if grep -qiE '^!(.*[[:space:]])?(num)?freq([[:space:]]|$)' {name}.inp; then freq_gate {name}.out orca "
            f"{_imag_limits(prm, ORCA_IMAG_TOL_CM)} || exit 1; fi"] if stage == "dft" else [])])
@@ -697,8 +707,9 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log"   # avisos da tentativa anterior
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
   local t0 rc=0; t0=$(date +%s)
-  hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true
-  ( cd "$ROOT/$mol/$dir" && set -e && $fn ) || rc=$?
+  hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true  # só registro: sem ele, a etapa roda igual
+  # Fora de "if" e de "||": senão o bash ignora o set -e e uma falha no meio da etapa não a pararia.
+  ( cd "$ROOT/$mol/$dir" || exit 1; set -e; $fn ); rc=$?
   echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
   # Código 0 não basta: sem o arquivo de resultado a etapa não conta como concluída e fica para rodar de novo.
   if [ "$rc" = 0 ] && [ -n "$check" ] && ! ( cd "$ROOT/$mol/$dir" && $check ); then

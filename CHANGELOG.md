@@ -92,8 +92,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   o passo 1 já avisa. Rota `GET /api/environment/where-to-run`; campo `default` no perfil (um só por vez).
 - Computador de cálculo ocupado: etapa que sai com o código 75 (o programa esperou a vez e não rodou) deixa
   `polycalc_busy.log`; o diagnóstico mostra "Computador de cálculo ocupado" e o botão "Tentar de novo" reenvia sem
-  mudar nada (o que terminou não roda de novo). Cada chamada de programa nos scripts das etapas repassa o 75 com
-  `exit` explícito (o `set -e` não vale dentro do `if` do `run_stage`), inclusive as que antes seguiam com `|| true`.
+  mudar nada (o que terminou não roda de novo). Cada chamada de programa nos scripts das etapas repassa o 75,
+  inclusive as que antes seguiam com `|| true`.
 - Máquina sem resposta no envio (rede, VPN, máquina desligada): "Computador de cálculo fora do ar", sem host na
   mensagem, com a dica de escolher outro perfil; vale também para a conexão por senha. A janela do pipeline mostra
   as etapas como "não enviado", sem "consultar cluster", e diz como tentar de novo; a mensagem sai sem o nome da
@@ -139,6 +139,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- Falha no meio de uma etapa para a etapa: o `run_stage` chamava a etapa à esquerda de `||`, onde o bash ignora o
+  `set -e`, e o estado final dependia só do último comando (ex.: o `--vipea` do xTB falhava e a etapa ficava
+  concluída). Agora a etapa roda com `set -e` de verdade; o que pode falhar e seguir está explícito e comentado na
+  linha (`|| true` ou a passagem só do código 75). Efeito: etapa que antes terminava "concluída" apesar de um
+  passo intermediário com erro (IP/EA do xTB, `xtb4stda`, conversão da geometria do DFTB+, otimização do g-xTB,
+  espectro que faltou no sTDA, reotimização depois da 2ª hessiana do xTB) agora aparece como falha, com o diagnóstico
+  de sempre. A reotimização que falhava deixava seguir a geometria que a 1ª hessiana tinha reprovado.
 - Aviso de fim: a geometria inicial do campo de força não conta como cálculo; com etapa ainda por rodar no pacote, o
   título diz "parte dos resultados voltou, falta calcular" (ou "nenhum resultado voltou, falta calcular", quando nada
   voltou) em vez de "cálculos terminaram".
