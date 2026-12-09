@@ -898,7 +898,13 @@ def _parse_stda_both(folder: Path) -> list:
     return out
 
 
-def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = None) -> tuple[ParseResult, dict, Counter | None]:
+def _number(value: Any, default: float) -> float:
+    """Parâmetro numérico da leitura; vazio (pacote de antes do parâmetro) fica no padrão."""
+    return default if value is None or value == "" else float(value)
+
+
+def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = None,
+                 params: dict | None = None) -> tuple[ParseResult, dict, Counter | None]:
     from ..parsers import dftb, orca, stda, xtb
     from ..parsers.common import read_text
 
@@ -951,7 +957,11 @@ def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = N
         roles = {k: folder / f for k, f in (("scan_log", "xtbscan.log"), ("scan_out", "scan.out"), ("scan_inp", "scan.inp"))
                  if (folder / f).is_file()}
         geom = folder / "dimero.xyz"
-        return parse_xtb_scan(folder), roles, elements_from_xyz(geom) if geom.is_file() else None
+        prm = params or {}
+        parsed = parse_xtb_scan(folder, branch_threshold_deg=_number(prm.get("branch_switch_deg"), 0.0),
+                                branch_sign_band_deg=_number(prm.get("branch_sign_band_deg"), 5.0),
+                                temperature_K=_number(prm.get("boltzmann_T_K"), 298.15))
+        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
     if sid == "md":
         from ..parsers.md import parse_xtb_md
 
@@ -1523,7 +1533,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 if status[mol_dir].get(sid) == "skipped":
                     problems += 1
                 continue
-            variants = [(None, _parse_stage(sid, folder, xtb_gap_suspect_eV=gap_thr))]
+            variants = [(None, _parse_stage(sid, folder, xtb_gap_suspect_eV=gap_thr,
+                                            params=config["stages"][sid]["params"]))]
             if sid == "stda" and config["stages"]["stda"]["params"].get("method") == "both":
                 variants = _parse_stda_both(folder)
             provisional = provisional_geometry(root, mol_dir, sid, config)
