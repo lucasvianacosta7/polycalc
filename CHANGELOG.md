@@ -10,6 +10,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   `gap_beta_eV`…), com o global (maior ocupado e menor vazio entre os dois spins) e a origem declarada; o portão do
   SCF grava `ks_gap_alfa_Eh` e `ks_gap_beta_Eh`, e o `manifesto_calculos.csv` ganha a coluna `orbitais_spin`. Na aba
   de transições, cada par é nomeado pelo HOMO do seu spin e a nota mostra o HOMO α e o β.
+- **Mapa de fragmentos de um oligômero** (`polycalc estudo mapa-fragmentos` e `conferir-mapa-aneis`): diz que átomos
+  de um XYZ pronto pertencem a cada unidade repetitiva. Regra oficial (elo-ponte): cortes nas pontes do grafo que
+  separam unidades inteiras, cada pedaço conferido contra o grafo da unidade de referência (`[*:1]`/`[*:2]`); a
+  unidade que não casa é recusada. Caminho alternativo por sistemas de anéis, só com uma conferência registrada
+  (JSON com SHA-256) que concordou com o mapa oficial num XYZ em que os dois saem. O mapa grava a regra, o SHA-256 do
+  XYZ e o do próprio mapa e, no caminho alternativo, a conferência usada.
 - **Reotimização deslocada, andou?**: o portão do xTB mede o RMSD (depois do alinhamento) entre a partida deslocada
   (`hess/xtbhess.xyz`) e o fim (`hess2/xtbopt.xyz`), e entre a geometria de antes e o fim, e avisa quando a
   otimização praticamente não andou ou voltou para a de antes (`displaced_rmsd_min_A`, padrão 0,01 Å; 0 desliga).
