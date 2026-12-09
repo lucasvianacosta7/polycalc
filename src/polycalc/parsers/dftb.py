@@ -57,7 +57,7 @@ def parse_dftb_run(folder: str | Path) -> ParseResult:
         result.warnings.append("O ciclo SCC do DFTB+ não convergiu.")
     out = folder / "dftb.out"
     if out.is_file():
-        version = re.search(r"DFTB\+\s+(?:release\s+)?(\d+\.\d+(?:\.\d+)?)", read_text(out))
+        version = execution.VERSION_PATTERNS["DFTB+"].search(read_text(out))
         if version:
             result.metadata["dftbplus_version"] = execution.clean_text(version.group(1))
     return result

@@ -50,7 +50,7 @@ def extract_keywords(input_lines: list[str]) -> list[str]:
 
 
 def extract_version(text: str) -> str | None:
-    m = re.search(r"Program Version\s+([\d.]+)", text)
+    m = execution.VERSION_PATTERNS["ORCA"].search(text)
     return execution.clean_text(m.group(1)) if m else None
 
 

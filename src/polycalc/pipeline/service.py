@@ -1468,8 +1468,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                                 geom_warnings.append(f"{mol_dir} ({sid}): {w}")
                     run = store_parse_result(
                         s, settings, o, parsed, file_roles=roles, parameters=params,
-                        software=software_from_metadata(sid, parsed.metadata) if sid != "dftb" else
-                        {"name": "DFTB+", "version": parsed.metadata.get("dftbplus_version")},
+                        software=software_from_metadata(sid, parsed.metadata),
                         source_dir=str(folder), copy_files=True, job_uid=ctx.job_uid if ctx else None,
                         structure_check=compare_formula(o.formula, elements),
                         mode="computed" if mode in ("local", "remote") else "imported",

@@ -74,7 +74,7 @@ def parse_stda_run(spectrum_dat: str | Path, stda_out: str | Path | None = None,
     if stda_out and Path(stda_out).is_file():
         text = read_text(stda_out)
         result.files.append(str(stda_out))
-        version = re.search(r"Version\s+([\d.]+)", text)
+        version = execution.VERSION_PATTERNS["stda"].search(text)
         if version:
             result.metadata["stda_version"] = execution.clean_text(version.group(1))
         rng = re.search(r"spectral range up to \(eV\)\s*:\s*(" + FLOAT_PATTERN + ")", text)

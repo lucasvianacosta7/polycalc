@@ -12,6 +12,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   com as versões, e a importação lista uma linha por programa nos avisos do pipeline, no registro da importação por
   pasta e em `importar-saidas` (`avisos_versao`, linha `VERSÃO:`). A versão vai limpa ao banco e à tela (sem caracteres de
   controle, até 200 caracteres).
+  Um cálculo que falhou não gera o aviso de versão do cálculo (o resumo do estudo continua contando as versões em
+  vigor). A importação por pasta passa a gravar o DFTB+ com nome e versão como o pipeline já fazia: a assinatura de
+  protocolo dos cálculos DFTB+ importados por pasta muda (de `dftb ?` para `DFTB+ <versão>`): reimportar um cálculo
+  DFTB+ antigo não substitui o que já estava no banco (ficam os dois, como protocolos diferentes).
 - **Reotimização deslocada, andou?**: o portão do xTB mede o RMSD (depois do alinhamento) entre a partida deslocada
   (`hess/xtbhess.xyz`) e o fim (`hess2/xtbopt.xyz`), e entre a geometria de antes e o fim, e avisa quando a
   otimização praticamente não andou ou voltou para a de antes (`displaced_rmsd_min_A`, padrão 0,01 Å; 0 desliga).

@@ -345,6 +345,8 @@ def software_from_metadata(module: str, metadata: dict) -> dict:
         return {"name": "stda", "version": clean_text(metadata.get("stda_version"))}
     if module in ("dft", "tddft"):
         return {"name": "ORCA", "version": clean_text(metadata.get("orca_version"))}
+    if module == "dftb":
+        return {"name": "DFTB+", "version": clean_text(metadata.get("dftbplus_version"))}
     return {"name": module}
 
 

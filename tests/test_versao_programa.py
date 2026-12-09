@@ -299,3 +299,65 @@ def test_raw_version_with_control_characters_is_cleaned_everywhere(home, tmp_pat
     assert all(len(w) < 1000 and "\x1b" not in w for w in pipe_warnings)
     rows = list(csv.DictReader((second / "manifesto_calculos.csv").open(encoding="utf-8")))
     assert {r["versao_programa"] for r in rows if r["etapa"] == "xtb"} <= stored
+
+
+def test_folder_import_reads_the_dftb_version_like_the_pipeline():
+    from polycalc.services.calculations import software_from_metadata
+
+    assert software_from_metadata("dftb", {"dftbplus_version": "99.1\x1b[0m"}) == {"name": "DFTB+", "version": "99.1"}
+    assert software_from_metadata("dftb", {}) == {"name": "DFTB+", "version": None}, "sem versão: nada é inventado"
+    assert execution.VERSION_PATTERNS["DFTB+"].search("|  DFTB+ release 99.1\n").group(1) == "99.1"
+
+
+def _folder(tmp_path: Path, name: str, text: str) -> Path:
+    root = tmp_path / name
+    folder = root / "TH_1" / "GFN-XTB2"
+    folder.mkdir(parents=True)
+    (folder / "TH_1.out").write_text(text, encoding="utf-8")
+    return root
+
+
+def test_failed_run_in_another_version_does_not_warn_and_the_summary_alone_flags_the_import(
+        home, tmp_path, capsys, neutral_presets, monkeypatch):
+    """Cálculo com erro não entra na comparação nem recebe o aviso; a divergência que já existe no estudo basta para a
+    importação por pasta terminar "com avisos", mesmo sem nenhum cálculo novo com aviso."""
+    from polycalc.config import load_settings
+    from polycalc.db import CalculationRun, Database
+    from polycalc.services import calculations as C
+    from polycalc.services.calculations import task_import_folder
+
+    study = _study(capsys, home, tmp_path)
+    package = _package(capsys, home, tmp_path, study, "TH")
+    _ran(package, "8.8.8")
+    assert cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package))[0] == 0
+    settings = load_settings(Path(home))
+    db = Database(settings.db_url)
+    broken = _folder(tmp_path, "quebrada", "   * xtb version 9.9.9 (ficticia)\n\n * finished run (sem propriedades)\n")
+    ctx = _Ctx()
+    task_import_folder(db, settings)(ctx, {"module": "xtb", "project_uid": study, "root": str(broken),
+                                           "copy_files": False})
+    with db.session() as s:
+        failed = [r for r in s.query(CalculationRun).all() if (r.software or {}).get("version") == "9.9.9"]
+        assert [r.status for r in failed] == ["failed"]
+        assert not any("outra versão" in w for w in failed[0].warnings or [])
+    assert not any(line.startswith("Versões diferentes") for line in ctx.lines), "falha não conta como versão em vigor"
+
+    other = _package(capsys, home, tmp_path, study, "FUR")
+    _ran(other, "9.9.9")
+    assert cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(other))[0] == 0
+    no_version = _folder(tmp_path, "sem_versao", xtb_out(None))
+    (no_version / "FUR_1" / "GFN-XTB2").mkdir(parents=True)
+    (no_version / "FUR_1" / "GFN-XTB2" / "FUR_1.out").write_text(xtb_out(None), encoding="utf-8")
+    real_parse = C.parse_folder
+
+    def quiet_parse(*args, **kwargs):  # a saída sintética é mínima: tira os avisos dela (dipolo, quadrupolo)
+        parsed, roles, elements = real_parse(*args, **kwargs)
+        parsed.warnings.clear()
+        return parsed, roles, elements
+
+    monkeypatch.setattr(C, "parse_folder", quiet_parse)
+    ctx = _Ctx()
+    status = task_import_folder(db, settings)(ctx, {"module": "xtb", "project_uid": study, "root": str(no_version),
+                                                    "copy_files": False})
+    assert [line.split(": ")[1].split(" ")[0] for line in ctx.lines if " N=1: " in line] == ["completed"] * 2, ctx.lines
+    assert status == "completed_with_warnings", "só a divergência do estudo já pede atenção"
