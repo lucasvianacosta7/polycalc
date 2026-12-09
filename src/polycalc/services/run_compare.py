@@ -6,6 +6,9 @@ configuráveis; o padrão é estrito para as energias (diferença zero), e uma d
 SCC do xtb) só tira o "iguais". As entradas são comparadas depois de normalizar o fim de linha (CRLF, CR e LF, e a
 quebra de linha no fim do arquivo) e de tirar a marca BOM do UTF-8.
 
+No g-xTB o SCC sai como tabela (``cycle  total energy  energy error  density error``), sem frase de convergência: o
+número de ciclos é lido da última linha da tabela e o estado fica "não lido" (nunca "convergiu" por falta de aviso).
+
 Sub-cálculo: cada job de uma entrada com vários jobs do ORCA (``JOB NUMBER n``) e, dentro dele, cada ciclo de uma
 otimização (``GEOMETRY OPTIMIZATION CYCLE n``). Sem essas marcas (ponto único, saída do xtb), a saída inteira é um
 sub-cálculo.
@@ -36,12 +39,19 @@ _ENERGIES = (
     ("E(tot) do TD-DFT", re.compile(r"^[ \t]*E\(tot\)[ \t]*=[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)),
     ("FINAL SINGLE POINT ENERGY", re.compile(r"FINAL SINGLE POINT ENERGY[ \t]+(-?\d+\.\d+)")),
     ("TOTAL ENERGY (xtb)", re.compile(r"\|[ \t]*TOTAL ENERGY[ \t]+(-?\d+\.\d+)[ \t]+Eh")),
+    # g-xTB: "electronic energy … Eh" e "total energy … Eh" depois da tabela do SCC (um só bloco de espaços: linear)
+    ("electronic energy (g-xTB)",
+     re.compile(r"^[ \t]*electronic energy[ \t]*(?:[:=][ \t]*)?(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)),
+    ("total energy (g-xTB)", re.compile(r"^[ \t]*total energy[ \t]*(?:[:=][ \t]*)?(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)),
 )
 # SCF do ORCA e SCC do xtb
 _SCF_OK = re.compile(r"SCF CONVERGED AFTER[ \t]+(\d+)[ \t]+CYCLES|convergence criteria satisfied after[ \t]+(\d+)[ \t]+"
                      r"iterations")
 _SCF_FAIL = re.compile(r"SCF NOT CONVERGED|convergence criteria cannot be satisfied|"
                        r"Self consistent charge iterator did not converge|SCC (?:is )?not converged")
+# g-xTB: cabeçalho da tabela do SCC e cada linha "ciclo  energia  erro  erro"
+_GXTB_TABLE = re.compile(r"^[ \t]*cycle[ \t]+total energy[ \t]+energy error[ \t]+density error[ \t]*$", re.MULTILINE)
+_GXTB_ROW = re.compile(r"[ \t]*(\d+)[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]*")
 _OPT_OK = re.compile(r"THE OPTIMIZATION HAS CONVERGED|GEOMETRY OPTIMIZATION CONVERGED")
 _OPT_FAIL = re.compile(r"optimization did not converge|FAILED TO CONVERGE GEOMETRY OPTIMIZATION", re.IGNORECASE)
 
@@ -76,7 +86,7 @@ class SubCalc:
 
     @property
     def empty(self) -> bool:
-        return not self.energies and self.scf is None and self.optimization is None
+        return not self.energies and self.scf is None and self.scf_cycles is None and self.optimization is None
 
 
 def _cut(text: str, mark: re.Pattern[str]) -> list[tuple[int | None, str]]:
@@ -86,6 +96,27 @@ def _cut(text: str, mark: re.Pattern[str]) -> list[tuple[int | None, str]]:
         return [(None, text)]
     ends = [m.start() for m in found[1:]] + [len(text)]
     return [(int(m.group(1)), text[0 if i == 0 else m.start():end]) for i, (m, end) in enumerate(zip(found, ends))]
+
+
+def _gxtb_cycles(text: str) -> int | None:
+    """Ciclos do SCC do g-xTB: número da última linha da última tabela (linhas em branco ou de traços são puladas)."""
+    last = None
+    for last in _GXTB_TABLE.finditer(text):
+        pass
+    if last is None:
+        return None
+    cycles = None
+    for line in text[last.end():].split("\n"):
+        bare = line.strip()
+        if not bare or not bare.strip("-="):
+            if cycles is None:
+                continue
+            break
+        row = _GXTB_ROW.fullmatch(line)
+        if row is None:
+            break
+        cycles = int(row.group(1))
+    return cycles
 
 
 def _read(label: str, text: str) -> SubCalc:
@@ -101,6 +132,8 @@ def _read(label: str, text: str) -> SubCalc:
             sub.scf, sub.scf_cycles = CONVERGED, int(last_ok.group(1) or last_ok.group(2))
         else:
             sub.scf = NOT_CONVERGED
+    else:
+        sub.scf_cycles = _gxtb_cycles(text)
     if _OPT_FAIL.search(text):
         sub.optimization = NOT_CONVERGED
     elif _OPT_OK.search(text):
@@ -238,7 +271,7 @@ def _clip(value: str | None, size: int = 80) -> str:
 def report_lines(outputs: dict | None, inputs: dict | None) -> list[str]:
     out: list[str] = []
     if inputs is not None:
-        out.append(f"Entradas (referência {inputs['referencia']}, fim de linha normalizado):")
+        out.append(f"Entradas (referência {inputs['referencia']}; fim de linha, quebra final e marca BOM normalizados):")
         for c in inputs["comparacoes"]:
             line = f"  {c['entrada']}: {c['veredito']}"
             if c["veredito"] == DIFERENTES:

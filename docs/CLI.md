@@ -21,10 +21,19 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo geometrias exportar\|importar\|conferir\|cortar\|estender …` | Leva as geometrias de partida do estudo para outra máquina, confere pacotes e deriva `n` por corte de `n+1` ou extensão rígida de `n−1` preservando diedros sem sobrescrever (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
 | `polycalc estudo tabelas juntar\|versionar\|comparar\|limpar-2d\|congelar\|reconsolidar …` | Junta por InChIKey (falhando alto), versiona estruturas com regressão, limpa descritores 2D com auditoria, congela 2D+quânticos com SHA-256/diff numérico e reconsolida lotes parcialmente (veja [`TABELAS.md`](TABELAS.md)). |
 | `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). Com `--passadas N` e `--tempo-por-passada` (ou `--saida-referencia`), avisa quando o limite de tempo do job não cobre as passadas. |
-| `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
+| `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização; do g-xTB só os ciclos) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
+
+### Comparador de execuções
+
+`comparar-execucoes` lê as saídas do mesmo cálculo e compara cada uma com a primeira, que é a referência. Cada saída é
+dividida em sub-cálculos: um por job (`JOB NUMBER`) e, dentro dele, um por ciclo de otimização; sem essas marcas, a
+saída inteira é um sub-cálculo só. Em cada sub-cálculo valem o estado de convergência, o número de ciclos do SCF e as
+energias como foram impressas. Com os limites padrão, energia diferente em qualquer casa dá `diferentes`, e diferença
+só no número de ciclos do SCF dá `dentro dos limites` (nunca `diferentes`, a não ser com `--limite-ciclos-scf`). No
+g-xTB, o SCC sai como tabela sem frase de convergência: o número de ciclos é lido, o estado fica "não lido".
 
 ### Configuração do pacote
 

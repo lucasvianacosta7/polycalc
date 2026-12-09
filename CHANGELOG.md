@@ -9,9 +9,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Comparador de execuções** (`polycalc estudo comparar-execucoes`): compara duas ou mais execuções do mesmo cálculo
   com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência e nas energias em
   todas as casas impressas, com limites configuráveis (`--limite-energia`, padrão 0, e `--limite-ciclos-scf`). As
-  entradas (`--entrada`) são comparadas depois de normalizar o fim de linha (CRLF × LF) e tirar a marca BOM. `envio checar` ganha
-  `--passadas` com `--tempo-por-passada` ou `--saida-referencia` e avisa quando o limite de tempo do job não cobre as
-  passadas.
+  entradas (`--entrada`) são comparadas depois de normalizar o fim de linha (CRLF × LF) e tirar a marca BOM. `envio
+  checar` ganha `--passadas` com `--tempo-por-passada` ou `--saida-referencia` e avisa quando o limite de tempo do job
+  não cobre as passadas.
+
 - **Metadados de execução em cada cálculo**: máquina, sistema operacional, biblioteca numérica, processos simultâneos
   e threads por processo, lidos do cabeçalho da saída do programa e, no que ela não imprime, do registro do `run.sh`
   (que agora grava também `.polycalc_os`) ou dos parâmetros da etapa. Ficam no cálculo (`execution`, com a fonte de
@@ -33,8 +34,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   passo intermediário falhou, por exemplo o IP/EA verticais depois da otimização do xTB, ou o programa foi
   interrompido no meio de um resultado escrito aos poucos), o `run.sh` grava o aviso `polycalc_step_failed.log` com o
   código e a ordem das saídas (da mais recente). O diagnóstico, antes "Falha sem assinatura conhecida", agora diz que
-  a etapa parou no meio, mostra a última linha útil da saída e lista as etapas puladas por dependerem dela. Sem correção automática; qualquer regra mais específica da etapa vale
-  antes. Pacotes gerados antes desta versão continuam como antes.
+  a etapa parou no meio, mostra a última linha útil da saída e lista as etapas puladas por dependerem dela. Sem
+  correção automática; qualquer regra mais específica da etapa vale antes. Pacotes gerados antes desta versão
+  continuam como antes.
 - **`<nome>.sobre.json` ao lado do CSV e do XLSX** (R7, M7 opção a): cada exportação de dataset grava também as
   linhas da aba `sobre` (data, versão, configuração, avisos e, quando há colunas `_in_window`, a faixa do λmax) num
   JSON, para quem usa só o CSV. Em Dados → Datasets exportados, o link "Sobre (JSON)" aparece ao lado de
@@ -168,6 +170,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- Comparador: lê o número de ciclos do SCC do g-xTB (tabela `cycle  total energy  energy error  density error`); o
+  estado de convergência desse SCC fica "não lido".
+- Rótulo de `scf_ground_energy_Eh`: a energia SCF fica sem todas as correções somadas depois do SCF (dispersão, gCP e,
+  nos métodos compostos 3c, SRB), não só sem dispersão e gCP.
+- `xtb.swap_energy_tol_kcal` aceita passo de 0,0001 kcal/mol.
 - Falha no meio de uma etapa para a etapa: o `run_stage` chamava a etapa à esquerda de `||`, onde o bash ignora o
   `set -e`, e o estado final dependia só do último comando (ex.: o `--vipea` do xTB falhava e a etapa ficava
   concluída). Agora a etapa roda com `set -e` de verdade; o que pode falhar e seguir está explícito e comentado na

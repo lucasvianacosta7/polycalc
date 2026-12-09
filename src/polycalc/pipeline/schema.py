@@ -234,7 +234,8 @@ STAGES: list[dict] = [
             p("imag_max_count", "Portão de frequências: imaginárias aceitas", "number", 0, "sugestão", min=0, step=1,
               advanced=True, help=H_IMAG_COUNT + XTB_IMAG_ONLY),
             p("swap_energy_tol_kcal", "Troca de geometria: tolerância de energia (kcal/mol)", "number", 0.0, "sugestão",
-              min=0, max=100, step=0.01, advanced=True,
+              # passo de 0,0001 kcal/mol: a tolerância fica na escala da precisão do otimizador
+              min=0, max=100, step=0.0001, advanced=True,
               help="Só age com modo imaginário e reotimização. A geometria nova só fica se mantiver as ligações, "
                    "sem torção entre anéis trocando de lado e com energia até este valor acima (0: igual ou menor). Se uma "
                    "conferência falhar, fica a anterior e a etapa espera a sua decisão." + XTB_IMAG_ONLY),

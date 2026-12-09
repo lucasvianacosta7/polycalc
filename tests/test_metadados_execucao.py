@@ -128,7 +128,7 @@ def test_tddft_final_and_ground_state_scf_energies_have_different_names(tmp_path
     labels = {o.key: o.label for o in MODULES["tddft"].outputs}
     assert labels["final_energy_Eh"] != labels["scf_ground_energy_Eh"]
     assert "excitação" in labels["final_energy_Eh"] and labels["scf_ground_energy_Eh"] == SCF_GROUND_LABEL
-    assert "sem dispersão" in SCF_GROUND_LABEL
+    assert all(term in SCF_GROUND_LABEL for term in ("dispersão", "gCP", "SRB")), "3c soma também a SRB após o SCF"
 
 
 def test_dft_also_names_the_two_energies_apart(tmp_path):

@@ -164,12 +164,15 @@ def test_energy_tolerance_reaches_run_sh_clamped():
         assert swap_energy_tol({"swap_energy_tol_kcal": value}) == expected
     body = inputs.xtb_stage_script({**prm, "swap_energy_tol_kcal": 0.25})
     assert "geometria_anterior/xtb.out xtbopt.xyz xtb.out 0.25 > .polycalc_swap" in body
+    fine = inputs.xtb_stage_script({**prm, "swap_energy_tol_kcal": 0.0003})
+    assert "xtb.out 0.0003 > .polycalc_swap" in fine, "quarta casa decimal chega inteira ao run.sh"
     assert "POLYCALC_SWAP" not in inputs.xtb_stage_script({**prm, "hessian_max_n": 0}), "sem --ohess, sem troca"
 
 
 def test_tolerance_is_an_advanced_parameter_with_a_neutral_default():
     param = _param("xtb", "swap_energy_tol_kcal")
     assert param["default"] == 0.0 and param["advanced"] and param["min"] == 0
+    assert param["step"] == 0.0001, "a tela aceita tolerâncias na escala da precisão do otimizador"
 
 
 # --------------------------------------------------------------------------- run.sh de verdade, xtb de mentira

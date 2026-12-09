@@ -81,7 +81,7 @@ _SPECTRUM_OUT = (
     OutputSpec("strongest_f_in_window", None, "f da transição mais intensa na janela 250–1200 nm"),
 )
 
-SCF_GROUND_LABEL = "Energia SCF do estado fundamental (sem dispersão nem gCP)"
+SCF_GROUND_LABEL = "Energia SCF do estado fundamental (sem as correções somadas após o SCF: dispersão, gCP, SRB)"
 # Duas energias, nunca um rótulo só: num TD-DFT a final pode trazer a excitação da raiz seguida.
 _TDDFT_ENERGY_OUT = (
     OutputSpec("final_energy_Eh", "Eh",
