@@ -157,7 +157,9 @@ STAGES: list[dict] = [
                 opt("none", "o que o empilhamento der", note="comportamento das versões anteriores"),
                 opt("anti", "anti (165°)", note="todas as ligações entre unidades começam anti, fora do plano exato"),
                 opt("syn", "syn (15°)"),
-                opt("tabela", "pela tabela de ligações", note="anti ou syn por tipo de ligação (varredura no dímero); o que faltar vai anti")],
+                opt("tabela", "pela tabela de ligações", note="anti ou syn por tipo de ligação (varredura no dímero); o que faltar vai anti"),
+                opt("anti+syn", "anti e syn (os dois padrões)",
+                    note="cada N a partir de 2 sai duas vezes, uma pasta por padrão (todas as ligações anti numa, todas syn na outra), com cálculo e linha próprios no manifesto. N = 1 não tem ligação entre unidades: fica numa pasta só e é uma série própria nos gráficos, sem anti nem syn")],
               help="Diedro de partida em torno da ligação nova entre unidades, medido entre os heteroátomos de referência dos dois "
                    "anéis (S antes de N, de O). 165° e 15° evitam a partida plana exata. A pré-otimização é livre; o PolyCalc confere "
                    "se o diedro final ficou no mesmo quadrante."),
@@ -746,7 +748,16 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
                     errors.append(f"Dispositivo: informe o arquivo n,k da camada {i + 1} ({layer.get('material')}).")
     if not normalized["stages"]["oligomer"]["params"]["n_units"]:
         errors.append("Escolha ao menos um valor de N.")
+    elif _both_patterns(normalized) and max(int(n) for n in normalized["stages"]["oligomer"]["params"]["n_units"]) < 2:
+        errors.append("Pré-otimização: os dois padrões (anti e syn) precisam de algum N a partir de 2. Com N = 1 não há "
+                      "ligação entre unidades, e nenhum padrão teria cálculo. Inclua um N a partir de 2 ou escolha anti ou syn.")
     return normalized, errors, warnings
+
+
+def _both_patterns(config: dict) -> bool:
+    from .patterns import requested
+
+    return bool(requested(config))
 
 
 def parameter_sources(config: dict) -> list[dict]:

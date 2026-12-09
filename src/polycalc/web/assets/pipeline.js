@@ -1273,7 +1273,7 @@ const STAGE_PLAIN = { ff: "montando a molécula", xtb: "achando a forma da molé
   md: "simulando o movimento", scan: "girando as ligações" };
 const STAGE_DONE = ["completed", "completed_with_warnings", "done", "ok"];
 const STAGE_BAD = ["failed", "skipped"];
-const unitsText = (n) => (n ? `${n} unidade${n > 1 ? "s" : ""}` : "oligômero");
+const unitsText = (n, pattern) => `${n ? `${n} unidade${n > 1 ? "s" : ""}` : "oligômero"}${pattern ? ` · ${pattern}` : ""}`;
 // O que cada etapa entrega, para dizer o que ficou pronto e o que não terminou numa falha parcial.
 const STAGE_RESULT = { xtb: "orbitais", stda: "espectro", dft: "orbitais (DFT)", tddft: "espectro (TD-DFT)",
   dftb: "DFTB+", md: "simulação", scan: "varredura" };
@@ -1286,8 +1286,11 @@ function failedText(st, stages) {
   return `: ${done.length ? `${andJoin(done)} pronto${plural(done) ? "s" : ""}; ` : ""}${andJoin(bad)} não ${plural(bad) ? "terminaram" : "terminou"}`;
 }
 export function plainProgress(p, stages) {
-  const mols = Object.entries(p.stage_status || {}).map(([mol, st]) => ({ n: Number(/_N(\d+)$/.exec(mol)?.[1]) || null, st }))
-    .sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
+  // Pasta "<nome>_N<n>" ou, num pacote com os dois padrões, "<nome>_N<n>_anti|syn".
+  const mols = Object.entries(p.stage_status || {}).map(([mol, st]) => {
+    const m = /_N(\d+)(?:_(anti|syn))?$/.exec(mol);
+    return { n: Number(m?.[1]) || null, pattern: m?.[2] || null, st };
+  }).sort((a, b) => (a.n ?? 0) - (b.n ?? 0) || (a.pattern || "").localeCompare(b.pattern || ""));
   if (!mols.length) return null;
   const stateOf = (st) => {
     const vals = stages.map((sid) => st[sid]).filter(Boolean);
@@ -1301,12 +1304,12 @@ export function plainProgress(p, stages) {
   const running = items.find((x) => x.state.kind === "running");
   const done = items.filter((x) => x.state.kind === "done").length;
   const head = done === items.length ? `${p.name}: tudo calculado`
-    : running ? `${p.name}: calculando ${unitsText(running.n)} (${items.indexOf(running) + 1} de ${items.length})`
+    : running ? `${p.name}: calculando ${unitsText(running.n, running.pattern)} (${items.indexOf(running) + 1} de ${items.length})`
       : `${p.name}: ${done} de ${items.length} prontos`;
   const mark = { done: "✓", running: "●", failed: "✕", partial: "◐", waiting: "○" };
   return h("div", { class: "plain-progress", role: "status" },
     h("strong", {}, head),
-    h("div", { class: "row small" }, items.map((x) => h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n)}`,
+    h("div", { class: "row small" }, items.map((x) => h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n, x.pattern)}`,
       x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? failedText(x.st, stages) : ""))),
     // O tempo típico só vale para as etapas rápidas do primeiro uso (sem DFT, TD-DFT, MD nem varredura).
     running && stages.every((sid) => sid === "ff" || FIRST_USE_STAGES.includes(sid)) ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);

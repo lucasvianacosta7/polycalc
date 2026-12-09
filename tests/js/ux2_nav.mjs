@@ -432,6 +432,8 @@ const progress = {
   parcial: plainProgress({ name: "P", stage_status: { P_N1: { ff: "completed", xtb: "completed", stda: "failed" } } }, ["ff", "xtb", "stda"]).textContent,
   rapido: plainProgress({ name: "P", stage_status: { P_N1: { ff: "completed", xtb: "running", stda: "pending" } } }, ["ff", "xtb", "stda"]).textContent,
   comDft: plainProgress({ name: "P", stage_status: { P_N1: { ff: "completed", xtb: "completed", dft: "running" } } }, ["ff", "xtb", "dft"]).textContent,
+  // pacote com os dois padrões: cada pasta com o seu padrão, em ordem de N e depois de padrão
+  padroes: plainProgress({ name: "P", stage_status: { P_N2_syn: { xtb: "running" }, P_N1: { xtb: "completed" }, P_N2_anti: { xtb: "completed" } } }, ["xtb"]).textContent,
 };
 
 const tabMap = Object.fromEntries(["overview", "structure", "units", "oligomers", "calculations", "tracking", "results", "analysis", "data", "datasets", "xyz"].map((id) => [id, resolveTab(id)]));

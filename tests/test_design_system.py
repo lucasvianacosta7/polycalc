@@ -659,6 +659,8 @@ def test_leigo_r1_item3_plain_progress(ux2_nav):
     pr = ux2_nav["progress"]
     assert "orbitais prontos; espectro não terminou" in pr["parcial"]
     assert "Costuma levar" in pr["rapido"] and "Costuma levar" not in pr["comDft"]
+    assert pr["padroes"].startswith("P: calculando 2 unidades · syn (3 de 3)")
+    assert "✓ 1 unidade✓ 2 unidades · anti● 2 unidades · syn: achando a forma da molécula…" in pr["padroes"]
 
 
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):

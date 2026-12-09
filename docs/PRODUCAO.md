@@ -35,7 +35,7 @@ O relatório traz o SHA-256 do arquivo. O comando sai com código 1 se algum pol
 | Campo | O que faz |
 |---|---|
 | Construção do XYZ = por unidades | unidade com semente fixa, a conformação mais esticada, unidades empilhadas |
-| Diedro entre unidades | `anti` (165°), `syn` (15°) ou `tabela`, sempre fora do plano exato |
+| Diedro entre unidades | `anti` (165°), `syn` (15°), `tabela` ou `anti+syn` (os dois padrões), sempre fora do plano exato |
 | Tabela de ligações | JSON `{"anelA|anelB": "anti" ou "syn"}`; a chave aparece em `ff_report.json` |
 | Mesma unidade em toda a série | o confôrmero da unidade do maior N é reaproveitado nos outros N |
 | UFF quando faltar parâmetro | MMFF94s → UFF, com a troca registrada |
@@ -43,6 +43,19 @@ O relatório traz o SHA-256 do arquivo. O comando sai com código 1 se algum pol
 O diedro é medido entre os heteroátomos de referência dos dois anéis (S antes de N, depois O). A pré-otimização é
 livre, sem restrição. **Portão B**: sem contato abaixo de 0,9 Å, cadeia sem encurtar mais de 10% e diedro final no
 quadrante pedido. Se falhar, o PolyCalc tenta o próximo confôrmero da unidade e registra o aviso.
+
+**Os dois padrões num pacote** (`anti+syn`): cada N a partir de 2 vira duas pastas, `<nome>_N<n>_anti` (todas as
+ligações entre unidades anti) e `<nome>_N<n>_syn` (todas syn); N = 1, sem ligação entre unidades, fica numa pasta só.
+Cada padrão tem a sua geometria de partida (guardada no estudo como a receita `anti` ou `syn`), as suas entradas, a sua
+linha em `manifesto_calculos.csv` e o seu cálculo importado: o padrão entra nos parâmetros (`conformer_pattern`) e na
+assinatura do protocolo, então anti e syn do mesmo oligômero não se substituem, e os gráficos mostram uma série por
+padrão (`· anti`, `· syn`). N = 1 não tem ligação entre unidades: fica numa pasta só e aparece como série própria,
+sem `· anti`/`· syn`; as séries anti e syn começam em N = 2. (O cálculo de N = 1 guarda `dihedral: "anti+syn"` nos
+parâmetros, mas a geometria dele sai da receita anti, a mesma de um pacote só anti.) No alerta de ligação intra-anel
+contra o vizinho da série, N = 1 entra nas duas comparações. Nenhum padrão sai sem cálculo: só N = 1 é recusado na
+configuração, e um padrão cuja geometria de partida falhou em todos os N trava o pacote antes de gravar qualquer
+arquivo. Falha em parte dos N segue com aviso, como num pacote de um padrão só. No andamento, cada pasta aparece com o
+seu padrão ("2 unidades · syn"); no plano de trabalho, a célula do oligômero fica com o padrão menos adiantado.
 
 **Portão A**: o grafo do XYZ é comparado ao do SMILES do oligômero e o número de elétrons precisa ser par, além da
 guarda de valência que já existia.
@@ -225,7 +238,14 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
   (`gap_ks_Eh`; em saída irrestrita, o global entre os dois spins), tipo dos orbitais (`orbitais_spin`:
   `irrestrito` com dois conjuntos de spin, vazio em camada fechada), `scf_estavel`, tipo da função de onda
   (`funcao_de_onda`) e, com análise de estabilidade, `estabilidade_reiniciou_scf`,
-  `estabilidade_menor_autovalor_Eh`, `energia_antes_reinicio_Eh`, `energia_depois_reinicio_Eh`, `s2` e `s2_ideal`.
+  `estabilidade_menor_autovalor_Eh`, `energia_antes_reinicio_Eh`, `energia_depois_reinicio_Eh`, `s2` e `s2_ideal`;
+- conformação: `padrao_conformacional` (num pacote com os dois, `anti` ou `syn` conforme a pasta e vazio em N = 1;
+  num pacote de um padrão só, o diedro pedido na construção por unidades: `anti`, `syn` ou `tabela`, este quando cada
+  tipo de ligação segue a tabela; vazio sem diedro pedido ou sem construção por unidades), `diedros_partida` (todas as torções entre anéis do esqueleto em
+  `00_ff/geom.xyz`, com sinal) e `diedros_finais` (as mesmas quatro posições depois da otimização da etapa: a própria
+  `00_ff/geom.xyz` na pré-otimização, a geometria otimizada no xTB e no DFT, vazio nas outras). Formato `a-b-c-d:φ`,
+  átomos na base 1, φ em graus com sinal e duas casas, separados por `;`. A coluna `base_indices_diedros` declara
+  essa base (1) em toda linha com torções, para quem lê só o arquivo.
 
 O `run.sh` grava a máquina (`.polycalc_host`), o sistema (`.polycalc_os`) e o tempo de parede de cada etapa. Os
 metadados de execução vêm primeiro do cabeçalho da saída do programa (o xTB imprime a máquina e as threads; o ORCA, a

@@ -37,6 +37,7 @@ from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_me
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
 from . import gates, inputs, notify, powershell, scratch, sizing
+from . import patterns as CP
 from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
@@ -467,7 +468,7 @@ def start_pipeline(db: Database, settings: Settings, runner: Runner, payload: di
             project_id=project.id, monomer_id=monomer.id, name=monomer.name, mode=payload.get("mode") or "package",
             config=config, parameter_sources=check["parameter_sources"], warnings=check["warnings"],
             oligomer_uids=[o.uid for o in oligomers],
-            molecule_dirs={f"{base}_N{o.n_units}": o.uid for o in oligomers},
+            molecule_dirs=CP.molecule_dirs(base, [(o.n_units, o.uid) for o in oligomers], CP.requested(config)),
             profile_name=payload.get("profile"), polycalc_version=__version__,
         )
         s.add(pipe)
@@ -661,75 +662,99 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
     geo_warnings: list[str] = []
     primary_charge = _primary_charge(config)
     if config["stages"]["ff"]["enabled"]:
-        prm = config["stages"]["ff"]["params"]
-        table = json.loads(prm.get("dihedral_table") or "{}") if prm.get("dihedral") == "tabela" else None
-        series_conformer: int | None = None
+        ff_prm = config["stages"]["ff"]["params"]
         reuse = bool(config.get("reuse_geometries", True))
         allow_switch = bool(config.get("allow_unit_conformer_switch", False))
-        rec = G.recipe(mon_info["template_smiles"], prm)
-        can_save = True
-        try:
-            entry = G.load_entry(settings.home, project_uid, G.recipe_key(rec)) or G.new_entry(rec)
-        except G.GeometryStoreError as exc:  # registro estragado: gera de novo, sem apagar o arquivo, e avisa
-            geo_warnings.append(f"Geometrias salvas do estudo ignoradas: {exc}")
-            entry = G.new_entry(rec)
-            can_save = False
         env_now = G.environment()
-        dirty = False
-        saved_unit = entry.get("unit") if reuse and prm.get("builder") == "units" else None
-        # Maior N primeiro: o confôrmero da unidade que serve para a cadeia mais longa é reaproveitado nas outras (Ajuste 2).
-        for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in sorted(olig.items(), key=lambda kv: -(kv[1][4] or 0)):
-            title = f"{mol_dir} PolyCalc {uid} {prm['method']}"
-            saved = entry["oligomers"].get(str(int(n or 0)))
+        # Um grupo por padrão conformacional (pacote com anti e syn) ou um grupo só: cada padrão tem a sua receita, o
+        # seu registro de geometrias salvas e o seu confôrmero da série. N = 1 de um pacote com os dois (sem ligação
+        # entre unidades) vai com o 1º padrão, para a receita dele não ser gravada por dois grupos.
+        both = CP.requested(config)
+        groups: dict[str | None, list] = {}
+        for item in olig.items():
+            groups.setdefault(CP.dir_pattern(item[0], config) or (both[0] if both else None), []).append(item)
+        to_save: list[dict] = []
+        for pattern, items in groups.items():
+            prm = {**ff_prm, "dihedral": pattern} if pattern else ff_prm
+            table = json.loads(prm.get("dihedral_table") or "{}") if prm.get("dihedral") == "tabela" else None
+            series_conformer: int | None = None
+            rec = G.recipe(mon_info["template_smiles"], prm)
+            can_save = True
             try:
-                if reuse and saved is not None:
-                    if ctx:
-                        ctx.log(f"{mol_dir}: geometria de partida salva no estudo ({saved['sha256'][:12]})")
-                    geo = from_saved(saved["xyz"], saved.get("report") or {}, cast(str, smiles), title,
-                                     charge=primary_charge)
-                else:
-                    if ctx:
-                        ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, "
-                                + ("unidade salva no estudo)" if saved_unit else f"{prm['n_conformers']} conformeros)"))
-                    geo = build_3d(
-                        cast(str, smiles), prm["method"], prm["n_conformers"], prm["max_iters"], prm["seed"],
-                        title=title, template=mon_info["template_smiles"],
-                        n_units=n, builder=prm["builder"], dihedral=prm.get("dihedral") or "none", dihedral_table=table,
-                        unit_conformer=series_conformer if prm.get("same_unit_conformer", True) else None,
-                        fallback_uff=bool(prm.get("fallback_uff")), unit_coords=saved_unit,
-                        allow_conformer_switch=allow_switch, charge=primary_charge)
-                geometries[mol_dir] = geo
-                if geo.unit_conformer_switched:
-                    geo_warnings.append(
-                        f"{mol_dir}: o confôrmero {geo.unit_conformer_requested} da unidade (o da série) não serviu em "
-                        f"N={n}; usado o {geo.unit_conformer_id} (troca autorizada por allow_unit_conformer_switch)."
+                entry = G.load_entry(settings.home, project_uid, G.recipe_key(rec)) or G.new_entry(rec)
+            except G.GeometryStoreError as exc:  # registro estragado: gera de novo, sem apagar o arquivo, e avisa
+                geo_warnings.append(f"Geometrias salvas do estudo ignoradas: {exc}")
+                entry = G.new_entry(rec)
+                can_save = False
+            dirty = False
+            saved_unit = entry.get("unit") if reuse and prm.get("builder") == "units" else None
+            # Maior N primeiro: o confôrmero da unidade que serve para a cadeia mais longa é reaproveitado nas outras (Ajuste 2).
+            for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in sorted(items, key=lambda kv: -(kv[1][4] or 0)):
+                title = f"{mol_dir} PolyCalc {uid} {prm['method']}"
+                saved = entry["oligomers"].get(str(int(n or 0)))
+                try:
+                    if reuse and saved is not None:
+                        if ctx:
+                            ctx.log(f"{mol_dir}: geometria de partida salva no estudo ({saved['sha256'][:12]})")
+                        geo = from_saved(saved["xyz"], saved.get("report") or {}, cast(str, smiles), title,
+                                         charge=primary_charge)
+                    else:
+                        if ctx:
+                            ctx.log(f"{mol_dir}: geometria 3D ({prm['method']}, "
+                                    + ("unidade salva no estudo)" if saved_unit else f"{prm['n_conformers']} conformeros)"))
+                        geo = build_3d(
+                            cast(str, smiles), prm["method"], prm["n_conformers"], prm["max_iters"], prm["seed"],
+                            title=title, template=mon_info["template_smiles"],
+                            n_units=n, builder=prm["builder"], dihedral=prm.get("dihedral") or "none", dihedral_table=table,
+                            unit_conformer=series_conformer if prm.get("same_unit_conformer", True) else None,
+                            fallback_uff=bool(prm.get("fallback_uff")), unit_coords=saved_unit,
+                            allow_conformer_switch=allow_switch, charge=primary_charge)
+                    geometries[mol_dir] = geo
+                    if geo.unit_conformer_switched:
+                        geo_warnings.append(
+                            f"{mol_dir}: o confôrmero {geo.unit_conformer_requested} da unidade (o da série) não serviu em "
+                            f"N={n}; usado o {geo.unit_conformer_id} (troca autorizada por allow_unit_conformer_switch)."
+                        )
+                    if series_conformer is None and geo.unit_conformer_id is not None and prm.get("same_unit_conformer", True):
+                        series_conformer = geo.unit_conformer_id
+                    saved_prov = (saved.get("provenance") or {}) if saved is not None else {}
+                    saved_unit_sha = saved_prov.get("unit_sha256") or (entry.get("unit") or {}).get("sha256")
+                    prov = G.provenance(
+                        geo, rec, int(n or 0), env=env_now,
+                        unit_sha256=saved_unit_sha if geo.source == "reutilizada" else None,
+                        origin=saved_prov if geo.source == "reutilizada" and saved_prov else None,
                     )
-                if series_conformer is None and geo.unit_conformer_id is not None and prm.get("same_unit_conformer", True):
-                    series_conformer = geo.unit_conformer_id
-                saved_prov = (saved.get("provenance") or {}) if saved is not None else {}
-                saved_unit_sha = saved_prov.get("unit_sha256") or (entry.get("unit") or {}).get("sha256")
-                prov = G.provenance(
-                    geo, rec, int(n or 0), env=env_now,
-                    unit_sha256=saved_unit_sha if geo.source == "reutilizada" else None,
-                    origin=saved_prov if geo.source == "reutilizada" and saved_prov else None,
-                )
-                if saved is not None and geo.source != "reutilizada":
-                    cmp = G.compare(saved, geo.xyz, env_now)
-                    prov["comparison"] = cmp
-                    if cmp["divergent"]:
-                        geo_warnings.append(G.divergence_message(mol_dir, cmp))
-                if saved is None:  # a primeira geometria de cada N fica como a de referência do estudo
-                    G.set_oligomer(entry, int(n or 0), geo, prov)
-                    dirty = True
-                if entry.get("unit") is None and geo.unit is not None and prm.get("builder") == "units":
-                    G.set_unit(entry, geo.unit)
-                    dirty = True
-                geo_records[mol_dir] = prov
-            except (FreeValenceError, UnitConformerSwitchError):
-                raise
-            except (GeometryError, G.GeometryStoreError) as exc:
-                geometries[mol_dir] = exc if isinstance(exc, GeometryError) else GeometryError(str(exc))
-        if dirty and can_save:
+                    if saved is not None and geo.source != "reutilizada":
+                        cmp = G.compare(saved, geo.xyz, env_now)
+                        prov["comparison"] = cmp
+                        if cmp["divergent"]:
+                            geo_warnings.append(G.divergence_message(mol_dir, cmp))
+                    if saved is None:  # a primeira geometria de cada N fica como a de referência do estudo
+                        G.set_oligomer(entry, int(n or 0), geo, prov)
+                        dirty = True
+                    if entry.get("unit") is None and geo.unit is not None and prm.get("builder") == "units":
+                        G.set_unit(entry, geo.unit)
+                        dirty = True
+                    geo_records[mol_dir] = prov
+                except (FreeValenceError, UnitConformerSwitchError):
+                    raise
+                except (GeometryError, G.GeometryStoreError) as exc:
+                    geometries[mol_dir] = exc if isinstance(exc, GeometryError) else GeometryError(str(exc))
+            if dirty and can_save:
+                to_save.append(entry)
+        # Nenhum padrão pedido sai com zero cálculos: se um deles falhou em todos os N, nada é gravado.
+        empty = CP.without_tasks([d for d, g in geometries.items() if not isinstance(g, GeometryError)], config)
+        if empty:
+            failures = "; ".join(f"{d}: {geometries[d]}" for d in olig
+                                 if CP.dir_pattern(d, config) in empty and isinstance(geometries.get(d), GeometryError))
+            which = (f"O padrão {empty[0]} ficou" if len(empty) == 1
+                     else f"Os padrões {' e '.join(empty)} ficaram")
+            raise ServiceError(f"{which} sem nenhuma geometria de partida, e o pacote sairia sem cálculo "
+                               f"{'desse padrão' if len(empty) == 1 else 'desses padrões'}. Nada foi gravado. "
+                               f"Falhas: {failures or 'nenhuma pasta desse padrão'}. Troque a semente aleatória da pré-otimização"
+                               f"{' ou escolha só o outro padrão' if len(empty) == 1 else ''}.",
+                               code="PATTERN_WITHOUT_TASKS")
+        for entry in to_save:
             try:
                 G.save_entry(settings.home, project_uid, entry)
             except (OSError, G.GeometryStoreError) as exc:
@@ -773,7 +798,8 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                     run = store_parse_result(
                         s, settings, o, _ff_parse_result(geo.report(), base / "00_ff" / "geom.xyz"),
                         file_roles={"geometry_xyz": base / "00_ff" / "geom.xyz"},
-                        parameters={"pipeline": uid, **prm}, software={"name": "RDKit" if prm["method"] != "GAFF" else "Open Babel",
+                        parameters={"pipeline": uid, **prm, **_pattern_params(mol_dir, config, "ff")},
+                        software={"name": "RDKit" if prm["method"] != "GAFF" else "Open Babel",
                                                                        "version": rdkit_version()},
                         source_dir=str(base / "00_ff"), copy_files=False, job_uid=ctx.job_uid if ctx else None,
                         structure_check=compare_formula(formula, elements_from_xyz(base / "00_ff" / "geom.xyz")),
@@ -820,8 +846,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
     manifest = {
         "pipeline_uid": uid, "polycalc_version": __version__, "rdkit_version": rdkit_version(), "created": created,
         "mode": mode, "monomer": mon_info,
-        "oligomers": [{"dir": d, "uid": v[0], "n_units": v[4], "smiles": v[1], "inchikey": v[3], "formula": v[2]}
-                      for d, v in olig.items()],
+        "oligomers": [{"dir": d, "uid": v[0], "n_units": v[4], "smiles": v[1], "inchikey": v[3], "formula": v[2],
+                       "conformer_pattern": CP.pattern_label(d, config)} for d, v in olig.items()],
+        "conformer_patterns": list(CP.requested(config)),
         "config": config, "parameter_sources": parameter_sources(config),
         "stage_dirs": inputs.STAGE_DIRS,
         "geometries": {d: {"key": r["key"], "n_units": r["n_units"], "sha256": r["coords_sha256"], "source": r["source"],
@@ -848,6 +875,16 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
 # --------------------------------------------------------------------------- #
 # Leitura de status e importação
 # --------------------------------------------------------------------------- #
+
+def _pattern_params(mol_dir: str, config: dict, sid: str) -> dict:
+    """Num pacote com os dois padrões, o da pasta entra nos parâmetros do cálculo guardado (e na assinatura do
+    protocolo): anti e syn do mesmo oligômero ficam lado a lado, um não substitui o outro. Na pré-otimização, o
+    diedro guardado é o usado na pasta."""
+    pattern = CP.dir_pattern(mol_dir, config)
+    if not pattern:
+        return {}
+    return {"dihedral": pattern, "conformer_pattern": pattern} if sid == "ff" else {"conformer_pattern": pattern}
+
 
 def read_stage_status(root: Path, molecule_dirs: dict, config: dict) -> dict:
     out: dict[str, dict] = {}
@@ -1496,7 +1533,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     # run.sh interrompido fora de uma etapa ("aborted" na raiz, sem marcador em etapa nenhuma): também é aviso de fim
     stopped = package_signal(root)
     geom_warnings: list[str] = []
-    series_ring_bonds: dict[str, list[dict[str, Any]]] = {}
+    # Série por etapa e, num pacote com os dois padrões, por padrão (N = 1, sem ligação entre unidades, entra nas duas).
+    series_ring_bonds: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
     for mol_dir, ouid in dirs.items():
         for sid in EXEC_STAGES:
             if not config["stages"][sid]["enabled"]:
@@ -1548,7 +1586,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                     if gates.rejected_swap(folder) is None:  # na própria etapa, o portão C já avisa
                         parsed.warnings.append(f"Resultado provisório: {provisional}. Não use como definitivo sem refazer "
                                                "numa geometria nova.")
-                params = {"pipeline": uid, **config["stages"][sid]["params"]}
+                params = {"pipeline": uid, **config["stages"][sid]["params"], **_pattern_params(mol_dir, config, sid)}
                 if method_override:
                     params["method"] = method_override
                 with db.session() as s:
@@ -1574,9 +1612,11 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                     )
                     new_runs.append(run.uid)
                     if ring_bonds:
-                        series_ring_bonds.setdefault(sid, []).append({
-                            "n_units": o.n_units, "label": mol_dir, "ring_bonds": ring_bonds, "run_uid": run.uid,
-                        })
+                        pattern = CP.dir_pattern(mol_dir, config)
+                        for key in ([pattern] if pattern or not CP.requested(config) else CP.requested(config)):
+                            series_ring_bonds.setdefault((sid, key), []).append({
+                                "n_units": o.n_units, "label": mol_dir, "ring_bonds": ring_bonds, "run_uid": run.uid,
+                            })
                     if run.status != "completed":
                         problems += 1
             if ctx:
@@ -1587,17 +1627,18 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     raw_delta = gc_cfg.get("ring_bond_delta_A")
     bond_delta_thr = GC.DEFAULT_RING_BOND_DELTA_A if raw_delta is None else raw_delta
     series_bond_alerts: list[dict[str, Any]] = []
-    for sid, items in series_ring_bonds.items():
+    for (sid, pattern), items in series_ring_bonds.items():
         if len(items) < 2:
             continue
+        where = f"{sid} ({pattern})" if pattern else sid
         by_n = {int(it["n_units"]): it["run_uid"] for it in items}
         # O alerta depende da série comparada: guarda os itens usados (o rótulo vira "recalcular" se ela mudar).
         compared = [{"n": n, "calculo": uid} for n, uid in sorted(by_n.items())]
         for alert in GC.compare_series_ring_bonds(items, max_delta_A=bond_delta_thr):
             alert = {**alert, "itens_comparados": compared}
-            alert_rec = {"stage": sid, **alert}
+            alert_rec = {"stage": sid, **alert, **({"conformer_pattern": pattern} if pattern else {})}
             series_bond_alerts.append(alert_rec)
-            msg = f"{sid}: {alert['message']}"
+            msg = f"{where}: {alert['message']}"
             geom_warnings.append(msg)
             target_uid = by_n.get(int(alert["suspect_n"]))
             if target_uid:
@@ -1611,7 +1652,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                         gmeta["ok"] = False
                         meta["geometry_check"] = gmeta
                         run_obj.run_metadata = meta
-                        set_labels.attach(s, run_obj, f"{SERIES_BOND_LABEL}, etapa {sid}", [it["run_uid"] for it in items])
+                        set_labels.attach(s, run_obj, f"{SERIES_BOND_LABEL}, etapa {where}", [it["run_uid"] for it in items])
                         if run_obj.status == "completed":
                             run_obj.status = "completed_with_warnings"
                             problems += 1
@@ -1622,7 +1663,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                                                              for m, v in status.items()}}
         pipe.run_uids = [*already, *new_runs]
         if series_bond_alerts:
-            pipe.warnings = [*(pipe.warnings or []), *(f"{a['stage']}: {a['message']}" for a in series_bond_alerts)]
+            pipe.warnings = [*(pipe.warnings or []), *(
+                f"{a['stage']}{f' ({p})' if (p := a.get('conformer_pattern')) else ''}: {a['message']}"
+                for a in series_bond_alerts)]
         # Versões no estudo todo (este pipeline e os outros): o aviso de uma importação anterior sai e entra o de agora.
         # O aviso de run.sh interrompido também vale só para esta importação (o de uma tentativa anterior sai).
         version_warnings = version_divergences(s, pipe.project_id)
@@ -1747,6 +1790,9 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
     rows = []
     for mol_dir in dirs:
         info = olig.get(mol_dir, {})
+        start = _safe_read_within(root, root / mol_dir / inputs.STAGE_DIRS["ff"] / "geom.xyz", _MAX_GEOM_BYTES)
+        ref = CP.reference(start.encode()) if start else None   # a partida é lida uma vez por pasta
+        start_torsions = CP.signed_torsions(ref) if ref else None
         for sid in ("ff", *EXEC_STAGES):
             if sid != "ff" and not config["stages"].get(sid, {}).get("enabled"):
                 continue
@@ -1769,8 +1815,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
             elif sid == "ff":
                 rep = json.loads(read(folder / "ff_report.json") or "{}")
                 command = f"{rep.get('builder')} · {rep.get('method_used') or rep.get('method')} · confôrmero {rep.get('unit_conformer_id')}"
-                checks.update({"connectivity_preserved": rep.get("connectivity_ok"), "electrons_even": rep.get("electrons_even"),
-                               "dihedrals_deg": ";".join(str(d.get("final_deg")) for d in rep.get("dihedrals") or [])})
+                checks.update({"connectivity_preserved": rep.get("connectivity_ok"), "electrons_even": rep.get("electrons_even")})
             cores = prm.get("nprocs") or prm.get("threads")
             run_info = stage_execution(folder, sid, prm) if sid != "ff" else {}
             # A geometria de partida (00_ff) é do próprio PolyCalc: a versão é a que gerou o pacote.
@@ -1803,7 +1848,11 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "orbitais_spin": checks.get("orbitais"), "scf_estavel": checks.get("scf_stable"),
                 "funcao_de_onda": checks.get("wavefunction"), **stability_columns(checks.get("scf_stability")),
-                "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
+                "conectividade_ok": checks.get("connectivity_preserved"),
+                "padrao_conformacional": CP.pattern_label(mol_dir, config), "diedros_partida": start_torsions,
+                "diedros_finais": _final_torsions(root, folder, sid, ref, start_torsions),
+                # o próprio arquivo declara a base dos átomos: lido na base 0, cada diedro sairia errado
+                "base_indices_diedros": 1 if start_torsions else None,
             })
     out = root / "manifesto_calculos.csv"
     keys = list(rows[0]) if rows else ["polimero"]
@@ -1812,6 +1861,17 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
         write_spreadsheet_header(writer)
         writer.writerows(spreadsheet_rows(rows))  # máquina, comando, motivo etc. vêm de fora: nada vira fórmula
     return out
+
+
+def _final_torsions(root: Path, folder: Path, sid: str, ref: CP.Reference | None,
+                    start_torsions: str | None) -> str | None:
+    """Torções entre anéis com sinal depois da otimização da etapa, nas posições da geometria de partida: a própria
+    ``00_ff/geom.xyz`` na pré-otimização, a geometria otimizada no xTB e no DFT; vazio nas outras etapas."""
+    if sid == "ff":
+        return start_torsions
+    fname = _OPT_GEOM_FILES.get(sid)
+    final = _safe_read_within(root, folder / fname, _MAX_GEOM_BYTES) if fname and ref else None
+    return CP.signed_torsions(ref, final.encode()) if ref and final else None
 
 
 PARTIAL_NOT_FETCHED = "(e não consegui baixar os resultados parciais)"

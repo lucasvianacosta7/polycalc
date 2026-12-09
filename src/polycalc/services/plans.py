@@ -25,6 +25,8 @@ VARIANTS = ("full", "truncated", "truncated_h")
 ACTIVE = ("preparing", "ready", "running", "submitted", "collecting")
 SUMMARY_KEYS = ("done", "warning", "running", "queued", "failed", "not_started")
 MAX_ITEMS, MAX_N = 200, 50
+# Quanto a etapa andou, para juntar as pastas de um mesmo oligômero num pacote com os dois padrões conformacionais.
+STAGE_RANK = {"failed": 0, "aborted": 0, "skipped": 1, "pending": 2, "running": 3, "completed": 4}
 
 
 # --------------------------------------------------------------------------- #
@@ -189,9 +191,13 @@ def plan_status(s: Session, project_uid: str, plan_uid: str) -> dict:
                 if not ((p.config or {}).get("stages", {}).get(sid) or {}).get("enabled"):
                     continue
                 key = (ouid, sid)
-                if key not in pipes or at >= pipes[key]["at"]:
+                stage = ((p.stage_status or {}).get(mol_dir) or {}).get(sid, "pending")
+                same = key in pipes and pipes[key]["uid"] == p.uid
+                if same and STAGE_RANK.get(stage, 0) >= STAGE_RANK.get(pipes[key]["stage"], 0):
+                    continue   # pacote com anti e syn: a célula fica com o padrão menos adiantado
+                if key not in pipes or at >= pipes[key]["at"]:   # a mesma pipeline tem o mesmo ``at``
                     pipes[key] = {"uid": p.uid, "status": p.status, "errors": list(p.errors or []), "at": at,
-                                  "stage": ((p.stage_status or {}).get(mol_dir) or {}).get(sid, "pending")}
+                                  "stage": stage}
 
     counts = dict.fromkeys(SUMMARY_KEYS, 0)
     items = []

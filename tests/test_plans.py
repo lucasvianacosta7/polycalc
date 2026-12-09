@@ -222,3 +222,22 @@ def test_ux2_pipeline_knows_its_project(lab):
     uid = pipeline(lab, "FUR", [1], {"xtb": "running"})
     assert lab["c"].get(f"/api/pipeline/{uid}").json()["project_uid"] == lab["project"]
     assert {p["uid"]: p["project_uid"] for p in lab["c"].get("/api/pipeline?limit=5").json()}[uid] == lab["project"]
+
+
+
+@pytest.mark.parametrize("anti, syn, expected", [
+    ("completed", "failed", "failed"), ("failed", "completed", "failed"),
+    ("completed", "pending", "queued"), ("pending", "completed", "queued"), ("completed", "completed", "running"),
+])
+def test_pacote_com_dois_padroes_mostra_o_padrao_menos_adiantado(lab, anti, syn, expected):
+    """Pedido 2012, item 1a: as pastas anti e syn são o mesmo oligômero; a célula só anda com as duas."""
+    o2 = lab["olig"][("FUR", 2)][1]
+    with lab["db"].session() as s:
+        p = PipelineRun(project_id=lab["pid"], name="FUR", mode="remote", status="running",
+                        config={"stages": {"xtb": {"enabled": True, "params": {}}}},
+                        molecule_dirs={"FUR_truncated_N2_anti": o2, "FUR_truncated_N2_syn": o2}, oligomer_uids=[o2],
+                        stage_status={"FUR_truncated_N2_anti": {"xtb": anti}, "FUR_truncated_N2_syn": {"xtb": syn}})
+        p.created_at = T0
+        s.add(p)
+    plan = create(lab, [{"kind": "calc", "polymer": "FUR", "variant": "truncated", "n_units": [2], "stages": ["xtb"]}])
+    assert cell(status(lab, plan), "FUR", "xtb", 2)["status"] == expected
