@@ -81,6 +81,12 @@ _SPECTRUM_OUT = (
     OutputSpec("strongest_f_in_window", None, "f da transição mais intensa na janela 250–1200 nm"),
 )
 
+# Duas energias, nunca um rótulo só: num TD-DFT a final pode trazer a excitação da raiz seguida.
+_TDDFT_ENERGY_OUT = (
+    OutputSpec("final_energy_Eh", "Eh", "Energia final (FINAL SINGLE POINT ENERGY; pode incluir a excitação da raiz seguida)"),
+    OutputSpec("scf_ground_energy_Eh", "Eh", "Energia SCF do estado fundamental"),
+)
+
 MODULES: dict[str, ModuleSpec] = {
     m.id: m
     for m in [
@@ -184,7 +190,8 @@ MODULES: dict[str, ModuleSpec] = {
             requires_note="No fluxo usual, a geometria de partida vem do xTB (xtbopt_*).",
             feature_prefix="dft",
             outputs=(
-                OutputSpec("final_energy_Eh", "Eh", "Energia final (single point)"),
+                OutputSpec("final_energy_Eh", "Eh", "Energia final (FINAL SINGLE POINT ENERGY)"),
+                OutputSpec("scf_ground_energy_Eh", "Eh", "Energia SCF do estado fundamental"),
                 OutputSpec("HOMO_eV", "eV", "HOMO"),
                 OutputSpec("LUMO_eV", "eV", "LUMO"),
                 OutputSpec("gap_eV", "eV", "Gap HOMO−LUMO"),
@@ -207,7 +214,7 @@ MODULES: dict[str, ModuleSpec] = {
             requires=("dft|xtb",),
             requires_note="Geometria otimizada por DFT (dftopt_) ou xTB (xtbopt_).",
             feature_prefix="tddft",
-            outputs=_SPECTRUM_OUT,
+            outputs=_SPECTRUM_OUT + _TDDFT_ENERGY_OUT,
             expected_files=("dftopt_<nome>_<N>/*tddft.out",),
             reference="notebook de origem do TD-DFT — bloco 03",
         ),

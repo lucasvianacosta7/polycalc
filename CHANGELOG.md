@@ -6,6 +6,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Metadados de execução em cada cálculo**: máquina, sistema operacional, biblioteca numérica, processos simultâneos
+  e threads por processo, lidos do cabeçalho da saída do programa e, no que ela não imprime, do registro do `run.sh`
+  (que agora grava também `.polycalc_os`) ou dos parâmetros da etapa. Ficam no cálculo (`execution`, com a fonte de
+  cada campo) e em colunas novas do `manifesto_calculos.csv` (`sistema_operacional`, `biblioteca_numerica`,
+  `processos`, `threads_por_processo`). O parser do ORCA separa a energia final (`final_energy_Eh`, que num TD-DFT
+  pode incluir a excitação da raiz seguida) da energia SCF do estado fundamental (`scf_ground_energy_Eh`), no DFT e
+  no TD-DFT, com rótulos diferentes.
 - **Troca de geometria com três guardas**: depois da reotimização a partir da geometria distorcida (xTB com
   `--ohess`), a geometria nova só substitui a anterior se as ligações forem as mesmas, se nenhuma torção entre anéis
   trocar de lado (syn ↔ anti) e se a energia final não passar a anterior por mais que a tolerância (parâmetro

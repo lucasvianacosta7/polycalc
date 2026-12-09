@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 
 from ..chem.valence import valence_report_for_file, valence_warnings
+from . import execution
 from .common import ParseResult, read_text
 from .spectra import DEFAULT_SETTINGS, SUMMARY_UNITS, SpectrumSettings, summarize_states
 
@@ -51,6 +52,49 @@ def extract_keywords(input_lines: list[str]) -> list[str]:
 def extract_version(text: str) -> str | None:
     m = re.search(r"Program Version\s+([\d.]+)", text)
     return m.group(1) if m else None
+
+
+_FINAL_ENERGY = re.compile(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)")
+_SCF_BLOCK = re.compile(r"^[ \t]*TOTAL SCF ENERGY[ \t]*$", re.MULTILINE)
+_SCF_TOTAL = re.compile(r"^[ \t]*Total Energy[ \t]*:[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)
+_E_SCF = re.compile(r"^[ \t]*E\(SCF\)[ \t]*=[ \t]*(-?\d+\.\d+)[ \t]+Eh", re.MULTILINE)
+_FOLLOWED_ROOT = re.compile(r"^[ \t]*DE\([A-Z-]+\)[ \t]*=[ \t]*-?\d+\.\d+[ \t]+Eh[ \t]*\(Root[ \t]+(\d+)\)", re.MULTILINE)
+
+
+def extract_final_energy(text: str) -> float | None:
+    """``FINAL SINGLE POINT ENERGY`` (a última). Num TD-DFT ela pode incluir a excitação da raiz seguida."""
+
+    found = _FINAL_ENERGY.findall(text)
+    return float(found[-1]) if found else None
+
+
+def extract_scf_ground_energy(text: str) -> float | None:
+    """Energia SCF do estado fundamental: ``Total Energy`` do último bloco ``TOTAL SCF ENERGY``; sem ele, o ``E(SCF)``
+    do resumo do TD-DFT. Nunca a ``FINAL SINGLE POINT ENERGY``, que pode trazer a excitação ou outras correções."""
+
+    blocks = list(_SCF_BLOCK.finditer(text))
+    if blocks:
+        m = _SCF_TOTAL.search(text, blocks[-1].end())
+        if m:
+            return float(m.group(1))
+    found = _E_SCF.findall(text)
+    return float(found[-1]) if found else None
+
+
+def _add_energies(result: ParseResult, text: str, path: Path, *, always: bool) -> None:
+    """As duas energias, cada uma com o seu nome. ``always``: grava a final mesmo sem valor (o DFT sempre gravou)."""
+
+    final, scf = extract_final_energy(text), extract_scf_ground_energy(text)
+    if final is not None or always:
+        result.add("final_energy_Eh", final, "Eh", source_file=path.name)
+    if scf is not None:
+        result.add("scf_ground_energy_Eh", scf, "Eh", source_file=path.name)
+    roots = _FOLLOWED_ROOT.findall(text)
+    if roots and final is not None:
+        result.metadata["final_energy_followed_root"] = int(roots[-1])
+        result.metadata.setdefault("notes", []).append(
+            f"A energia final inclui a excitação da raiz {int(roots[-1])} (a seguida pelo TD-DFT); a do estado "
+            "fundamental é a energia SCF.")
 
 
 def extract_walltime_min(text: str) -> float | None:
@@ -127,9 +171,9 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
         normal_termination=normal_termination(text),
         orbital_table=orbital_table,
     )
-
-    energies = re.findall(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)", text)
-    result.add("final_energy_Eh", float(energies[-1]) if energies else None, "Eh", source_file=path.name)
+    if record := execution.from_output(text):
+        result.metadata["execution"] = record
+    _add_energies(result, text, path, always=True)
 
     tables = extract_orbital_tables(text)
     result.metadata["n_orbital_tables"] = len(tables)
@@ -221,6 +265,8 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
         oscillator_gauge="fosc(D2) — electric dipole (length gauge)",
         summary_settings=settings.__dict__.copy(),
     )
+    if record := execution.from_output(text):
+        result.metadata["execution"] = record
     try:
         states = parse_absorption_table(text)
     except Exception as exc:
@@ -236,6 +282,7 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
     result.states = states
     for key, value in summarize_states(states, settings).items():
         result.add(key, value, SUMMARY_UNITS[key], source_file=path.name)
+    _add_energies(result, text, path, always=False)
     # Orbitais de fronteira do estado fundamental (o SCF que precede o TD-DFT), para comparar com outros métodos (E14).
     tables = extract_orbital_tables(text)
     if tables:

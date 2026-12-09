@@ -170,10 +170,19 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
 - identidade: polímero, variante, N, InChIKey, SHA-256 do CSV (se informado em `config.provenance.csv_sha256`) e do
   XYZ de entrada;
 - cálculo: comando ou input, carga e multiplicidade;
-- execução: máquina, núcleos, memória e tempo de parede;
+- execução: máquina, sistema operacional, biblioteca numérica, processos simultâneos, threads por processo, núcleos,
+  memória e tempo de parede;
 - resultado: portão, falhas, gradiente, ciclos, tentativas, raízes e raiz mais alta.
 
-O `run.sh` grava a máquina e o tempo de parede de cada etapa.
+O `run.sh` grava a máquina (`.polycalc_host`), o sistema (`.polycalc_os`) e o tempo de parede de cada etapa. Os
+metadados de execução vêm primeiro do cabeçalho da saída do programa (o xTB imprime a máquina e as threads; o ORCA, a
+biblioteca numérica e os processos); o que ela não imprime vem desse registro (máquina e sistema) ou dos parâmetros da
+etapa (processos e threads). O cálculo guarda o mesmo em `execution`, com a fonte de cada campo; campo sem fonte fica
+vazio.
+
+Energias do ORCA: `final_energy_Eh` é a `FINAL SINGLE POINT ENERGY` (num TD-DFT pode incluir a excitação da raiz
+seguida, e então os metadados dizem qual raiz) e `scf_ground_energy_Eh` é a energia SCF do estado fundamental. Têm
+nomes e rótulos próprios; uma nunca substitui a outra.
 
 ## Estágio 7: `polycalc estagio7`
 
