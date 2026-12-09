@@ -26,6 +26,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo tabela-torcoes A.xyz [B.xyz …] --base 0\|1 [--saida tabela.csv] [--incluir-laterais]` | CSV das torções entre anéis do esqueleto de cada XYZ: os 4 átomos, φ, \|φ\|, desvio do plano, quadrante e o SHA-256 do arquivo. |
 | `polycalc estudo mapa-fragmentos O.xyz --unidade SMILES --base 0\|1 --saida MAPA.json [--por-aneis --conferencia CONF.json]` | Mapa de fragmentos de um oligômero: os átomos de cada unidade repetitiva, pela regra oficial (elo-ponte) ou, se a unidade não casa, pelos sistemas de anéis com uma conferência que concordou (veja [Mapa de fragmentos de um oligômero](#mapa-de-fragmentos-de-um-oligômero)). |
 | `polycalc estudo conferir-mapa-aneis O.xyz --unidade SMILES --base 0\|1 --saida CONF.json` | Confere o caminho por sistemas de anéis contra o mapa oficial num XYZ em que os dois saem e grava o resultado (`concorda` ou `discorda`, código 4). |
+| `polycalc estudo partida-da-referencia PASTA_DA_VARREDURA --saida PASTA [--pontos N …] [--limite-ramo GRAUS] [--faixa-plana GRAUS] [--constante-forca K]` | Segunda partida de pontos da varredura a partir da geometria de referência, contra a histerese da partida encadeada; sem `--pontos`, os que trocaram de ramo (veja [Segunda partida da varredura](#segunda-partida-da-varredura)). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -136,6 +137,38 @@ esta unidade."
 
 Cadeias sem anel ou com anel pendurado fora do esqueleto não têm caminho por anéis. Os dois comandos só leem e
 gravam arquivos: não criam a pasta `--home` nem o banco.
+
+### Segunda partida da varredura
+
+Na varredura relaxada do dímero, cada ponto parte do anterior. Se outra torção do esqueleto troca de ramo no caminho
+(veja *Troca de ramo* em [`PRODUCAO.md`](PRODUCAO.md#estágio-2b-varredura-torsional-do-dímero)), ida e volta podem dar
+curvas diferentes. `partida-da-referencia` lê a pasta da etapa de varredura de um pacote já executado (`xtbscan.log`,
+`dihedral.json` e `dimero.xyz`) e, para cada ponto escolhido, grava em `PASTA/ponto_NNN/`:
+
+- `partida.xyz`: a geometria de referência (`dimero.xyz`) com só o diedro varrido girado até o ângulo medido no
+  ponto (rotação rígida, como em `girar-diedros`, conferida no arquivo gravado); as outras torções ficam as da
+  referência;
+- `restricao.inp`: o bloco `$constrain` do xtb que fixa o diedro nesse ângulo (índices do xtb começam em 1), sem o
+  `$scan`;
+- `origem.json`: o número do ponto, o motivo (`troca de ramo` ou `escolhido`), os ângulos, o SHA-256 da referência,
+  da varredura e da partida, e as outras torções medidas no ponto.
+
+Sem `--pontos`, os pontos são os que trocaram de ramo pelos mesmos critérios da leitura (`--limite-ramo`, padrão 0
+= só a troca de lado do plano; `--faixa-plana`, padrão 5°); os números são os da ordem do `xtbscan.log`, a começar
+em 1. Se nenhum trocou, nada é gravado. O comando não roda cálculo: otimize cada `partida.xyz` com o mesmo método e
+nível da varredura e `--input restricao.inp`, e compare a energia com a do ponto encadeado. Recusa link simbólico,
+`--saida` igual à pasta da varredura e `ponto_NNN/` já existente sem `--sobrescrever`. Só lê e grava arquivos: não
+cria a pasta `--home` nem o banco.
+
+Exemplo fictício (os pontos e ângulos são ilustrativos):
+
+```text
+$ polycalc estudo partida-da-referencia pacote/MOLECULA/07_scan --saida refazer
+Varredura: 19 pontos legíveis; trocaram de ramo: 12, 13.
+  ponto 12 (troca de ramo): diedro 110.00° → refazer/ponto_012
+  ponto 13 (troca de ramo): diedro 120.00° → refazer/ponto_013
+Otimize cada partida.xyz com o mesmo método e nível da varredura e --input restricao.inp.
+```
 
 ### Configuração do pacote
 

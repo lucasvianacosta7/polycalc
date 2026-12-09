@@ -6,6 +6,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Troca de ramo na varredura torsional** (pedido 0820, parte B): a leitura do `xtbscan.log` mede, em cada ponto,
+  as outras torções do esqueleto e compara com a partida (`dimero.xyz`); troca de sinal fora da faixa plana, ou
+  variação acima de um limiar configurável (padrão desligado), conta como troca de ramo e gera aviso com os pontos.
+  A média de Boltzmann de |φ| (`scan_boltzmann_mean_abs_dihedral_deg`) só sai com todos os pontos no mesmo ramo;
+  senão, o resultado leva o rótulo `ramos misturados` (ou `ramo não conferido`) sem número. Três parâmetros novos da
+  etapa, só de leitura. `polycalc estudo partida-da-referencia` grava a segunda partida dos pontos escolhidos a partir
+  da geometria de referência (partida, restrição do diedro e origem com SHA-256), contra a histerese.
 - **Mapa de fragmentos de um oligômero** (`polycalc estudo mapa-fragmentos` e `conferir-mapa-aneis`): diz que átomos
   de um XYZ pronto pertencem a cada unidade repetitiva. Regra oficial (elo-ponte): cortes nas pontes do grafo que
   separam unidades inteiras, cada pedaço conferido contra o grafo da unidade de referência (`[*:1]`/`[*:2]`); a

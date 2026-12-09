@@ -19,6 +19,7 @@ vêm de um pacote de padrões assinado, carregado em tempo de execução por :mo
 from __future__ import annotations
 
 import json
+import math
 import shlex
 from copy import deepcopy
 from pathlib import Path
@@ -514,6 +515,16 @@ STAGES: list[dict] = [
             p("end_deg", "Diedro final (°)", "number", 180.0, "sugestão", advanced=True, help="Fim da varredura (anti plano = 180°)."),
             p("steps", "Pontos", "number", 19, "sugestão", min=3, step=1, advanced=True, help="19 pontos = passo de 10°."),
             p("threads", "Núcleos", "number", 4, "sugestão", advanced=True, min=1, help=H_THREADS),
+            p("branch_switch_deg", "Troca de ramo: variação máxima das outras torções (°)", "number", 0.0, "sugestão",
+              min=0, max=180, advanced=True, unit="°",
+              help="Na leitura: um ponto em que outra torção do esqueleto andou mais que isso em relação à partida da "
+                   "varredura conta como troca de ramo. 0 = desligado (só a troca de lado do plano conta)."),
+            p("branch_sign_band_deg", "Troca de ramo: faixa plana (°)", "number", 5.0, "sugestão", min=0, max=90,
+              advanced=True, unit="°",
+              help="Na leitura: torção a até isso de 0° ou de 180° não tem lado; passar de um lado ao outro do plano só "
+                   "conta fora dessa faixa."),
+            p("boltzmann_T_K", "Temperatura da média térmica (K)", "number", 298.15, "sugestão", min=1, advanced=True,
+              unit="K", help="Na leitura: média de Boltzmann de |φ| sobre os pontos, só quando todos estão no mesmo ramo."),
         ],
         "notes": ["Precisa da construção por unidades (o PolyCalc sabe quais átomos formam o diedro entre as unidades). "
                   "A sintaxe dos blocos $constrain e $scan segue a documentação do xtb; confira o primeiro resultado."],
@@ -613,6 +624,23 @@ def default_config() -> dict:
     return {"stages": stages, "fetch": FETCH_DEFAULT}
 
 
+SCAN_READING_KEYS = ("branch_switch_deg", "branch_sign_band_deg", "boltzmann_T_K")
+
+
+def _scan_reading_errors(title: str, params: list[dict], values: dict) -> list[str]:
+    """Os parâmetros da leitura da varredura (troca de ramo e média térmica) são números dentro da faixa."""
+    errors = []
+    for prm in params:
+        if prm["key"] not in SCAN_READING_KEYS or values.get(prm["key"]) in (None, ""):
+            continue
+        value = values[prm["key"]]
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        if not ok or value < prm.get("min", -math.inf) or value > prm.get("max", math.inf):
+            limits = f"de {prm['min']:g}" + (f" a {prm['max']:g}" if "max" in prm else " para cima")
+            errors.append(f"{title}: '{prm['label']}' precisa ser um número {limits}.")
+    return errors
+
+
 def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
     """Completa padrões e devolve (config normalizada, erros, avisos)."""
 
@@ -686,6 +714,8 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
             errors.append(f"TD-DFT usa geometria '{values.get('geometry')}', mas essa etapa está desligada.")
         if sid == "dft" and values.get("geometry") == "xtb" and values.get("task") == "SP":
             pass
+        if sid == "scan":
+            errors.extend(_scan_reading_errors(stage["title"], stage["params"], values))
         if sid == "ff" and values.get("builder") == "units" and values.get("dihedral") == "tabela":
             try:
                 table = json.loads(values.get("dihedral_table") or "{}")
