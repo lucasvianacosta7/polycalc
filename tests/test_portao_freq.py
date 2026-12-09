@@ -378,9 +378,16 @@ def test_generated_run_sh_is_valid_bash(tmp_path):
 
 FAKE_XTB = r"""#!/usr/bin/env bash
 # xtb de mentira: otimiza copiando a entrada; no --ohess grava o g98.out preparado para esta pasta e, como o xtb,
-# o xtbhess.xyz quando há modo abaixo de -5 cm-1.
+# o xtbhess.xyz quando há modo abaixo de -5 cm-1. A reotimização (entrada hess2/...) pode trocar a geometria
+# (arquivo em FAKE_REOPT) e a energia (FAKE_E_NEW), para as guardas da troca.
 here="$(basename "$PWD")"
-cp "$1" xtbopt.xyz 2>/dev/null || true
+src="$1"; e="${FAKE_E_OLD:--10.0000000000}"
+case "$1" in hess2/*)
+  e="${FAKE_E_NEW:--10.0000000000}"
+  if [ -n "${FAKE_REOPT:-}" ]; then src="$FAKE_REOPT"; fi ;;
+esac
+cp "$src" xtbopt.xyz 2>/dev/null || true
+echo "          | TOTAL ENERGY  $e Eh   |"
 echo "   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS ***"
 case " $* " in *" --ohess "*)
   cp "$FAKE_DIR/$here.g98" g98.out
@@ -390,8 +397,9 @@ esac
 
 
 def _package(tmp_path: Path, first: list[float] | None, second: list[float] | None, tol, maxn,
-             fake_xtb: str = FAKE_XTB) -> tuple[Path, str]:
-    syms, xyz = toluene_like()
+             fake_xtb: str = FAKE_XTB, molecule=toluene_like, extra: dict | None = None,
+             env: dict | None = None) -> tuple[Path, str]:
+    syms, xyz = molecule()
     n = len(syms)
     fake = tmp_path / "fake"
     fake.mkdir()
@@ -414,14 +422,14 @@ def _package(tmp_path: Path, first: list[float] | None, second: list[float] | No
     (root / "A_N1" / "00_ff" / "geom.xyz").write_text(xyz_text)
     (root / "A_N1" / ".polycalc_n").write_text("2\n")
     prm = {**default_config()["stages"]["xtb"]["params"], "hessian_max_n": 4, "vipea": False, "quad_centered": False,
-           "max_restarts": 1, "imag_tol_cm": tol, "imag_max_count": maxn}
+           "max_restarts": 1, "imag_tol_cm": tol, "imag_max_count": maxn, **(extra or {})}
     body = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora")
     body += "stage_xtb() {\n" + inputs._indent_stage(inputs.xtb_stage_script(prm)) + "\n}\n"
     body += "stage_next() {\n  cp ../01_xtb/xtbopt.xyz semeada.xyz\n}\n"
     body += 'run_stage A_N1 01_xtb "00_ff" stage_xtb\nrun_stage A_N1 02_next "01_xtb" stage_next\n'
     (root / "run.sh").write_text(body)
     out = subprocess.run(["bash", str(root / "run.sh")], capture_output=True, text=True, check=True,
-                         env={**os.environ, "XTB": str(xtb), "FAKE_DIR": str(fake)})
+                         env={**os.environ, "XTB": str(xtb), "FAKE_DIR": str(fake), **(env or {})})
     return root, out.stdout
 
 

@@ -31,9 +31,11 @@ export function releasedText(mode, skipped) {
 
 function releaseForm(d, p, reopen) {
   if (!d.releasable) return null;
+  const swap = d.rule === "swap_reject";  // troca recusada: liberar é seguir com a geometria ANTERIOR, não a nova
   const id = `release-${d.mol_dir}-${d.stage}`.replace(/[^A-Za-z0-9_-]/g, "_");
   const reason = h("textarea", { id, rows: 3, maxlength: 500, "aria-describedby": `${id}-hint`,
-    placeholder: "Por que esta geometria segue mesmo com o modo imaginário" });
+    placeholder: swap ? "Por que o cálculo segue com a geometria anterior"
+      : "Por que esta geometria segue mesmo com o modo imaginário" });
   const hint = h("p", { id: `${id}-hint`, class: "small muted", "aria-live": "polite" });
   const sayHint = () => {
     const left = REASON_MIN - reason.value.trim().length;
@@ -51,8 +53,14 @@ function releaseForm(d, p, reopen) {
   } }, RELEASE_LABEL);
   reason.addEventListener("input", () => { go.disabled = reason.value.trim().length < REASON_MIN; sayHint(); });
   sayHint();
-  return h("details", { class: "advanced" }, h("summary", { class: "small" }, "Liberar esta geometria mesmo assim"),
-    h("p", { class: "small" }, "Use só quando o protocolo mantém esta geometria de propósito (por exemplo, depois de uma "
+  return h("details", { class: "advanced" },
+    h("summary", { class: "small" }, swap ? "Seguir com a geometria anterior mesmo assim" : "Liberar esta geometria mesmo assim"),
+    h("p", { class: "small" }, swap
+      ? "Use só quando o protocolo aceita seguir com a geometria anterior à troca. A geometria nova continua na pasta "
+        + "troca_recusada e não é usada. Os resultados saem marcados como provisórios. Vale só para este oligômero e esta "
+        + "etapa. O motivo fica gravado no cálculo, no manifesto e na exportação. Não há como desfazer pela tela: a "
+        + "liberação fica no histórico do cálculo."
+      : "Use só quando o protocolo mantém esta geometria de propósito (por exemplo, depois de uma "
       + "tentativa de reotimização). Vale só para este oligômero, esta etapa e estes modos. O motivo fica gravado no "
       + "cálculo, no manifesto e na exportação. Não há como desfazer pela tela: a liberação fica no histórico do cálculo."),
     h("label", { for: id }, `Motivo da liberação (obrigatório, de ${REASON_MIN} a 500 caracteres)`),

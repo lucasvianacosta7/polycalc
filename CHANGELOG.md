@@ -6,6 +6,16 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Troca de geometria com três guardas**: depois da reotimização a partir da geometria distorcida (xTB com
+  `--ohess`), a geometria nova só substitui a anterior se as ligações forem as mesmas, se nenhuma torção entre anéis
+  trocar de lado (syn ↔ anti) e se a energia final não passar a anterior por mais que a tolerância (parâmetro
+  avançado `swap_energy_tol_kcal`, padrão neutro 0; o pacote de padrões local define o do laboratório). Se uma falhar,
+  fica a geometria anterior, a nova vai para `troca_recusada/`, a etapa para e o diagnóstico "Troca de geometria
+  recusada" diz qual falhou e oferece "Seguir com a geometria anterior mesmo assim", com motivo. Um reenvio sem a
+  hessiana esquece o registro da troca antiga. Os scripts Python do run.sh rodam com `python3 -I` (sem pegar módulos
+  da pasta da etapa) e a guarda grava em UTF-8 seja qual for o locale. O que roda na geometria anterior sai marcado como
+  provisório no aviso do cálculo, nos metadados (`geometry_provisional`), no manifesto (`geometria_provisoria`) e na
+  exportação (planilha de proveniência).
 - **Diagnóstico da falha no meio da etapa**: quando a etapa sai com erro depois de gravar o resultado principal (um
   passo intermediário falhou, por exemplo o IP/EA verticais depois da otimização do xTB, ou o programa foi
   interrompido no meio de um resultado escrito aos poucos), o `run.sh` grava o aviso `polycalc_step_failed.log` com o

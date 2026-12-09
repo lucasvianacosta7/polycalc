@@ -1437,9 +1437,15 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             variants = [(None, _parse_stage(sid, folder, xtb_gap_suspect_eV=gap_thr))]
             if sid == "stda" and config["stages"]["stda"]["params"].get("method") == "both":
                 variants = _parse_stda_both(folder)
+            provisional = provisional_geometry(root, mol_dir, sid, config)
             for method_override, (parsed, roles, elements) in variants:
                 if status[mol_dir][sid] == "failed" and not parsed.errors:
                     parsed.warnings.append("O run.sh marcou esta etapa como falha; os valores lidos podem estar incompletos.")
+                if provisional:
+                    parsed.metadata["geometry_provisional"] = provisional
+                    if gates.rejected_swap(folder) is None:  # na própria etapa, o portão C já avisa
+                        parsed.warnings.append(f"Resultado provisório: {provisional}. Não use como definitivo sem refazer "
+                                               "numa geometria nova.")
                 params = {"pipeline": uid, **config["stages"][sid]["params"]}
                 if method_override:
                     params["method"] = method_override
@@ -1625,6 +1631,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "imaginarias_alem_da_tolerancia": checks.get("imaginary_count"),
                 "carater_modos_imaginarios": checks.get("imaginary_character"),
                 "liberacao_manual_motivo": (checks.get("freq_release") or {}).get("reason"),
+                "geometria_provisoria": provisional_geometry(root, mol_dir, sid, config),
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "scf_estavel": checks.get("scf_stable"),
                 "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
@@ -2195,10 +2202,10 @@ def diagnosis(db: Database, settings: Settings, uid: str) -> dict:
     items = []
     for d in found:
         item = d.as_dict()
-        if d.rule == "freq_reject" and d.mol_dir and d.stage in RELEASE_STAGES:
+        if d.rule in ("freq_reject", "swap_reject") and d.mol_dir and d.stage in RELEASE_STAGES:
             item["releasable"] = _rejected_gate(root / d.mol_dir / inputs.STAGE_DIRS[d.stage]) is not None
             if item["releasable"]:  # o texto só aponta o formulário quando ele aparece
-                item["fix"] = f"{item['fix']} {RELEASE_HINT}"
+                item["fix"] = f"{item['fix']} {SWAP_RELEASE_HINT if d.rule == 'swap_reject' else RELEASE_HINT}"
         # Trechos dos manuais: as linhas de erro (em inglês, como nos manuais) pesam mais que o título.
         evidence = "\n".join(str(d.evidence).splitlines()[-8:])
         item["manual"] = excerpts_for(settings.home, d.stage, f"{evidence}\n{d.rule.replace('_', ' ')}",
@@ -2329,12 +2336,40 @@ def _read_status(folder: Path) -> str:
 
 
 def _rejected_gate(folder: Path) -> dict | None:
-    """Registro do portão de frequências de uma etapa que falhou por reprovação (o que a liberação à mão aceita)."""
+    """Registro do portão de frequências de uma etapa que falhou por reprovação (o que a liberação à mão aceita).
+
+    Vale também a troca de geometria recusada (``swap_guard``): o portão passou, mas a etapa parou na geometria
+    anterior à espera da decisão; liberar é seguir com ela."""
     gate = folder / ".polycalc_freq_gate"
     if _read_status(folder) != "failed" or not gate.is_file():
         return None
     raw = dict(line.split("=", 1) for line in gate.read_text(errors="replace").splitlines() if "=" in line)
-    return raw if raw.get("verdict", "").strip() == "reject" else None
+    verdict = raw.get("verdict", "").strip()
+    return raw if verdict == "reject" or (verdict == "pass" and gates.rejected_swap(folder)) else None
+
+
+def provisional_geometry(root: Path, mol_dir: str, sid: str, config: dict) -> str | None:
+    """Por que o resultado da etapa é provisório: ela (ou a etapa de onde vem a geometria dela, subindo a cadeia) ficou
+    na geometria anterior a uma troca recusada. None quando a cadeia não tem troca recusada."""
+    try:
+        deps = inputs.stage_dependencies(config)
+    except (KeyError, TypeError):  # configuração antiga sem a origem da geometria: só a própria etapa
+        deps = {}
+    by_dir = {folder: stage for stage, folder in inputs.STAGE_DIRS.items()}
+    seen: set[str] = set()
+    cur: str | None = sid
+    while cur is not None and cur in inputs.STAGE_DIRS and cur not in seen:
+        seen.add(cur)
+        why = gates.rejected_swap(root / mol_dir / inputs.STAGE_DIRS[cur])
+        if why:
+            return f"geometria anterior a uma troca recusada na etapa “{_stage_title(cur)}” ({why})"
+        cur = by_dir.get(deps.get(cur, ""))
+    return None
+
+
+def _stage_title(sid: str) -> str:
+    """Nome da etapa como na tela (o título do esquema), não o da pasta."""
+    return next((str(s["title"]) for s in STAGES if s.get("id") == sid), sid)
 
 
 RELEASE_STAGES = ("xtb", "dft")
@@ -2344,6 +2379,8 @@ RELEASE_REASON_MAX = 500
 
 RELEASE_HINT = ("Se o protocolo mantém esta geometria de propósito, use “Liberar esta geometria mesmo assim”, logo "
                 "abaixo, e escreva o motivo.")
+SWAP_RELEASE_HINT = ("Se o protocolo aceita seguir com a geometria anterior, use “Seguir com a geometria anterior mesmo "
+                     "assim”, logo abaixo, e escreva o motivo.")
 
 
 def _release_body(reason: str, mode: str, skipped: int, attempt: str) -> str:

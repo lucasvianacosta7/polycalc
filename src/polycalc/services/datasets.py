@@ -334,6 +334,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                     "parameters": json.dumps(run.parameters, ensure_ascii=False), "source_dir": run.source_dir,
                     "warnings": " | ".join(run.warnings or []),
                     "geometry_release_reason": release_reason(meta_run),
+                    "geometry_provisional": meta_run.get("geometry_provisional"),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 }
                 for res in by_run.get(run.id, []):

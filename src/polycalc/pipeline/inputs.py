@@ -23,6 +23,8 @@ import re
 import shlex
 from typing import cast
 
+from .swap_guard import OLD_DIR, REJECTED_DIR, SWAP_FILE, SWAP_GUARD_PY, SWAP_LOG, swap_energy_tol
+
 STAGE_DIRS = {"ff": "00_ff", "xtb": "01_xtb", "stda": "02_stda", "dftb": "03_dftb", "dft": "04_dft", "tddft": "05_tddft",
               "md": "06_md", "scan": "07_scan"}
 # Ordem de execução: o sTDA vem depois do DFT para poder usar a geometria do DFT.
@@ -195,10 +197,13 @@ def xtb_stage_script(prm: dict) -> str:
     arquivo NOT_CONVERGED. Cada tentativa fica em ``xtb_<i>.out``; ``xtb.out`` é a última (a que o PolyCalc lê).
     """
     lines = [f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}", STACK_UNLIMITED,
-             "rm -f .polycalc_freq_gate polycalc_freq.log"]
+             f"rm -f .polycalc_freq_gate polycalc_freq.log {SWAP_LOG}"]
     start = _start_geometry(prm, "xtblast.xyz", "../00_ff/geom.xyz", "input.xyz")
+    # Registro de troca de uma rodada anterior não vale para esta (fica só no reaproveitamento da liberação à mão)
+    clean_swap = f"rm -rf {OLD_DIR} {REJECTED_DIR}; rm -f {SWAP_FILE}"
     if prm["method"] == "gxtb":
         lines += [
+            clean_swap,
             start,
             "rm -f .polycalc_hessian",
             f'echo {int(prm["charge"])} > .CHRG',
@@ -221,7 +226,7 @@ def xtb_stage_script(prm: dict) -> str:
             "fi",
             'if [ "$reuse" != 1 ]; then',
         ]
-    lines += ["rm -f .polycalc_hessian", start]
+    lines += ["rm -f .polycalc_hessian", clean_swap, start]
     gfnff_min = int(prm.get("gfnff_preopt_min_n") or 0)
     if gfnff_min > 0 and prm["method"] != "gfnff":
         lines += [
@@ -253,6 +258,7 @@ def xtb_stage_script(prm: dict) -> str:
         method_flags = " ".join(shlex.quote(t) for t in xtb_args({**prm, "solvation": "none", "extra_args": ""}, opt=False))
         lines += [
             "fi",
+            "swap=",
             f'if [ "$N" -le {hess_max} ]; then',
             ' if [ "$reuse" != 1 ]; then',
             "  rm -rf hess hess2; mkdir -p hess; cp xtbopt.xyz hess/input.xyz",
@@ -263,15 +269,31 @@ def xtb_stage_script(prm: dict) -> str:
             f'    ( cd hess2 && "$XTB" input.xyz {method_flags} --ohess tight > hess.out 2> hess.err ) {BUSY_OR_GO}'
             "  # conferida logo abaixo e pelo portão",
             "    if [ -s hess2/xtbhess.xyz ] || [ ! -s hess2/xtbopt.xyz ]; then echo imaginary > .polycalc_hessian; else",
+            # A geometria de antes (e as saídas dela) fica guardada: a troca só vale se as três guardas passarem.
+            f'      mkdir {OLD_DIR}; for f in *; do if [ -f "$f" ]; then cp -p "$f" {OLD_DIR}/; fi; done',
             # reotimização da geometria do hess2: se falhar, a etapa falha (o xtbopt.xyz de antes é o que o hess reprovou)
             f'      "$XTB" hess2/xtbopt.xyz {xtb_flags(prm, opt=True)} > xtb.out 2>> xtb.err {BUSY_OR_FAIL}',
-            "      echo reoptimized > .polycalc_hessian",
+            f"      if python3 -I - {OLD_DIR}/xtbopt.xyz {OLD_DIR}/xtb.out xtbopt.xyz xtb.out {swap_energy_tol(prm):g} "
+            f"> {SWAP_FILE} 2>> xtb.err <<'POLYCALC_SWAP'",
+            SWAP_GUARD_PY.rstrip("\n"),
+            "POLYCALC_SWAP",
+            f"      then echo reoptimized > .polycalc_hessian; rm -rf {OLD_DIR}",
+            "      else",  # não troca: volta a geometria de antes e pede a decisão do pesquisador
+            f"        grep -q '^verdict=' {SWAP_FILE} || printf 'verdict=reject\\nfailed=não deu para conferir (python3 "
+            f"não rodou)\\n' >> {SWAP_FILE}",
+            f"        rm -rf {REJECTED_DIR}; mkdir {REJECTED_DIR}; for f in xtbopt.xyz xtb.out xtb.err; do "
+            f'if [ -e "$f" ]; then mv "$f" {REJECTED_DIR}/; fi; done; cp -p {OLD_DIR}/* .',
+            "        echo imaginary > .polycalc_hessian; swap=reject",
+            f'        echo "POLYCALC_SWAP_REJECT: troca de geometria recusada: $(sed -n \'s/^failed=//p\' {SWAP_FILE}). '
+            f'Ficou a geometria anterior; a nova está em {REJECTED_DIR}/." | tee {SWAP_LOG}',
+            "      fi",
             "    fi",
             "  else echo ok > .polycalc_hessian; fi",
             " fi",
             # Portão de liberação: a geometria semeada é a do hess (ok/imaginary) ou a do hess2 (reoptimized)
             '  if [ "$(cat .polycalc_hessian)" = reoptimized ]; then hd=hess2; else hd=hess; fi',
             f'  freq_gate "$hd/g98.out" g98 {_imag_limits(prm, XTB_IMAG_TOL_CM)} || exit 1',  # sai sozinho, sem depender do set -e
+            '  if [ "$swap" = reject ]; then exit 1; fi',  # troca recusada: a decisão é do pesquisador (liberação à mão)
             "fi",
         ]
     if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:
@@ -285,7 +307,7 @@ def xtb_stage_script(prm: dict) -> str:
         lines += [
             "# Quadrupolo referido ao centro de massa: cópia centrada e alinhada, ponto único numa subpasta (opção quad_centered)",
             "rm -rf quad quad.out; mkdir -p quad",
-            "if python3 - xtbopt.xyz > quad/input.xyz <<'POLYCALC_CENTER'",
+            "if python3 -I - xtbopt.xyz > quad/input.xyz <<'POLYCALC_CENTER'",
             CENTER_XYZ_PY.rstrip("\n"),
             "POLYCALC_CENTER",
             "then",

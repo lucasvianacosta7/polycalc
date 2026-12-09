@@ -405,9 +405,9 @@ def test_screen_asks_for_the_reason_before_releasing():
         pytest.skip("node não encontrado: o formulário é verificado onde houver node")
     js = Path(__file__).resolve().parent / "js"
     assets = Path(__file__).resolve().parents[1] / "src" / "polycalc" / "web" / "assets"
-    def run(mode: str) -> dict:
+    def run(mode: str, rule: str = "freq_reject") -> dict:
         return json.loads(subprocess.run([node, str(js / "liberar_geometria.mjs"), str(assets), mode], capture_output=True,
-                                         text=True, check=True, timeout=60).stdout)
+                                         text=True, check=True, timeout=60, env={**os.environ, "RULE": rule}).stdout)
 
     out = run("remote")
     assert f"const REASON_MIN = {service.RELEASE_REASON_MIN};" in (assets / "diagnosis.js").read_text(encoding="utf-8")
@@ -420,6 +420,13 @@ def test_screen_asks_for_the_reason_before_releasing():
     assert out["hint"]["short"] == "Escreva o motivo para liberar: faltam 5 caracteres." and out["hint"]["long"] == ""
     assert out["hint"]["one"] == "Escreva o motivo para liberar: falta 1 caractere."
     assert out["summary"] == ["Liberar esta geometria mesmo assim"]
+    assert out["placeholder"] == "Por que esta geometria segue mesmo com o modo imaginário"
+    assert len(out["intro"]) == 1 and "estes modos" in out["intro"][0]
+    swap = run("remote", "swap_reject")
+    assert swap["summary"] == ["Seguir com a geometria anterior mesmo assim"], "liberar a troca é seguir na anterior"
+    assert swap["placeholder"] == "Por que o cálculo segue com a geometria anterior"
+    assert len(swap["intro"]) == 1 and "troca_recusada" in swap["intro"][0] and "modo" not in swap["intro"][0]
+    assert swap["posts"][-1]["body"]["stage"] == "xtb", "o mesmo pedido de liberação"
     assert out["disabled"] == {"start": True, "short": True, "long": False}, "sem motivo de verdade, o botão não acende"
     assert out["afterError"] == {"disabled": False, "toast": "Sem motivo escrito", "role": "alert", "reopened": 0,
                                  "button": "Liberar e seguir"}
