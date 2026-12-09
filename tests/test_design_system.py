@@ -672,6 +672,31 @@ def test_selo_do_metodo_efetivo_some_sem_aviso_e_esconde_caminho(ux2_nav):
     assert "/home" not in badges["title"] and "scratch" not in badges["title"]
 
 
+def test_rotulo_da_geometria_selo_so_quando_nao_e_minimo(ux2_nav):
+    """Pedido 0320, itens 4 a 6: selo "não é mínimo" na lista e no detalhe; mínimo e não caracterizada só no detalhe."""
+    g = ux2_nav["geometry"]
+    assert g["none"] is None and g["min"] is None and g["unchar"] is None
+    assert g["text"] == "não é mínimo"
+    assert g["title"] == "Esta geometria não é mínimo — otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹"
+    assert g["detail"] == ("Não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹. Geometria recebida de: "
+                           "campo de força, SHA-256 aaaaaaaaaaaa…")
+    assert g["shaTitle"] == [f"SHA-256 do arquivo de entrada: {'a' * 64}"]   # o hash inteiro, na dica
+    assert g["detailNone"] == "—"
+    assert g["detailNoSha"] == ("Ponto estacionário não caracterizado: otimizada por DFT, sem frequências. Geometria "
+                                "recebida de: xTB")
+    # Censor (#96 r1): recomeço da última geometria não é a saída da etapa de origem; a tela não diz que veio dela
+    assert g["detailRestart"] == ("Ponto estacionário não caracterizado: otimizada por DFT, sem frequências. Geometria "
+                                  "recebida: não é a saída de xTB (recomeço da última geometria ou pré-otimização)")
+
+
+def test_rotulo_da_geometria_ligado_a_lista_e_ao_detalhe(ux2_nav):
+    """Censor (#96 r1, item 4): selo na coluna Status da lista e no cabeçalho do detalhe, e a linha "Geometria"."""
+    w = ux2_nav["geometryWiring"]
+    assert w["listBadge"] == 1 and w["detailBadge"] == 1
+    assert w["detailRow"] == ("Não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹. Geometria recebida de: "
+                              f"xTB, SHA-256 {'b' * 12}…")
+
+
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
     """Maquete 01 aprovada (07/12): três passos, só o primeiro visível, e os três atalhos de etapas."""
     home = ux2_nav["results"]["#/"]

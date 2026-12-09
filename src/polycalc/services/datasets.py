@@ -347,6 +347,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                     "geometry_release_reason": release_reason(meta_run),
                     "geometry_provisional": meta_run.get("geometry_provisional"),
                     "method_warnings": " | ".join(meta_run.get("method_warnings") or []) or None,
+                    "geometry_characterization": (meta_run.get("geometry_characterization") or {}).get("label"),
                     "wavefunction": kinds.get(run.uid),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 }

@@ -157,6 +157,34 @@ falha com `POLYCALC_SWAP_REJECT` em `polycalc_swap.log` e o diagnóstico oferece
 provisório: aviso no cálculo, `geometry_provisional` nos metadados e na planilha de proveniência da exportação e
 `geometria_provisoria` no manifesto. A marca some quando a etapa roda de novo e a troca é aceita.
 
+**Rótulo da geometria: mínimo, não é mínimo ou não caracterizada.** Uma otimização sem frequências chega a um ponto
+estacionário, que pode não ser um mínimo. Cada cálculo de xTB, DFTB+, DFT, sTDA e TD-DFT leva o rótulo da geometria
+em que foi feito, vindo da etapa que a otimizou (a própria etapa ou a de onde veio a geometria, subindo a cadeia; um
+DFT de ponto único fica com o rótulo do xTB):
+
+| Rótulo | Quando |
+|---|---|
+| mínimo | o portão de frequências rodou e não há modo imaginário além da tolerância |
+| não é mínimo | há modos imaginários além da tolerância (aceitos pelo limite da etapa ou liberados à mão) |
+| ponto estacionário não caracterizado | a otimização rodou sem frequências |
+| não caracterizada | só a geometria do campo de força, ou frequências pedidas e não lidas |
+
+O rótulo fica em `geometry_characterization` nos metadados (com a etapa que otimizou, o número de imaginárias, a
+tolerância e a geometria recebida: a etapa de onde veio, o SHA-256 do arquivo de entrada e `matches_source`, se ele é
+igual à saída daquela etapa), na coluna `geometry_characterization` da proveniência do dataset e em
+`caracterizacao_geometria` no manifesto. No detalhe do cálculo, a linha "Geometria" mostra o rótulo e de onde veio a
+geometria (o SHA-256 inteiro fica na dica); na lista, "não é mínimo" vira selo. Quem calcula numa geometria que não é
+mínimo vinda de outra etapa (estados excitados, por exemplo) ganha um aviso.
+
+- **Recomeço da última geometria** (`restart_from_last`) ou **pré-otimização GFN-FF** no xTB: o arquivo de entrada não
+  é a saída da etapa de origem. A tela diz "não é a saída de xTB" em vez de "recebida de: xTB". No DFTB+ a entrada é
+  convertida (`geom.gen`) e a comparação não se aplica.
+- **DFT só de frequências** (sem "Opt"): a geometria é a da etapa de origem, e o rótulo vem dela. As frequências do
+  próprio DFT entram no rótulo como "sem otimizar neste nível": numa geometria que não foi otimizada com o mesmo
+  método, elas não caracterizam um ponto estacionário.
+- **xTB com solvente**: a hessiana (`--ohess`) roda em fase gás e reotimiza antes. O rótulo do xTB vale para essa
+  geometria em fase gás, não exatamente para a otimizada com solvente que segue adiante.
+
 **Reotimização deslocada, andou?** Sempre que o `hess2` roda, o portão C compara a partida deslocada
 (`hess/xtbhess.xyz`, que agora volta do computador de cálculo) com o fim (`hess2/xtbopt.xyz`) e as duas com a
 geometria de antes (`hess/xtbopt.xyz`): RMSD depois do melhor alinhamento, em `checks.displaced_reopt`. Abaixo de

@@ -206,7 +206,9 @@ function respond(url, method = "GET") {
   if (url === "/api/notifications") return [];
   if (url === "/api/projects") return [PROJECT];
   if (url === "/api/projects/PRJ-SINT1") return PROJECT;
-  if (url === "/api/projects/PRJ-SINT1/runs") return [];
+  if (url === "/api/projects/PRJ-SINT1/runs") return RUNS;
+  if (url === "/api/runs/RUN-GEO1") return { ...RUNS[0], software: {}, parameters: {}, source_dir: null, files: [],
+    metadata: {}, results: [], states: [] };
   if (url === "/api/projects/PRJ-SINT1/jobs") return JOBS;
   if (url === "/api/projects/PRJ-SINT1/plans") return [];
   if (url === "/api/projects/PRJ-SINT1/monomers") return [MONOMER];
@@ -247,7 +249,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -275,6 +277,7 @@ const testHashes = [
 ];
 
 let ENV_PROFILES = [];  // R7 (M5): trocado depois do laço principal
+var RUNS = [];  // Censor (#96 r1): uma execução sintética só na visita final à aba Cálculos (rótulo da geometria)
 let MAIL_ONLY = false;  // Censor (#62 r1): só a caixa de e-mail ligada, sem perfil nem caminho
 const results = {};
 var PROTOCOLS = {};  // R7 (M7): protocolos do estudo na aba Dados (sintéticos); var: a rota acima lê antes desta linha
@@ -701,8 +704,24 @@ for (const n of [1, 2]) {
     trail: trail.includes(n === 1 ? "1oligômero" : "2oligômeros") && !(n === 1 && trail.includes("1oligômeros")) };
 }
 Object.assign(PROJECT, { n_oligomers: 1, n_datasets: 0 });
+RUNS = [{ uid: "RUN-GEO1", module: "stda", polymer: "Sintético", variant: "full", n_units: 1, status: "completed",
+  mode: "imported", warnings: [], errors: [], method_warnings: [], protocol_signature: "", n_results: 0, n_states: 0,
+  created_at: "2026-01-01T00:00:00", geometry_characterization: { state: "not_minimum",
+    label: "não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹", origin_stage: "xtb",
+    origin_sha256: "b".repeat(64), origin_matches: true } }];
 globalThis.location.hash = "#/p/PRJ-SINT1/calculations";
 await route(); await settle(); await settle();
+// Censor (#96 r1, item 4): o selo está ligado à lista e ao detalhe, e o detalhe tem a linha "Geometria"
+const geometryWiring = {
+  listBadge: find(appEl, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length,
+};
+find(appEl, (e) => e.tagName === "a" && e.textContent === "RUN-GEO1")[0]
+  ?.dispatchEvent({ type: "click", preventDefault() {} });
+await settle(); await settle(); await settle();
+const dts = find(modalBody, (e) => e.tagName === "dt");
+const geoDt = dts.find((e) => e.textContent === "Geometria");
+geometryWiring.detailBadge = find(modalBody, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length;
+geometryWiring.detailRow = geoDt ? geoDt.parentNode.childNodes[geoDt.parentNode.childNodes.indexOf(geoDt) + 1].textContent : null;
 light.calcOrder = find(appEl, (e) => (e.tagName === "h2" || e.tagName === "h3")
   && ["Tarefas", "Execuções", "Importar resultados de uma pasta", "Módulos disponíveis"].includes(e.textContent)).map((e) => e.textContent);
 light.placeholder = find(appEl, (e) => e.tagName === "input" && (e.getAttribute("placeholder") || "").startsWith("pasta com as saídas"))
@@ -710,6 +729,7 @@ light.placeholder = find(appEl, (e) => e.tagName === "input" && (e.getAttribute(
 light.macPath = find(appEl, (e) => (e.getAttribute?.("placeholder") || "").includes("/Users/")).length;
 console.log(JSON.stringify({
   light,
+  geometryWiring,
   dataNote, xlsxNote, xlsxRow, sobreLink,
   tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, liveFilter, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
@@ -718,6 +738,23 @@ console.log(JSON.stringify({
     const badge = methodBadge({ method_warnings: ["WARNING: synthetic option — file /home/x/scratch/a.tmp ignored"] });
     return { none: methodBadge({ method_warnings: [] }), missing: methodBadge({}),
       text: badge?.textContent ?? null, title: badge?.getAttribute?.("title") ?? null };
+  })(),
+  // Pedido 0320, itens 4 a 6: rótulo da geometria. Selo só quando não é mínimo; o texto do detalhe traz a partida.
+  geometry: (() => {
+    const g = (state, label, extra = {}) => ({ geometry_characterization: { state, label, ...extra } });
+    const notMin = g("not_minimum", "não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹",
+      { origin_stage: "ff", origin_sha256: "a".repeat(64) });
+    const badge = geometryBadge(notMin);
+    const text = (x) => (typeof x === "string" ? x : x.textContent);
+    const detail = geometryText(notMin);
+    return { none: geometryBadge({}), min: geometryBadge(g("minimum", "mínimo: x")), unchar: geometryBadge(g("uncharacterized", "y")),
+      text: badge?.textContent ?? null, title: badge?.getAttribute?.("title") ?? null,
+      detail: text(detail), shaTitle: find(detail, (e) => e.getAttribute?.("title")).map((e) => e.getAttribute("title")),
+      detailNone: geometryText({}),
+      detailNoSha: text(geometryText(g("uncharacterized", "ponto estacionário não caracterizado: otimizada por DFT, sem frequências",
+        { origin_stage: "xtb", origin_sha256: null }))),
+      detailRestart: text(geometryText(g("uncharacterized", "ponto estacionário não caracterizado: otimizada por DFT, sem frequências",
+        { origin_stage: "xtb", origin_sha256: null, origin_matches: false }))) };
   })(),
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

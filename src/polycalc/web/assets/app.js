@@ -1004,7 +1004,7 @@ async function tabCalculations(project, body) {
     { label: "Execução", render: (r) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); showRun(r.uid); } }, h("span", { class: "mono small" }, r.uid)) },
     { label: "Módulo", render: (r) => h("span", { class: "badge mod" }, r.module) },
     { label: "Estrutura", render: (r) => `${r.polymer}${r.variant !== "full" ? ` (${r.variant})` : ""} · N=${r.n_units}` },
-    { label: "Status", render: (r) => h("span", {}, h("span", { title: hidePaths([...r.warnings, ...r.errors].join(" ")) }, badge(r.status)), methodBadge(r)) },
+    { label: "Status", render: (r) => h("span", {}, h("span", { title: hidePaths([...r.warnings, ...r.errors].join(" ")) }, badge(r.status)), methodBadge(r), geometryBadge(r)) },
     { label: "Modo", render: (r) => r.mode === "computed" ? "calculado" : "importado" },
     { label: "Protocolo", render: (r) => h("span", { class: "clip small mono", title: r.protocol_signature || "" }, r.protocol_signature || "—") },
     { label: "Resultados", class: "num", render: (r) => r.n_states ? `${r.n_results} + ${r.n_states} estados` : r.n_results },
@@ -1071,6 +1071,32 @@ export function methodBadge(r) {
     title: `O programa avisou que mudou o que foi pedido: ${hidePaths(list.join(" · "))}` }, "método efetivo ≠ pedido");
 }
 
+// Rótulo da geometria (pedido 0320, itens 4 a 6): na lista, selo só quando a geometria não é mínimo; o rótulo inteiro
+// fica na dica e, no detalhe do cálculo, na proveniência.
+export function geometryBadge(r) {
+  const g = r.geometry_characterization;
+  if (!g || g.state !== "not_minimum") return null;
+  return h("span", { class: "badge warn", style: { marginLeft: "4px" },
+    title: `Esta geometria ${g.label.replace(": ", " — ")}` }, "não é mínimo");
+}
+
+const ORIGIN_NAME = { ff: "campo de força", xtb: "xTB", dft: "DFT", dftb: "DFTB+" };
+// Detalhe: rótulo e de onde veio a geometria recebida. Se o arquivo de entrada não é a saída da etapa de origem
+// (recomeço da última geometria ou pré-otimização GFN-FF), não diz que veio dela. O SHA inteiro fica na dica.
+export function geometryText(r) {
+  const g = r.geometry_characterization;
+  if (!g) return "—";
+  const label = `${g.label.charAt(0).toUpperCase()}${g.label.slice(1)}`;
+  if (!g.origin_stage) return label;
+  const name = ORIGIN_NAME[g.origin_stage] || g.origin_stage;
+  const from = g.origin_matches === false
+    ? `. Geometria recebida: não é a saída de ${name} (recomeço da última geometria ou pré-otimização)`
+    : `. Geometria recebida de: ${name}`;
+  if (!g.origin_sha256) return h("span", {}, `${label}${from}`);
+  return h("span", {}, `${label}${from}`, ", ",
+    h("span", { title: `SHA-256 do arquivo de entrada: ${g.origin_sha256}` }, `SHA-256 ${g.origin_sha256.slice(0, 12)}…`));
+}
+
 async function showRun(uid) {
   const r = await api.get(`/api/runs/${uid}`);
   const resultsTable = table([
@@ -1086,11 +1112,12 @@ async function showRun(uid) {
   const spectrumHost = h("div");
   openModal(
     h("h2", {}, `${moduleName(r.module)} · ${r.polymer} N=${r.n_units}`),
-    h("p", {}, badge(r.status), methodBadge(r), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
+    h("p", {}, badge(r.status), methodBadge(r), geometryBadge(r), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
     [...r.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...r.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
     h("div", { class: "grid two", style: { marginTop: "12px" } },
       h("div", {}, h("h3", {}, "Proveniência"), h("dl", { class: "kv" },
         h("dt", {}, "Protocolo"), h("dd", { class: "mono small" }, r.protocol_signature || "—"),
+        h("dt", {}, "Geometria"), h("dd", {}, geometryText(r)),
         h("dt", {}, "Software"), h("dd", {}, hideJson(r.software)),
         h("dt", {}, "Parâmetros"), h("dd", { class: "mono small" }, hideJson(r.parameters)),
         // R5 (privacidade): só o fim do caminho; o começo traz o nome do usuário da máquina (capturas para artigo).
