@@ -57,6 +57,12 @@ def program_version(program: str, text: str) -> str | None:
     return _text(m.group(1)) if m else None
 
 
+def clean_text(value: object) -> str | None:
+    """Texto lido de uma saída, pronto para tela, terminal e banco: sem sequências de controle, com teto de tamanho."""
+
+    return _text(str(value)) if value is not None else None
+
+
 def _text(value: str) -> str | None:
     clean = "".join(ch for ch in " ".join(_ANSI.sub("", value).split()) if ch.isprintable()).strip()[:MAX_TEXT]
     return clean or None

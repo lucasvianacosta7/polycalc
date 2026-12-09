@@ -18,6 +18,7 @@ from ..db import CalculationRun, Database, ExcitedState, MonomerUnit, Oligomer, 
 from ..db.models import RepeatUnitTemplate, utcnow
 from ..modules import get_module
 from ..parsers.common import ParseResult, sha256_file
+from ..parsers.execution import clean_text
 from ..files import is_within
 from ..parsers.geometry import compare_formula, elements_from_orca_echo, elements_from_xyz
 from ..runners import JobContext
@@ -95,6 +96,21 @@ def _supersede_previous(s: Session, oligomer: Oligomer, module: str, signature: 
 
 VERSION_DIVERGENCE_PREFIX = "Versões diferentes do "
 VERSION_DIVERGENCE = VERSION_DIVERGENCE_PREFIX + "{name} neste estudo: {versions}. Compare valores só entre cálculos da mesma versão."
+PROGRAM_LABEL = {"xtb": "xTB", "stda": "sTDA"}  # só na frase; o banco e o manifesto guardam o nome de sempre
+
+
+def program_label(name: str) -> str:
+    return PROGRAM_LABEL.get(name, name)
+
+
+def _version_key(version: str) -> tuple:
+    """Ordem de leitura: versão 6 antes da 10 (por números), com o texto como desempate."""
+
+    return tuple(int(n) for n in re.findall(r"\d+", version)), version
+
+
+def version_list(versions) -> str:
+    return ", ".join(sorted(versions, key=_version_key))
 
 
 def study_versions(s: Session, project_id: int) -> dict[str, set[str]]:
@@ -111,14 +127,17 @@ def study_versions(s: Session, project_id: int) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     for software in s.scalars(stmt):
         if isinstance(software, dict) and software.get("name") and software.get("version"):
-            found.setdefault(str(software["name"]), set()).add(str(software["version"]))
+            # Cálculos gravados antes do saneamento podem trazer a versão crua: ela é limpa aqui também.
+            name, version = clean_text(software["name"]), clean_text(software["version"])
+            if name and version:
+                found.setdefault(name, set()).add(version)
     return found
 
 
 def version_divergences(s: Session, project_id: int) -> list[str]:
     """Um aviso por programa que aparece em mais de uma versão no estudo."""
 
-    return [VERSION_DIVERGENCE.format(name=name, versions=", ".join(sorted(versions)))
+    return [VERSION_DIVERGENCE.format(name=program_label(name), versions=version_list(versions))
             for name, versions in sorted(study_versions(s, project_id).items()) if len(versions) > 1]
 
 
@@ -155,7 +174,8 @@ def store_parse_result(
     if name and version and not parsed.errors:
         others = study_versions(s, oligomer.template.monomer.project_id).get(str(name), set()) - {str(version)}
         if others:
-            warnings.append(f"O estudo já tem cálculos do {name} em outra versão ({', '.join(sorted(others))}); "
+            where = "em outra versão" if len(others) == 1 else "em outras versões"
+            warnings.append(f"O estudo já tem cálculos do {program_label(str(name))} {where} ({version_list(others)}); "
                             f"este é da versão {version}. Compare valores só entre cálculos da mesma versão.")
     signature = protocol_signature(parsed.module, software, metadata, parameters)
     run = CalculationRun(
@@ -318,12 +338,13 @@ def parse_folder(module: str, folder: Path, name_n: str, *, orbital_table: str =
 
 
 def software_from_metadata(module: str, metadata: dict) -> dict:
+    """Programa e versão do cálculo. A versão vem crua da saída: sai sem controle e com teto, como no manifesto."""
     if module in ("xtb", "md", "scan"):
-        return {"name": "xtb", "version": metadata.get("xtb_version")}
+        return {"name": "xtb", "version": clean_text(metadata.get("xtb_version"))}
     if module == "stda":
-        return {"name": "stda", "version": metadata.get("stda_version")}
+        return {"name": "stda", "version": clean_text(metadata.get("stda_version"))}
     if module in ("dft", "tddft"):
-        return {"name": "ORCA", "version": metadata.get("orca_version")}
+        return {"name": "ORCA", "version": clean_text(metadata.get("orca_version"))}
     return {"name": module}
 
 

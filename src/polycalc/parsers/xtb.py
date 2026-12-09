@@ -215,7 +215,7 @@ def extract_run_metadata(text: str) -> dict:
     meta: dict = {}
     version = re.search(r"\*\s*xtb version\s+(\S+)", text)
     if version:
-        meta["xtb_version"] = version.group(1)
+        meta["xtb_version"] = execution.clean_text(version.group(1))
     call = re.search(r"program call\s*:\s*(.+)", text)
     if call:
         meta["program_call"] = call.group(1).strip()

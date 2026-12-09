@@ -153,7 +153,7 @@ def test_versions_that_differ_in_a_study_are_warned(home, tmp_path, capsys, neut
     second = _package(capsys, home, tmp_path, study, "FUR")
     _ran(second, "9.9.9")
     code, out, _ = cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(second))
-    warning = "Versões diferentes do xtb neste estudo: 8.8.8, 9.9.9. Compare valores só entre cálculos da mesma versão."
+    warning = "Versões diferentes do xTB neste estudo: 8.8.8, 9.9.9. Compare valores só entre cálculos da mesma versão."
     assert code == 0 and out["avisos_versao"] == [warning]
     main(["estudo", "--home", home, "importar-saidas", study, str(second)])
     assert f"  VERSÃO: {warning}" in capsys.readouterr().out.splitlines()
@@ -240,5 +240,62 @@ def test_folder_import_logs_the_versions(home, tmp_path, capsys, neutral_presets
     status = task_import_folder(Database(settings.db_url), settings)(
         ctx, {"module": "xtb", "project_uid": study, "root": str(tmp_path / "pastas"), "copy_files": False})
     assert status == "completed_with_warnings"
-    assert "Versões diferentes do xtb neste estudo: 8.8.8, 9.9.9. Compare valores só entre cálculos da mesma versão." \
+    assert "Versões diferentes do xTB neste estudo: 8.8.8, 9.9.9. Compare valores só entre cálculos da mesma versão." \
         in ctx.lines
+
+
+def test_version_order_reads_by_numbers_and_the_new_run_says_all_others(home, tmp_path, capsys, neutral_presets):
+    from polycalc.config import load_settings
+    from polycalc.db import Database
+    from polycalc.services.calculations import task_import_folder, version_list
+
+    assert version_list({"12.0.1", "9.9.9", "6.0.1"}) == "6.0.1, 9.9.9, 12.0.1", "por números, não como texto"
+    study = _study(capsys, home, tmp_path)
+    for code, version in (("TH", "8.8.8"), ("FUR", "12.0.1")):
+        package = _package(capsys, home, tmp_path, study, code)
+        _ran(package, version)
+        assert cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(package))[0] == 0
+    folder = tmp_path / "pastas" / "TH_1" / "GFN-XTB2"
+    folder.mkdir(parents=True)
+    (folder / "TH_1.out").write_text(xtb_out("9.9.9"), encoding="utf-8")
+    settings = load_settings(Path(home))
+    ctx = _Ctx()
+    task_import_folder(Database(settings.db_url), settings)(
+        ctx, {"module": "xtb", "project_uid": study, "root": str(tmp_path / "pastas"), "copy_files": False})
+    assert ("Versões diferentes do xTB neste estudo: 8.8.8, 9.9.9, 12.0.1. Compare valores só entre cálculos da mesma "
+            "versão.") in ctx.lines
+    from polycalc.db import CalculationRun
+
+    with Database(settings.db_url).session() as s:
+        new = [r for r in s.query(CalculationRun).all() if (r.software or {}).get("version") == "9.9.9"]
+        assert len(new) == 1
+        assert ("O estudo já tem cálculos do xTB em outras versões (8.8.8, 12.0.1); este é da versão 9.9.9."
+                in " ".join(new[0].warnings))
+
+
+def test_raw_version_with_control_characters_is_cleaned_everywhere(home, tmp_path, capsys, neutral_presets):
+    """Saída forjada: ESC/BEL (título do terminal, limpar a tela) e 2 MB colados na versão. O terminal, o banco e o
+    manifesto recebem o mesmo texto limpo e curto."""
+    from polycalc.config import load_settings
+    from polycalc.db import CalculationRun, Database
+
+    study = _study(capsys, home, tmp_path)
+    first = _package(capsys, home, tmp_path, study, "TH")
+    _ran(first, "8.8.8")
+    assert cli(capsys, "estudo", "--home", home, "importar-saidas", study, str(first))[0] == 0
+    second = _package(capsys, home, tmp_path, study, "FUR")
+    _ran(second, "9.9.9\x1b]0;titulo\x07\x1b[2J" + "9" * 2_000_000)
+    main(["estudo", "--home", home, "importar-saidas", study, str(second)])
+    printed = capsys.readouterr().out
+    lines = [line for line in printed.splitlines() if line.startswith("  VERSÃO: ")]
+    assert len(lines) == 1 and len(printed) < 20_000
+    assert not any(ch in printed for ch in "\x1b\x07")
+    with Database(load_settings(Path(home)).db_url).session() as s:
+        stored = {(r.software or {}).get("version") for r in s.query(CalculationRun).all()}
+        raw = {(r.run_metadata or {}).get("xtb_version") for r in s.query(CalculationRun).all()}
+        pipe_warnings = [w for p in s.query(service.PipelineRun).all() for w in p.warnings or []]
+    assert all(v is None or (len(v) <= execution.MAX_TEXT and v.isprintable()) for v in stored | raw)
+    assert raw - {None} <= stored, "os metadados do parser guardam a mesma versão limpa"
+    assert all(len(w) < 1000 and "\x1b" not in w for w in pipe_warnings)
+    rows = list(csv.DictReader((second / "manifesto_calculos.csv").open(encoding="utf-8")))
+    assert {r["versao_programa"] for r in rows if r["etapa"] == "xtb"} <= stored

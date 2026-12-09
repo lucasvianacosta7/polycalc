@@ -184,9 +184,13 @@ são os da etapa no momento da importação: se a configuração mudou depois de
 
 A versão do programa sai da saída da etapa, lida como o parser da etapa a lê (xTB, sTDA, DFTB+, ORCA); a geometria de
 partida (`00_ff`) leva a versão do PolyCalc que gerou o pacote. Saída que não imprime a versão deixa a coluna vazia.
-Quando o mesmo programa aparece em mais de uma versão entre os cálculos em vigor de um estudo (de qualquer pipeline ou
-importação), o cálculo novo recebe um aviso que diz as versões, e a importação do pipeline lista em `avisos_versao`
-(CLI) e nos avisos do pipeline uma linha por programa: compare valores só entre cálculos da mesma versão.
+A versão passa por limpeza antes de ir ao banco, à tela e ao terminal: sem caracteres de controle e com até 200
+caracteres.
+
+Aviso de versões diferentes: vale para os cálculos em vigor do estudo (os que não foram substituídos nem falharam), de
+qualquer pipeline ou importação. Quando o mesmo programa aparece neles em mais de uma versão, o cálculo novo recebe um
+aviso com as versões. A importação do pipeline também lista uma linha por programa, nos avisos do pipeline e em
+`avisos_versao` (CLI). Compare valores só entre cálculos da mesma versão.
 
 Energias do ORCA: `final_energy_Eh` é a `FINAL SINGLE POINT ENERGY`, que inclui as correções somadas depois do SCF
 (dispersão, gCP e, em alguns métodos 3c, como HF-3c e B97-3c, a correção SRB); num TD-DFT ela pode incluir

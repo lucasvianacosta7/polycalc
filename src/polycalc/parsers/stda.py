@@ -12,6 +12,7 @@ import math
 import re
 from pathlib import Path
 
+from . import execution
 from .common import FLOAT_PATTERN, HC_EV_NM, ParseResult, read_text
 from .spectra import DEFAULT_SETTINGS, SUMMARY_UNITS, SpectrumSettings, summarize_states
 
@@ -75,7 +76,7 @@ def parse_stda_run(spectrum_dat: str | Path, stda_out: str | Path | None = None,
         result.files.append(str(stda_out))
         version = re.search(r"Version\s+([\d.]+)", text)
         if version:
-            result.metadata["stda_version"] = version.group(1)
+            result.metadata["stda_version"] = execution.clean_text(version.group(1))
         rng = re.search(r"spectral range up to \(eV\)\s*:\s*(" + FLOAT_PATTERN + ")", text)
         if rng:
             result.metadata["spectral_range_eV"] = float(rng.group(1))
