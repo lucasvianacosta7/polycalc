@@ -1608,6 +1608,17 @@ def stage_execution(folder: Path, sid: str, prm: dict, record: dict | None = Non
         threads=int(prm.get("threads") or 1) if sid in OPENMP_STAGES else None)
 
 
+def stability_columns(record: dict | None) -> dict:
+    """Colunas do manifesto com o registro da análise de estabilidade do SCF (vazias sem análise ou sem reinício)."""
+
+    record = record or {}
+    return {"estabilidade_reiniciou_scf": record.get("restarted"),
+            "estabilidade_menor_autovalor_Eh": record.get("first_lowest_eigenvalue_Eh"),
+            "energia_antes_reinicio_Eh": record.get("energy_before_restart_Eh"),
+            "energia_depois_reinicio_Eh": record.get("energy_after_restart_Eh"),
+            "s2": record.get("s2"), "s2_ideal": record.get("s2_ideal")}
+
+
 def stage_program(folder: Path, sid: str) -> dict:
     """Programa da etapa e a versão que a saída dele imprime (``None`` quando a saída não existe ou não diz)."""
     from ..parsers import execution
@@ -1694,6 +1705,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "geometria_provisoria": provisional_geometry(root, mol_dir, sid, config),
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "orbitais_spin": checks.get("orbitais"), "scf_estavel": checks.get("scf_stable"),
+                "funcao_de_onda": checks.get("wavefunction"), **stability_columns(checks.get("scf_stability")),
                 "conectividade_ok": checks.get("connectivity_preserved"), "diedros_finais": checks.get("dihedrals_deg"),
             })
     out = root / "manifesto_calculos.csv"

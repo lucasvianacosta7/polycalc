@@ -41,6 +41,7 @@ from ..modules import MODULES
 from .errors import ServiceError
 from .series_consistency import check_dataframe_series
 from .structures import get_project, safe_name
+from .wavefunction import kind_of, mixes_broken_symmetry
 
 DESCRIPTOR_MODULES = ("rdkit", "mordred")
 VALID_RUN_STATUS = ("completed", "completed_with_warnings")
@@ -257,6 +258,12 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                 f"{module}{' N=' + str(n) if n else ''}: {len(signatures)} protocolos diferentes alimentam as mesmas "
                 "colunas. Veja a coluna de protocolo por linha ou filtre por um protocolo."
             )
+        kinds = {run.uid: kind_of(run.run_metadata) for run in runs.values()}
+        mixed = mixes_broken_symmetry(kinds.values())
+        if mixed:
+            report["warnings"].append(
+                f"{module}{' N=' + str(n) if n else ''}: mistura função de onda irrestrita com simetria quebrada e outro "
+                "tipo nas mesmas colunas. Não são diretamente comparáveis: veja a coluna de função de onda por linha.")
         report["modules"].append(module_report)
 
         run_ids = [r.id for r in runs.values()]
@@ -299,6 +306,8 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
             meta_cols.append(f"{prefix}conformer_scope")
         if len(signatures) > 1 or config.get("include_protocol_columns"):
             meta_cols.append(f"{prefix}protocol")
+        if mixed:
+            meta_cols.append(f"{prefix}funcao_de_onda")
         for c in meta_cols:
             columns.append({"column": c, "kind": "provenance", "module": module, "key": None, "unit": None,
                             "n_units": n if mode == "polymer" else None, "conformer_scope": None})
@@ -321,6 +330,8 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                 ) if has_row_sensitive and run is not None else None
             if f"{prefix}protocol" in meta_cols:
                 row[f"{prefix}protocol"] = run.protocol_signature if run else None
+            if mixed:
+                row[f"{prefix}funcao_de_onda"] = kinds.get(run.uid) if run else None
             if run:
                 olig = cast(Oligomer, olig)  # só há execução quando há oligômero (linha acima)
                 meta_run = run.run_metadata or {}
@@ -335,6 +346,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                     "warnings": " | ".join(run.warnings or []),
                     "geometry_release_reason": release_reason(meta_run),
                     "geometry_provisional": meta_run.get("geometry_provisional"),
+                    "wavefunction": kinds.get(run.uid),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 }
                 for res in by_run.get(run.id, []):

@@ -16,6 +16,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,7 @@ from ..parsers.timing import classify_keywords
 from .errors import ServiceError
 from .series_consistency import check_inverse_n_trend
 from .study_keys import study_keys
+from .wavefunction import kind_of, mixed_note
 
 VALID = ("completed", "completed_with_warnings")
 # UX v2 (1B): só estes módulos têm grandeza ou espectro para os gráficos. ff, rdkit, mordred, scan, md e dftb ficam de
@@ -233,7 +235,7 @@ def collect(s: Session, project: Project) -> list[dict]:
             "polymer": monomer.name, "variant": monomer.variant, "n_units": oligomer.n_units, "module": run.module,
             "label": label, "protocol": run.protocol_signature, "geometry": geometry, "run_uid": run.uid,
             "oligomer_uid": oligomer.uid, "status": run.status, "n_states": len(run.states),
-            "quantities": quantities,
+            "quantities": quantities, "wavefunction": kind_of(run.run_metadata),
         }
     return sorted(latest.values(), key=lambda r: (r["polymer"], r["variant"], r["n_units"], r["label"]))
 
@@ -380,6 +382,14 @@ def _missing(records: list[dict], present: set[str], expected: list[str] | None,
     return out
 
 
+def _wavefunction_note(records: list[dict], used: Iterable[str], *, with_n: bool = False) -> str | None:
+    """Aviso de mistura de simetria quebrada com outro tipo entre as execuções usadas (por ``run_uid``)."""
+
+    used = set(used)
+    return mixed_note([(f"{r['polymer']}{' N=' + str(r['n_units']) if with_n else ''} ({r['label']})",
+                        r.get("wavefunction")) for r in records if r["run_uid"] in used])
+
+
 def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str | None = None,
            expected: list[str] | None = None, status: dict[str, dict] | None = None) -> dict:
     chosen = _select(records, n_units=n_units, variant=variant)
@@ -400,17 +410,22 @@ def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str
     present = {p["polymer"] for p in polymers if p["series"]}
     return {"n_units": n_units, "variant": variant, "polymers": polymers,
             "labels": sorted({x["label"] for p in polymers for x in p["series"]}),
+            "wavefunction_note": _wavefunction_note(chosen, (x["run_uid"] for p in polymers for x in p["series"])),
             "missing": _missing(records, present, expected, status, n_units=n_units, variant=variant)}
 
 
 def parity(records: list[dict], quantity: str, x_label: str, y_label: str, *, n_units: int, variant: str | None = None) -> dict:
-    xs = {(r["polymer"], r["variant"]): _value(r, quantity) for r in _select(records, n_units=n_units, variant=variant, label=x_label)}
-    ys = {(r["polymer"], r["variant"]): _value(r, quantity) for r in _select(records, n_units=n_units, variant=variant, label=y_label)}
+    x_rows = {(r["polymer"], r["variant"]): r for r in _select(records, n_units=n_units, variant=variant, label=x_label)}
+    y_rows = {(r["polymer"], r["variant"]): r for r in _select(records, n_units=n_units, variant=variant, label=y_label)}
+    xs = {k: _value(r, quantity) for k, r in x_rows.items()}
+    ys = {k: _value(r, quantity) for k, r in y_rows.items()}
     points = [{"polymer": k[0], "variant": k[1], "x": xs[k], "y": ys[k]} for k in sorted(xs)
               if k in ys and xs[k] is not None and ys[k] is not None]
     result = stats([p["x"] for p in points], [p["y"] for p in points])
+    used = [r["run_uid"] for p in points for r in (x_rows[(p["polymer"], p["variant"])], y_rows[(p["polymer"], p["variant"])])]
     return {"quantity": quantity, "x_label": x_label, "y_label": y_label, "n_units": n_units, "points": points,
-            "stats": result, "reason": None if result else _too_few(len(points))}
+            "stats": result, "reason": None if result else _too_few(len(points)),
+            "wavefunction_note": _wavefunction_note(records, used)}
 
 
 def versus_experimental(records: list[dict], exp_summary: dict, quantity: str, exp_key: str, *, n_units: int,
@@ -429,7 +444,9 @@ def versus_experimental(records: list[dict], exp_summary: dict, quantity: str, e
         result = stats([p["exp"] for p in points], [p["calc"] for p in points])
         series.append({"label": label, "points": points, "stats": result,
                        "reason": None if result else _too_few(len(points))})
-    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "series": series}
+    used = [p["run_uid"] for points in by_label.values() for p in points]
+    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "series": series,
+            "wavefunction_note": _wavefunction_note(records, used)}
 
 
 def convergence(records: list[dict], quantity: str, label: str, *, variant: str | None = None) -> dict:
@@ -449,7 +466,9 @@ def convergence(records: list[dict], quantity: str, label: str, *, variant: str 
                          "range": [min(extrapolated), max(extrapolated)] if len(extrapolated) > 1 else None,
                          "outliers": trend["outliers"],
                          "reason": None if fit else f"São precisos {MIN_POINTS} pontos para a reta em 1/N; há {len(points)}."})
-    return {"quantity": quantity, "label": label, "polymers": polymers}
+    used = [p["run_uid"] for item in polymers for p in item["points"]]
+    return {"quantity": quantity, "label": label, "polymers": polymers,
+            "wavefunction_note": _wavefunction_note(records, used, with_n=True)}
 
 
 def cost_accuracy(records: list[dict], exp_summary: dict, quantity: str, exp_key: str, walltimes: dict[str, float], *,

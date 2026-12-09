@@ -174,9 +174,20 @@ que sai é a cópia extraída do .zip.
   conjunto β (saída cortada), um gap não finito e um gap global negativo; quando só o gap entre spins é negativo (o
   vazio de um spin abaixo do ocupado do outro, com os dois gaps por spin positivos), a falha diz isso e pede conferir
   a multiplicidade.
+  Com `STABPerform`, o registro da análise de estabilidade fica em `checks.scf_stability` e nos metadados do cálculo:
+  menor autovalor de cada análise (com sinal, Eh) e veredito; se a análise achou o SCF instável e o ORCA reiniciou,
+  também o menor autovalor da 1ª análise, a energia SCF antes e depois do reinício, ⟨S²⟩ (e o ideal) e o tipo final
+  da função de onda (camada fechada, restrita de camada aberta, irrestrita, ou irrestrita com simetria quebrada:
+  mesmo número de elétrons α e β com orbitais diferentes). O portão continua reprovando a análise instável, agora
+  dizendo que houve reinício e qual função de onda saiu; o cálculo também ganha um aviso com esses números.
 
 Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
 em `gate_*.json` na pasta da etapa.
+
+Resultado de função de onda irrestrita com simetria quebrada não se mistura calado com o de outro tipo: Níveis de energia,
+Método × método, Cálculo × experimento, Custo × precisão e Convergência com N mostram um aviso com as séries de simetria
+quebrada, e o dataset avisa no relatório e ganha a coluna `<prefixo>funcao_de_onda` (a planilha de proveniência traz
+`wavefunction` sempre). Cálculo importado antes desta versão fica "sem tipo registrado".
 
 ## Manifesto por cálculo
 
@@ -188,8 +199,10 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
 - execução: máquina, sistema operacional, biblioteca numérica, processos simultâneos, threads por processo, núcleos,
   memória e tempo de parede;
 - resultado: portão, falhas, gradiente, ciclos, tentativas, raízes e raiz mais alta, gap de Kohn–Sham
-  (`gap_ks_Eh`; em saída irrestrita, o global entre os dois spins) e o tipo dos orbitais (`orbitais_spin`:
-  `irrestrito` com dois conjuntos de spin, vazio em camada fechada).
+  (`gap_ks_Eh`; em saída irrestrita, o global entre os dois spins), tipo dos orbitais (`orbitais_spin`:
+  `irrestrito` com dois conjuntos de spin, vazio em camada fechada), `scf_estavel`, tipo da função de onda
+  (`funcao_de_onda`) e, com análise de estabilidade, `estabilidade_reiniciou_scf`,
+  `estabilidade_menor_autovalor_Eh`, `energia_antes_reinicio_Eh`, `energia_depois_reinicio_Eh`, `s2` e `s2_ideal`.
 
 O `run.sh` grava a máquina (`.polycalc_host`), o sistema (`.polycalc_os`) e o tempo de parede de cada etapa. Os
 metadados de execução vêm primeiro do cabeçalho da saída do programa (o xTB imprime a máquina e as threads; o ORCA, a
