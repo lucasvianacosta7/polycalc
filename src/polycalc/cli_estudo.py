@@ -925,14 +925,17 @@ def _importar_saidas(args: argparse.Namespace, settings: Any, db: Any) -> int:
         suspects = sum(1 for r in runs if (r.run_metadata or {}).get("xtb_suspect"))
         failures = [{"etapa": r.module, "erros": list(r.errors or [])} for r in runs if r.status == "failed"]
     geom_warnings = list(result.get("geometry_warnings") or [])
+    version_warnings = list(result.get("version_warnings") or [])
     data = {"estudo": study, "pipeline": uid, "status": result["status"], "importados": len(runs),
             "com_avisos": by_status["completed_with_warnings"], "suspeitos": suspects,
-            "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings}
+            "com_falha": by_status["failed"], "falhas": failures, "avisos_geometria": geom_warnings,
+            "avisos_versao": version_warnings}
     lines = [f"{uid}: {len(runs)} resultado(s) importado(s) · {by_status['completed']} ok · "
              f"{by_status['completed_with_warnings']} com aviso"
              + (f" ({suspects} suspeito(s))" if suspects else "")
              + f" · {by_status['failed']} com falha · status {result['status']}"]
     lines += [f"  GEOMETRIA: {w}" for w in geom_warnings]
+    lines += [f"  VERSÃO: {w}" for w in version_warnings]
     if not runs:
         lines.append("Nenhuma etapa concluída encontrada (as etapas têm .polycalc_status = completed?).")
         return _emit(args, data, lines, EXIT_PARCIAL)

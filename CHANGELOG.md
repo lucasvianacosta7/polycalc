@@ -11,6 +11,16 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   a série muda (N novo ou cálculo refeito, por qualquer importação), o alerta é marcado `recalcular` e o cálculo recebe
   um aviso. Nada é apagado. O conjunto vigiado são todos os cálculos do mesmo molde de unidade no módulo: um cálculo de
   outro protocolo ou de outra terminação do mesmo molde também marca o alerta (a mais, nunca a menos).
+- **Versão do programa no manifesto e aviso de versões diferentes no estudo**: o `manifesto_calculos.csv` ganha as
+  colunas `programa` e `versao_programa` (lida da saída da etapa como o parser a lê; vazia se a saída não diz). Quando o
+  mesmo programa aparece em mais de uma versão entre os cálculos em vigor de um estudo, o cálculo novo recebe um aviso
+  com as versões, e a importação lista uma linha por programa nos avisos do pipeline, no registro da importação por
+  pasta e em `importar-saidas` (`avisos_versao`, linha `VERSÃO:`). A versão vai limpa ao banco e à tela (sem caracteres de
+  controle, até 200 caracteres).
+  Um cálculo que falhou não gera o aviso de versão do cálculo (o resumo do estudo continua contando as versões em
+  vigor). A importação por pasta passa a gravar o DFTB+ com nome e versão como o pipeline já fazia: a assinatura de
+  protocolo dos cálculos DFTB+ importados por pasta muda (de `dftb ?` para `DFTB+ <versão>`): reimportar um cálculo
+  DFTB+ antigo não substitui o que já estava no banco (ficam os dois, como protocolos diferentes).
 - **Mapa de fragmentos de um oligômero** (`polycalc estudo mapa-fragmentos` e `conferir-mapa-aneis`): diz que átomos
   de um XYZ pronto pertencem a cada unidade repetitiva. Regra oficial (elo-ponte): cortes nas pontes do grafo que
   separam unidades inteiras, cada pedaço conferido contra o grafo da unidade de referência (`[*:1]`/`[*:2]`); a
