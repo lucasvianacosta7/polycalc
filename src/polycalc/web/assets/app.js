@@ -1004,7 +1004,7 @@ async function tabCalculations(project, body) {
     { label: "Execução", render: (r) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); showRun(r.uid); } }, h("span", { class: "mono small" }, r.uid)) },
     { label: "Módulo", render: (r) => h("span", { class: "badge mod" }, r.module) },
     { label: "Estrutura", render: (r) => `${r.polymer}${r.variant !== "full" ? ` (${r.variant})` : ""} · N=${r.n_units}` },
-    { label: "Status", render: (r) => h("span", { title: [...r.warnings, ...r.errors].join(" ") }, badge(r.status)) },
+    { label: "Status", render: (r) => h("span", {}, h("span", { title: hidePaths([...r.warnings, ...r.errors].join(" ")) }, badge(r.status)), methodBadge(r)) },
     { label: "Modo", render: (r) => r.mode === "computed" ? "calculado" : "importado" },
     { label: "Protocolo", render: (r) => h("span", { class: "clip small mono", title: r.protocol_signature || "" }, r.protocol_signature || "—") },
     { label: "Resultados", class: "num", render: (r) => r.n_states ? `${r.n_results} + ${r.n_states} estados` : r.n_results },
@@ -1062,6 +1062,15 @@ export function resultNote(module, key, results, states = []) {
   return module === "xtb" && has("IP_eV") && has("EA_eV") ? XTB_ORBITAL_NOTE[key] || null : null;
 }
 
+// Selo "método efetivo ≠ pedido" (pedido 0320, item 3): o programa avisou que trocou ou desligou algo da entrada.
+// O texto de cada aviso fica na dica e, no detalhe do cálculo, no aviso amarelo.
+export function methodBadge(r) {
+  const list = r.method_warnings || [];
+  if (!list.length) return null;
+  return h("span", { class: "badge warn", style: { marginLeft: "4px" },
+    title: `O programa avisou que mudou o que foi pedido: ${hidePaths(list.join(" · "))}` }, "método efetivo ≠ pedido");
+}
+
 async function showRun(uid) {
   const r = await api.get(`/api/runs/${uid}`);
   const resultsTable = table([
@@ -1077,7 +1086,7 @@ async function showRun(uid) {
   const spectrumHost = h("div");
   openModal(
     h("h2", {}, `${moduleName(r.module)} · ${r.polymer} N=${r.n_units}`),
-    h("p", {}, badge(r.status), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
+    h("p", {}, badge(r.status), methodBadge(r), " ", h("span", { class: "mono small" }, r.uid), " · ", r.mode === "computed" ? "calculado no PolyCalc" : "importado"),
     [...r.errors.map((e) => h("div", { class: "callout fail" }, hidePaths(e))), ...r.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],
     h("div", { class: "grid two", style: { marginTop: "12px" } },
       h("div", {}, h("h3", {}, "Proveniência"), h("dl", { class: "kv" },

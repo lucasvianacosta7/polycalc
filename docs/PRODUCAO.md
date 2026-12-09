@@ -216,6 +216,13 @@ que sai é a cópia extraída do .zip.
   da função de onda (camada fechada, restrita de camada aberta, irrestrita, ou irrestrita com simetria quebrada:
   mesmo número de elétrons α e β com orbitais diferentes). O portão continua reprovando a análise instável, agora
   dizendo que houve reinício e qual função de onda saiu; o cálculo também ganha um aviso com esses números.
+  **Método efetivo ≠ pedido**: quando a saída do ORCA (DFT ou TD-DFT) traz um bloco `WARNING` dizendo que algo da
+  entrada foi desligado, trocado, ignorado ou não está disponível, o texto do aviso, em inglês, como o programa escreveu (até 20
+  avisos, 200 caracteres cada), fica em `method_warnings` nos metadados do cálculo, com
+  `effective_method_differs = true`. O cálculo ganha um aviso, a lista de execuções e o detalhe mostram o selo
+  "método efetivo ≠ pedido", e a proveniência do dataset leva a coluna `method_warnings`. Avisos de rotina sem efeito
+  no método (o `AutoStart` desligado numa otimização, ou um aviso que diz que pode ser ignorado) ficam de fora, a menos
+  que o mesmo aviso diga que outra coisa mudou.
 
 Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
 em `gate_*.json` na pasta da etapa.

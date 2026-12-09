@@ -247,7 +247,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote, watchSend } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -713,6 +713,12 @@ console.log(JSON.stringify({
   dataNote, xlsxNote, xlsxRow, sobreLink,
   tabMap, nextSteps, progress, sendStates, followNotes, watch, sendLabels, livePages, liveFilter, sendStep: { title: sendStep.title, open: sendStep.open, button: sendStep.button },
   // R5 (G1): ficha do xTB com IP/EA explica os níveis de orbital; sem IP/EA ou fora do xTB, nada.
+  // Pedido 0320, item 3: selo do método efetivo. Sem aviso, nada; com aviso, o selo e a dica sem o caminho completo.
+  methodBadges: (() => {
+    const badge = methodBadge({ method_warnings: ["WARNING: synthetic option — file /home/x/scratch/a.tmp ignored"] });
+    return { none: methodBadge({ method_warnings: [] }), missing: methodBadge({}),
+      text: badge?.textContent ?? null, title: badge?.getAttribute?.("title") ?? null };
+  })(),
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });
     const vipea = [ok("HOMO_eV"), ok("IP_eV"), ok("EA_eV")];

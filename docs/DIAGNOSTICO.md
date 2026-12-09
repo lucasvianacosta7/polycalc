@@ -20,6 +20,24 @@ Só entra no reenvio automático o que **não muda o resultado convergido**:
 | Memória do nó (OOM) | `%maxcore` × 0,75 nas etapas do ORCA |
 | Falha do nó / preempção | reenvio sem mudança |
 | Etapa interrompida por sinal (`POLYCALC_ABORTED`) | reenvio sem mudança (a etapa roda de novo do começo) |
+| Mensagem da sua lista para retirar a análise de estabilidade | a etapa roda de novo sem `STABPerform`, a partir da entrada original |
+
+**A escada do SCF só desce por falha de convergência do SCF.** A escada é a sequência de reenvios automáticos com
+opções de SCF cada vez mais fortes. Se a mesma etapa também mostra falta de memória,
+palavra-chave desconhecida, multiplicidade impossível, disco cheio, programa ausente ou falha de segmentação (ou o log
+do job mostra a memória do nó esgotada), o término anormal teve outra causa: o degrau não muda e o reenvio
+automático para, com a causa na tela. O degrau usado fica em `auto_keywords` e `auto_blocks`, nos parâmetros do
+cálculo importado.
+
+**Retirar a análise de estabilidade exige a mensagem literal.** Em Avançado, no DFT e no TD-DFT, com a análise
+ligada, o campo "Retirar a análise de estabilidade quando a saída disser" recebe uma mensagem por linha, copiada da
+saída do programa (8 a 200 caracteres cada, até 20; um erro na lista diz o número da linha). Quando uma delas aparece, palavra por palavra e com as mesmas
+maiúsculas, no fim das saídas (últimos 256 kB) de uma etapa que falhou, a correção desliga `stability` e recomeça da
+entrada original (`restart_from_last`, recomeçar da última geometria, fica falso, mesmo que outra correção da etapa peça a última geometria). A mensagem
+achada fica em `stability_dropped_because`, nos parâmetros do cálculo. Se a mesma saída também pede um degrau da
+escada do SCF, os dois vão no mesmo reenvio. As correções mudam os parâmetros da etapa, que valem para todas as
+moléculas do pacote: a entrada original vale também quando a falha que pede a última geometria é de outra molécula.
+O código de saída sozinho nunca retira a análise, e o campo vazio (o padrão) nunca retira nada.
 
 Os campos que você escreve (`extra_keywords`, `extra_blocks`) nunca são alterados: as correções vão em
 `auto_keywords`, `auto_blocks` e `restart_from_last`. Cada reenvio fica em `config.corrections` (quando, regras,

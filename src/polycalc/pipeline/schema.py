@@ -98,6 +98,36 @@ H_AUX = ("Base auxiliar do RI/RIJCOSX. def2/J é a indicada para as bases def2; 
          "Métodos 3c já trazem a sua.")
 H_STAB = ("Roda a análise de estabilidade do SCF (STABPerform). SCF instável ou gap de Kohn–Sham nulo em camada fechada "
           "bloqueia o cálculo, que fica fora das análises.")
+H_STAB_DROP = ("Uma mensagem por linha, copiada exatamente da saída do ORCA (maiúsculas contam), de 8 a 200 caracteres, até "
+               "20 linhas. Se uma aparecer na saída de uma etapa que falhou, a correção a repete sem a análise de "
+               "estabilidade, da entrada original, e guarda a mensagem. Sem ela, nada é retirado. Vazio: nunca retira.")
+STABILITY_DROP_PARAM = "stability_drop_messages"
+STABILITY_DROP_REASON = "stability_dropped_because"
+MAX_DROP_MESSAGES = 20
+MIN_DROP_MESSAGE = 8     # mensagem curta demais casaria com qualquer saída
+MAX_DROP_MESSAGE = 200
+
+
+def drop_messages(value: object) -> list[str]:
+    """Mensagens literais (uma por linha) da lista da etapa; linhas vazias ficam de fora."""
+    return [line.strip() for line in str(value or "").splitlines() if line.strip()]
+
+
+def drop_message_errors(value: object) -> list[str]:
+    """O que impede usar a lista: mensagem curta demais (casaria com qualquer saída), longa demais ou lista grande.
+    Cada linha errada sai com o número dela no campo (contando as em branco), para a pessoa achar qual corrigir."""
+    numbered = [(i, line.strip()) for i, line in enumerate(str(value or "").splitlines(), 1) if line.strip()]
+    errors = []
+    if len(numbered) > MAX_DROP_MESSAGES:
+        errors.append(f"a lista tem {len(numbered)} linhas; o máximo é {MAX_DROP_MESSAGES}")
+    bad = [(i, len(text)) for i, text in numbered if not MIN_DROP_MESSAGE <= len(text) <= MAX_DROP_MESSAGE]
+    if bad:
+        shown = ", ".join(f"a linha {i} tem {n} caractere{'' if n == 1 else 's'}" for i, n in bad[:3])
+        more = f" (e mais {len(bad) - 3})" if len(bad) > 3 else ""
+        errors.append(f"{shown}{more}; cada linha precisa ter de {MIN_DROP_MESSAGE} a {MAX_DROP_MESSAGE} caracteres")
+    return errors
+
+
 ORCA_AUX = [opt("none", "automática (do ORCA)"), opt("def2/J"), opt("def2/JK"), opt("AutoAux")]
 H_THREADS = "Núcleos usados pelo programa (OMP_NUM_THREADS)."
 H_THRESHOLD = "Força de oscilador mínima para uma transição contar como 'permitida' nos resumos. Critério operacional, não universal."
@@ -337,6 +367,9 @@ STAGES: list[dict] = [
               hide_if={"functional": COMPOSITES}, help=H_AUX),
             p("scf", "Convergência SCF", "select", "TightSCF", "sugestão", options=ORCA_SCF, help=H_SCF),
             p("stability", "Análise de estabilidade do SCF", "toggle", False, "padrão do ORCA", help=H_STAB),
+            p(STABILITY_DROP_PARAM, "Retirar a análise de estabilidade quando a saída disser", "textarea", "", None,
+              advanced=True, optional=True, show_if={"stability": [True]}, placeholder="uma mensagem literal por linha",
+              help=H_STAB_DROP),
             p("geom_maxiter", "Máx. ciclos da otimização", "number", 0, "padrão do ORCA", min=0, step=1, advanced=True,
               help="MaxIter do bloco %geom. 0 deixa o padrão do ORCA."),
             p("freq_max_n", "Frequências até N", "number", 0, "sugestão", min=0, step=1,
@@ -412,6 +445,9 @@ STAGES: list[dict] = [
             p("grid", "Grade de integração", "select", "DefGrid2", "padrão do ORCA", options=ORCA_GRID,
               help="Finura da grade numérica do DFT. DefGrid2 é o padrão do ORCA; DefGrid3 é mais fina e mais lenta."),
             p("stability", "Análise de estabilidade do SCF", "toggle", False, "padrão do ORCA", help=H_STAB),
+            p(STABILITY_DROP_PARAM, "Retirar a análise de estabilidade quando a saída disser", "textarea", "", None,
+              advanced=True, optional=True, show_if={"stability": [True]}, placeholder="uma mensagem literal por linha",
+              help=H_STAB_DROP),
             p("orca_mode", "Modo", "select", "tddft", "padrão do ORCA", options=[
                 opt("tddft", "TD-DFT / TDA"),
                 opt("sTDA", "sTDA sobre o SCF do ORCA", note="aproximação simplificada; custo de sTDA, mesmo SCF do TD-DFT"),
@@ -718,6 +754,9 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
             pass
         if sid == "scan":
             errors.extend(_scan_reading_errors(stage["title"], stage["params"], values))
+        if sid in ("dft", "tddft") and values.get("stability") and (bad := drop_message_errors(values.get(STABILITY_DROP_PARAM))):
+            errors.append(f"{stage['title']}: na lista de mensagens que retiram a análise de estabilidade, "
+                          f"{'; '.join(bad)}.")
         if sid == "ff" and values.get("builder") == "units" and values.get("dihedral") == "tabela":
             try:
                 table = json.loads(values.get("dihedral_table") or "{}")

@@ -614,6 +614,8 @@ def run_dict(run: CalculationRun, deep: bool = False) -> dict:
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,
         "oligomer_uid": o.uid, "polymer": o.template.monomer.name, "variant": o.template.monomer.variant,
         "n_units": o.n_units, "n_results": len(run.results), "n_states": len(run.states),
+        # selo "método efetivo ≠ pedido": avisos do programa que trocaram ou desligaram algo da entrada
+        "method_warnings": list((run.run_metadata or {}).get("method_warnings") or []),
     }
     if deep:
         data["metadata"] = run.run_metadata
