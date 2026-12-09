@@ -6,8 +6,12 @@ Valores esperados lidos à mão das saídas reais em ``tests/fixtures`` e de sé
 from __future__ import annotations
 
 import math
+import time
 
 import pytest
+
+from polycalc.parsers import orca
+from polycalc.pipeline import gates, sizing
 
 from .conftest import FIXTURES
 
@@ -50,8 +54,6 @@ def test_u2_tddft_block_makes_the_task_tddft():
 
 def test_xtb_walltime_is_read_and_forged_text_neither_hangs_nor_crashes(tmp_path):
     """Censor, #77 r1: o tempo do xtb na importação tem a mesma leitura linear do portão (saídas sintéticas)."""
-    import time
-
     from polycalc.parsers.timing import extract_timing
 
     def timing(body: str) -> dict:
@@ -64,11 +66,42 @@ def test_xtb_walltime_is_read_and_forged_text_neither_hangs_nor_crashes(tmp_path
     wall = " total:\n * wall-time:     0 d,  1 h,  2 min,  3.400 sec\n"
     assert timing(wall)["walltime_s"] == pytest.approx(3723.4)
     assert timing(wall.replace("\n", "\r\n\n", 1))["walltime_s"] == pytest.approx(3723.4)
-    for bad in ("9" * 5000 + " d", "0 d,  0 h,  0 min,  1.2.3 sec"):
-        assert timing(" total:\n * wall-time: " + bad + ",  0 h,  0 min,  1 sec\n")["walltime_s"] is None
+    huge = "9" * 5000  # mais algarismos do que o int() aceita: em qualquer posição vira "sem tempo"
+    for bad in (f"{huge} d,  0 h,  0 min,  1 sec", f"0 d,  {huge} h,  0 min,  1 sec", f"0 d,  0 h,  {huge} min,  1 sec",
+                f"0 d,  0 h,  0 min,  {huge} sec", "0 d,  0 h,  0 min,  1.2.3 sec"):
+        assert timing(" total:\n * wall-time: " + bad + "\n")["walltime_s"] is None, bad[:20]
     start = time.perf_counter()
     assert timing("\n" * 200_000)["walltime_s"] is None
     assert timing(" total:" + "\n" * 200_000 + "x")["walltime_s"] is None
+    assert time.perf_counter() - start < 1.0
+
+
+# ---------------------------------------------------------------- tempo da saída de referência (Custos O15)
+
+XTB_WALL = " total:\n * wall-time:     0 d,  0 h,  1 min,  1.500 sec\n *  cpu-time:     0 d,  0 h,  4 min,  6.000 sec\n"
+
+
+def test_reference_time_is_read_from_xtb_and_orca():
+    assert gates.xtb_walltime_s(XTB_WALL) == 61.5
+    assert gates.xtb_walltime_s(XTB_WALL.replace("\n", "\r\n")) == 61.5, "saída gravada no Windows"
+    assert gates.xtb_walltime_s(XTB_WALL.replace("total:\n", "total:  \n\n   \n")) == 61.5, "linhas em branco no meio"
+    assert gates.xtb_walltime_s(XTB_WALL.replace("1.500 sec", "12 sec")) == 72.0
+    assert gates.orca_walltime_s("TOTAL RUN TIME: 0 days 1 hours 2 minutes 3 seconds 400 msec\n") == 3723.4
+
+
+def test_forged_reference_times_neither_hang_nor_crash():
+    """Custos O15: quebras de linha em série não travam, e número malformado ou gigante dá "sem tempo", sem traceback."""
+    for bad in ("1.2.3", "9" * 400, "9" * 400 + ".5", "1." + "9" * 400):
+        assert gates.xtb_walltime_s(XTB_WALL.replace("1.500", bad)) is None, bad
+    assert gates.xtb_walltime_s(XTB_WALL.replace("0 d,", "9" * 400 + " d,")) is None
+    assert gates.orca_walltime_s("TOTAL RUN TIME: " + "9" * 400 + " days 0 hours 0 minutes 0 seconds 0 msec") is None
+    assert orca.extract_walltime_min("TOTAL RUN TIME: " + "9" * 5000 + " days 0 hours 0 minutes 0 seconds\n") is None
+    biggest = gates.xtb_walltime_s(XTB_WALL.replace("0 d,", "9" * 9 + " d,"))
+    assert biggest is not None and math.isfinite(biggest) and sizing.fmt_duration(biggest * 100_000)
+    start = time.perf_counter()
+    for forged in ("total:" + "\n" * 1_000_000, "total:" + (" " * 50 + "\n") * 20_000, "total:\n" * 200_000,
+                   "TOTAL RUN TIME:" + " " * 1_000_000):
+        assert gates.xtb_walltime_s(forged) is None and gates.orca_walltime_s(forged) is None
     assert time.perf_counter() - start < 1.0
 
 

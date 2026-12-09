@@ -35,7 +35,8 @@ energias como foram impressas. Com os limites padrão, energia diferente em qual
 só no número de ciclos do SCF dá `dentro dos limites` (nunca `diferentes`, a não ser com `--limite-ciclos-scf`). No
 g-xTB, o SCC sai como tabela sem frase de convergência: o número de ciclos é lido, o estado fica "sem registro" (a
 tela só o mostra quando o outro lado tem estado). Ciclos lidos numa saída e não na outra dão "não lido" na nota e
-`dentro dos limites`, não `iguais`.
+`dentro dos limites`, não `iguais`. Contador com mais de 9 algarismos (job, ciclo, ciclos do SCF) não é lido. O
+comando só lê os arquivos: não cria a pasta `--home` nem o banco.
 
 ### Configuração do pacote
 

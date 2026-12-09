@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 from polycalc.cli import main as cli_main
-from polycalc.parsers import orca
 from polycalc.pipeline import gates, sizing
 from polycalc.services import run_compare as rc
 
@@ -325,6 +324,36 @@ def test_reading_is_linear_on_long_lines():
     assert time.perf_counter() - start < 1.0
 
 
+def test_giant_counters_neither_crash_nor_cut(tmp_path, capsys):
+    """Custos O19: contador com mais algarismos do que o int() aceita não derruba o comparador nem vira marca."""
+    huge = "9" * 5000
+    forged = (f"JOB NUMBER {huge}\nGEOMETRY OPTIMIZATION CYCLE {huge}\nSCF CONVERGED AFTER {huge} CYCLES\n"
+              f"convergence criteria satisfied after {huge} iterations\n"
+              f"cycle  total energy  energy error  density error\n {huge}  -1.0  0.1  0.1\n"
+              "FINAL SINGLE POINT ENERGY  -1.000000\n")
+    subs = rc.subcalculations(forged)
+    assert len(subs) == 1 and subs[0].scf is None and subs[0].scf_cycles is None
+    assert [s.label for s in rc.subcalculations("JOB NUMBER 123456789\nJOB NUMBER 2\n")] == ["job 123456789", "job 2"]
+    assert [s.label for s in rc.subcalculations("JOB NUMBER 1234567890\nJOB NUMBER 2\n")] == ["job 2"], \
+        "10 algarismos não viram a marca 123456789"
+    cycles = "GEOMETRY OPTIMIZATION CYCLE 1234567890\nGEOMETRY OPTIMIZATION CYCLE 2\n"
+    assert [s.label for s in rc.subcalculations(cycles)] == ["ciclo 2"]
+    a = _write(tmp_path, "a.out", forged)
+    b = _write(tmp_path, "b.out", forged)
+    assert cli_main(["estudo", "--home", str(tmp_path / "home"), "comparar-execucoes", str(a), str(b)]) == 0
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_comparing_does_not_create_the_database(tmp_path, capsys):
+    """Censor, #75 nit 6: comparar só lê arquivos; não cria a pasta --home nem o banco."""
+    a = _write(tmp_path, "a.out", "FINAL SINGLE POINT ENERGY  -1.000000\n")
+    home = tmp_path / "home"
+    assert cli_main(["estudo", "--home", str(home), "comparar-execucoes", str(a), str(a)]) == 0
+    assert not home.exists()
+    assert cli_main(["estudo", "--home", str(home), "listar"]) == 0, "os outros subcomandos continuam abrindo o banco"
+    assert (home / "polycalc.sqlite3").exists()
+
+
 # --------------------------------------------------------------------------- passadas × limite de tempo
 
 def test_duration_formats():
@@ -407,32 +436,9 @@ def test_cli_envio_checar_with_passes(tmp_path, capsys):
 
 
 # --------------------------------------------------------------------------- tempo da saída de referência (Custos O15)
+# A leitura do tempo (gates, parsers/orca) é testada em tests/test_timing.py; aqui fica só o uso no envio checar.
 
 XTB_WALL = " total:\n * wall-time:     0 d,  0 h,  1 min,  1.500 sec\n *  cpu-time:     0 d,  0 h,  4 min,  6.000 sec\n"
-
-
-def test_reference_time_is_read_from_xtb_and_orca():
-    assert gates.xtb_walltime_s(XTB_WALL) == 61.5
-    assert gates.xtb_walltime_s(XTB_WALL.replace("\n", "\r\n")) == 61.5, "saída gravada no Windows"
-    assert gates.xtb_walltime_s(XTB_WALL.replace("total:\n", "total:  \n\n   \n")) == 61.5, "linhas em branco no meio"
-    assert gates.xtb_walltime_s(XTB_WALL.replace("1.500 sec", "12 sec")) == 72.0
-    assert gates.orca_walltime_s("TOTAL RUN TIME: 0 days 1 hours 2 minutes 3 seconds 400 msec\n") == 3723.4
-
-
-def test_forged_reference_times_neither_hang_nor_crash():
-    """Custos O15: quebras de linha em série não travam, e número malformado ou gigante dá "sem tempo", sem traceback."""
-    for bad in ("1.2.3", "9" * 400, "9" * 400 + ".5", "1." + "9" * 400):
-        assert gates.xtb_walltime_s(XTB_WALL.replace("1.500", bad)) is None, bad
-    assert gates.xtb_walltime_s(XTB_WALL.replace("0 d,", "9" * 400 + " d,")) is None
-    assert gates.orca_walltime_s("TOTAL RUN TIME: " + "9" * 400 + " days 0 hours 0 minutes 0 seconds 0 msec") is None
-    assert orca.extract_walltime_min("TOTAL RUN TIME: " + "9" * 5000 + " days 0 hours 0 minutes 0 seconds\n") is None
-    biggest = gates.xtb_walltime_s(XTB_WALL.replace("0 d,", "9" * 9 + " d,"))
-    assert biggest is not None and math.isfinite(biggest) and sizing.fmt_duration(biggest * 100_000)
-    start = time.perf_counter()
-    for forged in ("total:" + "\n" * 1_000_000, "total:" + (" " * 50 + "\n") * 20_000, "total:\n" * 200_000,
-                   "TOTAL RUN TIME:" + " " * 1_000_000):
-        assert gates.xtb_walltime_s(forged) is None and gates.orca_walltime_s(forged) is None
-    assert time.perf_counter() - start < 1.0
 
 
 def test_cli_refuses_a_reference_without_a_usable_time(tmp_path, capsys, monkeypatch):
