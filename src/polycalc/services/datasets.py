@@ -483,7 +483,7 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
     # Escrita atômica (NFR-CONF-3): os três arquivos vão para *.tmp e só ganham o nome final no fim.
     try:
         with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx, atomic_path(sobre_path) as tmp_sobre:
-            # Texto que abriria como fórmula na planilha: prefixo ' no CSV; no XLSX a célula fica como texto (valor exato).
+            # Texto que abriria como fórmula: prefixo ' no CSV; no XLSX a célula fica como texto (valor exato).
             spreadsheet_frame(built["data"]).to_csv(tmp_csv, index=False, encoding="utf-8-sig", na_rep="")
             tmp_sobre.write_text(json.dumps(meta_rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             writer = pd.ExcelWriter(tmp_xlsx, engine="openpyxl")

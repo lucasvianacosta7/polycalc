@@ -117,8 +117,8 @@ def spreadsheet_frame(frame: Any) -> Any:
 
 
 def xlsx_without_formulas(book: Any) -> None:
-    """No XLSX (openpyxl), célula de texto que começa com "=" vira fórmula; aqui volta a ser texto, com o valor exato.
-    Chamar antes de salvar o livro."""
+    """No XLSX (openpyxl), célula de texto que começa com "=" vira fórmula; aqui volta a ser texto, com o valor
+    exato. Chamar antes de salvar o livro."""
     for sheet in book.worksheets:
         for row in sheet.iter_rows():
             for cell in row:

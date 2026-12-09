@@ -283,8 +283,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - Fórmula em planilha (segurança): texto vindo de fora que começa com `=`, `+`, `-`, `@`, tabulação ou retorno
   (nome de polímero ou de fonte de luz, máquina, sistema, motivo, comando) não abre mais como fórmula. No CSV do
   dataset, no `manifesto_calculos.csv`, no relatório do estágio 0, nas tabelas do estágio 7 e nos CSV baixados da aba
-  Análises e de Fontes de luz, a célula ganha o prefixo `'`; no XLSX do dataset ela fica como texto, com o valor exato.
-  Números, também negativos, não mudam.
+  Análises e de Fontes de luz, a célula ganha o prefixo `'`; no XLSX do dataset ela fica como texto, com o valor
+  exato. Números, também negativos, não mudam.
 - Ambiente sem dados da conta à vista (R7, M5, privacidade): os perfis de computador de cálculo mostram só o nome,
   o tipo de acesso e se a pasta está definida; endereço, usuário, pasta remota e o e-mail lido aparecem com
   "mostrar endereço e pastas", e cada visita à tela começa oculta de novo. Com a caixa de e-mail ligada, o formulário
