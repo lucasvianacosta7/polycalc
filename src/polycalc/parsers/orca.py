@@ -23,6 +23,7 @@ cada spin e os globais (maior ocupado e menor vazio entre os dois), com rótulo 
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -246,6 +247,112 @@ def add_frontier(result: ParseResult, orbital_set: dict[str, list[Orbital]], pat
         f"gap β {_fmt(_gap(frontier['beta']))} eV. Não compare com gap de camada fechada sem olhar os dois spins.")
 
 
+# Análise de estabilidade do SCF (STABPerform). Formato do ORCA 6: título "WAVEFUNCTION STABILITY ANALYSIS", raízes
+# "E( 0) =  -0.06466151 Eh" e o veredito "The stability analysis indicates that the wavefunction is unstable" (ou
+# "shows that the wavefunction is stable"); com o reinício, "Restart requested: ..." e um 2º bloco depois do novo SCF.
+# Formato antigo: "SCF STABILITY ANALYSIS RESULT", linhas "0  -0.132711" e "Stability Analysis indicates an UNSTABLE".
+_STAB_TITLE = re.compile(r"^[ \t]*(?:WAVEFUNCTION STABILITY ANALYSIS|SCF STABILITY ANALYSIS RESULT)[ \t]*$", re.MULTILINE)
+_STAB_ROOT = re.compile(r"^[ \t]*(?:E\([ \t]*\d{1,4}\)[ \t]*=|\d{1,4})[ \t]+([-+]?\d{1,6}\.\d{1,12})(?:[ \t]*Eh)?[ \t]*$",
+                        re.MULTILINE)
+_STAB_VERDICT = re.compile(r"(?i)wavefunction is (unstable|stable)\b|stability analysis indicates an? (unstable|stable)\b")
+_STAB_RESTART = re.compile(r"Restart requested|The wavefunction in try")
+_FINAL_INTEGRATION = re.compile(r"^[ \t]*Total energy after final integration[ \t]*:[ \t]*(-?\d{1,9}\.\d{1,15})[ \t]+Eh",
+                                re.MULTILINE)
+_S2 = re.compile(r"Expectation value of <S\*\*2>[ \t]*:[ \t]*(-?\d{1,6}\.\d{1,12})")
+_S2_IDEAL = re.compile(r"Ideal value S\*\(S\+1\) for S=[ \t]*\d{1,4}(?:\.\d{1,4})?[ \t]*:[ \t]*(\d{1,6}\.\d{1,12})")
+CLOSED_SHELL, RESTRICTED_OPEN = "camada fechada", "restrita de camada aberta"
+UNRESTRICTED, BROKEN_SYMMETRY = "irrestrita", "irrestrita com simetria quebrada"
+WAVEFUNCTIONS = (CLOSED_SHELL, RESTRICTED_OPEN, UNRESTRICTED, BROKEN_SYMMETRY)
+
+
+def _last_float(pattern: re.Pattern, text: str, start: int = 0, end: int | None = None) -> float | None:
+    found = pattern.findall(text, start, len(text) if end is None else end)
+    if not found:
+        return None
+    value = float(found[-1])
+    return value if math.isfinite(value) else None
+
+
+def _same_spin_sets(alpha: list[Orbital], beta: list[Orbital]) -> bool:
+    return len(alpha) == len(beta) and all(a.occ == b.occ and abs(a.e_eh - b.e_eh) < 1e-6 for a, b in zip(alpha, beta))
+
+
+def final_wavefunction(text: str, sets: list[dict[str, list[Orbital]]] | None = None) -> str | None:
+    """Tipo da função de onda da última tabela de orbitais: camada fechada, restrita de camada aberta, irrestrita ou
+    irrestrita com simetria quebrada. Irrestrita com α = β é camada fechada; com o mesmo número de elétrons α e β e
+    orbitais diferentes é simetria quebrada (um singleto que deixou de ser camada fechada). Sem limiar numérico: o ⟨S²⟩
+    medido fica no registro para quem quiser julgar a contaminação de spin. ``sets``: as tabelas já lidas de ``text``."""
+
+    sets = extract_orbital_sets(text) if sets is None else sets
+    if not sets:
+        return None
+    last = sets[-1]
+    if "restrito" in last:
+        return CLOSED_SHELL if all(o.occ in (0.0, 2.0) for o in last["restrito"]) else RESTRICTED_OPEN
+    if _same_spin_sets(last["alfa"], last["beta"]):
+        return CLOSED_SHELL
+    occupied = [sum(1 for o in last[spin] if o.occ > 0.5) for spin in ("alfa", "beta")]
+    return BROKEN_SYMMETRY if occupied[0] == occupied[1] else UNRESTRICTED
+
+
+def extract_stability(text: str, sets: list[dict[str, list[Orbital]]] | None = None) -> dict | None:
+    """Registro da análise de estabilidade do SCF, ou ``None`` sem análise na saída.
+
+    Sempre: o menor autovalor de cada análise (com sinal, Eh) e o veredito. Com o reinício do SCF (instável e o ORCA
+    seguiu o autovetor): ``restarted``, o menor autovalor da 1ª análise, a energia SCF antes e depois do reinício, ⟨S²⟩
+    e o tipo final da função de onda. Valor que a saída não traz fica ``None`` (nunca um palpite)."""
+
+    titles = list(_STAB_TITLE.finditer(text))
+    if not titles:
+        return None
+    analyses = []
+    for k, title in enumerate(titles):
+        end = titles[k + 1].start() if k + 1 < len(titles) else len(text)
+        verdict = _STAB_VERDICT.search(text, title.end(), end)
+        roots = [float(v) for v in _STAB_ROOT.findall(text, title.end(), verdict.start() if verdict else end)]
+        roots = [v for v in roots if math.isfinite(v)]
+        word = (verdict.group(1) or verdict.group(2)).lower() if verdict else None
+        analyses.append({"lowest_eigenvalue_Eh": min(roots) if roots else None,
+                         "verdict": {"unstable": "instável", "stable": "estável"}.get(word or "")})
+    first = titles[0].start()
+    restarted = bool(_STAB_RESTART.search(text, first)) or (len(analyses) > 1 and analyses[0]["verdict"] == "instável")
+    s2, s2_ideal = _last_float(_S2, text), _last_float(_S2_IDEAL, text)
+    record: dict = {"analyses": analyses, "restarted": restarted,
+                    "first_lowest_eigenvalue_Eh": analyses[0]["lowest_eigenvalue_Eh"], "s2": s2, "s2_ideal": s2_ideal,
+                    "final_wavefunction": final_wavefunction(text, sets)}
+    if restarted:
+        before = _last_float(_FINAL_INTEGRATION, text, 0, first)
+        record["energy_before_restart_Eh"] = before if before is not None else _last_float(_SCF_TOTAL, text, 0, first)
+        record["energy_after_restart_Eh"] = _last_float(_SCF_TOTAL, text, first)
+    return record
+
+
+def _fmt_eh(value: float | None, digits: int = 6) -> str:
+    return "—" if value is None else f"{value:.{digits}f}".replace(".", ",")
+
+
+def add_stability(result: ParseResult, text: str, sets: list[dict[str, list[Orbital]]]) -> None:
+    """Grava o tipo da função de onda e o registro da análise de estabilidade nos metadados; avisa quando o SCF foi
+    reiniciado."""
+
+    kind = final_wavefunction(text, sets)
+    if kind is not None:
+        result.metadata["wavefunction"] = kind
+    record = extract_stability(text, sets)
+    if record is None:
+        return
+    result.metadata["scf_stability"] = record
+    if not record["restarted"]:
+        return
+    before, after = record.get("energy_before_restart_Eh"), record.get("energy_after_restart_Eh")
+    delta = "" if before is None or after is None else f" (Δ {_fmt_eh((after - before) * 627.5094740631, 2)} kcal/mol)"
+    result.warnings.append(
+        "A análise de estabilidade achou o SCF instável e o ORCA reiniciou o SCF: menor autovalor da 1ª análise "
+        f"{_fmt_eh(record['first_lowest_eigenvalue_Eh'])} Eh; energia antes {_fmt_eh(before)} Eh, depois "
+        f"{_fmt_eh(after)} Eh{delta}; ⟨S²⟩ {_fmt_eh(record['s2'], 4)}; função de onda final: "
+        f"{record['final_wavefunction'] or 'não lida'}. Não compare com resultado de camada fechada sem olhar isso.")
+
+
 def parse_orca_dft(path: str | Path, orbital_table: str = "last",
                    geometry_xyz: str | Path | None = None) -> ParseResult:
     """Cálculo DFT (single point ou otimização): energia, HOMO/LUMO/gap, custo e terminação.
@@ -277,6 +384,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
     result.metadata["n_orbital_tables"] = len(tables)
     add_frontier(result, (tables[-1] if orbital_table == "last" else tables[0]) if tables else {"restrito": []}, path,
                  always=True)
+    add_stability(result, text, tables)
     result.add("walltime_min", extract_walltime_min(text), "min", source_file=path.name)
 
     if not result.metadata["normal_termination"]:
@@ -378,6 +486,7 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
     tables = extract_orbital_sets(text)
     if tables:
         add_frontier(result, tables[-1], path, always=False)
+    add_stability(result, text, tables)
     if not terminated:
         result.warnings.append("Tabela de absorção lida, mas o marcador de terminação normal não foi encontrado.")
     return result

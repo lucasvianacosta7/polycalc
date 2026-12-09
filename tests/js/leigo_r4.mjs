@@ -108,7 +108,7 @@ const has = (el, cls) => el.className.split(/\s+/).includes(cls);
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const assets = path.resolve(process.argv[2]);
 const imp = (f) => import(pathToFileURL(path.join(assets, f)).href);
-const { tabAnalysis, safeFileName, opticalGap, transitionShares, pairCategory, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
+const { tabAnalysis, safeFileName, opticalGap, transitionShares, pairCategory, wavefunctionNote, calculatedLine, POSITIVE_LUMO_NOTE } = await imp("analysis.js");
 const { xyChart } = await imp("charts.js");
 const { spectrumChart, SPECTRUM_Y_LABEL } = await imp("ui.js");
 const { warningReasons } = await imp("pipeline.js");
@@ -191,6 +191,10 @@ out.shares = [transitionShares([{ weight: 0.5 }, { weight: 0.2 }, { weight: 0.1 
 // Cálculo irrestrito: o par de cada spin tem a cor do par sem spin; par fora da lista vai para "outros".
 out.pairCats = [{ from: "HOMO", to: "LUMO" }, { from: "HOMO β", to: "LUMO β" }, { from: "HOMO−1 α", to: "LUMO+1 α" },
   { from: "HOMO−3", to: "LUMO" }, { from: "7", to: "8" }].map(pairCategory);
+// Pedido 0820 A3: o aviso de função de onda misturada vem pronto do servidor e vira nota; sem aviso, nada aparece.
+const wfNote = wavefunctionNote({ wavefunction_note: "Mistura tipos de função de onda: teste." });
+out.wfNote = { text: wfNote.textContent, cls: wfNote.className, role: wfNote.getAttribute("role"),
+  none: [wavefunctionNote({ wavefunction_note: null }), wavefunctionNote({}), wavefunctionNote(null)] };
 // 7) R5 (menor 1): quando a 1ª permitida é o próprio pico, o cartão diz que coincide (e que nem sempre coincide).
 COINCIDE = true;
 THRESHOLD = 0.02;

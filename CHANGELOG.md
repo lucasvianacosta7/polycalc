@@ -6,6 +6,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Registro da análise de estabilidade do SCF** (ORCA, `STABPerform`): menor autovalor de cada análise (com
+  sinal) e veredito; quando o ORCA reinicia o SCF, também o menor autovalor da 1ª análise, a energia antes e depois do
+  reinício, ⟨S²⟩ e o tipo final da função de onda, nos metadados do cálculo, no `gate_*.json` e em colunas novas do
+  `manifesto_calculos.csv`, com aviso no cálculo. Lê o formato do ORCA 6 e o antigo.
+- **Tipo da função de onda em cada cálculo do ORCA** (camada fechada, restrita de camada aberta, irrestrita ou
+  irrestrita com simetria quebrada) e aviso quando uma comparação junta simetria quebrada com outro tipo: Níveis de energia,
+  Método × método, Cálculo × experimento, Custo × precisão, Convergência com N e datasets (aviso no relatório e coluna
+  `funcao_de_onda`).
 - **Torções de um XYZ pronto** (`polycalc estudo girar-diedros` e `tabela-torcoes`): gira diedros escolhidos de um
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,
@@ -159,6 +167,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   variáveis; sem espaços, aspas, `;` ou `$(`), exportadas no script de submissão.
 
 ### Alterado
+- **Portão do SCF com análise instável:** continua reprovando, e a falha agora diz quando o ORCA reiniciou o SCF e
+  qual função de onda saiu (o autovalor, as energias e ⟨S²⟩ ficam no registro).
 - xTB (GFN2 e g-xTB): "Quadrupolo na geometria centrada" vem ligado por padrão. O xtb refere dipolo e quadrupolo à
   origem das coordenadas; com a cópia centrada, o cálculo padrão deixa de terminar em "Atenção" pelo centro de massa
   fora da origem. Energia, HOMO/LUMO, IP/EA e espectro não mudam; as componentes do quadrupolo passam ao referencial

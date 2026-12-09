@@ -113,7 +113,9 @@ def cost(uid: str, quantity: str, exp_key: str, n_units: int, variant: str | Non
     _, records, exp = _context(s, uid, polymers)
     rows = analysis.cost_accuracy(records, exp, _quantity(quantity), exp_key, analysis.run_walltimes(s),
                                   n_units=n_units, variant=variant)
-    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "rows": rows}
+    note = analysis.versus_experimental(records, exp, _quantity(quantity), exp_key, n_units=n_units,
+                                        variant=variant)["wavefunction_note"]
+    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "rows": rows, "wavefunction_note": note}
 
 
 @router.get("/projects/{uid}/analysis/spectra")

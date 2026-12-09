@@ -113,7 +113,8 @@ def test_scf_gate_uses_the_global_gap_and_labels_the_spin():
 
 def test_scf_gate_closed_shell_keeps_its_checks():
     failures, checks = gates.gate_scf(RKS_OUT)
-    assert not failures and checks == {"charge": None, "multiplicity": 1, "ks_gap_Eh": pytest.approx(0.20)}
+    assert not failures and checks == {"charge": None, "multiplicity": 1, "ks_gap_Eh": pytest.approx(0.20),
+                                        "wavefunction": orca.CLOSED_SHELL}
 
 
 def test_scf_gate_flags_a_negative_global_gap_hidden_by_the_alpha_set():

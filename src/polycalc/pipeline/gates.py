@@ -24,7 +24,7 @@ import math
 import re
 from pathlib import Path
 
-from ..parsers.orca import extract_orbital_sets, frontier_from_sets
+from ..parsers.orca import extract_orbital_sets, extract_stability, final_wavefunction, frontier_from_sets
 from .swap_guard import OLD_DIR, REJECTED_DIR, SWAP_FILE
 
 HIGHEST_ROOT_MIN_EV = 3.4
@@ -298,12 +298,11 @@ def _orca_imaginary(text: str) -> int | None:
     return len(re.findall(r"\*+\s*imaginary mode\s*\*+", text))
 
 
-def _orca_ks_gaps_eh(text: str) -> dict | None:
+def _orca_ks_gaps_eh(sets: list) -> dict | None:
     """Gap de Kohn–Sham da última tabela ORBITAL ENERGIES (primeiro orbital vazio − último ocupado), em Eh.
 
     Saída irrestrita: o gap global (menor vazio − maior ocupado entre os dois spins) e o de cada spin. Antes só o
-    conjunto α era lido, e o gap saía o do spin α como se fosse o da molécula."""
-    sets = extract_orbital_sets(text)
+    conjunto α era lido, e o gap saía o do spin α como se fosse o da molécula. ``sets``: ``extract_orbital_sets``."""
     if not sets:
         return None
     frontier = frontier_from_sets(sets[-1], unit="Eh")
@@ -332,15 +331,25 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
         failures.append(f"multiplicidade não lida no output (pedido: {want_mult})")
     elif mult is not None and mult != want_mult:
         failures.append(f"multiplicidade {mult} no output (pedido: {want_mult})")
+    sets = extract_orbital_sets(text)  # lida uma vez: estabilidade, tipo da função de onda e gap
     if re.search(r"(?i)stabperform|stability analysis", text):
+        stability = extract_stability(text, sets)
+        if stability is not None:
+            checks["scf_stability"] = stability
         if re.search(r"(?i)\bunstable\b|instability (?:was )?found", text):
             checks["scf_stable"] = False
-            failures.append("análise de estabilidade do SCF indica solução instável")
+            restarted = "" if not (stability and stability["restarted"]) else (
+                f"; o ORCA reiniciou o SCF e a função de onda final é {stability['final_wavefunction'] or 'não lida'}"
+                " (autovalor, energias e ⟨S²⟩ no registro): confira antes de comparar")
+            failures.append(f"análise de estabilidade do SCF indica solução instável{restarted}")
         elif re.search(r"(?i)\bstable\b", text):
             checks["scf_stable"] = True
         else:
             checks["scf_stable"] = None  # pedida, mas sem conclusão legível no output
-    gaps = _orca_ks_gaps_eh(text) or {}
+    kind = final_wavefunction(text, sets)
+    if kind is not None:
+        checks["wavefunction"] = kind
+    gaps = _orca_ks_gaps_eh(sets) or {}
     gap = gaps.get("gap")
     checks["ks_gap_Eh"] = None if gap is None else round(gap, 6)
     if gaps.get("spin") == "irrestrito":  # rótulo e gap de cada spin: o global sozinho não diz de que spin veio
