@@ -30,6 +30,7 @@ from ..parsers.geometry import compare_formula, elements_from_orca_echo, element
 from ..runners import JobContext, Runner
 from ..services import access
 from ..services import structures as S
+from ..services import set_labels
 from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_metadata, store_parse_result,
                                      version_divergences)
 from ..services.errors import NotFound, ServiceError
@@ -1375,6 +1376,9 @@ def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
         finalize(db, settings, uid, note=message, still_to_run=result.get("status") == "ready")
 
 
+SERIES_BOND_LABEL = "ligação intra-anel contra o vizinho da série"
+
+
 def import_results(db: Database, settings: Settings, uid: str, root: Path | None = None,
                    ctx: JobContext | None = None, announce: bool = True,
                    *, xtb_gap_suspect_eV: float | None = None, job_ended: bool = False) -> dict:
@@ -1492,7 +1496,10 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         if len(items) < 2:
             continue
         by_n = {int(it["n_units"]): it["run_uid"] for it in items}
+        # O alerta depende da série comparada: guarda os itens usados (o rótulo vira "recalcular" se ela mudar).
+        compared = [{"n": n, "calculo": uid} for n, uid in sorted(by_n.items())]
         for alert in GC.compare_series_ring_bonds(items, max_delta_A=bond_delta_thr):
+            alert = {**alert, "itens_comparados": compared}
             alert_rec = {"stage": sid, **alert}
             series_bond_alerts.append(alert_rec)
             msg = f"{sid}: {alert['message']}"
@@ -1509,6 +1516,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                         gmeta["ok"] = False
                         meta["geometry_check"] = gmeta
                         run_obj.run_metadata = meta
+                        set_labels.attach(s, run_obj, f"{SERIES_BOND_LABEL}, etapa {sid}", [it["run_uid"] for it in items])
                         if run_obj.status == "completed":
                             run_obj.status = "completed_with_warnings"
                             problems += 1

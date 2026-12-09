@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Alerta que depende de um conjunto de comparação**: o alerta de ligação intra-anel contra o vizinho da série guarda
+  os itens comparados e a série em vigor (`set_labels` nos metadados do cálculo, `itens_comparados` no alerta); quando
+  a série muda (N novo ou cálculo refeito, por qualquer importação), o alerta é marcado `recalcular` e o cálculo recebe
+  um aviso. Nada é apagado. O conjunto vigiado são todos os cálculos do mesmo molde de unidade no módulo: um cálculo de
+  outro protocolo ou de outra terminação do mesmo molde também marca o alerta (a mais, nunca a menos).
 - **Versão do programa no manifesto e aviso de versões diferentes no estudo**: o `manifesto_calculos.csv` ganha as
   colunas `programa` e `versao_programa` (lida da saída da etapa como o parser a lê; vazia se a saída não diz). Quando o
   mesmo programa aparece em mais de uma versão entre os cálculos em vigor de um estudo, o cálculo novo recebe um aviso
