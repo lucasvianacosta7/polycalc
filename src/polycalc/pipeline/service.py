@@ -1054,7 +1054,7 @@ def import_results_zip(db: Database, settings: Settings, uid: str, upload: Any) 
         dirs, config = dict(pipe.molecule_dirs or {}), pipe.config
         # Extrai numa pasta com o nome do pacote: um .zip sem pasta por cima vira essa pasta, e o pacote refeito a
         # partir dela (reenvio, liberação) sai com o nome de sempre, não com um nome genérico (Censor, #68).
-        inner = Path(pipe.package_dir).name if pipe.package_dir else "conteudo"
+        inner = Path(pipe.package_dir or "").name or "conteudo"  # Censor (#69): raiz ou vazio
     target = settings.home / "pipelines" / "retornos" / f"{uid}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
     archive = target / "envio.zip"
     try:  # qualquer falha (inclusive de disco ou de arquivo e pasta com o mesmo nome) apaga a pasta de retorno
@@ -1475,8 +1475,10 @@ def finalize(db: Database, settings: Settings, uid: str, failure: str | None = N
         notify.add(settings, "failed", f"{name}: o cálculo falhou", f"{failure} {n_runs} resultado(s) importado(s).{table}{where}",
                    project_uid=project_uid, pipeline_uid=uid, link=link)
     else:
-        notify.add(settings, "finished",
-                   f"{name}: {'parte dos resultados voltou, falta calcular' if still_to_run else 'cálculos terminaram'}",
+        title = "cálculos terminaram"
+        if still_to_run:  # Venustas (#69 r1): com 0 resultado, não diz que voltou parte
+            title = f"{'parte dos resultados voltou' if n_runs else 'nenhum resultado voltou'}, falta calcular"
+        notify.add(settings, "finished", f"{name}: {title}",
                    f"{note + ' ' if note else ''}{n_runs} resultado(s) importado(s).{table}{where}",
                    project_uid=project_uid, pipeline_uid=uid, link=link)
 

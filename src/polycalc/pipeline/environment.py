@@ -630,5 +630,5 @@ def install_guide(settings: Settings, system: str) -> dict:
                 for row in tool_report(settings, system) if row["key"] in PROGRAM_GUIDE]
     shown = system if system in GUIDE_SYSTEMS else GUIDE_SYSTEMS[0]  # sistema fora da v1: mostra o guia do Linux
     return {"os": shown, "systems": list(GUIDE_SYSTEMS), "base": BASE_GUIDE, "programs": programs,
-            "cluster": "Para enviar cálculos aos computadores de cálculo, este computador precisa do cliente SSH (já vem no Linux e no macOS) "
-                       "e, quando o computador de cálculo exigir, da VPN conectada. Os acessos ficam em Ambiente → Perfis de acesso."}
+            "cluster": "Para enviar cálculos a um computador de cálculo, este computador precisa do cliente SSH (já vem no Linux e no macOS) "
+                       "e, se o acesso exigir, da VPN conectada. Os acessos ficam em Ambiente → Perfis de acesso."}

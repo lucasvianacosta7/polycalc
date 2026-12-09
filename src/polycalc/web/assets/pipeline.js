@@ -1668,9 +1668,9 @@ async function mailCard(veiled, st, painters = []) {
 // R7 (M5, privacidade): Ambiente mostrava endereço, usuário e pasta de cada perfil (e o e-mail lido) à vista, em
 // capturas de tela e apresentações. Ocultos por padrão; "mostrar endereço e pastas" vale até sair da tela de novo.
 let envShown = false;
-// Venustas (#62 r3): oculto, o caminho de um programa aparece só pelo nome do arquivo. Encurtado pela regra geral,
-// uma pasta com espaço no nome deixava parte do caminho à vista.
-const veilPath = (p) => (hidePaths(p) === p ? p : `…/${String(p).split(/[/\\]/).pop()}`);
+// Venustas (#62 r3, #69 r1): oculto, qualquer caminho com pasta aparece só pelo nome do arquivo. Encurtado pela regra
+// geral, uma pasta com espaço no nome (ou D:\, ~/) deixava parte do caminho à vista.
+export const veilPath = (p) => (/[\\/]/.test(p || "") ? `…/${String(p).split(/[/\\]/).pop()}` : p);
 // O texto que volta do teste traz nome da máquina, usuário ou pasta: inteiro só depois de "mostrar".
 export function testMessage(p, r) {
   if (envShown) return r.ok ? `Conexão OK: ${r.message}` : `Falhou: ${r.message}`;
@@ -1699,7 +1699,7 @@ export async function viewEnvironment(app) {
     inputs[k] = h("input", { "aria-label": `Caminho do ${t.label}`, autocomplete: "off", oninput: (e) => { current = e.target.value || veiledPath; } });
     kept[k] = () => current;
     const paintInput = () => {
-      const masked = !envShown && hidePaths(current) !== current;
+      const masked = !envShown && veilPath(current) !== current;
       veiledPath = masked ? current : "";
       inputs[k].value = masked ? "" : current;
       inputs[k].setAttribute("placeholder", masked ? `${veilPath(current)} (oculto)` : `${t.default_binary} (PATH)`);

@@ -38,6 +38,8 @@ def test_environment_hides_address_user_folder_and_mail_until_asked():
     assert m5["newMail"] == {"blank": "em branco = manter o atual", "dom": False, "hint": "o digitado (oculto)",
                              "host": "imap.novo.example.org", "user": "pessoa@example.org"}, \
         "Venustas (#62 r3): servidor novo e não salvo sai do campo ao ocultar e vale ao salvar; o campo diz o que o vazio faz"
+    assert m5["veil"] == ["…/orca.exe", "…/xtb", "…/xtb", "xtb"], "Venustas (#69 r1): qualquer caminho com pasta, só o nome"
+    assert m5["otherRoot"] == {"dom": False, "hint": "…/xtb (oculto)", "value": ""}, "Venustas (#69 r1): /Meu Grupo/… também"
     assert m5["clearedShown"] == "", "Censor (#62 r3): com o caminho à vista, limpar e salvar apaga de propósito"
     assert m5["imapDom"] is False, "Censor (#62 r2): o servidor do e-mail também fora do DOM"
     assert m5["mailKept"] == {"host": "imap.example.org", "user": "pessoa@example.org"}, "só a senha religa com os dados atuais"

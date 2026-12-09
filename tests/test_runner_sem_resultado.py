@@ -437,8 +437,20 @@ def test_package_still_to_run_points_to_run_sh_not_to_the_diagnosis(tmp_path):
     assert "Diagnóstico" not in message
     finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
     assert finished and "rode `bash run.sh` outra vez" in finished[-1]["message"]
-    # Venustas #65: com etapa ainda por rodar, o título não diz que os cálculos terminaram.
-    assert finished[-1]["title"] == "Tiofeno: parte dos resultados voltou, falta calcular"
+    # Venustas #65: com etapa ainda por rodar, o título não diz que os cálculos terminaram; #69: nem que voltou parte.
+    assert finished[-1]["title"] == "Tiofeno: nenhum resultado voltou, falta calcular"
+
+
+@pytest.mark.rdkit
+@requires_bash
+def test_package_back_with_one_result_says_part_came_back(tmp_path, clean_xtb_reader):
+    """Venustas (#69 r1): um resultado voltou e outra etapa falta rodar: "parte dos resultados voltou"."""
+    run_sh = f"#!/usr/bin/env bash\nset -- */01_xtb\n{GOOD_XTB}exit 0\n"
+    settings, db, uid, root, dirs = _brought_back(tmp_path, run_sh, n_units=(1, 2))
+    assert P.import_results(db, settings, uid, root)["status"] == "ready"
+    finished = [n for n in notify._read(settings) if n["kind"] == "finished"]
+    assert finished[0]["title"] == "Tiofeno: parte dos resultados voltou, falta calcular"
+    assert finished[0]["message"].startswith("1 resultado(s) importado(s).")
 
 
 @pytest.mark.rdkit

@@ -364,7 +364,7 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
   const againDom = dom(appEl);
   const has = (t) => ({ host: t.includes("calc.test"), user: t.includes("usuario@"), dir: t.includes("/trabalho/usuario"),
     mail: t.includes("pessoa@example.org"), home: t.includes("/home/fulano") });
-  const { testMessage } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
+  const { testMessage, veilPath } = await import(pathToFileURL(path.join(webDir, "assets", "pipeline.js")).href);
   const P = ENV_PROFILES[0];
   const tests = {
     ok: testMessage(P, { ok: true, message: "polycalc-ok\nno-login-7.test\n/opt/slurm/bin/sbatch" }),
@@ -403,10 +403,20 @@ ENV_PROFILES = [{ name: "calc", host: "calc.test", port: 22, username: "usuario"
   await click(find(appEl, (e) => e.tagName === "button" && e.textContent === "Salvar caminhos")[0]);
   await settle();
   const clearedShown = sent["PUT /api/environment/tools"]?.XTB;
+  // Venustas (#69 r1): caminho fora de /home e /Users, com espaço, também sai do campo ao ocultar.
+  await settle();
+  const toggle3 = find(appEl, (e) => e.tagName === "button" && e.textContent === "mostrar endereço e pastas")[0];
+  await click(toggle3);
+  const xtb3 = find(appEl, (e) => e.tagName === "input" && e.getAttribute("aria-label") === "Caminho do xTB")[0];
+  xtb3.value = "/Meu Grupo Ficticio/xtb";
+  for (const fn of xtb3.listeners?.input || []) await fn({ target: xtb3 });
+  await click(toggle3);
+  const otherRoot = { dom: dom(appEl).includes("Meu Grupo"), hint: xtb3.getAttribute("placeholder"), value: xtb3.value };
   const noQueue = hidden.includes("sem fila") && !/\bnone\b/.test(hidden);   // R7 (L3): perfil sem fila não mostra "none"
   results["env-m5"] = { noQueue, hidden: has(hidden), shown: has(shown), again: has(again), toggle: !!toggle, sameToggle, mailClosed,
     keptPage: updatesAfter === updates, typedHidden, imapDom: hiddenDom.includes("imap.example.org") || againDom.includes("imap.example.org"),
-    mailKept, newMail, clearedShown, hiddenDom: has(hiddenDom), againDom: has(againDom), savedHidden, shownField, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
+    mailKept, newMail, clearedShown, otherRoot,
+    veil: ["D:\\Grupo Ficticio\\orca.exe", "~/Grupo Ficticio/xtb", "/Meu Grupo/xtb", "xtb"].map(veilPath), hiddenDom: has(hiddenDom), againDom: has(againDom), savedHidden, shownField, hint: hidden.includes("endereço oculto") && hidden.includes("definida"), tests };
 }
 ENV_PROFILES = [];
 MAIL_ONLY = true;
