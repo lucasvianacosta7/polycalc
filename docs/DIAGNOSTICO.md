@@ -19,6 +19,7 @@ Só entra no reenvio automático o que **não muda o resultado convergido**:
 | Tempo da fila esgotado | o dobro do walltime (teto de 168 h) |
 | Memória do nó (OOM) | `%maxcore` × 0,75 nas etapas do ORCA |
 | Falha do nó / preempção | reenvio sem mudança |
+| Etapa interrompida por sinal (`POLYCALC_ABORTED`) | reenvio sem mudança (a etapa roda de novo do começo) |
 
 Os campos que você escreve (`extra_keywords`, `extra_blocks`) nunca são alterados: as correções vão em
 `auto_keywords`, `auto_blocks` e `restart_from_last`. Cada reenvio fica em `config.corrections` (quando, regras,

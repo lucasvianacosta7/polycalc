@@ -7,6 +7,7 @@ import logging
 import math
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -1363,10 +1364,70 @@ def no_result_message(stages: list[str], package_pending: bool = False) -> str:
             f"{', …' if len(stages) > 6 else ''}). Elas não contam como concluídas. {again}")
 
 
+ABORTED_TEXT = "etapa(s) interrompida(s) por sinal antes do fim ("
+
+
+def aborted_message(stages: list[str], package_pending: bool = False) -> str:
+    """Etapas mortas por sinal (falta de memória, guarda térmica, tempo esgotado, kill): pendência a refazer."""
+    again = ("Para refazer, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
+             else "Para refazer, abra este cálculo e veja o Diagnóstico.")
+    return (f"{len(stages)} {ABORTED_TEXT}{', '.join(stages[:6])}{', …' if len(stages) > 6 else ''}). Elas não "
+            f"contam como concluídas e ficam para refazer. {again}")
+
+
+def _end_messages(result: dict) -> list[str]:
+    pending = bool(result.get("package_pending"))
+    return [*([aborted_message(result["aborted"], pending)] if result.get("aborted") else []),
+            *([no_result_message(result["no_result"], pending)] if result.get("no_result") else [])]
+
+
+PACKAGE_STOPPED = "O run.sh foi interrompido"
+
+
+def package_signal(root: Path, returncode: int | None = None) -> str | None:
+    """Aviso quando o próprio run.sh foi encerrado por um sinal: código negativo (o Python viu o sinal), 129 a 192
+    (128 + sinal, saída do aviso de aborto do run.sh) ou "aborted" no ``.polycalc_status`` da raiz."""
+    sig = None
+    if returncode is not None and returncode < 0:
+        sig = -returncode
+    elif returncode is not None and 128 < returncode <= 192:
+        sig = returncode - 128
+    try:
+        marked = (root / ".polycalc_status").read_text().strip() == inputs.PACKAGE_ABORTED
+    except OSError:
+        marked = False
+    if sig is None and not marked:
+        return None
+    return _stopped_text(sig)
+
+
+def _stopped_text(sig: int | None) -> str:
+    try:
+        name = f" pelo sinal {signal.Signals(sig).name.removeprefix('SIG')}" if sig else " por um sinal"
+    except ValueError:
+        name = f" pelo sinal {sig}"
+    return (f"{PACKAGE_STOPPED}{name} antes do fim: o pacote não terminou, e o que não terminou não conta como "
+            "concluído e fica para refazer.")
+
+
+def _note_package_signal(db: Database, uid: str, result: dict, message: str | None) -> None:
+    """O fim do pipeline nunca sai como "concluído" sem aviso quando o run.sh foi interrompido."""
+    if not message:
+        return
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.warnings = [*(w for w in pipe.warnings or [] if not str(w).startswith(PACKAGE_STOPPED)), message]
+        if pipe.status == "completed":
+            pipe.status = "completed_with_warnings"
+        result["status"] = pipe.status
+    result["package_signal"] = message
+
+
 def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
-    """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado."""
-    message = (no_result_message(result["no_result"], package_pending=bool(result.get("package_pending")))
-               if result.get("no_result") else None)
+    """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado
+    ou interrompido por sinal."""
+    message = " ".join([*([result["package_signal"]] if result.get("package_signal") else []),
+                        *_end_messages(result)]) or None
     if result.get("status") == "failed":
         finalize(db, settings, uid, failure=message)
     else:
@@ -1404,6 +1465,7 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
     rerun = ((config.get("corrections") or [{}])[-1]).get("rerun")
     new_runs, problems = [], 0
     no_result: list[str] = []
+    aborted: list[str] = []
     geom_warnings: list[str] = []
     series_ring_bonds: dict[str, list[dict[str, Any]]] = {}
     for mol_dir, ouid in dirs.items():
@@ -1413,6 +1475,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
             if rerun is not None and f"{mol_dir}/{inputs.STAGE_DIRS[sid]}" not in rerun:
                 problems += status[mol_dir].get(sid) in ("failed", "skipped")
                 if status[mol_dir].get(sid) == "failed" and \
+                        (root / mol_dir / inputs.STAGE_DIRS[sid] / inputs.ABORTED_LOG).is_file():
+                    aborted.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")  # segue interrompida
+                elif status[mol_dir].get(sid) == "failed" and \
                         (root / mol_dir / inputs.STAGE_DIRS[sid] / inputs.NO_RESULT_LOG).is_file():
                     no_result.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")  # segue sem resultado
                 continue
@@ -1423,6 +1488,11 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                 _release_stage(folder, status[mol_dir][sid])
                 status[mol_dir][sid] = "failed"
                 no_result.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")
+                problems += 1
+                continue
+            if status[mol_dir].get(sid) == "failed" and (folder / inputs.ABORTED_LOG).is_file():
+                # Morta por sinal (marcador próprio do run.sh): nada dela é importado, nem o que ficou pela metade.
+                aborted.append(f"{mol_dir} · {NO_RESULT_NAME.get(sid, sid)}")
                 problems += 1
                 continue
             if status[mol_dir].get(sid) == "failed" and (folder / inputs.NO_RESULT_LOG).is_file():
@@ -1530,13 +1600,13 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         replaced = replaced if replaced and replaced != pipe.returned_dir else None
         if mode == "package" and missing:
             pipe.status = "ready"
-        elif no_result and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
+        elif (no_result or aborted) and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
             pipe.status, pipe.finished_at = "failed", utcnow()
         else:
             pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
             pipe.finished_at = utcnow()
         result: dict[str, Any] = {
-            "missing": missing, "no_result": no_result, "mode": mode, "package_pending": False,
+            "missing": missing, "no_result": no_result, "aborted": aborted, "mode": mode, "package_pending": False,
             "imported": new_runs, "status": pipe.status, "geometry_warnings": geom_warnings,
             "neighbor_bond_deltas": series_bond_alerts,
         }
@@ -1545,13 +1615,11 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         _drop_replaced_return(db, settings, replaced)
     # A frase vale para esta importação: a de uma importação anterior sai (a etapa pode ter dado certo agora). No modo
     # pacote, ela só manda ao Diagnóstico quando ele tem o que mostrar; senão, manda rodar o run.sh de novo.
-    result["package_pending"] = mode == "package" and bool(no_result) and not _diagnosable(db, settings, uid)
+    result["package_pending"] = mode == "package" and bool(no_result or aborted) and not _diagnosable(db, settings, uid)
     with db.session() as s:
         pipe = get_pipeline(s, uid)
-        errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e)]
-        if no_result:
-            errors.append(no_result_message(no_result, package_pending=result["package_pending"]))
-        pipe.errors = errors
+        errors = [e for e in pipe.errors or [] if NO_RESULT_MARK not in str(e) and ABORTED_TEXT not in str(e)]
+        pipe.errors = [*errors, *_end_messages(result)]
     try:  # manifesto por cálculo: nunca derruba a importação
         profile = env.get_profile(settings, profile_name) if profile_name else None
         result["manifest"] = str(write_calc_manifest(root, config, dirs, profile=profile))
@@ -1835,11 +1903,15 @@ def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
         _set(db, uid, stage_status=status)
         ctx.progress(done)
     log.close()
-    if proc.returncode:
+    stopped = package_signal(root, proc.returncode)
+    if stopped:
+        ctx.log(stopped)
+    elif proc.returncode:
         ctx.log(f"{script} saiu com o código {proc.returncode}.")
     status = read_stage_status(root, dirs, config)
     _set(db, uid, stage_status=status, status="collecting")
     result = import_results(db, settings, uid, root, ctx, announce=False, job_ended=True)
+    _note_package_signal(db, uid, result, stopped)
     if result["status"] != "completed" and (_has_failures(status) or result["no_result"]) \
             and _auto_retry(db, settings, uid, ctx=ctx):
         with db.session() as s:  # o reenvio rodou aqui mesmo e já avisou o fim
@@ -1995,6 +2067,7 @@ def _remote_status(conn, remote_dir: str, dirs: dict, config: dict) -> tuple[str
     return overall, status
 
 
+ENDED = ("completed", inputs.PACKAGE_ABORTED)  # status da raiz de um pacote que não roda mais
 _REFRESHING: set[str] = set()
 _REFRESHING_LOCK = threading.Lock()
 
@@ -2087,7 +2160,7 @@ def _recover_send(db: Database, uid: str, remote_dir: str, overall: str, profile
                          remote_dir=remote_dir)
         _send_answer(db, uid, f"O pacote está em {profile_name}, mas o cálculo não começou. Para tentar de novo, volte a "
                      "Novo cálculo e clique em Calcular.", "NOT_STARTED", remote_dir=None)
-    if queued and not job_id and overall != "completed":
+    if queued and not job_id and overall not in ENDED:
         # Com fila e sem o número, o vigia não veria o job morrer (walltime, memória): fica "Falhou", com o motivo.
         _send_answer(db, uid, f"{UNCONFIRMED_START} em {profile_name}: o cálculo começou, mas não achei o job na fila "
                      "para acompanhar. Confira a fila (squeue ou qstat); quando ele terminar, clique em Atualizar "
@@ -2132,7 +2205,7 @@ def _refresh_on(db: Database, settings: Settings, uid: str, conn, profile: dict,
                                "Confira a conexão de rede (e a VPN, se ela for necessária) e clique em Atualizar "
                                "andamento de novo; não envie de novo antes de conferir.", code="CHECK_FAILED")
         overall = "missing" if code else _remote_status(conn, remote_dir, dirs, config)[0]
-        job_id = _queued_job_id(conn, profile, uid) if overall in ("running", "completed") else None
+        job_id = _queued_job_id(conn, profile, uid) if overall in ("running", *ENDED) else None
         _recover_send(db, uid, remote_dir, overall, profile, profile_name, job_id)
     overall, status = _remote_status(conn, remote_dir, dirs, config)
     _set(db, uid, stage_status=status, status="running" if overall == "running" else "submitted")
@@ -2169,12 +2242,13 @@ def _refresh_on(db: Database, settings: Settings, uid: str, conn, profile: dict,
                 return {"overall": "failed", "status": "submitted", "scheduler_state": state, "retried": True}
             finalize(db, settings, uid, failure=reason)
             return {"overall": "failed", "status": "failed", "scheduler_state": state}
-    if overall == "completed":
+    if overall in ENDED:  # "aborted": o run.sh foi interrompido por sinal e não roda mais; coleta o que terminou
         _set(db, uid, status="collecting")
         conn.get_results(remote_dir, root.parent, config.get("fetch", "summary"))
         if _has_failures(status) or any(v == "pending" for st in status.values() for sid, v in st.items() if sid != "ff"):
             _fetch_diagnosis(conn, remote_dir, root)
         result = import_results(db, settings, uid, root, announce=False, job_ended=True)
+        _note_package_signal(db, uid, result, _stopped_text(None) if overall == inputs.PACKAGE_ABORTED else None)
         if result["status"] != "completed" and (_has_failures(status) or result["no_result"]) \
                 and _auto_retry(db, settings, uid, conn=conn):
             return {"overall": overall, "imported": result["imported"], "status": "submitted", "retried": True}
