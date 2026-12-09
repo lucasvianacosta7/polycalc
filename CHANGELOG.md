@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Andamento do TD-DFT** (pedido 2012, item 2): `polycalc estudo andamento-tddft SAIDA.out` lê o Davidson do ORCA 6
+  (TDA, RPA e os dois blocos com tripletos), terminado ou em andamento, e diz se convergiu, não convergiu, foi
+  interrompido ou segue. Em andamento, estima uma faixa de iterações e de tempo que faltam pelos vetores processados
+  em cada iteração (a iteração 0 e a reconstrução do espaço processam mais) e pela queda do resíduo, limitada pelo
+  máximo de iterações. O tempo é o que o ORCA informa por iteração.
 - **Scratch estimado antes do envio** (ORCA, só no envio pela tela): piso grosseiro, sem calibração, pelo número
   de funções de base (geometria inicial e tabela pública de bases, H–Kr) e pela tarefa (SCF, `Freq`, TD-DFT, com
   tripletos), conferido contra o espaço livre da pasta do pacote no cluster (`df -Pk`). Conta só as matrizes N×N:

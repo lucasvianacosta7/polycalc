@@ -21,6 +21,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo geometrias exportar\|importar\|conferir\|cortar\|estender …` | Leva as geometrias de partida do estudo para outra máquina, confere pacotes e deriva `n` por corte de `n+1` ou extensão rígida de `n−1` preservando diedros sem sobrescrever (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
 | `polycalc estudo tabelas juntar\|versionar\|comparar\|limpar-2d\|congelar\|reconsolidar …` | Junta por InChIKey (falhando alto), versiona estruturas com regressão, limpa descritores 2D com auditoria, congela 2D+quânticos com SHA-256/diff numérico e reconsolida lotes parcialmente (veja [`TABELAS.md`](TABELAS.md)). |
 | `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). Com `--passadas N` e `--tempo-por-passada` (ou `--saida-referencia`), avisa quando o limite de tempo do job não cobre as passadas. |
+| `polycalc estudo andamento-tddft SAIDA.out` | Estado do Davidson do TD-DFT do ORCA (convergiu, não convergiu, interrompido, em andamento; TDA, RPA e tripletos) e, em andamento, uma faixa de iterações e de tempo que faltam (veja [Andamento do TD-DFT](#andamento-do-td-dft-davidson-do-orca)). |
 | `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização; do g-xTB só os ciclos) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
 | `polycalc estudo girar-diedros ENTRADA.xyz --base 0\|1 --diedro a,b,c,d=GRAUS [--diedro …] --saida SAIDA.xyz` | Gira diedros escolhidos de um XYZ pronto até o ângulo pedido, movendo em bloco o lado menor da ligação central, e grava `SAIDA.origem.json` ao lado (veja [Torções de um XYZ pronto](#torções-de-um-xyz-pronto)). |
 | `polycalc estudo tabela-torcoes A.xyz [B.xyz …] --base 0\|1 [--saida tabela.csv] [--incluir-laterais]` | CSV das torções entre anéis do esqueleto de cada XYZ: os 4 átomos, φ, \|φ\|, desvio do plano, quadrante e o SHA-256 do arquivo. |
@@ -30,6 +31,27 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
+
+### Andamento do TD-DFT (Davidson do ORCA)
+
+`andamento-tddft SAIDA.out` lê uma saída do ORCA 6, terminada ou ainda sendo escrita (até 1 GB, sem link simbólico),
+e mostra o estado do Davidson do TD-DFT: `convergiu` (pelo resíduo ou pelas energias), `não convergiu` ("did not
+converge", em geral o limite de iterações), `interrompido` (`error termination` com o bloco aberto) ou `em andamento`.
+TDA e RPA são reconhecidos pela linha `Tamm-Dancoff approximation` e pelo título do bloco; com tripletos, são dois
+blocos (singletos e tripletos) e o comando diz em qual está. Sem nenhum bloco do Davidson, recusa (código 1).
+
+O tempo é o `TOTAL` de cada iteração somado (o ORCA não imprime hora nem acumulado e não diz se é tempo de parede ou
+de CPU). Em andamento, sai uma faixa de iterações e de tempo que faltam no bloco atual, nunca um número só:
+
+- vetores processados por iteração: o espaço inteiro na iteração 0 e logo depois de uma reconstrução
+  (`Rebuilding the expansion space`), o aumento do espaço nas outras;
+- custo por vetor: teto pelas iterações ≥ 1, piso incluindo a iteração 0 (que processa 3 × raízes de uma vez);
+- iterações que faltam: a queda do log do resíduo e da maior variação de energia nas últimas 4 iterações, até a
+  tolerância do cabeçalho, limitada pelo `Maximum number of iterations`; cada iteração futura processa um vetor
+  por raiz e, se o espaço passar do máximo, a reconstrução entra no custo.
+
+Com uma iteração só ainda não há estimativa. `--json` traz o estado, a última iteração, as tolerâncias e a
+estimativa (`faltam_iteracoes`, `faltam_s`, `custo_por_vetor_s`, `reconstrucoes_previstas`, `limite_de_iteracoes`).
 
 ### Comparador de execuções
 
