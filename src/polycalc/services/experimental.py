@@ -165,11 +165,15 @@ def _scale_id(scale: dict) -> tuple:
 
 
 def _distinct(scales) -> list[dict]:
-    """Escalas distintas: mesma referência é uma só; rótulo sem número igual ao de uma escala com número também."""
+    """Escalas distintas: mesma referência é uma só; rótulo sem número igual ao de uma escala da fonte com número também.
+
+    A escala-alvo não absorve rótulo sem número: esse valor não foi convertido e continua na escala dele.
+    """
     by_id: dict[tuple, dict] = {}
     for sc in scales:
         by_id.setdefault(_scale_id(sc), sc)
-    numbered = {(sc["label"] or "").casefold() for sc in by_id.values() if sc["ref_vs_vacuum_eV"] is not None}
+    numbered = {(sc["label"] or "").casefold() for sc in by_id.values()
+                if sc["ref_vs_vacuum_eV"] is not None and not sc["converted"]}
     return [sc for key, sc in by_id.items() if key[0] != "rotulo" or key[1] not in numbered]
 
 

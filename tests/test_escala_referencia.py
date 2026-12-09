@@ -298,7 +298,6 @@ def _item(*scales, n_without=0):
 
 @pytest.mark.parametrize("scales", [
     [_sc("Escala A", -1.0), _sc("Escala A")],                    # mesma escala com e sem número
-    [_sc("Alvo", -3.0, True), _sc("alvo")],                     # rótulo da escala-alvo sem número (caixa diferente)
     [_sc("Escala A"), _sc("escala a")],                         # mesmo rótulo, caixa diferente
     [_sc("Escala A", -1.0), _sc("Outro nome", -1.0)],           # mesma referência, rótulos diferentes
 ])
@@ -306,6 +305,22 @@ def test_same_scale_is_not_reported_as_different(scales):
     """Censor (#91 r1, Baixa 4 e 5): mesma escala escrita de outro jeito não gera aviso de escalas diferentes."""
     note = X.scale_note([(f"P{i}", _item(sc)) for i, sc in enumerate(scales, 1)]) or ""
     assert "escalas de referência diferentes" not in note
+
+
+def test_label_of_the_target_without_number_stays_unconverted(settings):
+    """Censor (#91 r2): rótulo igual ao do alvo, sem número, não foi convertido: é outra escala e a média é mista."""
+    note = X.scale_note([("P1", _item(_sc("Alvo", -3.0, True))), ("P2", _item(_sc("alvo")))])
+    assert "escalas de referência diferentes: Alvo (−3 eV); alvo." in note
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    csv = ("polymer,HOMO,escala_referencia,ref_vs_vacuo_eV\n"
+           "P1,-20,Escala A,-1\nP1,-22,Alvo,\nP2,-22,Alvo,\nP2,-20,Escala A,-1\n")
+    with db.session() as s:
+        proj = S.create_project(s, {"name": "Alvo sem número", "code": "ASN"})
+        X.import_csv(s, proj, csv, "a.csv")
+        exp = X.summary(s, proj, target=TARGET)
+    assert exp["P1"]["HOMO_eV"]["mixed"] is True and exp["P2"]["HOMO_eV"]["mixed"] is True  # a ordem não importa
+    assert exp["P1"]["HOMO_eV"]["n_converted"] == 1
 
 
 def test_conversion_count_plural_follows_the_total():
