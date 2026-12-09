@@ -184,7 +184,7 @@ que sai é a cópia extraída do .zip.
 Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
 em `gate_*.json` na pasta da etapa.
 
-Resultado de função de onda irrestrita com simetria quebrada não se mistura calado com o de outro tipo: Níveis de energia,
+Resultado de função de onda irrestrita com simetria quebrada não se mistura sem aviso com o de outro tipo: Níveis de energia,
 Método × método, Cálculo × experimento, Custo × precisão e Convergência com N mostram um aviso com as séries de simetria
 quebrada, e o dataset avisa no relatório e ganha a coluna `<prefixo>funcao_de_onda` (a planilha de proveniência traz
 `wavefunction` sempre). Cálculo importado antes desta versão fica "sem tipo registrado".

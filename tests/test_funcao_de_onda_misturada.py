@@ -40,8 +40,11 @@ def test_mixes_broken_symmetry(kinds, mixed):
 
 def test_note_names_the_broken_runs_and_the_other_kinds():
     note = W.mixed_note([("P1", BROKEN_SYMMETRY), ("P2", CLOSED_SHELL), ("P3", None)])
-    assert note.startswith("Mistura tipos de função de onda: P1 vem de função irrestrita com simetria quebrada")
-    assert f"{CLOSED_SHELL} ou sem tipo registrado" in note
+    assert note.startswith("Mistura tipos de função de onda: P1 vem de função irrestrita com simetria quebrada "
+                           "(singleto cujos elétrons α e β ocupam orbitais diferentes); os outros resultados são de "
+                           f"{CLOSED_SHELL} ou sem tipo registrado.")
+    one = W.mixed_note([("P1", BROKEN_SYMMETRY), ("P2", BROKEN_SYMMETRY), ("Q", "irrestrita")])
+    assert "P1, P2 vêm de função" in one and "o outro resultado é de função irrestrita." in one
     many = W.mixed_note([(f"P{k}", BROKEN_SYMMETRY) for k in range(7)] + [("Q", CLOSED_SHELL)])
     assert "P0, P1, P2, P3, P4 e mais 2" in many
     assert W.mixed_note([("P1", CLOSED_SHELL), ("P2", CLOSED_SHELL)]) is None

@@ -47,7 +47,7 @@ RESTART_OUT = (ECHO + "Total energy after final integration           :   -100.0
 STABLE_OUT = (ECHO.replace("UKS", "RKS") + _scf_total(-100.0) + _analysis([0.04, 0.08], stable=True)
               + _rks_table(RKS) + END)
 OLD_FORMAT = (ECHO.replace("UKS", "RKS") + _scf_total(-100.0) + "SCF STABILITY ANALYSIS RESULT\n"
-              "-----------------------------\nRoot  Eigenvalue (au)\n   0     -0.132711\n   1      0.250000\n"
+              "-----------------------------\nRoot  Eigenvalue (au)\n   0     -0.100000\n   1      0.250000\n"
               "Stability Analysis indicates an UNSTABLE HF/KS wave function.\n" + _rks_table(RKS) + END)
 
 
@@ -70,8 +70,9 @@ def test_parser_stores_the_record_and_warns_on_restart(tmp_path):
     assert r.metadata["scf_stability"]["restarted"] is True
     assert r.metadata["wavefunction"] == orca.BROKEN_SYMMETRY
     warning = next(w for w in r.warnings if "reiniciou o SCF" in w)
-    assert "-0,050000 Eh" in warning and "antes -100,000000 Eh" in warning and "depois -100,010000 Eh" in warning
-    assert "Δ -6,28 kcal/mol" in warning and "⟨S²⟩ 0,7500" in warning and orca.BROKEN_SYMMETRY in warning
+    assert "−0,050000 Eh" in warning and "antes −100,000000 Eh" in warning and "depois −100,010000 Eh" in warning
+    assert "Δ −6,28 kcal/mol: o reinício achou uma solução mais baixa" in warning and "sem conferir esses números" in warning
+    assert "-" not in warning.split("SCF:", 1)[1], "sinal menos tipográfico nos números" and "⟨S²⟩ 0,7500" in warning and orca.BROKEN_SYMMETRY in warning
 
 
 def test_restart_is_seen_by_the_restart_line_or_by_a_second_analysis():
@@ -102,7 +103,7 @@ def test_stable_analysis_has_no_restart_fields_and_no_warning(tmp_path):
 
 def test_old_format_unstable_without_restart():
     rec = orca.extract_stability(OLD_FORMAT)
-    assert rec["analyses"] == [{"lowest_eigenvalue_Eh": pytest.approx(-0.132711, abs=1e-9), "verdict": "instável"}]
+    assert rec["analyses"] == [{"lowest_eigenvalue_Eh": pytest.approx(-0.100000, abs=1e-9), "verdict": "instável"}]
     assert rec["restarted"] is False
 
 
@@ -133,6 +134,7 @@ def test_gate_keeps_failing_but_says_it_restarted_and_records_it():
     assert checks["wavefunction"] == orca.BROKEN_SYMMETRY
     fail = next(f for f in failures if "estabilidade" in f)
     assert "reiniciou o SCF" in fail and orca.BROKEN_SYMMETRY in fail
+    assert "fica fora das análises e dos datasets" in fail and "gate_*.json" in fail
 
 
 def test_gate_unstable_without_restart_keeps_the_old_message():
@@ -148,4 +150,4 @@ def test_manifest_columns():
                     "s2": pytest.approx(0.75), "s2_ideal": 0.0}
     assert set(stability_columns(None).values()) == {None}
     no_restart = stability_columns(gates.gate_scf(OLD_FORMAT)[1]["scf_stability"])
-    assert no_restart["energia_antes_reinicio_Eh"] is None and no_restart["estabilidade_menor_autovalor_Eh"] == pytest.approx(-0.132711)
+    assert no_restart["energia_antes_reinicio_Eh"] is None and no_restart["estabilidade_menor_autovalor_Eh"] == pytest.approx(-0.100000)

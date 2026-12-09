@@ -262,9 +262,9 @@ def add_frontier(result: ParseResult, orbital_set: dict[str, list[Orbital]], pat
 
 
 # Análise de estabilidade do SCF (STABPerform). Formato do ORCA 6: título "WAVEFUNCTION STABILITY ANALYSIS", raízes
-# "E( 0) =  -0.06466151 Eh" e o veredito "The stability analysis indicates that the wavefunction is unstable" (ou
+# "E( 0) =  -0.05000000 Eh" e o veredito "The stability analysis indicates that the wavefunction is unstable" (ou
 # "shows that the wavefunction is stable"); com o reinício, "Restart requested: ..." e um 2º bloco depois do novo SCF.
-# Formato antigo: "SCF STABILITY ANALYSIS RESULT", linhas "0  -0.132711" e "Stability Analysis indicates an UNSTABLE".
+# Formato antigo: "SCF STABILITY ANALYSIS RESULT", linhas "0  -0.100000" e "Stability Analysis indicates an UNSTABLE".
 _STAB_TITLE = re.compile(r"^[ \t]*(?:WAVEFUNCTION STABILITY ANALYSIS|SCF STABILITY ANALYSIS RESULT)[ \t]*$", re.MULTILINE)
 _STAB_ROOT = re.compile(r"^[ \t]*(?:E\([ \t]*\d{1,4}\)[ \t]*=|\d{1,4})[ \t]+([-+]?\d{1,6}\.\d{1,12})(?:[ \t]*Eh)?[ \t]*$",
                         re.MULTILINE)
@@ -342,7 +342,7 @@ def extract_stability(text: str, sets: list[dict[str, list[Orbital]]] | None = N
 
 
 def _fmt_eh(value: float | None, digits: int = 6) -> str:
-    return "—" if value is None else f"{value:.{digits}f}".replace(".", ",")
+    return "—" if value is None else f"{value:.{digits}f}".replace(".", ",").replace("-", "−")
 
 
 def add_stability(result: ParseResult, text: str, sets: list[dict[str, list[Orbital]]]) -> None:
@@ -359,12 +359,15 @@ def add_stability(result: ParseResult, text: str, sets: list[dict[str, list[Orbi
     if not record["restarted"]:
         return
     before, after = record.get("energy_before_restart_Eh"), record.get("energy_after_restart_Eh")
-    delta = "" if before is None or after is None else f" (Δ {_fmt_eh((after - before) * 627.5094740631, 2)} kcal/mol)"
+    delta = ""
+    if before is not None and after is not None:
+        side = ": o reinício achou uma solução mais baixa" if after < before else ""
+        delta = f" (Δ {_fmt_eh((after - before) * 627.5094740631, 2)} kcal/mol{side})"
     result.warnings.append(
         "A análise de estabilidade achou o SCF instável e o ORCA reiniciou o SCF: menor autovalor da 1ª análise "
         f"{_fmt_eh(record['first_lowest_eigenvalue_Eh'])} Eh; energia antes {_fmt_eh(before)} Eh, depois "
         f"{_fmt_eh(after)} Eh{delta}; ⟨S²⟩ {_fmt_eh(record['s2'], 4)}; função de onda final: "
-        f"{record['final_wavefunction'] or 'não lida'}. Não compare com resultado de camada fechada sem olhar isso.")
+        f"{record['final_wavefunction'] or 'não lida'}. Não compare com resultado de camada fechada sem conferir esses números.")
 
 
 def parse_orca_dft(path: str | Path, orbital_table: str = "last",

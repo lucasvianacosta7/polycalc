@@ -418,7 +418,8 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
             checks["scf_stable"] = False
             restarted = "" if not (stability and stability["restarted"]) else (
                 f"; o ORCA reiniciou o SCF e a função de onda final é {stability['final_wavefunction'] or 'não lida'}"
-                " (autovalor, energias e ⟨S²⟩ no registro): confira antes de comparar")
+                ". O cálculo fica fora das análises e dos datasets; o autovalor, as energias e ⟨S²⟩ estão no "
+                "gate_*.json e nos avisos do cálculo")
             failures.append(f"análise de estabilidade do SCF indica solução instável{restarted}")
         elif re.search(r"(?i)\bstable\b", text):
             checks["scf_stable"] = True
