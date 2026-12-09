@@ -8,10 +8,13 @@ partir dela. A geometria nova só substitui a anterior se as três conferências
 2. **Diedros entre anéis**: cada ligação simples entre dois anéis (ligação fora de anel com as duas pontas em anel)
    continua do mesmo lado, ``syn`` (|φ| ≤ 90°) ou ``anti`` (|φ| > 90°), a mesma convenção de
    ``chem.geometry_check``. Passar de 179° para −179° não é troca: os dois são ``anti``. O diedro usa, de cada lado, o
-   vizinho de menor índice dentro do anel, o mesmo nas duas geometrias. Não há faixa em torno de 90°: um diedro quase
-   perpendicular que passa de 89° a 91° conta como troca de lado (recusa segura, que só pede a decisão à mão).
-3. **Energia**: a última ``TOTAL ENERGY`` da saída nova não passa a da anterior por mais que a tolerância (kcal/mol,
-   parâmetro da etapa; padrão neutro 0).
+   vizinho de menor índice dentro do anel, o mesmo nas duas geometrias. Com faixa em torno de 90° (parâmetro
+   ``swap_dihedral_band_deg``, padrão neutro 0), um diedro a menos dela de 90°, antes ou depois, fica ``indefinido``:
+   não conta como troca e sai em ``dihedrals_undefined``. Sem faixa, um diedro quase perpendicular que passa de 89° a
+   91° conta como troca de lado (recusa segura, que só pede a decisão à mão).
+3. **Energia**: a última ``TOTAL ENERGY`` da saída nova não passa a da anterior por mais que a faixa de empate: a
+   tolerância (kcal/mol, parâmetro da etapa; padrão neutro 0) ou, se for maior, o critério de energia do otimizador
+   (``energy convergence`` impresso pelo xtb nas duas saídas; o maior dos dois).
 
 Se uma falhar (ou não der para conferir), a troca não acontece: a etapa volta para a geometria anterior e para,
 esperando a decisão do pesquisador. Elemento fora da tabela de raios (metais de transição, por exemplo) cai em "não
@@ -29,15 +32,34 @@ SWAP_LOG = "polycalc_swap.log"
 OLD_DIR = "geometria_anterior"      # a geometria de antes da reotimização, com as saídas dela
 REJECTED_DIR = "troca_recusada"     # a geometria nova recusada, para conferir
 ENERGY_TOL_MAX_KCAL = 100.0  # teto do que chega ao run.sh (acima disso é engano de digitação, não tolerância)
+DIHEDRAL_BAND_MAX_DEG = 45.0  # acima disso, syn e anti sumiriam
+DISPLACED_FILE = ".polycalc_displaced"  # o limiar do aviso da reotimização deslocada (lido pelo portão C)
+DISPLACED_RMSD_MIN_A = 0.01  # padrão: a mesma tolerância de "mesma geometria" de pipeline.geometry_store
+DISPLACED_RMSD_MAX_A = 1.0
+
+
+def _clamped(prm: dict, key: str, default: float, top: float) -> float:
+    raw = prm.get(key)
+    try:
+        value = default if raw is None else float(raw)
+    except (TypeError, ValueError):
+        return default
+    return min(max(0.0, value), top) if math.isfinite(value) else default
 
 
 def swap_energy_tol(prm: dict) -> float:
     """Tolerância de energia da troca (kcal/mol), do pacote de padrões; sem ela, 0 (a nova não pode subir nada)."""
-    try:
-        tol = float(prm.get("swap_energy_tol_kcal") or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-    return min(max(0.0, tol), ENERGY_TOL_MAX_KCAL) if math.isfinite(tol) else 0.0
+    return _clamped(prm, "swap_energy_tol_kcal", 0.0, ENERGY_TOL_MAX_KCAL)
+
+
+def swap_dihedral_band(prm: dict) -> float:
+    """Faixa em torno de 90° (graus) em que o diedro entre anéis fica indefinido; sem ela, 0 (sem faixa)."""
+    return _clamped(prm, "swap_dihedral_band_deg", 0.0, DIHEDRAL_BAND_MAX_DEG)
+
+
+def displaced_rmsd_min(prm: dict) -> float:
+    """RMSD (Å) abaixo do qual a reotimização deslocada "não andou"; 0 desliga o aviso."""
+    return _clamped(prm, "displaced_rmsd_min_A", DISPLACED_RMSD_MIN_A, DISPLACED_RMSD_MAX_A)
 
 
 SWAP_GUARD_PY = r'''import math, re, sys
@@ -121,7 +143,9 @@ def dihedral(p, a, b, c, d):
     return math.degrees(math.atan2(sum(cr[k] * w0[k] for k in range(3)), x))
 
 
-def side(deg):
+def side(deg, band):
+    if abs(abs(deg) - 90.0) < band:
+        return "indefinido"
     return "anti" if abs(deg) > 90.0 else "syn"
 
 
@@ -130,11 +154,22 @@ def energy(path):
     return float(found[-1]) if found else None
 
 
+def econv(path):
+    """Critério de energia do otimizador (Eh), da tabela de parâmetros do xtb; None se não estiver na saída."""
+    try:
+        found = re.findall(r"energy convergence\s+(\d{1,3}\.\d{1,12}(?:[Ee][-+]?\d{1,3})?)\s+Eh",
+                           open(path, errors="replace").read())
+    except OSError:
+        return None
+    value = float(found[-1]) if found else None
+    return value if value is not None and math.isfinite(value) else None
+
+
 def pair(i, j):
     return "%d-%d" % (i + 1, j + 1)
 
 
-def main(old_xyz, old_out, new_xyz, new_out, tol):
+def main(old_xyz, old_out, new_xyz, new_out, tol, band):
     out, failed = {}, []
     try:
         el0, x0 = read_xyz(old_xyz)
@@ -160,7 +195,7 @@ def main(old_xyz, old_out, new_xyz, new_out, tol):
             adj[j].append(i)
         free = ring_free_bonds(len(el0), adj)
         ring_nb = [sorted(w for w in adj[v] if (min(v, w), max(v, w)) not in free) for v in range(len(el0))]
-        flips, checked = [], 0
+        flips, undefined, checked = [], [], 0
         for a, b in sorted(free):
             if not ring_nb[a] or not ring_nb[b]:
                 continue
@@ -170,15 +205,27 @@ def main(old_xyz, old_out, new_xyz, new_out, tol):
             except ZeroDivisionError:
                 continue
             checked += 1
-            if side(before) != side(after):
-                flips.append("%s: %s -> %s (%.1f -> %.1f graus)" % (pair(a, b), side(before), side(after),
-                                                                     before, after))
+            s0, s1 = side(before, band), side(after, band)
+            text = "%s: %s -> %s (%.1f -> %.1f graus)" % (pair(a, b), s0, s1, before, after)
+            if "indefinido" in (s0, s1):
+                undefined.append(text)
+            elif s0 != s1:
+                flips.append(text)
         out["dihedrals_checked"] = str(checked)
+        out["dihedral_band_deg"] = "%g" % band
         out["dihedrals"] = "fail" if flips else "ok"
         if flips:
             out["dihedrals_detail"] = "; ".join(flips[:5])
             failed.append("diedro entre anéis trocou de lado (%s)" % "; ".join(flips[:5]))
+        if undefined:
+            out["dihedrals_undefined"] = "; ".join(undefined[:5])
     out["tol_kcal"] = "%g" % tol
+    conv = [v for v in (econv(old_out), econv(new_out)) if v is not None]
+    tie = tol
+    if conv:
+        out["econv_kcal"] = "%.6g" % (max(conv) * EH_KCAL)
+        tie = max(tol, min(max(conv) * EH_KCAL, 100.0))
+    out["tie_kcal"] = "%g" % tie
     try:
         e0, e1 = energy(old_out), energy(new_out)
     except OSError:
@@ -189,10 +236,13 @@ def main(old_xyz, old_out, new_xyz, new_out, tol):
     else:
         delta = (e1 - e0) * EH_KCAL
         out.update(old_energy_Eh=repr(e0), new_energy_Eh=repr(e1), delta_kcal="%.4f" % delta)
-        too_high = delta > tol
+        too_high = delta > tie
         out["energy"] = "fail" if too_high else "ok"
-        if too_high:
+        if too_high and tie == tol:
             failed.append("energia: a nova é %.4f kcal/mol mais alta, com tolerância %g kcal/mol" % (delta, tol))
+        elif too_high:
+            failed.append("energia: a nova é %.4f kcal/mol mais alta, com faixa de empate %.6g kcal/mol (o critério "
+                          "de energia do otimizador)" % (delta, tie))
     out["verdict"] = "reject" if failed else "accept"
     if failed:
         out["failed"] = "; ".join(failed)
@@ -202,7 +252,8 @@ def main(old_xyz, old_out, new_xyz, new_out, tol):
 
 
 try:
-    code = main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5]))
+    code = main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5]),
+                float(sys.argv[6]) if len(sys.argv) > 6 else 0.0)
 except Exception as exc:  # qualquer surpresa recusa a troca, com o motivo
     emit("verdict=reject")
     emit("failed=não deu para conferir (%s: %s)" % (type(exc).__name__, str(exc).replace("\n", " ")))
