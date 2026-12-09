@@ -20,7 +20,8 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo exportar ESTUDO --saida PASTA [--formato csv\|xlsx\|ambos] [--modulo xtb]` | Exporta a tabela do estudo (dataset) para a pasta indicada, sempre com o `<nome>.sobre.json` (as linhas da aba `sobre` do XLSX). |
 | `polycalc estudo geometrias exportar\|importar\|conferir\|cortar\|estender …` | Leva as geometrias de partida do estudo para outra máquina, confere pacotes e deriva `n` por corte de `n+1` ou extensão rígida de `n−1` preservando diedros sem sobrescrever (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md)). |
 | `polycalc estudo tabelas juntar\|versionar\|comparar\|limpar-2d\|congelar\|reconsolidar …` | Junta por InChIKey (falhando alto), versiona estruturas com regressão, limpa descritores 2D com auditoria, congela 2D+quânticos com SHA-256/diff numérico e reconsolida lotes parcialmente (veja [`TABELAS.md`](TABELAS.md)). |
-| `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). |
+| `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). Com `--passadas N` e `--tempo-por-passada` (ou `--saida-referencia`), avisa quando o limite de tempo do job não cobre as passadas. |
+| `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -69,7 +70,7 @@ não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante
 | 1 | recusado ou erro (estudo inexistente, caminho inválido, configuração incompleta, nada importado do CSV, envio bloqueado em `envio checar`) |
 | 2 | uso incorreto (opção desconhecida, argumento faltando) |
 | 3 | concluído com pendências (linhas do CSV recusadas, pacotes que falharam, etapas importadas com falha ou nenhuma etapa concluída) |
-| 4 | geometria de partida diferente da salva no estudo (`pacote --regerar-geometrias` ou `geometrias conferir`) |
+| 4 | geometria de partida diferente da salva no estudo (`pacote --regerar-geometrias` ou `geometrias conferir`) ou execuções diferentes em `comparar-execucoes` |
 
 ## Caminhos aceitos
 

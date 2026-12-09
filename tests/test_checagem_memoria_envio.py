@@ -151,7 +151,7 @@ def test_input_e_pbs_incoerentes_falham():
     assert not sizing.evaluate([job], queue=small_pmem, node_ram_mb=64 * 1024).ok
 
     coherent = sizing.parse_queue_script(pbs_script(8, mem="32gb"), "job.pbs")
-    assert coherent == sizing.QueueRequest("pbs", 8, 32 * 1024, None, "job.pbs")
+    assert coherent == sizing.QueueRequest("pbs", 8, 32 * 1024, None, "job.pbs", walltime_s=3600.0)
     rep = sizing.evaluate([job], queue=coherent, node_ram_mb=64 * 1024)
     assert rep.ok, rep.errors
 
@@ -186,7 +186,7 @@ def test_texto_que_nao_e_orca_e_ignorado():
 def test_script_slurm_e_saidas_do_slurm_e_do_free():
     q = sizing.parse_queue_script("#!/bin/bash\n#SBATCH -J t\n#SBATCH -N 1\n#SBATCH --ntasks=8\n#SBATCH --mem=32G\n"
                                   "#SBATCH --mem-per-cpu=4000\n#SBATCH -t 01:00:00\n", "job.slurm")
-    assert q == sizing.QueueRequest("slurm", 8, 32 * 1024, 4000, "job.slurm")
+    assert q == sizing.QueueRequest("slurm", 8, 32 * 1024, 4000, "job.slurm", walltime_s=3600.0)
     assert sizing.parse_queue_script("#!/bin/bash\nbash run.sh\n") is None
     with pytest.raises(ServiceError):
         sizing.parse_queue_script("#PBS -l nodes=1:ppn=2\n#SBATCH --ntasks=2\n")

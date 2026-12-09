@@ -41,3 +41,20 @@ polycalc estudo envio checar --entrada dft.inp --ram-no 64gb   # sem a saída do
 
 Código 0 = apto (resumo no stdout); código 1 = envio bloqueado (resumo e motivo no stderr). O resumo traz núcleos,
 memória por núcleo, total, % da RAM do nó, limite e nós aptos/recusados.
+
+### Passadas e limite de tempo
+
+Quando o job repete o mesmo cálculo (passadas, por exemplo para conferir repetibilidade), informe quantas e quanto
+dura uma:
+
+```bash
+polycalc estudo envio checar --entrada dft.inp --fila job.pbs --ram-no 64gb --passadas 3 --tempo-por-passada 02:00:00
+polycalc estudo envio checar --entrada dft.inp --fila job.pbs --ram-no 64gb --passadas 3 --saida-referencia dft.out
+```
+
+O limite de tempo vem do script de fila (`#PBS -l walltime=` ou `#SBATCH --time`/`-t`; número puro é segundos no PBS
+e minutos no Slurm). Se `passadas × tempo de uma passada` passa do limite, o resumo traz um AVISO (não bloqueia).
+Sem limite legível no script, ou sem o tempo de uma passada, o aviso diz que não deu para conferir. Com
+`--saida-referencia`, o tempo de uma passada é o tempo total impresso na saída (`TOTAL RUN TIME` do ORCA ou o
+`wall-time` total do xtb). `--tempo-por-passada` aceita `HH:MM:SS`, `D-HH:MM:SS` ou minutos (número puro, como no
+Slurm: `150` = 2h30).
