@@ -608,8 +608,11 @@ def _characterization(info: object) -> dict | None:
         return None
     raw = info.get("origin")
     origin: dict = raw if isinstance(raw, dict) else {}
+    sha, stage, matches = origin.get("sha256"), origin.get("stage"), origin.get("matches_source")
     return {"state": info["state"], "label": str(info.get("label") or ""),
-            "origin_stage": origin.get("stage"), "origin_sha256": origin.get("sha256")}
+            "origin_stage": stage if isinstance(stage, str) else None,
+            "origin_sha256": sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) else None,
+            "origin_matches": matches if isinstance(matches, bool) else None}
 
 
 def run_dict(run: CalculationRun, deep: bool = False) -> dict:

@@ -15,7 +15,13 @@ uma que otimiza ou à geometria de partida do construtor. O estado vem do regist
 - ``uncharacterized``: sem o registro do portão (otimização sem frequências, ou só a geometria de partida), ou com
   as frequências pedidas e não lidas.
 
-A origem da geometria de partida da etapa (de que etapa veio e o SHA-256 do arquivo de entrada) vai junto.
+A origem da geometria de partida da etapa vai junto: de que etapa veio, o SHA-256 do arquivo de entrada e se ele é
+igual à saída daquela etapa (``matches_source``). Não é igual quando a etapa recomeçou da última geometria de uma
+tentativa anterior (``restart_from_last``) ou quando o xTB pré-otimizou com GFN-FF; aí a tela não diz que a geometria
+veio da etapa de origem. No DFTB+ a entrada é convertida (``geom.gen``) e a comparação não se aplica (None).
+
+Uma etapa que não otimiza mas calcula frequências na geometria recebida (DFT só de frequências) tem o próprio portão;
+o rótulo diz que essas frequências foram feitas sem otimizar naquele nível e por isso não caracterizam o ponto.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from ..files import is_within
 from . import gates, inputs
 
 # Etapas cujo resultado é uma propriedade de uma geometria (dinâmica e varredura têm muitas geometrias)
@@ -68,10 +75,21 @@ def _num(value: float | None) -> str:
     return "?" if value is None else f"{value:g}".replace(".", ",")
 
 
-def _sha(path: Path) -> str | None:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
+def _sha(root: Path, path: Path) -> str | None:
+    # Só dentro do pacote: pasta de etapa ou arquivo que são atalho para fora não entram (o hash seria de outro arquivo)
+    if path.is_symlink() or not is_within(root, path) or not path.is_file():
         return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        if path.stat().st_size > MAX_INPUT_BYTES:
+            return None
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _imaginary(count: int, tol: float | None) -> str:
+    plural = "" if count == 1 else "s"
+    return f"{count} modo{plural} imaginário{plural} além de {_num(tol)} cm⁻¹"
 
 
 def characterize(root: Path, mol_dir: str, sid: str, config: dict) -> dict | None:
@@ -96,16 +114,28 @@ def characterize(root: Path, mol_dir: str, sid: str, config: dict) -> dict | Non
     elif count == 0:
         state, label = "minimum", f"mínimo: otimizada por {title}, nenhum modo imaginário além de {_num(tol)} cm⁻¹"
     else:
-        state, label = "not_minimum", (f"não é mínimo: otimizada por {title}, {count} modo{'' if count == 1 else 's'} "
-                                       f"imaginário{'' if count == 1 else 's'} além de {_num(tol)} cm⁻¹")
-    try:
-        origin_stage = inputs.stage_dependencies(config).get(sid)
-    except (KeyError, TypeError):
-        origin_stage = None
-    by_dir = {folder: stage for stage, folder in inputs.STAGE_DIRS.items()}
+        state, label = "not_minimum", f"não é mínimo: otimizada por {title}, {_imaginary(count, tol)}"
     folder = root / mol_dir / inputs.STAGE_DIRS[sid]
-    origin = {"stage": by_dir.get(origin_stage or "", origin_stage), "file": INPUT_FILES[sid],
-              "sha256": _sha(folder / INPUT_FILES[sid])}
+    own = gates.read_freq_gate(folder) if source != sid else None
+    if own is not None:  # frequências nesta etapa, numa geometria que ela não otimizou (DFT só de frequências)
+        label = label.replace(", sem frequências", f", sem frequências de {title}")
+        own_title = METHOD.get(sid, sid)
+        own_count = own["count"]
+        found = "não lidas" if own["verdict"] == "missing" or own_count is None else _imaginary(own_count, own["tol_cm"])
+        label += (f"; frequências de {own_title} nesta geometria, sem otimizar neste nível ({found}): não "
+                  "caracterizam um ponto estacionário")
+    try:
+        origin_dir = inputs.stage_dependencies(config).get(sid)
+    except (KeyError, TypeError):
+        origin_dir = None
+    by_dir = {folder: stage for stage, folder in inputs.STAGE_DIRS.items()}
+    origin_stage = by_dir.get(origin_dir or "", origin_dir)
+    sha = _sha(root, folder / INPUT_FILES[sid])
+    matches = None
+    if sha is not None and sid != "dftb" and origin_stage in inputs.GEOMETRY_OUTPUT:
+        source_sha = _sha(root, root / mol_dir / inputs.STAGE_DIRS[origin_stage] / inputs.GEOMETRY_OUTPUT[origin_stage])
+        matches = None if source_sha is None else source_sha == sha
+    origin = {"stage": origin_stage, "file": INPUT_FILES[sid], "sha256": sha, "matches_source": matches}
     return {"state": state, "label": label, "stage": source, "count": count, "tol_cm": tol, "origin": origin}
 
 
@@ -115,4 +145,4 @@ def downstream_warning(info: dict | None, sid: str) -> str | None:
     if not info or info["state"] != "not_minimum" or info["stage"] == sid:
         return None
     return (f"Geometria que não é mínimo ({info['label'].removeprefix('não é mínimo: ')}). Os valores deste cálculo "
-            "valem para essa geometria, não para um mínimo.")
+            "valem para essa geometria, não para um mínimo; confira antes de comparar com cálculos feitos num mínimo.")

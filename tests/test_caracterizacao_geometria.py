@@ -65,7 +65,8 @@ def test_imaginaria_aceita_nao_e_minimo_e_avisa_quem_usa_a_geometria(tmp_path):
     assert CH.downstream_warning(xtb, "xtb") is None, "a própria etapa já tem o portão nos avisos"
     assert CH.downstream_warning(stda, "stda") == (
         "Geometria que não é mínimo (otimizada por xTB, 2 modos imaginários além de 12,5 cm⁻¹). Os valores deste "
-        "cálculo valem para essa geometria, não para um mínimo.")
+        "cálculo valem para essa geometria, não para um mínimo; confira antes de comparar com cálculos feitos num "
+        "mínimo.")
     _gate(tmp_path, "xtb", 1, verdict="released")
     one = CH.characterize(tmp_path, MOL, "xtb", cfg)
     assert one is not None and one["label"].endswith("1 modo imaginário além de 50 cm⁻¹")
@@ -95,9 +96,63 @@ def test_origem_da_partida_com_sha(tmp_path):
     info = CH.characterize(tmp_path, MOL, "tddft", _cfg())
     assert info is not None
     assert info["origin"] == {"stage": "dft", "file": "geom.xyz",
-                              "sha256": hashlib.sha256(b"1\nsintetico\nH 0 0 0\n").hexdigest()}
+                              "sha256": hashlib.sha256(b"1\nsintetico\nH 0 0 0\n").hexdigest(),
+                              "matches_source": None}   # sem o dft.xyz no pacote, não dá para comparar
     xtb = CH.characterize(tmp_path, MOL, "xtb", _cfg())
-    assert xtb is not None and xtb["origin"] == {"stage": "ff", "file": "input.xyz", "sha256": None}
+    assert xtb is not None and xtb["origin"] == {"stage": "ff", "file": "input.xyz", "sha256": None,
+                                                 "matches_source": None}
+
+
+def test_recomeco_da_ultima_geometria_nao_e_a_saida_da_etapa_de_origem(tmp_path):
+    """DFT com restart_from_last: o geom.xyz é o dft.xyz da tentativa anterior, não o xtbopt.xyz."""
+    xtb = tmp_path / MOL / inputs.STAGE_DIRS["xtb"]
+    dft = tmp_path / MOL / inputs.STAGE_DIRS["dft"]
+    for folder in (xtb, dft):
+        folder.mkdir(parents=True)
+    (xtb / "xtbopt.xyz").write_text("1\nsintetico\nH 0 0 0\n")
+    (dft / "geom.xyz").write_text("1\nsintetico\nH 0 0 0.1\n")
+    cfg = _cfg(dft={"restart_from_last": True})
+    info = CH.characterize(tmp_path, MOL, "dft", cfg)
+    assert info is not None and info["origin"]["stage"] == "xtb" and info["origin"]["matches_source"] is False
+    (dft / "geom.xyz").write_text("1\nsintetico\nH 0 0 0\n")   # sem recomeço: é a cópia da saída do xTB
+    info = CH.characterize(tmp_path, MOL, "dft", cfg)
+    assert info is not None and info["origin"]["matches_source"] is True
+
+
+def test_dft_so_de_frequencias_nao_diz_sem_frequencias(tmp_path):
+    _gate(tmp_path, "dft", 2, tol=0.0)
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg(dft={"task": "Freq"}))
+    assert info is not None and info["stage"] == "xtb" and info["state"] == "uncharacterized"
+    assert info["label"] == (
+        "ponto estacionário não caracterizado: otimizada por xTB, sem frequências de xTB; frequências de DFT nesta "
+        "geometria, sem otimizar neste nível (2 modos imaginários além de 0 cm⁻¹): não caracterizam um ponto "
+        "estacionário")
+    _gate(tmp_path, "dft", None, verdict="missing")
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg(dft={"task": "Freq"}))
+    assert info is not None and "(não lidas)" in info["label"]
+    # o TD-DFT na geometria desse DFT sobe até o xTB e não leva as frequências do DFT
+    tddft = CH.characterize(tmp_path, MOL, "tddft", _cfg(dft={"task": "Freq"}))
+    assert tddft is not None and tddft["label"] == "ponto estacionário não caracterizado: otimizada por xTB, sem frequências"
+
+
+def test_entrada_acima_do_teto_fica_sem_sha(tmp_path, monkeypatch):
+    folder = tmp_path / MOL / inputs.STAGE_DIRS["dft"]
+    folder.mkdir(parents=True)
+    (folder / "geom.xyz").write_text("1\nsintetico\nH 0 0 0\n")
+    monkeypatch.setattr(CH, "MAX_INPUT_BYTES", 8)
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg())
+    assert info is not None and info["origin"]["sha256"] is None
+
+
+def test_pasta_da_etapa_que_e_atalho_para_fora_nao_e_lida(tmp_path):
+    outside = tmp_path / "fora"
+    outside.mkdir()
+    (outside / "geom.xyz").write_text("1\nfora\nH 0 0 0\n")
+    pkg = tmp_path / "pkg" / MOL
+    pkg.mkdir(parents=True)
+    (pkg / inputs.STAGE_DIRS["dft"]).symlink_to(outside, target_is_directory=True)
+    info = CH.characterize(tmp_path / "pkg", MOL, "dft", _cfg())
+    assert info is not None and info["origin"]["sha256"] is None
 
 
 def test_atalho_no_lugar_da_entrada_nao_e_lido(tmp_path):
@@ -184,12 +239,13 @@ def test_importacao_leva_o_rotulo_ao_calculo_a_tela_e_ao_dataset(tmp_path):
             info = runs[module].run_metadata["geometry_characterization"]
             assert (info["state"], info["label"], info["stage"]) == ("not_minimum", want, "xtb"), module
         assert runs["stda"].run_metadata["geometry_characterization"]["origin"] == {
-            "stage": "xtb", "file": "geom.xyz", "sha256": hashlib.sha256(geom.encode("utf-8")).hexdigest()}
+            "stage": "xtb", "file": "geom.xyz", "sha256": hashlib.sha256(geom.encode("utf-8")).hexdigest(),
+            "matches_source": True}
         assert any(w.startswith("Geometria que não é mínimo (otimizada por xTB") for w in runs["stda"].warnings or [])
         assert not any(w.startswith("Geometria que não é mínimo") for w in runs["xtb"].warnings or [])
         shown = run_dict(runs["stda"])["geometry_characterization"]
         assert shown == {"state": "not_minimum", "label": want, "origin_stage": "xtb",
-                         "origin_sha256": hashlib.sha256(geom.encode("utf-8")).hexdigest()}
+                         "origin_sha256": hashlib.sha256(geom.encode("utf-8")).hexdigest(), "origin_matches": True}
         built = datasets.build_dataset(s, project_uid, {"mode": "oligomer", "modules": [{"module": "xtb"}]})
     assert list(built["provenance"]["geometry_characterization"]) == [want]
 
@@ -200,4 +256,7 @@ def test_execucao_antiga_ou_estranha_fica_sem_rotulo():
     assert _characterization(None) is None
     assert _characterization({"state": "outro", "label": "x"}) is None
     assert _characterization({"state": "minimum", "label": "mínimo: x", "origin": "texto"}) == {
-        "state": "minimum", "label": "mínimo: x", "origin_stage": None, "origin_sha256": None}
+        "state": "minimum", "label": "mínimo: x", "origin_stage": None, "origin_sha256": None, "origin_matches": None}
+    odd = {"stage": 3, "sha256": "<b>nao</b>", "matches_source": "sim"}
+    assert _characterization({"state": "minimum", "label": "x", "origin": odd}) == {
+        "state": "minimum", "label": "x", "origin_stage": None, "origin_sha256": None, "origin_matches": None}

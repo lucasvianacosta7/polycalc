@@ -1076,16 +1076,25 @@ export function methodBadge(r) {
 export function geometryBadge(r) {
   const g = r.geometry_characterization;
   if (!g || g.state !== "not_minimum") return null;
-  return h("span", { class: "badge warn", style: { marginLeft: "4px" }, title: `Geometria: ${g.label}` }, "não é mínimo");
+  return h("span", { class: "badge warn", style: { marginLeft: "4px" },
+    title: `Esta geometria ${g.label.replace(": ", " — ")}` }, "não é mínimo");
 }
 
 const ORIGIN_NAME = { ff: "campo de força", xtb: "xTB", dft: "DFT", dftb: "DFTB+" };
+// Detalhe: rótulo e de onde veio a geometria recebida. Se o arquivo de entrada não é a saída da etapa de origem
+// (recomeço da última geometria ou pré-otimização GFN-FF), não diz que veio dela. O SHA inteiro fica na dica.
 export function geometryText(r) {
   const g = r.geometry_characterization;
   if (!g) return "—";
-  const origin = g.origin_stage ? `. Partida: ${ORIGIN_NAME[g.origin_stage] || g.origin_stage}`
-    + (g.origin_sha256 ? `, SHA-256 ${g.origin_sha256.slice(0, 12)}…` : "") : "";
-  return `${g.label.charAt(0).toUpperCase()}${g.label.slice(1)}${origin}`;
+  const label = `${g.label.charAt(0).toUpperCase()}${g.label.slice(1)}`;
+  if (!g.origin_stage) return label;
+  const name = ORIGIN_NAME[g.origin_stage] || g.origin_stage;
+  const from = g.origin_matches === false
+    ? `. Geometria recebida: não é a saída de ${name} (recomeço da última geometria ou pré-otimização)`
+    : `. Geometria recebida de: ${name}`;
+  if (!g.origin_sha256) return h("span", {}, `${label}${from}`);
+  return h("span", {}, `${label}${from}`, ", ",
+    h("span", { title: `SHA-256 do arquivo de entrada: ${g.origin_sha256}` }, `SHA-256 ${g.origin_sha256.slice(0, 12)}…`));
 }
 
 async function showRun(uid) {
