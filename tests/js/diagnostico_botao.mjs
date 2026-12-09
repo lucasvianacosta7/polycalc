@@ -43,7 +43,7 @@ globalThis.clearTimeout = () => {};
 const settle = () => new Promise((r) => setImmediate(r));
 
 const ITEM = (rule, auto = true) => ({ rule, auto, title: rule, mol_dir: "MOL_FICT_N1", stage: "xtb", file: "01_xtb/x.log",
-  explanation: "x", evidence: "y", fix: "z", manual: [] });
+  explanation: "x", evidence: "y", fix: "z", manual: [], data: rule === "step_failed" ? { code: 1, skipped: ["stda", "tddft"] } : {} });
 const CASES = {
   no_result: [["no_result"], []],
   busy_no_result: [["busy", "no_result"], []],
@@ -73,7 +73,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const walk = (el, out = []) => { if (el instanceof Element) { out.push(el); el.childNodes.forEach((c) => walk(c, out)); } return out; };
 
 const assets = path.resolve(process.argv[2]);
-const { diagnosisSection } = await import(pathToFileURL(path.join(assets, "diagnosis.js")).href);
+const { diagnosisSection, skippedText } = await import(pathToFileURL(path.join(assets, "diagnosis.js")).href);
 const out = {};
 for (const name of Object.keys(CASES)) {
   current = name;
@@ -97,6 +97,20 @@ CASES.with_history = CASES.no_result;
   out.history = walk(host).filter((e) => e.tagName === "li").map((e) => e.textContent);
   delete CASES.with_history;
 }
+// Falha num passo intermediário: a tela diz quais etapas foram puladas; sem correção automática, não há botão de reenvio.
+CASES.step_failed = [[], ["step_failed"]];
+current = "step_failed";
+{
+  const host = diagnosisSection({ uid: "PIPE-FICT", status: "failed" }, () => {});
+  await settle(); await settle();
+  out.step_failed = { skipped: walk(host).filter((e) => e.getAttribute("data-skipped") !== null).map((e) => e.textContent),
+    buttons: walk(host).filter((e) => e.tagName === "button").map((e) => e.textContent) };
+  delete CASES.step_failed;
+}
+const STEP = (skipped) => ({ rule: "step_failed", data: { skipped } });
+out.skipped_text = { none: skippedText(STEP([])), one: skippedText(STEP(["stda"])), two: skippedText(STEP(["stda", "tddft"])),
+  three: skippedText(STEP(["dft", "tddft", "md"])), other_rule: skippedText({ rule: "unknown", data: {} }),
+  no_data: skippedText({ rule: "step_failed" }) };
 // O aviso depois do clique: no modo pacote nada roda aqui, o pacote novo fica para baixar.
 out.toast = {};
 for (const mode of ["remote", "package"]) {

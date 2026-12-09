@@ -364,6 +364,15 @@ def test_diagnosis_button_says_try_again_when_nothing_is_fixed():
     out = json.loads(subprocess.run([node, str(js), str(assets)], capture_output=True, text=True, check=True,
                                     timeout=60).stdout)
     toasts, package, history = out.pop("toast"), out.pop("package"), out.pop("history")
+    step, skipped = out.pop("step_failed"), out.pop("skipped_text")
+    # Falha num passo intermediário: a tela diz quais etapas dependentes foram puladas; sem correção, sem reenvio.
+    assert step == {"skipped": ["Etapas puladas por dependerem desta: sTDA e TD-DFT."],
+                    "buttons": ["Pedir uma segunda opinião à IA"]}
+    assert skipped == {"none": "Nenhuma etapa dependia desta: nada foi pulado.",
+                       "one": "Etapa pulada por depender desta: sTDA.",
+                       "two": "Etapas puladas por dependerem desta: sTDA e TD-DFT.",
+                       "three": "Etapas puladas por dependerem desta: DFT, TD-DFT e dinâmica.",
+                       "other_rule": None, "no_data": "Nenhuma etapa dependia desta: nada foi pulado."}
     # Venustas #67: o histórico mostra o que o servidor descreve (motivo da liberação), não o nome interno da regra.
     assert history[0] == ("2026-01-01T00:00:00+00:00 · manual · geometria liberada à mão (MOL_FICT_N1 · xtb), motivo: "
                           "motivo fictício de teste · 1 etapa(s) · anterior em tentativas/t1")

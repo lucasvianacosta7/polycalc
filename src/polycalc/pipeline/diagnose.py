@@ -19,6 +19,7 @@ import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ..files import is_within
 from . import inputs
 
 MAX_AUTO_RETRIES = 2          # o terceiro reenvio é sempre do pesquisador
@@ -32,7 +33,7 @@ RERUN = ("failed", "running", "skipped")
 class Rule:
     id: str
     title: str
-    category: str                      # scf | memoria | otimizacao | fila | ambiente | entrada | modelo
+    category: str                      # scf | memoria | otimizacao | fila | ambiente | entrada | modelo | etapa
     pattern: str
     explanation: str
     fix: str                           # o que a correção faz (ou o que o pesquisador deve fazer)
@@ -136,6 +137,16 @@ RULES: tuple[Rule, ...] = (
          "Ela não conta como concluída.",
          "Roda a etapa de novo sem mudar nada; o que já terminou não roda de novo. Se voltar a acontecer, leia as "
          "últimas linhas da saída da etapa.", True, None),
+    # Aviso do run_stage: a etapa saiu com erro depois de gravar o resultado principal. É a regra mais genérica: cede a
+    # qualquer outra da etapa que explique a parada. A evidência é a última linha útil das saídas, não o aviso.
+    Rule("step_failed", "A etapa parou num passo intermediário", "etapa",
+         r"POLYCALC_STEP_FAILED",
+         "O programa principal da etapa terminou e gravou o resultado, mas um passo seguinte dentro da mesma etapa "
+         "falhou (por exemplo, um cálculo extra de propriedades). A etapa parou ali e não conta como concluída; as "
+         "etapas que dependem dela foram puladas. A última linha útil das saídas está abaixo.",
+         "Leia a última linha e o fim do arquivo indicado para saber por que o passo falhou. Se o passo é opcional, "
+         "desligá-lo nas opções da etapa também resolve. Refazer a etapa roda de novo só ela e as que foram puladas.",
+         False, None),
     Rule("missing_program", "Programa não encontrado", "ambiente",
          r"command not found|cannot open shared object file",
          "O executável (ou uma biblioteca dele) não está no PATH do nó.",
@@ -219,6 +230,53 @@ def _last_lines(folder: Path, root: Path) -> tuple[str | None, str]:
     return None, "(nenhuma saída escrita: o programa pode nem ter começado)"
 
 
+# Saídas onde procurar a última linha útil de um passo que falhou (os avisos do próprio PolyCalc ficam de fora).
+STEP_LOGS = ("*.err", "*.out", "*.log", "*/*.err", "*/*.out")
+USEFUL = re.compile(r"[^\W_]")   # linha com ao menos uma letra ou um número (molduras de "*" e "-" não contam)
+STEP_ORDER = re.compile(r"^saidas:(.*)$", re.M)
+STEP_NAME = re.compile(r"^(?:[A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+$")   # "props.out" ou "hess2/hess.err", nada além
+
+
+def _step_outputs(folder: Path, notice: str) -> list[Path]:
+    """Saídas da etapa, da mais recente para a mais antiga.
+
+    A ordem vem do aviso do run.sh (as datas dos arquivos se perdem no .zip). O aviso volta do computador de cálculo,
+    então cada nome é conferido: nome simples (ou numa subpasta), sem ``..``, arquivo que, seguidos os links, fica dentro
+    da pasta da etapa. Sem a lista (ou para os que não estão nela), vale a data do arquivo aqui.
+    """
+    def ok(path: Path) -> bool:
+        return not path.name.startswith("polycalc_") and path.is_file() and is_within(folder, path)
+
+    listed = STEP_ORDER.search(notice)
+    ordered: list[Path] = []
+    for name in (listed.group(1).split() if listed else []):
+        path = folder / name
+        if STEP_NAME.match(name) and ".." not in name.split("/") and ok(path) and path not in ordered:
+            ordered.append(path)
+    rest = {p for pattern in STEP_LOGS for p in folder.glob(pattern) if ok(p)}
+    return ordered + sorted(rest - set(ordered), key=lambda p: (-p.stat().st_mtime_ns, p.relative_to(folder).as_posix()))
+
+
+def _last_useful_line(folder: Path, root: Path, notice: str) -> tuple[str | None, str]:
+    """Última linha útil da saída escrita por último (molduras e linhas em branco não contam)."""
+    for f in _step_outputs(folder, notice):
+        lines = [l.strip() for l in _tail(f).splitlines() if USEFUL.search(l)]
+        if lines:
+            return f.relative_to(root).as_posix(), lines[-1][:300]
+    return None, "(nenhuma linha escrita nas saídas desta etapa)"
+
+
+def _skipped_after(root: Path, mol: str, sid: str, config: dict, enabled: list[str]) -> list[str]:
+    """Etapas puladas porque dependiam, direta ou indiretamente, de ``sid`` (o run.sh roda na ordem de RUN_ORDER)."""
+    deps = inputs.stage_dependencies(config)
+    blocked, skipped = {inputs.STAGE_DIRS[sid]}, []
+    for s in enabled:
+        if deps[s] in blocked and _status(root, mol, s) == "skipped":
+            skipped.append(s)
+            blocked.add(inputs.STAGE_DIRS[s])
+    return skipped
+
+
 def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> list[Diagnosis]:
     """Um diagnóstico por erro reconhecido; etapas que falharam sem erro reconhecido viram ``unknown``."""
     root = Path(root)
@@ -255,13 +313,23 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
                 if any(d.rule == rule.id and d.stage == sid and d.mol_dir == mol for d in found):
                     continue
                 hit = _match(rule, text)
-                if hit:
+                if hit and rule.id == "step_failed":
+                    code = re.search(r"código (\d+)", hit[0])
+                    file, line = _last_useful_line(folder, root, text)
+                    found.append(_make(rule, sid, mol, file, line, [sid],
+                                       {"code": int(code.group(1)) if code else None,
+                                        "skipped": _skipped_after(root, mol, sid, config, enabled)}))
+                    hits += 1
+                elif hit:
                     found.append(_make(rule, sid, mol, f.relative_to(root).as_posix(), hit[0], [sid], hit[1]))
                     hits += 1
-        if hits > 1:  # "frequências não gravadas" é consequência: a causa achada por outra regra decide
-            kept = [d for d in found if not (d.rule == "freq_missing" and d.stage == sid and d.mol_dir == mol)]
-            hits -= len(found) - len(kept)
-            found[:] = kept
+        # Os avisos genéricos são consequência: a causa achada por outra regra da etapa decide. Primeiro cede a "falha no
+        # meio", depois "frequências não gravadas".
+        for generic in ("step_failed", "freq_missing"):
+            if hits > 1:
+                kept = [d for d in found if not (d.rule == generic and d.stage == sid and d.mol_dir == mol)]
+                hits -= len(found) - len(kept)
+                found[:] = kept
         if not hits and not (status == "running" and job_level):
             file, tail = _last_lines(folder, root)
             found.append(_make(UNKNOWN, sid, mol, file, tail, [sid]))
@@ -420,6 +488,7 @@ def reset_failed_stages(root: Path, mol_dirs, config: dict, dry_run: bool = Fals
                     f.unlink()
                     # Aviso da tentativa anterior (gravado aqui na importação): não pode reaparecer no próximo diagnóstico.
                     (f.parent / inputs.NO_RESULT_LOG).unlink(missing_ok=True)
+                    (f.parent / inputs.STEP_FAILED_LOG).unlink(missing_ok=True)
                 reset.append(f"{mol}/{inputs.STAGE_DIRS[sid]}")
     if reset and not dry_run:
         (Path(root) / ".polycalc_status").unlink(missing_ok=True)
