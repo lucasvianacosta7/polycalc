@@ -36,6 +36,9 @@ RULE_BRIDGE = ("elo-ponte: cortes nas pontes do grafo que separam k unidades int
 RULE_RINGS = ("sistemas de anéis: átomo fora de anel no sistema mais perto pelo grafo (empate: o que vem antes no "
               "sentido de leitura); k sistemas seguidos por unidade, como na conferência citada")
 AGREE = "concorda"
+# Com 1 unidade a conferência não testa nenhuma junção; com 2, não há grupo do meio, que é o que map_by_rings compara
+# nos alvos maiores. Uma conferência num XYZ menor concordaria sem conferir nada.
+MIN_CONFER_UNITS = 3
 DISAGREE = "discorda"
 
 
@@ -261,11 +264,11 @@ def ring_systems(geo: Geometry) -> RingSystems:
     while queue:  # busca em largura a partir de todos os anéis: cada átomo guarda os sistemas à menor distância
         u = queue.popleft()
         for v in geo.adj[u]:
-            if dist[v] < 0:
-                dist[v], owners[v] = dist[u] + 1, set(owners[u])
+            if dist[v] < 0:  # o conjunto é compartilhado (sem cópia) e só trocado por um novo, nunca alterado no lugar
+                dist[v], owners[v] = dist[u] + 1, owners[u]
                 queue.append(v)
-            elif dist[v] == dist[u] + 1:
-                owners[v] |= owners[u]
+            elif dist[v] == dist[u] + 1 and not owners[u] <= owners[v]:
+                owners[v] = owners[v] | owners[u]
     # Ordem da cadeia com cada átomo de empate provisoriamente no sistema de menor número (ele é vizinho dos dois).
     provisional: list[list[int]] = [[] for _ in range(n_sys)]
     for a, found in enumerate(owners):
@@ -301,6 +304,11 @@ def confer(geo: Geometry, unit: UnitReference) -> dict[str, Any]:
     Concorda quando, num dos dois sentidos de leitura, grupos de k sistemas seguidos são exatamente as unidades do
     mapa oficial. ``atomos_divergentes`` (base 0): átomos fora do lugar no sentido com menos diferenças."""
     official = map_by_unit(geo, unit)
+    if len(official.fragments) < MIN_CONFER_UNITS:
+        n = len(official.fragments)
+        raise FragmentError(f"Este XYZ tem {n} {'unidade' if n == 1 else 'unidades'}; a conferência pede "
+                            f"pelo menos {MIN_CONFER_UNITS}, para que haja uma unidade do meio, entre duas junções, a "
+                            "conferir.")
     rings = ring_systems(geo)
     # Os cortes oficiais são pontes (fora de anel) e os pedaços têm o mesmo grafo: cada unidade tem os mesmos anéis.
     n_units, n_sys = len(official.fragments), len(rings.core)

@@ -1124,7 +1124,7 @@ def _read_xyz_file(path_str: str) -> Any:
 
 
 def _output_file(path_str: str, overwrite: bool, inputs: Sequence[str], what: str = "A saída") -> Path:
-    """Arquivo a gravar: pasta já existente, sem link simbólico, nunca um dos XYZ de entrada (nem pelo mesmo arquivo
+    """Arquivo a gravar: pasta já existente, sem link simbólico, nunca um dos arquivos de entrada (nem pelo mesmo arquivo
     com outra caixa ou por link físico: ``samefile``) e sem substituir nada sem --sobrescrever."""
     p = Path(path_str).expanduser()
     if p.is_symlink():
@@ -1135,7 +1135,7 @@ def _output_file(path_str: str, overwrite: bool, inputs: Sequence[str], what: st
         for item in inputs:
             src = Path(item).expanduser()
             if src.exists() and os.path.samefile(p, src):
-                raise Recusado(f"{what} cairia em cima do XYZ de entrada {src.name}: escolha outro nome.")
+                raise Recusado(f"{what} cairia em cima do arquivo de entrada {src.name}: escolha outro nome.")
         if not overwrite:
             raise Recusado(f"Já existe (use --sobrescrever): {p}")
     if not p.parent.resolve().is_dir():
@@ -1242,6 +1242,7 @@ def _unidade(smiles: str) -> Any:
 def _conferir_mapa_aneis(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from . import __version__
     from .chem import fragments as F
+    from .chem import torsions as T
 
     geo = _read_xyz_file(args.entrada)
     unit = _unidade(args.unidade)
@@ -1249,7 +1250,8 @@ def _conferir_mapa_aneis(args: argparse.Namespace, settings: Any, db: Any) -> in
     try:
         found = F.confer(geo, unit)
     except F.FragmentError as exc:
-        raise Recusado(f"{exc} A conferência precisa de um XYZ em que o mapa oficial e o caminho por anéis saiam."
+        raise Recusado(f"{exc} A conferência precisa de um XYZ de pelo menos {F.MIN_CONFER_UNITS} unidades em que o "
+                       "mapa oficial e o caminho por anéis saiam."
                        ) from exc
     base = args.base
     record: dict[str, Any] = {
@@ -1265,7 +1267,8 @@ def _conferir_mapa_aneis(args: argparse.Namespace, settings: Any, db: Any) -> in
     agree = found["resultado"] == F.AGREE
     lines = [f"Conferência: {found['resultado']} ({out})"]
     if agree:
-        lines.append(f"{found['unidades']} unidades, {found['sistemas_por_unidade']} sistema(s) de anéis por unidade; "
+        lines.append(f"{T.plural(found['unidades'], 'unidade', 'unidades')}, "
+                     f"{T.plural(found['sistemas_por_unidade'], 'sistema', 'sistemas')} de anéis por unidade; "
                      f"assinatura {' + '.join(found['assinatura'])}.")
     else:
         lines.append(f"Motivo: {found['motivo']} O caminho por anéis não vale para esta unidade.")
@@ -1279,7 +1282,7 @@ def _ler_conferencia(path_str: str, unit: Any) -> dict[str, Any]:
     p = _input_file(path_str, CONFERENCIA_MAX_BYTES, "Conferência")
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:  # JSONDecodeError é ValueError; aninhado demais
         raise Recusado(f"Conferência ilegível ({p.name}): não é um JSON.") from exc
     if not isinstance(doc, dict) or doc.get("comando") != CMD_CONFERIR:
         raise Recusado(f"{p.name} não é uma conferência gravada por polycalc {CMD_CONFERIR}.")
@@ -1301,6 +1304,7 @@ def _ler_conferencia(path_str: str, unit: Any) -> dict[str, Any]:
 def _mapa_fragmentos(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from . import __version__
     from .chem import fragments as F
+    from .chem import torsions as T
 
     if args.conferencia and not args.por_aneis:
         raise Recusado("--conferencia só vale com --por-aneis.")
@@ -1310,7 +1314,8 @@ def _mapa_fragmentos(args: argparse.Namespace, settings: Any, db: Any) -> int:
     geo = _read_xyz_file(args.entrada)
     unit = _unidade(args.unidade)
     conference = _ler_conferencia(args.conferencia, unit) if args.por_aneis else None
-    out = _output_file(args.saida, args.sobrescrever, [args.entrada], "O mapa")
+    out = _output_file(args.saida, args.sobrescrever, [args.entrada, *([args.conferencia] if args.conferencia else [])],
+                       "O mapa")
     official_failure = None
     try:
         found = F.map_by_unit(geo, unit)
@@ -1342,10 +1347,10 @@ def _mapa_fragmentos(args: argparse.Namespace, settings: Any, db: Any) -> int:
                                  "assinatura": conference["assinatura"]}
     record["sha256_mapa"] = F.digest(record)
     out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    how = "regra oficial (elo-ponte)" if official_failure is None else "caminho por sistemas de anéis"
-    lines = [f"Mapa: {len(found.fragments)} unidades pela {how} em {out} (índices na base {base})."]
+    how = "pela regra oficial (elo-ponte)" if official_failure is None else "pelo caminho por sistemas de anéis"
+    lines = [f"Mapa: {T.plural(len(found.fragments), 'unidade', 'unidades')} {how} em {out} (índices na base {base})."]
     if conference is not None and official_failure is not None:
-        lines.append(f"O mapa oficial não saiu: {official_failure} Usada a conferência {conference['arquivo']}.")
+        lines.append(f"O mapa oficial não saiu. {official_failure} Usada a conferência {conference['arquivo']}.")
     elif args.por_aneis:
         lines.append("O mapa oficial saiu: o caminho por anéis não foi usado.")
     lines += [f"  unidade {k + 1}: {len(frag)} átomos" for k, frag in enumerate(found.fragments)]

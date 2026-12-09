@@ -99,7 +99,9 @@ oligômero tem de ter as pontas com H. A regra oficial (elo-ponte):
 Quando a unidade não casa (pontas com outro grupo, por exemplo), o comando recusa e aponta o caminho alternativo:
 `--por-aneis --conferencia CONF.json`. Nele, cada sistema de anéis (anéis fundidos contam como um só) é um fragmento,
 os átomos fora de anel vão para o sistema mais perto pelo grafo e k sistemas seguidos formam uma unidade. Ele só vale
-com uma conferência feita antes por `conferir-mapa-aneis`, num XYZ da mesma unidade em que o mapa oficial sai:
+com uma conferência feita antes por `conferir-mapa-aneis`, num XYZ da mesma unidade em que o mapa oficial sai e com
+pelo menos 3 unidades (com menos, não há uma unidade do meio, entre duas junções, e a conferência não testaria nada;
+ela é recusada e nada é gravado):
 
 - a conferência faz os dois mapas no mesmo XYZ e dá `concorda` só se k sistemas seguidos são exatamente as unidades
   oficiais e se o caminho por anéis, só com k e a assinatura (os elementos sem H de cada sistema da unidade), refaz
@@ -107,11 +109,30 @@ com uma conferência feita antes por `conferir-mapa-aneis`, num XYZ da mesma uni
   `discorda`: qual unidade fica com ele depende do sentido de leitura da cadeia;
 - `CONF.json` é gravado nos dois casos, com o resultado, o motivo, os átomos fora do lugar, a assinatura, o SHA-256 do
   XYZ e o `sha256_conferencia`; `discorda` sai com o código 4;
-- `mapa-fragmentos --por-aneis` só aceita uma conferência íntegra (o SHA-256 confere), que concordou e da mesma
+- `mapa-fragmentos --por-aneis` só aceita uma conferência sem alteração (o SHA-256 confere), que concordou e da mesma
   unidade (comparada pela forma canônica). O mapa oficial é tentado primeiro: se ele sai, o caminho por anéis não é
   usado. No caminho por anéis, o sentido de leitura é o que repete a assinatura nos grupos do meio; se os dois
   sentidos a repetem com mapas diferentes, ou nenhum, o comando recusa. O `MAPA.json` cita a conferência (nome,
-  SHA-256, SHA-256 do XYZ conferido) e o motivo de o mapa oficial não ter saído.
+  SHA-256, SHA-256 do XYZ conferido) e o motivo de o mapa oficial não ter saído. O SHA-256 detecta uma edição sem
+  querer, mas não prova quem gravou o arquivo: qualquer pessoa pode editar o JSON e recalcular o hash. O mapa nunca é
+  gravado em cima da conferência.
+
+Exemplo com uma molécula fictícia (tiofeno, pontas com metila):
+
+```text
+$ polycalc estudo conferir-mapa-aneis ref.xyz --unidade '[*:1]c1ccc([*:2])s1' --base 1 --saida conf.json
+Conferência: concorda (conf.json)
+3 unidades, 1 sistema de anéis por unidade; assinatura C4S1.
+$ polycalc estudo mapa-fragmentos metilas.xyz --unidade '[*:1]c1ccc([*:2])s1' --base 1 --saida mapa.json \
+    --por-aneis --conferencia conf.json
+Mapa: 4 unidades pelo caminho por sistemas de anéis em mapa.json (índices na base 1).
+O mapa oficial não saiu. A composição do XYZ não é n × unidade de referência + 2 H das pontas: … Usada a conferência conf.json.
+  unidade 1: 8 átomos
+  …
+```
+
+Quando a conferência dá `discorda`, a segunda linha é `Motivo: …` e termina com "O caminho por anéis não vale para
+esta unidade."
 
 Cadeias sem anel ou com anel pendurado fora do esqueleto não têm caminho por anéis. Os dois comandos só leem e
 gravam arquivos: não criam a pasta `--home` nem o banco.

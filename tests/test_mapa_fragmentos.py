@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ ETILENO = "[*:1]CC[*:2]"
 TIOFENO_24 = "[*:1]c1cc([*:2])cs1"  # mesma composição do TIOFENO, outro grafo
 FENILENO_METILENO = "[*:1]c1ccc(C[*:2])cc1"  # o CH2 fica a igual distância de dois anéis
 FENILENO_OXIETILENO = "[*:1]c1ccc(OCC[*:2])cc1"  # o último CH2 fica mais perto do anel seguinte
+FENILENO_OXIMETILENO = "[*:1]c1ccc(OC[*:2])cc1"  # o CH2 de cada junção fica mais perto do anel seguinte
 FENIL_PENDENTE = "[*:1]c1ccc([*:2])c(-c2ccccc2)c1"  # anel pendurado fora do esqueleto
 
 
@@ -243,11 +245,25 @@ def test_empate_resolvido_pelo_sentido_que_repete_a_assinatura(reverse: bool) ->
     """Dímero: só um sentido de leitura dá dois grupos C7 (no outro, o CH2 do meio vai para a ponta com a metila)."""
     text, truth = _oligo(FENILENO_METILENO, 2, reverse=reverse)
     geo = _geo(text)
-    found = F.confer(geo, F.unit_reference(FENILENO_METILENO))
-    assert found["resultado"] == F.AGREE and found["atomos_divergentes"] == [] and found["atomos_em_empate"] == 3
     by_rings = F.map_by_rings(geo, 1, ["C7"])
     assert _sets(by_rings.fragments) == {frozenset(t) for t in truth}
     assert 0 in by_rings.fragments[0] and by_rings.ties == 3
+
+
+@pytest.mark.parametrize("unit", [FENILENO_OXIMETILENO, FENILENO_METILENO, TIOFENO])
+@pytest.mark.parametrize("n", [1, 2])
+def test_conferencia_com_menos_de_tres_unidades_e_recusada(unit: str, n: int) -> None:
+    """Com 1 unidade não há junção; com 2, não há unidade do meio. Nos dois casos ela concordaria sem conferir nada
+    (a O–CH2 concorda no monômero e discorda no trímero; a com CH2 concorda no dímero e discorda no trímero)."""
+    text, _ = _oligo(unit, n)
+    with pytest.raises(F.FragmentError, match=f"tem {n} unidades?; a conferência pede pelo menos 3"):
+        F.confer(_geo(text), F.unit_reference(unit))
+
+
+def test_conferencia_discorda_quando_o_ch2_da_juncao_vai_para_a_unidade_seguinte() -> None:
+    text, _ = _oligo(FENILENO_OXIMETILENO, 3)
+    found = F.confer(_geo(text), F.unit_reference(FENILENO_OXIMETILENO))
+    assert found["resultado"] == F.DISAGREE and found["atomos_divergentes"]
 
 
 def test_duas_moleculas_no_caminho_por_aneis_sao_recusadas() -> None:
@@ -313,7 +329,7 @@ def test_cli_mapa_oficial_grava_regra_hashes_e_indices_na_base(tmp_path: Path, b
     assert "conferencia" not in doc
     stored = doc.pop("sha256_mapa")
     assert stored == F.digest(doc)
-    assert "3 unidades pela regra oficial" in capsys.readouterr().out
+    assert f"Mapa: 3 unidades pela regra oficial (elo-ponte) em {out}" in capsys.readouterr().out
 
 
 def test_cli_unidade_que_nao_casa_recusa_e_aponta_o_caminho_alternativo(tmp_path: Path,
@@ -350,7 +366,7 @@ def test_cli_conferencia_e_mapa_por_aneis(tmp_path: Path, capsys: pytest.Capture
     assert "pontes_cortadas" not in doc and doc["atomos_em_empate"] == 0
     stored_map = doc.pop("sha256_mapa")
     assert stored_map == F.digest(doc)
-    assert "caminho por sistemas de anéis" in capsys.readouterr().out
+    assert f"Mapa: 4 unidades pelo caminho por sistemas de anéis em {out}" in capsys.readouterr().out
 
 
 def test_cli_com_por_aneis_o_mapa_oficial_ainda_vem_primeiro(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -409,9 +425,10 @@ def test_cli_conferencia_alterada_ou_de_outra_unidade_e_recusada(tmp_path: Path,
     assert _cli(*run, "--unidade", TIOFENO) == 1
     assert "não é uma conferência" in capsys.readouterr().err
 
-    conf.write_text("{", encoding="utf-8")
-    assert _cli(*run, "--unidade", TIOFENO) == 1
-    assert "ilegível" in capsys.readouterr().err
+    for broken in ("{", "[" * 500_000, '{"comando": ' + "9" * 5000 + "}"):  # truncado, aninhado demais, inteiro enorme
+        conf.write_text(broken, encoding="utf-8")
+        assert _cli(*run, "--unidade", TIOFENO) == 1
+        assert "Conferência ilegível (conf.json): não é um JSON." in capsys.readouterr().err
     assert not out.exists()
 
 
@@ -452,6 +469,19 @@ def test_cli_conferencia_recusada_sem_mapa_oficial_nao_grava(tmp_path: Path, cap
     assert not conf.exists()
 
 
+def test_cli_conferencia_num_monomero_e_recusada_e_nao_grava(tmp_path: Path,
+                                                            capsys: pytest.CaptureFixture[str]) -> None:
+    text, _ = _oligo(FENILENO_OXIMETILENO, 1)
+    xyz = _write(tmp_path, "mono.xyz", text)
+    conf = tmp_path / "conf.json"
+    assert _cli("conferir-mapa-aneis", str(xyz), "--unidade", FENILENO_OXIMETILENO, "--base", "1",
+                "--saida", str(conf)) == 1
+    err = capsys.readouterr().err
+    assert "Este XYZ tem 1 unidade; a conferência pede pelo menos 3" in err
+    assert "de pelo menos 3 unidades" in err
+    assert not conf.exists()
+
+
 def test_cli_nao_sobrescreve_nem_grava_em_cima_da_entrada(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     text, _ = _oligo(TIOFENO, 3)
     xyz = _write(tmp_path, "o.xyz", text)
@@ -463,6 +493,35 @@ def test_cli_nao_sobrescreve_nem_grava_em_cima_da_entrada(tmp_path: Path, capsys
     assert _cli(*run, str(out), "--sobrescrever") == 0
     assert _cli(*run, str(xyz), "--sobrescrever") == 1
     assert xyz.read_text(encoding="utf-8") == text
+
+
+def test_cli_mapa_nao_grava_em_cima_da_conferencia(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conf = _conferencia(tmp_path)
+    saved = conf.read_bytes()
+    text, _ = _oligo(TIOFENO, 3, cap="C")
+    xyz = _write(tmp_path, "metilas.xyz", text)
+    os.link(conf, tmp_path / "elo.json")
+    targets = [conf, tmp_path / "elo.json"]
+    if (tmp_path / "CONF.JSON").exists():  # sistema de arquivos que não diferencia maiúsculas
+        targets.append(tmp_path / "CONF.JSON")
+    for target in targets:
+        capsys.readouterr()
+        assert _cli("mapa-fragmentos", str(xyz), "--unidade", TIOFENO, "--base", "1", "--saida", str(target),
+                    "--por-aneis", "--conferencia", str(conf), "--sobrescrever") == 1
+        assert "O mapa cairia em cima do arquivo de entrada" in capsys.readouterr().err
+        assert conf.read_bytes() == saved
+
+
+def test_cli_textos_no_singular_quando_e_um(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text, _ = _oligo(BITIOFENO, 1)
+    xyz = _write(tmp_path, "o.xyz", text)
+    out = tmp_path / "mapa.json"
+    assert _cli("mapa-fragmentos", str(xyz), "--unidade", BITIOFENO, "--base", "1", "--saida", str(out)) == 0
+    assert f"Mapa: 1 unidade pela regra oficial (elo-ponte) em {out}" in capsys.readouterr().out
+    _conferencia(tmp_path)
+    assert "3 unidades, 1 sistema de anéis por unidade; assinatura C4S1." in capsys.readouterr().out
+    _conferencia(tmp_path, BITIOFENO, "bi.json")
+    assert "3 unidades, 2 sistemas de anéis por unidade;" in capsys.readouterr().out
 
 
 def test_cli_unidade_invalida_e_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
