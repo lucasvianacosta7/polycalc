@@ -218,8 +218,9 @@ def test_remote_without_auto_fix_warns_and_the_researcher_can_resend(world):  # 
     history = c.get(f"/api/pipeline/{uid}/diagnosis").json()["corrections"]
     assert [h["what"] for h in history] == ["Etapa terminou sem resultado"] and history[0]["rules"] == ["no_result"]
     assert "falha do nó" not in retried[-1]["message"], "sem resultado não é falha do nó"
-    # Censor #68: o reenvio remoto diz quantas etapas rodam de novo e não manda rodar o run.sh à mão.
-    assert "Rodam de novo: 1 etapa(s)" in retried[-1]["message"] and "run.sh" not in retried[-1]["message"]
+    # Censor #68 (r2, D2): o reenvio remoto diz quantas etapas rodam de novo e não manda calcular nem rodar o run.sh.
+    assert "Rodam de novo: 1 etapa(s)" in retried[-1]["message"]
+    assert "Falta calcular" not in retried[-1]["message"] and "run.sh" not in retried[-1]["message"]
 
 
 
