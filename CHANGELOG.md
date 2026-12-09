@@ -11,6 +11,15 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (`--escolhida`) mudou, ou mais de uma sem ela. Mudou = |Δφ| circular acima do limiar, ou troca de sinal fora da
   faixa plana (+178° → −178° não conta). Limiar e faixa no pacote de padrões local (`torsion_patterns`), com padrões
   genéricos 30° e 5°. Oligômeros diferentes ou listas de torções diferentes são recusados.
+- **Escala de referência dos HOMO/LUMO experimentais** (pedido 1205): o CSV experimental aceita, por linha,
+  `escala_referencia` e `ref_vs_vacuo_eV` (opcionais; referência que não é número negativo é ignorada e listada no
+  relatório). Níveis de energia, Cálculo × experimento e Custo × precisão avisam, sem bloquear, quando juntam escalas
+  diferentes ou valores sem escala. Conversão opcional para uma escala-alvo do pacote de padrões
+  (`experimental_target_scale`), só de HOMO/LUMO absolutos e só de fontes com referência: `E_alvo = E_fonte +
+  (ref_alvo − ref_fonte)`; gap não muda. Sem escala-alvo, nada é convertido. Migração `0007` (duas colunas novas,
+  vazias nos valores já importados). A nota cita o polímero cuja média junta repetições de escalas diferentes e
+  diz como informar a escala. O CSV experimental passa a aceitar o sinal tipográfico de menos (−) nas colunas
+  numéricas.
 - **Scratch estimado antes do envio** (ORCA, só no envio pela tela): piso grosseiro, sem calibração, pelo número
   de funções de base (geometria inicial e tabela pública de bases, H–Kr) e pela tarefa (SCF, `Freq`, TD-DFT, com
   tripletos), conferido contra o espaço livre da pasta do pacote no cluster (`df -Pk`). Conta só as matrizes N×N:
