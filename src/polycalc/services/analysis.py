@@ -412,8 +412,10 @@ def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str
     return {"n_units": n_units, "variant": variant, "polymers": polymers,
             "labels": sorted({x["label"] for p in polymers for x in p["series"]}),
             "wavefunction_note": _wavefunction_note(chosen, (x["run_uid"] for p in polymers for x in p["series"])),
-            "scale_note": exp_data.scale_note([(p["polymer"], p["experimental"][q]) for p in polymers
-                                                   for q in ("homo", "lumo") if q in p["experimental"]]),
+            # Um item por polímero e nível: com duas variantes o mesmo valor experimental não conta duas vezes.
+            "scale_note": exp_data.scale_note(list({(p["polymer"], q): (p["polymer"], p["experimental"][q])
+                                                    for p in polymers for q in ("homo", "lumo")
+                                                    if q in p["experimental"]}.values())),
             "missing": _missing(records, present, expected, status, n_units=n_units, variant=variant)}
 
 

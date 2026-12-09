@@ -266,6 +266,14 @@ def test_scale_note_is_a_warning_callout(r4_screen):
                                    "none": [None, None, None]}
 
 
+def test_import_report_warns_on_refused_reference_alone(r4_screen):
+    """Venustas (#91 r1): referência recusada sozinha também deixa o relatório amarelo e diz como corrigir."""
+    refused, clean, old, unmatched = r4_screen["importReports"]
+    assert refused["cls"] == "callout warn" and "P1" in refused["text"] and "ref_vs_vacuo_eV" in refused["text"]
+    assert clean["cls"] == old["cls"] == "callout " and "Referência" not in clean["text"] + old["text"]
+    assert unmatched["cls"] == "callout warn" and "Referência" not in unmatched["text"]
+
+
 def test_r5_optical_gap_says_when_it_coincides_with_the_peak(r4_screen):
     """R5 (menor 1): "(não é o pico λmax)" só quando não é; quando a 1ª permitida é o pico, o texto diz que coincide."""
     assert r4_screen["coincide"].startswith("Gap óptico3,10 eV")

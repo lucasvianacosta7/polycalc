@@ -126,9 +126,14 @@ def _target_scale(raw) -> dict:
     label, ref = raw["escala_referencia"], raw["ref_vs_vacuo_eV"]
     if not isinstance(label, str) or not scale_label(label) or scale_label(label) != label.strip():
         raise PresetsError("'experimental_target_scale.escala_referencia' deve ser um texto curto (até 60 caracteres).")
-    if not isinstance(ref, (int, float)) or valid_ref(float(ref)) is None:  # True/False viram 1/0: nunca negativos
-        raise PresetsError("'experimental_target_scale.ref_vs_vacuo_eV' deve ser um número negativo (nível contra o vácuo).")
-    return {"label": label.strip(), "ref_eV": float(ref)}
+    try:  # True/False viram 1/0 (nunca negativos); inteiro enorme estoura o float
+        number = float(ref) if isinstance(ref, (int, float)) else None
+    except OverflowError:
+        number = None
+    ref_eV = valid_ref(number)
+    if ref_eV is None:
+        raise PresetsError("'experimental_target_scale.ref_vs_vacuo_eV' deve ser um número negativo em eV, acima de −1000 (nível contra o vácuo).")
+    return {"label": label.strip(), "ref_eV": ref_eV}
 
 
 def target_scale() -> dict | None:

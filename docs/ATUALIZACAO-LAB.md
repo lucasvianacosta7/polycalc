@@ -106,8 +106,9 @@ Sem esse arquivo, o PolyCalc abre normalmente com padrões neutros.
 HOMO e LUMO medidos por eletroquímica dependem do nível que cada fonte adotou para o par de referência contra o
 vácuo. No CSV experimental (importado na aba **Cálculo × experimento** da Análise), cada linha pode trazer duas colunas
 opcionais: `escala_referencia` (rótulo da escala da fonte) e `ref_vs_vacuo_eV` (nível do par de referência contra o
-vácuo adotado pela fonte, em eV, negativo). Uma referência que não é número negativo é ignorada e listada no relatório
-da importação.
+vácuo adotado pela fonte, em eV, negativo; o sinal pode ser hífen ou “−”). Uma referência que não é número
+negativo é ignorada e listada no relatório da importação. Só o nome inteiro da coluna conta: uma coluna de
+propriedade que cita a escala no nome (ex.: “HOMO (eV escala X)”) continua sendo a propriedade.
 
 Sem mais nada, nenhum valor é convertido: as telas de comparação só avisam quando juntam escalas diferentes ou
 valores sem escala. Para converter, o pacote de padrões pode ter uma escala-alvo:

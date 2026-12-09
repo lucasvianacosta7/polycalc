@@ -168,6 +168,15 @@ export function scaleNote(data) {
   return data && data.scale_note ? h("div", { class: "callout warn small", role: "note" }, data.scale_note) : null;
 }
 
+// Relatório da importação do CSV experimental: amarelo quando há nome sem unidade ou referência recusada (pedido 1205).
+export function importReport(out) {
+  const refused = out.scale_refused || [];
+  return h("div", { class: `callout ${out.unmatched.length || refused.length ? "warn" : ""}` },
+    `${out.n_values} valores importados de ${out.n_polymers} polímeros (${out.keys.join(", ")}).`,
+    out.unmatched.length ? h("div", {}, "Nomes sem unidade correspondente no projeto: ", h("strong", {}, out.unmatched.join(", ")), ". Use o mapa de nomes e importe de novo.") : null,
+    refused.length ? h("div", {}, "Referência contra o vácuo ignorada (precisa ser um número negativo em eV, como -1,5) em: ", h("strong", {}, refused.join(", ")), ". Esses valores não serão convertidos; corrija a coluna ref_vs_vacuo_eV e importe de novo.") : null);
+}
+
 export function calculatedLine({ n, formula = null, variant = null, ends = null, prm = null, specPrm = null, methods = [] }) {
   const parts = [formula ? `${formula} (${units(n)})` : units(n), VARIANT_TEXT[variant], ENDS_TEXT[ends]];
   const lv = phaseOf(prm), sp = phaseOf(specPrm);
@@ -604,10 +613,7 @@ export async function tabAnalysis(project, body) {
       send.disabled = true;
       try {
         const out = await api.post(`${base}/experimental/import-csv`, { content: await file.files[0].text(), filename: file.files[0].name, name_map: nameMap });
-        mount(report, h("div", { class: `callout ${out.unmatched.length ? "warn" : ""}` },
-          `${out.n_values} valores importados de ${out.n_polymers} polímeros (${out.keys.join(", ")}).`,
-          out.unmatched.length ? h("div", {}, "Nomes sem unidade correspondente no projeto: ", h("strong", {}, out.unmatched.join(", ")), ". Use o mapa de nomes e importe de novo.") : null,
-          out.scale_refused && out.scale_refused.length ? h("div", {}, "Referência contra o vácuo ignorada (não é um número negativo) em: ", h("strong", {}, out.scale_refused.join(", ")), ". Esses valores não serão convertidos.") : null));
+        mount(report, importReport(out));
         Object.assign(ov, await api.get(`${base}/analysis/overview`));
         memo.clear();  // os níveis trazem o experimental: não reaproveitar a leitura antiga
         if (!out.unmatched.length) draw();
@@ -615,7 +621,7 @@ export async function tabAnalysis(project, body) {
     } }, "Importar tabela");
     return h("details", { class: "advanced", open: !ov.experimental_keys.length },
       h("summary", {}, "Importar dados experimentais (CSV)"),
-      h("p", { class: "small muted" }, "Uma linha por medida, com uma coluna de polímero e colunas como E HOMO (eV), E LUMO (eV), Eg (eV), λmax (nm). Vírgula decimal é aceita; várias linhas do mesmo polímero são repetições (média e desvio). Opcional: escala_referencia (ex.: Fc/Fc+) e ref_vs_vacuo_eV (nível do par de referência contra o vácuo adotado pela fonte, negativo) em cada linha."),
+      h("p", { class: "small muted" }, "Uma linha por medida, com uma coluna de polímero e colunas como E HOMO (eV), E LUMO (eV), Eg (eV), λmax (nm). Vírgula decimal é aceita; várias linhas do mesmo polímero são repetições (média e desvio). Opcional, em cada linha: escala_referencia (rótulo livre da escala da fonte, ex.: Fc/Fc+) e ref_vs_vacuo_eV (nível do par de referência contra o vácuo adotado pela fonte, em eV, negativo)."),
       h("div", { class: "field" }, h("label", { for: "an-exp-file" }, "Arquivo"), file),
       h("div", { class: "field" }, h("label", { for: "an-exp-map" }, "Mapa de nomes ", h("span", { class: "hint" }, "(opcional)")), map),
       send, report);

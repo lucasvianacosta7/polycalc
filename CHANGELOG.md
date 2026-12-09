@@ -12,7 +12,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   diferentes ou valores sem escala. Conversão opcional para uma escala-alvo do pacote de padrões
   (`experimental_target_scale`), só de HOMO/LUMO absolutos e só de fontes com referência: `E_alvo = E_fonte +
   (ref_alvo − ref_fonte)`; gap não muda. Sem escala-alvo, nada é convertido. Migração `0007` (duas colunas novas,
-  vazias nos valores já importados).
+  vazias nos valores já importados). A nota cita o polímero cuja média junta repetições de escalas diferentes e
+  diz como informar a escala. O CSV experimental passa a aceitar o sinal tipográfico de menos (−) nas colunas
+  numéricas.
 - **Troca de ramo na varredura torsional** (pedido 0820, parte B): a leitura do `xtbscan.log` mede, em cada ponto,
   as outras torções do esqueleto e compara com a partida (`dimero.xyz`); troca de sinal fora da faixa plana, ou
   variação acima de um limite configurável (padrão desligado), conta como troca de ramo e gera aviso com os pontos.
