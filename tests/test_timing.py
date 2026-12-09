@@ -48,6 +48,30 @@ def test_u2_tddft_block_makes_the_task_tddft():
     assert classify_keywords(["! CAM-B3LYP def2-TZVP"], has_tddft_block=True)[2] == "tddft"
 
 
+def test_xtb_walltime_is_read_and_forged_text_neither_hangs_nor_crashes(tmp_path):
+    """Censor, #77 r1: o tempo do xtb na importação tem a mesma leitura linear do portão (saídas sintéticas)."""
+    import time
+
+    from polycalc.parsers.timing import extract_timing
+
+    def timing(body: str) -> dict:
+        out = tmp_path / "x.out"
+        out.write_text("      xtb version 0.0.0 (ficticio)\n" + body, encoding="utf-8")
+        result = extract_timing(out)
+        assert result is not None
+        return result
+
+    wall = " total:\n * wall-time:     0 d,  1 h,  2 min,  3.400 sec\n"
+    assert timing(wall)["walltime_s"] == pytest.approx(3723.4)
+    assert timing(wall.replace("\n", "\r\n\n", 1))["walltime_s"] == pytest.approx(3723.4)
+    for bad in ("9" * 5000 + " d", "0 d,  0 h,  0 min,  1.2.3 sec"):
+        assert timing(" total:\n * wall-time: " + bad + ",  0 h,  0 min,  1 sec\n")["walltime_s"] is None
+    start = time.perf_counter()
+    assert timing("\n" * 200_000)["walltime_s"] is None
+    assert timing(" total:" + "\n" * 200_000 + "x")["walltime_s"] is None
+    assert time.perf_counter() - start < 1.0
+
+
 # ---------------------------------------------------------------- ajuste e estimativa
 
 
