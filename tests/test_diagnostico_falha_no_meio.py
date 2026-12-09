@@ -118,6 +118,48 @@ def test_stage_that_ends_well_leaves_no_notice(tmp_path):
     assert not (stage / inputs.STEP_FAILED_LOG).exists()
 
 
+FAKE_MD = r"""#!/usr/bin/env bash
+# xtb de mentira para a dinâmica: grava um quadro da trajetória e cai no meio, sem assinatura conhecida
+echo "1" > xtb.trj
+echo "passo 10 da dinamica ficticia"
+echo "erro ficticio: dinamica interrompida" >&2
+exit 1
+"""
+
+
+@requires_bash
+def test_program_cut_in_the_middle_of_a_growing_result_is_not_called_a_later_step(tmp_path):
+    """md (e scan) gravam o resultado aos poucos: a queda do próprio programa também cai na regra, e o texto não pode
+    dizer que o programa terminou nem que um passo seguinte falhou."""
+    cfg = config("xtb", "md", md="xtb")
+    root = tmp_path / "pkg"
+    for folder in ("00_ff", "01_xtb", inputs.STAGE_DIRS["md"]):
+        (root / MOL / folder).mkdir(parents=True)
+    (root / MOL / "00_ff" / "geom.xyz").write_text(XYZ)
+    (root / MOL / "01_xtb" / "xtbopt.xyz").write_text(XYZ)
+    for folder in ("00_ff", "01_xtb"):
+        (root / MOL / folder / ".polycalc_status").write_text("completed\n")
+    (root / "run.sh").write_text(inputs.run_script("PIPE-FICT", "0", "agora", cfg, [MOL], {MOL: 0}))
+    fake = tmp_path / "xtb"
+    fake.write_text(FAKE_MD)
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    env = {k: v for k, v in os.environ.items() if k != "POLYCALC_SCRATCH"}
+    run = subprocess.run(["bash", str(root / "run.sh")], capture_output=True, text=True, check=False,
+                         env={**env, "XTB": str(fake)})
+    stage = root / MOL / inputs.STAGE_DIRS["md"]
+    out = run.stdout + run.stderr
+    assert (stage / ".polycalc_status").read_text().strip() == "failed", out
+    assert (stage / inputs.STEP_FAILED_LOG).read_text().startswith(
+        "POLYCALC_STEP_FAILED: a etapa saiu com erro (código 1) depois de gravar xtb.trj.\n"), out
+    d = only(D.diagnose(root, cfg))
+    assert (d.rule, d.stage, d.auto) == ("step_failed", "md", False)
+    assert d.evidence == "erro ficticio: dinamica interrompida"
+    assert d.data == {"code": 1, "skipped": []}
+    assert "interrompido no meio" in d.explanation
+    text = (d.title + d.explanation + d.fix).lower()
+    assert "programa principal" not in text and "terminou e gravou" not in text and "foram puladas" not in text
+
+
 def _header() -> str:
     return inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora")
 
