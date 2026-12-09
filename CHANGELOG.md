@@ -9,7 +9,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Alerta que depende de um conjunto de comparação**: o alerta de ligação intra-anel contra o vizinho da série guarda
   os itens comparados e a série em vigor (`set_labels` nos metadados do cálculo, `itens_comparados` no alerta); quando
   a série muda (N novo ou cálculo refeito, por qualquer importação), o alerta é marcado `recalcular` e o cálculo recebe
-  um aviso. Nada é apagado.
+  um aviso. Nada é apagado. O conjunto vigiado são todos os cálculos do mesmo molde de unidade no módulo: um cálculo de
+  outro protocolo ou de outra terminação do mesmo molde também marca o alerta (a mais, nunca a menos).
 - **Reotimização deslocada, andou?**: o portão do xTB mede o RMSD (depois do alinhamento) entre a partida deslocada
   (`hess/xtbhess.xyz`) e o fim (`hess2/xtbopt.xyz`), e entre a geometria de antes e o fim, e avisa quando a
   otimização praticamente não andou ou voltou para a de antes (`displaced_rmsd_min_A`, padrão 0,01 Å; 0 desliga).

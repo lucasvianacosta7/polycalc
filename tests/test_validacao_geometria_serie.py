@@ -557,6 +557,41 @@ def test_set_label_marks_a_plain_completed_run(tmp_path: Path):
         assert first.status == "completed_with_warnings" and first.run_metadata[set_labels.KEY][0]["recalcular"]
 
 
+def test_set_label_ignores_other_templates_and_compares_the_set_not_the_items(tmp_path: Path):
+    """Outro molde no mesmo módulo não mexe no rótulo; o que vale é o conjunto em vigor, não só os itens comparados."""
+    from sqlalchemy import select
+
+    from polycalc.services import set_labels
+
+    db, settings, imported, _ = _imported_series_with_bond_alert(tmp_path)
+    with db.session() as s:
+        runs = {r.oligomer.n_units: r for r in s.scalars(
+            select(CalculationRun).where(CalculationRun.uid.in_(imported["imported"])))}
+        first = runs[1]
+        template_id = first.oligomer.template_id
+        # Rótulo comparado só com o N=1, num conjunto em vigor com N=1 e N=2: itens e conjunto diferem.
+        entry = set_labels.attach(s, first, "rótulo sintético", [first.uid])
+        assert entry["itens"] == [first.uid] and entry["conjunto"] == sorted(r.uid for r in runs.values())
+        assert set_labels.refresh(s, template_id, "xtb") == [], "o conjunto não mudou: nada a marcar"
+
+        # Um cálculo xtb de outro molde (outra unidade, outra série) não muda o conjunto deste.
+        project = first.oligomer.template.monomer.project
+        other = S.create_monomer(s, project, name="OutraUnidade", smiles="[*:1]c1ccc([*:2])o1", variant="full")
+        s.flush()
+        other_oligomer = S.generate_oligomers(s, other.templates[0], [1])[0]
+        C.store_parse_result(s, settings, other_oligomer, _xtb_result(), file_roles={}, parameters={},
+                             software={"name": "xtb"}, source_dir=None, copy_files=False, job_uid=None)
+        assert other_oligomer.template_id != template_id
+        assert set_labels.refresh(s, template_id, "xtb") == []
+        assert first.run_metadata[set_labels.KEY][0]["recalcular"] is False
+
+        # Conjunto que mudou: refresh devolve o cálculo marcado agora (e só uma vez).
+        first.run_metadata = {**first.run_metadata,
+                              set_labels.KEY: [{**first.run_metadata[set_labels.KEY][0], "conjunto": [first.uid]}]}
+        assert set_labels.refresh(s, template_id, "xtb") == [first.uid]
+        assert set_labels.refresh(s, template_id, "xtb") == []
+
+
 def test_dataset_analysis_and_cli_flag_series_consistency_outliers(tmp_path: Path, capsys):
     home = tmp_path / "home"
     settings = load_settings(home)

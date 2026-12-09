@@ -2,7 +2,9 @@
 
 Um rótulo que depende de outros cálculos (ex.: "a ligação varia demais em relação ao vizinho da série") só vale para
 o conjunto contra o qual foi calculado. Cada rótulo guarda os itens usados na comparação e o conjunto em vigor naquele
-momento: os cálculos não substituídos e sem falha do mesmo módulo e da mesma série (mesmo molde de unidade). Quando
+momento: todos os cálculos não substituídos e sem falha do mesmo molde de unidade no mesmo módulo. Esse conjunto é mais
+largo que a série comparada (entra também outro protocolo ou outra terminação do mesmo molde): o erro é para o lado
+seguro, um cálculo desses marca o rótulo para recálculo sem precisar. Quando
 esse conjunto muda (entra um tamanho novo, um cálculo é refeito e substitui o antigo), o rótulo é marcado para
 recálculo e o cálculo recebe um aviso. Nada é apagado: o rótulo antigo fica, marcado.
 """
