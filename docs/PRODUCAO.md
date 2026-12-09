@@ -179,7 +179,7 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
 
 - identidade: polímero, variante, N, InChIKey, SHA-256 do CSV (se informado em `config.provenance.csv_sha256`) e do
   XYZ de entrada;
-- cálculo: comando ou input, carga e multiplicidade;
+- cálculo: programa e versão (`programa`, `versao_programa`), comando ou input, carga e multiplicidade;
 - execução: máquina, sistema operacional, biblioteca numérica, processos simultâneos, threads por processo, núcleos,
   memória e tempo de parede;
 - resultado: portão, falhas, gradiente, ciclos, tentativas, raízes e raiz mais alta.
@@ -191,6 +191,16 @@ etapa (processos e threads; nas etapas que o `run.sh` lança sem `mpirun`, 1 pro
 cálculo guarda o mesmo em `execution`, com a fonte de cada campo; campo sem fonte fica vazio. Processos × threads por
 processo dá os núcleos usados; a coluna `nucleos` é o que a etapa pediu. Processos e threads tirados dos parâmetros
 são os da etapa no momento da importação: se a configuração mudou depois de rodar, valem os novos.
+
+A versão do programa sai da saída da etapa, lida como o parser da etapa a lê (xTB, sTDA, DFTB+, ORCA); a geometria de
+partida (`00_ff`) leva a versão do PolyCalc que gerou o pacote. Saída que não imprime a versão deixa a coluna vazia.
+A versão passa por limpeza antes de ir ao banco, à tela e ao terminal: sem caracteres de controle e com até 200
+caracteres.
+
+Aviso de versões diferentes: vale para os cálculos em vigor do estudo (os que não foram substituídos nem falharam), de
+qualquer pipeline ou importação. Quando o mesmo programa aparece neles em mais de uma versão, o cálculo novo recebe um
+aviso com as versões. A importação do pipeline também lista uma linha por programa, nos avisos do pipeline e em
+`avisos_versao` (CLI). Compare valores só entre cálculos da mesma versão.
 
 Energias do ORCA: `final_energy_Eh` é a `FINAL SINGLE POINT ENERGY`, que inclui as correções somadas depois do SCF
 (dispersão, gCP e, em alguns métodos 3c, como HF-3c e B97-3c, a correção SRB); num TD-DFT ela pode incluir
