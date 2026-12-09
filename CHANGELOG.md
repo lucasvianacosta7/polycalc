@@ -6,6 +6,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Scratch estimado antes do envio** (ORCA): pelo número de funções de base (geometria inicial e tabela pública
+  de bases, H–Kr) e pela tarefa (SCF, `Freq`, TD-DFT), conferido contra o espaço livre da pasta do pacote no cluster
+  (`df -Pk`). Pouco espaço bloqueia o envio; com `POLYCALC_SCRATCH`, o `run.sh` confere o disco do nó e, sem espaço,
+  roda o ORCA na pasta da etapa. Fator de ajuste `fator_scratch` no `checagem_envio.json` local.
 - **Registro da análise de estabilidade do SCF** (ORCA, `STABPerform`): menor autovalor de cada análise (com
   sinal) e veredito; quando o ORCA reinicia o SCF, também o menor autovalor da 1ª análise, a energia antes e depois do
   reinício, ⟨S²⟩ e o tipo final da função de onda, nos metadados do cálculo, no `gate_*.json` e em colunas novas do

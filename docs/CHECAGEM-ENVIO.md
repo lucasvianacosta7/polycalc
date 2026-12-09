@@ -1,6 +1,6 @@
 # Checagem de memória e de nó antes do envio
 
-Antes de copiar um pacote para o cluster (`sbatch`/`qsub` ou `nohup`), o PolyCalc confere três coisas e **bloqueia o
+Antes de copiar um pacote para o cluster (`sbatch`/`qsub` ou `nohup`), o PolyCalc confere quatro coisas e **bloqueia o
 envio** se alguma falhar. A mesma checagem existe na linha de comando para inputs e scripts feitos à mão.
 
 1. **Memória pedida × RAM do nó.** Para cada input do ORCA: `total = nprocs × (%maxcore + folga por processo)`.
@@ -15,6 +15,15 @@ envio** se alguma falhar. A mesma checagem existe na linha de comando para input
    `scontrol show node` (Slurm), ou `free` (máquina avulsa). Nó down, offline, drenado, sem resposta ou em estado
    desconhecido é recusado (na dúvida, não envia), assim como nó da lista de exclusão local e nó com menos núcleos
    que o pedido.
+4. **Scratch × espaço livre.** O ORCA grava temporários em disco. O PolyCalc estima quanto, em ordem de grandeza,
+   pelo tamanho da base: o número de funções de base N vem da geometria inicial do oligômero e de uma tabela pública
+   (Basis Set Exchange, harmônicas esféricas, como o ORCA usa). Uma matriz N × N ocupa 8·N² bytes; o SCF conta 10
+   matrizes, as frequências analíticas (`Freq`) mais 3 por coordenada nuclear (9 por átomo) e o TD-DFT mais 10 por
+   raiz. No envio pela tela, roda `df -Pk` na pasta do pacote no cluster: espaço livre menor que a estimativa
+   bloqueia; menor que o dobro dela é aviso. Se o perfil define `POLYCALC_SCRATCH` (temporários no disco local do nó),
+   a pasta do pacote só gera aviso e o `run.sh` confere o disco do nó na hora: sem espaço, o ORCA roda na pasta da
+   etapa e o motivo fica em `polycalc_scratch.log`. Métodos com base embutida (os "-3c") e elementos depois do Kr
+   ficam sem estimativa, com aviso.
 
 No envio pela tela, o PolyCalc roda o comando de estado dos nós no cluster e exige **pelo menos um nó apto**. O
 escalonador ainda escolhe o nó; para fixar um nó, use a linha de comando com `--no` e ajuste o seu script. Se o
@@ -25,8 +34,11 @@ cluster não deixar ler o estado dos nós, vale só a coerência input × fila, 
 `$POLYCALC_HOME/checagem_envio.json` (opcional; arquivo malformado bloqueia o envio):
 
 ```json
-{"limite_ram": 0.75, "folga_mb_por_processo": 0, "nos_excluidos": ["nome-do-no", "prefixo*"]}
+{"limite_ram": 0.75, "folga_mb_por_processo": 0, "nos_excluidos": ["nome-do-no", "prefixo*"], "fator_scratch": 1}
 ```
+
+`fator_scratch` multiplica a estimativa do scratch (padrão 1); ajuste comparando com o disco que os seus cálculos
+usaram de fato.
 
 Nomes aceitam `*` e `?` e valem também para o nome curto (sem domínio).
 

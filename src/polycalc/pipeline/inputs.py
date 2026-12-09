@@ -636,7 +636,7 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         *(["rm -f .polycalc_freq_gate polycalc_freq.log"] if stage == "dft" else []),
         *reuse,
         start,
-        'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
+        'if [ -n "${POLYCALC_SCRATCH:-}" ] && scratch_fits "$POLYCALC_SCRATCH"; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
         '  rm -rf "$w"; mkdir -p "$w"',
         f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
@@ -686,6 +686,20 @@ DFTBPLUS="${{DFTBPLUS:-dftb+}}"
 ORCA="${{ORCA:-orca}}"   # o ORCA paralelo exige o caminho absoluto do executável
 ROOT="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
 echo "running" > "$ROOT/.polycalc_status"
+
+scratch_fits() {{   # $1 = disco do nó; compara o espaço livre com a estimativa (MB) gravada no envio ao lado do .inp
+  local need free
+  need="$( {{ tr -dc 0-9 < .polycalc_scratch_mb; }} 2>/dev/null | head -c 12)"
+  [ -n "$need" ] || return 0   # sem estimativa (base sem tabela, pacote antigo): usa o disco do nó como antes
+  free="$(df -Pk "$1" 2>/dev/null | awk 'NR > 1 {{ a = $4 }} END {{ print a + 0 }}')"
+  [ "${{free:-0}}" -gt 0 ] || return 0   # df ilegível: não decide pelo disco
+  if [ "$free" -lt "$((need * 1024))" ]; then
+    echo "scratch: $((free / 1024)) MB livres em $1, menos que os $need MB estimados; o ORCA roda na pasta da etapa" \
+      | tee polycalc_scratch.log >&2
+    return 1
+  fi
+  rm -f polycalc_scratch.log
+}}
 
 freq_gate() {{   # $1 = saída com as frequências, $2 = formato (g98 | orca), $3 = tolerância em cm-1, $4 = máximo aceito
   local src="$1" fmt="$2" tol="$3" maxn="$4" b=0 n=0 v=""
