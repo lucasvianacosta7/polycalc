@@ -6,6 +6,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Comparação entre padrões conformacionais** (pedido 2012, item 1b): `polycalc estudo tabela-torcoes --comparar`
+  compara cada XYZ com o 1º, torção do esqueleto por torção, e avisa (código 4) quando outra torção além da escolhida
+  (`--escolhida`) mudou, ou mais de uma sem ela. Mudou = |Δφ| circular acima do limiar, ou troca de sinal fora da
+  faixa plana (+178° → −178° não conta). Limiar e faixa no pacote de padrões local (`torsion_patterns`), com padrões
+  genéricos 30° e 5°. Oligômeros diferentes ou listas de torções diferentes são recusados.
 - **Scratch estimado antes do envio** (ORCA, só no envio pela tela): piso grosseiro, sem calibração, pelo número
   de funções de base (geometria inicial e tabela pública de bases, H–Kr) e pela tarefa (SCF, `Freq`, TD-DFT, com
   tripletos), conferido contra o espaço livre da pasta do pacote no cluster (`df -Pk`). Conta só as matrizes N×N:
