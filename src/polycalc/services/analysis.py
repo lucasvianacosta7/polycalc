@@ -91,6 +91,8 @@ def strongest_state(states):
 def short_label(module: str, signature: str | None, geometry: str | None) -> str:
     signature = signature or ""
     suffix = f" · {geometry}" if geometry else ""
+    pattern = re.search(r" \| padrão: (anti|syn)\Z", signature)  # pacote com os dois padrões: séries separadas
+    suffix += f" · {pattern.group(1)}" if pattern else ""
     if module == "xtb":
         gfn = re.search(r"--gfn\s*(\d)", signature)
         if re.search(r"--gxtb(?:\s|$)", signature):

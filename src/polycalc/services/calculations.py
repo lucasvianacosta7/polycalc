@@ -42,6 +42,14 @@ def _xtb_flags(program_call: str | None) -> str:
 
 
 def protocol_signature(module: str, software: dict, metadata: dict, parameters: dict) -> str:
+    """Assinatura do protocolo; o padrão conformacional de um pacote com os dois (``conformer_pattern``) entra nela,
+    para o cálculo anti e o syn do mesmo oligômero não se substituírem."""
+    sig = _signature(module, software, metadata, parameters)
+    pattern = (parameters or {}).get("conformer_pattern")
+    return f"{sig} | padrão: {pattern}" if pattern else sig
+
+
+def _signature(module: str, software: dict, metadata: dict, parameters: dict) -> str:
     if module == "xtb":
         sig = f"xtb {metadata.get('xtb_version', '?')} | opt: {_xtb_flags(metadata.get('program_call'))}"
         if metadata.get("props_program_call"):
