@@ -1848,6 +1848,8 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "conectividade_ok": checks.get("connectivity_preserved"),
                 "padrao_conformacional": CP.pattern_label(mol_dir, config), "diedros_partida": start_torsions,
                 "diedros_finais": _final_torsions(root, folder, sid, start, start_torsions),
+                # o próprio arquivo declara a base dos átomos: lido na base 0, cada diedro sairia errado
+                "base_indices_diedros": 1 if start_torsions else None,
             })
     out = root / "manifesto_calculos.csv"
     keys = list(rows[0]) if rows else ["polimero"]

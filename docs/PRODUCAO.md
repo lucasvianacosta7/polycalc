@@ -240,7 +240,8 @@ A importação grava `manifesto_calculos.csv` no pacote, com uma linha por olig�
   pedido na construção por unidades), `diedros_partida` (todas as torções entre anéis do esqueleto em
   `00_ff/geom.xyz`, com sinal) e `diedros_finais` (as mesmas quatro posições depois da otimização da etapa: a própria
   `00_ff/geom.xyz` na pré-otimização, a geometria otimizada no xTB e no DFT, vazio nas outras). Formato `a-b-c-d:φ`,
-  átomos na base 1, φ em graus com sinal e duas casas, separados por `;`.
+  átomos na base 1, φ em graus com sinal e duas casas, separados por `;`. A coluna `base_indices_diedros` declara
+  essa base (1) em toda linha com torções, para quem lê só o arquivo.
 
 O `run.sh` grava a máquina (`.polycalc_host`), o sistema (`.polycalc_os`) e o tempo de parede de cada etapa. Os
 metadados de execução vêm primeiro do cabeçalho da saída do programa (o xTB imprime a máquina e as threads; o ORCA, a

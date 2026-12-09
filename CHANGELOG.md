@@ -12,7 +12,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   protocolo (anti e syn não se substituem) e no rótulo das séries. Só N = 1 é recusado; um padrão sem nenhuma
   geometria de partida trava o pacote antes de gravar arquivos. O manifesto ganha `padrao_conformacional` e
   `diedros_partida`, e `diedros_finais` passa a trazer todas as torções entre anéis do esqueleto, com sinal e átomos
-  (base 1), depois de cada otimização (pré-otimização, xTB e DFT); antes era só o ângulo das junções na
+  (base 1, declarada na coluna `base_indices_diedros`), depois de cada otimização (pré-otimização, xTB e DFT); antes era só o ângulo das junções na
   pré-otimização. No plano de trabalho, a célula fica com o padrão menos adiantado.
 - **Andamento do TD-DFT** (pedido 2012, item 2): `polycalc estudo andamento-tddft SAIDA.out` lê o Davidson do ORCA 6
   (TDA, RPA e os dois blocos com tripletos), terminado ou em andamento, e diz se convergiu, não convergiu, foi

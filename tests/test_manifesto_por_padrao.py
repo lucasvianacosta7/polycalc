@@ -210,9 +210,10 @@ def test_pacote_com_os_dois_padroes_tem_pasta_calculo_e_linha_por_padrao(lab):
     for r in rows:
         if r["n"] == "1":
             assert r["diedros_partida"] == ""   # uma unidade: nenhuma torção entre anéis
+            assert r["base_indices_diedros"] == ""
             continue
         parts = r["diedros_partida"].split(";")
-        assert len(parts) == int(r["n"]) - 1
+        assert len(parts) == int(r["n"]) - 1 and r["base_indices_diedros"] == "1"
         assert all(p.split(":")[1][0] in "+-" or p.split(":")[1] == "0.00" for p in parts)   # 0 sem sinal
         quadrants = {"anti" if abs(float(p.split(":")[1])) > 90 else "syn" for p in parts}
         assert quadrants == {r["padrao_conformacional"]}
