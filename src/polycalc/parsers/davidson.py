@@ -45,6 +45,9 @@ _HEADER_KEYS = {"Number of roots to be determined": "nroots", "Maximum size of t
                 "Maximum number of iterations": "maxiter", "Convergence tolerance for the residual": "tol_residual",
                 "Convergence tolerance for the energies": "tol_energy"}
 RESIDUAL_WINDOW = 4   # últimas iterações usadas na queda do resíduo
+# Acima disso a extrapolação não tem base (resíduo quase parado, tolerância absurda): vira "sem estimativa" e nenhum
+# laço passa daqui, nem com um Maximum number of iterations enorme no arquivo.
+MAX_STEPS = 10_000
 
 
 @dataclass
@@ -166,9 +169,21 @@ def _count_vectors(block: Block) -> None:
         prev = it
 
 
+def _ls_slope(points: list[tuple[int, float]]) -> float | None:
+    """Inclinação de mínimos quadrados de ``(k, log10 v)``; ``None`` com menos de 2 iterações distintas."""
+    if len(points) < 2:
+        return None
+    mean_k = sum(k for k, _ in points) / len(points)
+    mean_y = sum(y for _, y in points) / len(points)
+    den = sum((k - mean_k) ** 2 for k, _ in points)
+    return sum((k - mean_k) * (y - mean_y) for k, y in points) / den if den > 0 else None
+
+
 def _steps_to(values: list[tuple[int, float]], tol: float | None) -> tuple[int | None, int | None]:
-    """Iterações até ``tol`` pela queda do log10 nas últimas iterações: (mínimo, máximo); ``None`` sem como saber
-    (menos de 2 valores, ou sem queda para o máximo)."""
+    """Iterações até ``tol`` pela queda do log10 nas últimas iterações: (mínimo, máximo). O mínimo vem da maior queda
+    entre duas iterações seguidas; o máximo, da menor queda ou da tendência (mínimos quadrados) da janela, a mais lenta,
+    então uma subida isolada não o apaga. ``None`` sem como saber: menos de 2 valores, sem queda, tendência que não cai
+    (máximo) ou mais de ``MAX_STEPS`` iterações."""
     if tol is None or tol <= 0 or not values:
         return None, None
     last = values[-1][1]
@@ -182,7 +197,13 @@ def _steps_to(values: list[tuple[int, float]], tol: float | None) -> tuple[int |
         return None, None
     gap = math.log10(tol) - math.log10(last)   # negativo
     fastest = math.ceil(gap / min(falling) - 1e-9)
-    slowest = math.ceil(gap / max(slopes) - 1e-9) if max(slopes) < 0 else None
+    trend = _ls_slope([(k, math.log10(v)) for k, v in window if v > 0])
+    # Máximo: a queda mais lenta entre as que caem ou a tendência, a mais lenta das duas; sem tendência de queda, None.
+    slowest = (math.ceil(gap / max(max(falling), trend) - 1e-9) if trend is not None and trend < 0 else None)
+    if fastest > MAX_STEPS:
+        return None, None
+    if slowest is not None:
+        slowest = max(slowest, fastest) if slowest <= MAX_STEPS else None
     return fastest, slowest
 
 
@@ -209,7 +230,7 @@ def estimate(block: Block) -> dict:
     out: dict = {"iteracoes_lidas": len(done), "iteracao_em_curso": bool(block.iterations and
                                                                          not block.iterations[-1].complete),
                  "tempo_informado_s": round(elapsed, 1), "custo_por_vetor_s": None, "faltam_iteracoes": None,
-                 "faltam_s": None, "reconstrucoes_previstas": None, "limite_de_iteracoes": False}
+                 "faltam_s": None, "reconstrucoes_previstas": None, "limite_de_iteracoes": False, "sem_teto": False}
     if block.done or block.converged_by or block.failed or not done:
         return out
     nroots = block.header.get("nroots")
@@ -233,22 +254,28 @@ def estimate(block: Block) -> dict:
     n_min = min(mins) if mins else None
     n_max = max(maxs) if len(maxs) == len(mins) and maxs else None
     maxiter = block.header.get("maxiter")
-    if maxiter is not None:
+    if maxiter is not None and n_min is not None:   # o ORCA para no limite: corta a faixa quando ela passa dele
         cap = max(0, maxiter - (last.k + 1))
-        if n_max is None or n_max > cap:
-            n_max = cap
+        if n_min >= cap:
+            n_min = n_max = cap
             out["limite_de_iteracoes"] = True
-        if n_min is not None and n_min > cap:
-            n_min = cap
-    if n_min is None or n_max is None or not nroots or last.size is None:
+        elif (n_max is None and cap <= MAX_STEPS) or (n_max is not None and n_max > cap):
+            n_max = cap   # sem tendência de queda, o limite é o teto
+            out["limite_de_iteracoes"] = True
+    if n_min is None or not nroots or last.size is None:
         out["faltam_iteracoes"] = [n_min, n_max]
         return out
     if out["iteracao_em_curso"]:   # a iteração cortada no meio ainda vai rodar
         n_min = max(n_min, 1)
+    maxdim = block.header.get("maxdim")
+    v_min, _ = _future_vectors(n_min, last.size, last.rebuilt_after, nroots, maxdim)
+    t_min = round(v_min * low_cost, 1)
+    if n_max is None:   # sem tendência de queda: só o piso; o máximo não dá para estimar
+        out.update({"faltam_iteracoes": [n_min, None], "faltam_s": [t_min, None], "sem_teto": True})
+        return out
     n_max = max(n_max, n_min)
-    v_min, _ = _future_vectors(n_min, last.size, last.rebuilt_after, nroots, block.header.get("maxdim"))
-    v_max, rebuilds = _future_vectors(n_max, last.size, last.rebuilt_after, nroots, block.header.get("maxdim"))
-    out.update({"faltam_iteracoes": [n_min, n_max], "faltam_s": [round(v_min * low_cost, 1), round(v_max * high_cost, 1)],
+    v_max, rebuilds = _future_vectors(n_max, last.size, last.rebuilt_after, nroots, maxdim)
+    out.update({"faltam_iteracoes": [n_min, n_max], "faltam_s": [t_min, round(v_max * high_cost, 1)],
                 "reconstrucoes_previstas": rebuilds})
     return out
 

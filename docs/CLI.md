@@ -38,7 +38,10 @@ nome, o comando recusa e pede o `PRJ-…`.
 e mostra o estado do Davidson do TD-DFT: `convergiu` (pelo resíduo ou pelas energias), `não convergiu` ("did not
 converge", em geral o limite de iterações), `interrompido` (`error termination` com o bloco aberto) ou `em andamento`.
 TDA e RPA são reconhecidos pela linha `Tamm-Dancoff approximation` e pelo título do bloco; com tripletos, são dois
-blocos (singletos e tripletos) e o comando diz em qual está. Sem nenhum bloco do Davidson, recusa (código 1).
+blocos (singletos e tripletos) e o comando diz em qual está. Quem avisa que haverá o bloco dos tripletos é a linha
+`Generation of triplets`; sem ela, o 2º bloco só é reconhecido quando aparece, e só vira "tripletos" no fim dele (os
+vetores gravados em `.cis3`). Sem nenhum bloco do Davidson, recusa (código 1); com bloco, o código de saída é 0 em
+todos os estados (quem precisa do estado lê o `--json`).
 
 O tempo é o `TOTAL` de cada iteração somado (o ORCA não imprime hora nem acumulado e não diz se é tempo de parede ou
 de CPU). Em andamento, sai uma faixa de iterações e de tempo que faltam no bloco atual, nunca um número só:
@@ -47,11 +50,15 @@ de CPU). Em andamento, sai uma faixa de iterações e de tempo que faltam no blo
   (`Rebuilding the expansion space`), o aumento do espaço nas outras;
 - custo por vetor: teto pelas iterações ≥ 1, piso incluindo a iteração 0 (que processa 3 × raízes de uma vez);
 - iterações que faltam: a queda do log do resíduo e da maior variação de energia nas últimas 4 iterações, até a
-  tolerância do cabeçalho, limitada pelo `Maximum number of iterations`; cada iteração futura processa um vetor
-  por raiz e, se o espaço passar do máximo, a reconstrução entra no custo.
+  tolerância do cabeçalho: o mínimo pela maior queda entre duas iterações seguidas, o máximo pela menor queda ou
+  pela tendência (mínimos quadrados) da janela, a mais lenta; cada iteração futura processa um vetor por raiz e, se o
+  espaço passar do máximo, a reconstrução entra no custo;
+- o `Maximum number of iterations` corta a faixa (e vira o teto quando não há tendência de queda); sem limite e sem
+  tendência, sai só o mínimo ("pelo menos N iterações"); acima de 10 000 iterações não há estimativa.
 
 Com uma iteração só ainda não há estimativa. `--json` traz o estado, a última iteração, as tolerâncias e a
-estimativa (`faltam_iteracoes`, `faltam_s`, `custo_por_vetor_s`, `reconstrucoes_previstas`, `limite_de_iteracoes`).
+estimativa (`faltam_iteracoes`, `faltam_s`, `custo_por_vetor_s`, `reconstrucoes_previstas`, `limite_de_iteracoes`,
+`sem_teto`; o máximo é `null` quando `sem_teto` é verdadeiro).
 
 ### Comparador de execuções
 

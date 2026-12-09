@@ -169,6 +169,72 @@ def test_iteration_cap_limits_the_range():
     assert est["limite_de_iteracoes"] and est["faltam_iteracoes"][1] == 2
 
 
+def _mini(resids: list[float], *, tol: str = "1.000e-06", maxiter: str | None = None, running: bool = False,
+          seconds: float = 10.0) -> str:
+    """Saída mínima inventada (TDA, 4 raízes) com um resíduo por iteração; ``running`` abre mais uma iteração."""
+    head = ["Tamm-Dancoff approximation     ... operative", "Generation of triplets         ... off",
+            "DAVIDSON-DIAGONALIZATION", "Number of roots to be determined               ...      4",
+            "Maximum size of the expansion space            ...    400"]
+    if maxiter is not None:
+        head.append(f"Maximum number of iterations                   ...    {maxiter}")
+    head.append(f"Convergence tolerance for the residual         ...    {tol}")
+    body = []
+    for k, r in enumerate(resids):
+        body += [_it(k), f"   Time for iteration     :  TOTAL={seconds:.1f} TRAFO=0.1",
+                 f"   Size of expansion space: {12 + 4 * k}", f"   Maximum residual norm  :     {r:.12e}"]
+    if running:
+        body.append(_it(len(resids)))
+    return "\n".join(head + body) + "\n"
+
+
+@pytest.mark.parametrize("maxiter", [None, "1e18"])
+def test_almost_flat_residual_and_absurd_tolerance_answer_fast(maxiter):
+    import time
+    text = _mini([1.0e-2 * (1 - 1e-9 * k) for k in range(6)], tol="1.000e-300", maxiter=maxiter)
+    start = time.perf_counter()
+    est = _status(text)["estimativa"]
+    assert time.perf_counter() - start < 1.0
+    assert est["faltam_iteracoes"] == [None, None] and est["faltam_s"] is None
+
+
+def test_far_but_reachable_target_stays_under_the_step_cap():
+    n_min, n_max = D._steps_to([(0, 1e-2), (1, 1e-3), (2, 0.999e-3), (3, 0.998e-3)], 1e-300)
+    assert n_min is not None and n_min <= D.MAX_STEPS and n_max is None
+
+
+def test_non_monotone_residual_keeps_a_ceiling():
+    est = _status(_mini([1e-2, 3e-3, 4e-3, 1e-3, 5e-4]))["estimativa"]
+    n_min, n_max = est["faltam_iteracoes"]
+    assert est["sem_teto"] is False and n_max is not None and 1 <= n_min <= n_max
+    assert D._steps_to([(0, 1e-2), (1, 3e-3), (2, 4e-3), (3, 1e-3), (4, 5e-4)], 1e-6) == (n_min, n_max)
+
+
+def test_no_falling_trend_gives_a_floor_without_ceiling():
+    est = _status(_mini([1e-2, 1e-3, 5e-3, 4e-3, 6e-3]))["estimativa"]   # uma queda, tendência subindo
+    assert est["sem_teto"] and est["faltam_iteracoes"][1] is None and est["faltam_s"][1] is None
+    assert est["faltam_iteracoes"][0] >= 1 and not est["limite_de_iteracoes"]
+    # com limite de iterações no arquivo, o limite vira o teto
+    capped = _status(_mini([1e-2, 1e-3, 5e-3, 4e-3, 6e-3], maxiter="60"))["estimativa"]
+    assert not capped["sem_teto"] and capped["limite_de_iteracoes"]
+    assert capped["faltam_iteracoes"] == [est["faltam_iteracoes"][0], 55]
+
+
+def test_iteration_in_progress_counts_at_least_one():
+    # a última completa já está abaixo da tolerância (extrapolação dá 0), mas a seguinte foi aberta
+    est = _status(_mini([1e-2, 1e-4, 5e-7], running=True))["estimativa"]
+    assert est["iteracao_em_curso"] and est["faltam_iteracoes"] == [1, 1]
+
+
+def test_missing_triplets_line_marks_the_second_block_only_at_its_end():
+    text = _text("tda_tripletos.out").replace("Generation of triplets         ... on\n", "")
+    second = [i for i in range(len(text)) if text.startswith("DAVIDSON-DIAGONALIZATION", i)][1]
+    before = _status(text[:second])   # sem a linha, nada diz que há um 2º bloco
+    assert (before["estado"], before["blocos_esperados"]) == ("convergiu", 1)
+    during = _status(text[:text.index(_it(1), second)])
+    assert (during["bloco"], during["blocos_esperados"], during["tipo_do_bloco"]) == (2, 2, "singletos")
+    assert _status(text)["tipo_do_bloco"] == "tripletos"   # vetores gravados em .cis3 no fim do bloco
+
+
 # --------------------------------------------------------------------------- CLI
 
 
@@ -205,3 +271,48 @@ def test_cli_refuses_no_davidson_and_symlinks(tmp_path, capsys):
     assert _run(str(link)) == 1
     assert "link simbólico" in capsys.readouterr().err
     assert _run(str(tmp_path / "nao_existe.out")) == 1
+
+
+@pytest.mark.parametrize(("seconds", "text"), [(89, "89 s"), (90, "2 min"), (5369, "89 min"), (5370, "1 h 30 min"),
+                                               (7170, "2 h 00 min"), (7180, "2 h 00 min"), (7199, "2 h 00 min"),
+                                               (7140, "1 h 59 min")])
+def test_duration_never_prints_sixty_minutes(seconds, text):
+    from polycalc.cli_estudo import _duration
+    assert _duration(seconds) == text
+
+
+def test_duration_range_writes_a_shared_unit_once():
+    from polycalc.cli_estudo import _duration_range
+    assert _duration_range(300, 900) == "5 a 15 min"
+    assert _duration_range(20, 40) == "20 a 40 s"
+    assert _duration_range(60, 900) == "60 s a 15 min"
+    assert _duration_range(3600, 7200) == "60 min a 2 h 00 min"
+    assert _duration_range(300, 310) == "5 min"
+
+
+def test_cli_one_iteration_and_no_ceiling(tmp_path, capsys):
+    one = tmp_path / "um.out"
+    one.write_text(_mini([1e-2, 1e-4, 5e-7], running=True), encoding="utf-8")
+    assert _run(str(one)) == 0
+    assert "Estimativa do que falta no bloco: 1 iteração, " in capsys.readouterr().out
+    flat = tmp_path / "sem_teto.out"
+    flat.write_text(_mini([1e-2, 1e-3, 5e-3, 4e-3, 6e-3]), encoding="utf-8")
+    assert _run(str(flat)) == 0
+    assert "pelo menos" in (out := capsys.readouterr().out) and "o máximo não dá para estimar" in out
+
+
+def test_cli_states_explain_themselves(tmp_path, capsys):
+    text = _text("tda_tripletos.out")
+    second = [i for i in range(len(text)) if text.startswith("DAVIDSON-DIAGONALIZATION", i)][1]
+    waiting = tmp_path / "espera.out"
+    waiting.write_text(text[:second], encoding="utf-8")
+    assert _run(str(waiting)) == 0
+    assert ("Estado: o bloco 1 (singletos) terminou; o bloco 2 (tripletos) ainda não começou."
+            in capsys.readouterr().out)
+    broken = tmp_path / "erro.out"
+    broken.write_text(_cut_before(_text("tda_reconstrucao.out"), _it(5)) + "\nORCA finished by error termination\n",
+                      encoding="utf-8")
+    assert _run(str(broken)) == 0   # o código de saída é 0 em todos os estados
+    assert "Estado: interrompido (o ORCA terminou com erro" in capsys.readouterr().out
+    assert _run(str(_file(tmp_path, "nao_convergiu.out"))) == 0
+    assert "Estado: não convergiu (o ORCA" in capsys.readouterr().out

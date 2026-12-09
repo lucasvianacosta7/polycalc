@@ -292,7 +292,9 @@ def add_parser(sub: Any) -> None:
                     "TD-DFT (TDA ou RPA; com tripletos, os dois blocos): convergiu, não convergiu, interrompido ou em "
                     "andamento. Em andamento, estima uma faixa de iterações e de tempo que faltam, contando os vetores "
                     "processados em cada iteração e a queda do resíduo; o tempo é o que o ORCA informa (TOTAL de cada "
-                    "iteração), sem saber se é de parede ou de CPU. Só lê o arquivo: não abre o banco.")
+                    "iteração), sem saber se é de parede ou de CPU. Sem a linha Generation of triplets, o 2º bloco só "
+                    "é reconhecido quando aparece. Código de saída 0 em todos os estados. Só lê o arquivo: não abre o "
+                    "banco.")
     dav_p.add_argument("saida", help="saída do ORCA (.out), pode estar sendo escrita")
     json_flag(dav_p)
 
@@ -1152,32 +1154,51 @@ def _comparar_execucoes(args: argparse.Namespace, settings: Any, db: Any) -> int
 
 
 def _duration(seconds: float) -> str:
-    if seconds < 90:
+    if round(seconds) < 90:
         return f"{seconds:.0f} s"
-    minutes = seconds / 60
+    minutes = round(seconds / 60)   # arredonda antes de separar as horas: nunca "1 h 60 min"
     if minutes < 90:
-        return f"{minutes:.0f} min"
-    return f"{int(minutes // 60)} h {int(round(minutes % 60)):02d} min"
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60:02d} min"
 
 
-_ESTADOS = {"convergiu": "convergiu", "nao_convergiu": "não convergiu", "interrompido": "interrompido (error termination)",
+def _duration_range(low: float, high: float) -> str:
+    """``5 a 15 min`` (unidade uma vez quando é a mesma), ``90 s a 2 min`` ou um valor só quando os dois coincidem."""
+    a, b = _duration(low), _duration(high)
+    if a == b:
+        return a
+    for unit in (" s", " min"):
+        if a.endswith(unit) and b.endswith(unit) and " h " not in a + b:
+            return f"{a[: -len(unit)]} a {b}"
+    return f"{a} a {b}"
+
+
+_ESTADOS = {"convergiu": "convergiu", "nao_convergiu": "não convergiu", "interrompido": "interrompido",
             "em_andamento": "em andamento"}
 
 
 def _andamento_tddft(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from .parsers import davidson as D
 
-    path, text = _read_output(args.saida, "Saída")
+    path, text = _read_output(args.saida, "Arquivo de saída")
     st = D.status(D.parse(text.splitlines()))
     if st["estado"] == "sem_davidson":
         raise Recusado(f"{path.name}: nenhum bloco do Davidson do TD-DFT do ORCA (DAVIDSON-DIAGONALIZATION ou "
                        "RPA-DIAGONALIZATION) nesta saída.")
     kind = "TD-DFT/TDA" if st["metodo"] == "TDA" else "TD-DFT (RPA)"
     roots = f", {_plural(st['raizes'], 'raiz', 'raízes')}" if st["raizes"] else ""
+    if st["aguardando_proximo_bloco"]:
+        state = (f"o bloco {st['bloco']} ({st['tipo_do_bloco']}) terminou; o bloco {st['bloco'] + 1} (tripletos) ainda "
+                 "não começou")
+    else:
+        state = _ESTADOS[st["estado"]] + {
+            "convergiu": f" pelo critério de {st['convergencia']}" if st["convergencia"] else "",
+            "nao_convergiu": (f" (o ORCA chegou ao limite de {st['limite_de_iteracoes']} iterações deste bloco sem "
+                              "convergir)" if st["limite_de_iteracoes"] else " (o ORCA parou este bloco sem convergir)"),
+            "interrompido": " (o ORCA terminou com erro, error termination, antes de acabar este bloco)",
+        }.get(st["estado"], "")
     lines = [f"{path.name}: {kind}{roots}; bloco {st['bloco']} de {st['blocos_esperados']} ({st['tipo_do_bloco']}).",
-             f"Estado: {_ESTADOS[st['estado']]}"
-             + (f" pelo critério de {st['convergencia']}" if st["estado"] == "convergiu" and st["convergencia"] else "")
-             + ("; o próximo bloco (tripletos) ainda não começou" if st["aguardando_proximo_bloco"] else "") + "."]
+             f"Estado: {state}."]
     last = st["ultima_iteracao"]
     if last:
         res = f", resíduo {last['residuo']:.2e}" if last["residuo"] is not None else ""
@@ -1189,16 +1210,21 @@ def _andamento_tddft(args: argparse.Namespace, settings: Any, db: Any) -> int:
                  "das iterações; parede ou CPU, o ORCA não diz).")
     est = st["estimativa"]
     if est is not None:
-        if est["faltam_s"]:
+        if est["faltam_s"] and est["sem_teto"]:
+            n_min, t_min = est["faltam_iteracoes"][0], est["faltam_s"][0]
+            lines.append(f"Estimativa do que falta no bloco: pelo menos {_plural(n_min, 'iteração', 'iterações')} e "
+                         f"{_duration(t_min)}; o máximo não dá para estimar (nas últimas iterações a queda não segue "
+                         "uma tendência).")
+        elif est["faltam_s"]:
             n_min, n_max = est["faltam_iteracoes"]
             t_min, t_max = est["faltam_s"]
+            n_text = (_plural(n_min, "iteração", "iterações") if n_min == n_max else f"{n_min} a {n_max} iterações")
             rebuild = (f"; inclui {_plural(est['reconstrucoes_previstas'], 'reconstrução', 'reconstruções')} do espaço"
                        if est["reconstrucoes_previstas"] else "")
-            lines.append(f"Estimativa do que falta no bloco: {n_min} a {n_max} iterações, {_duration(t_min)} a "
-                         f"{_duration(t_max)}{rebuild}.")
+            lines.append(f"Estimativa do que falta no bloco: {n_text}, {_duration_range(t_min, t_max)}{rebuild}.")
         else:
             lines.append("Estimativa do que falta: ainda sem base (são precisas 2 iterações completas com o resíduo "
-                         "caindo).")
+                         "caindo, num ritmo que chegue à tolerância).")
         if est["limite_de_iteracoes"]:
             lines.append(f"Atenção: o limite de iterações ({st['limite_de_iteracoes']}) pode chegar antes da "
                          "convergência.")

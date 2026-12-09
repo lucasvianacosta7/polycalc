@@ -10,7 +10,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (TDA, RPA e os dois blocos com tripletos), terminado ou em andamento, e diz se convergiu, não convergiu, foi
   interrompido ou segue. Em andamento, estima uma faixa de iterações e de tempo que faltam pelos vetores processados
   em cada iteração (a iteração 0 e a reconstrução do espaço processam mais) e pela queda do resíduo, limitada pelo
-  máximo de iterações. O tempo é o que o ORCA informa por iteração.
+  máximo de iterações; sem tendência de queda, só o mínimo. O tempo é o que o ORCA informa por iteração.
 - **Escala de referência dos HOMO/LUMO experimentais** (pedido 1205): o CSV experimental aceita, por linha,
   `escala_referencia` e `ref_vs_vacuo_eV` (opcionais; referência que não é número negativo é ignorada e listada no
   relatório). Níveis de energia, Cálculo × experimento e Custo × precisão avisam, sem bloquear, quando juntam escalas
