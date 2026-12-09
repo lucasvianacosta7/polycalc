@@ -1,5 +1,9 @@
 # Tabelas versionadas de estruturas e junção validada por InChIKey
 
+> **Planilha:** estas tabelas saem byte a byte como entraram, para o SHA-256 conferir. Um nome vindo de fora que
+> começa com `=`, `+`, `-` ou `@` pode abrir como fórmula no Excel ou no LibreOffice; abra o CSV pela importação
+> de texto, com as colunas como texto.
+
 ## Junção entre tabelas que falha alto (`polycalc estudo tabelas juntar`)
 
 Junta uma tabela de estruturas com uma tabela de alvos **exclusivamente por chave canônica (`InChIKey`)** — nunca por nome:

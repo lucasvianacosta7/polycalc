@@ -90,7 +90,7 @@ def write_error_message(path: Path, exc: OSError) -> str:
 # Planilha (Excel, LibreOffice) lê como fórmula o texto que começa com um destes caracteres. Um nome, uma máquina ou
 # um motivo vindo de fora como "=HYPERLINK(...)" viraria fórmula ao abrir o CSV.
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
-_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?", re.ASCII)  # só 0-9, como no JS
 
 
 def spreadsheet_text(value: Any) -> Any:
@@ -102,8 +102,14 @@ def spreadsheet_text(value: Any) -> Any:
 
 
 def spreadsheet_rows(rows: Iterable[dict]) -> list[dict]:
-    """Linhas de um ``csv.DictWriter`` com chaves e valores neutralizados (``spreadsheet_text``)."""
-    return [{spreadsheet_text(k): spreadsheet_text(v) for k, v in row.items()} for row in rows]
+    """Linhas de um ``csv.DictWriter`` com os valores neutralizados (``spreadsheet_text``). As chaves ficam iguais,
+    para casar com o ``fieldnames``; o cabeçalho sai protegido por ``write_spreadsheet_header``."""
+    return [{k: spreadsheet_text(v) for k, v in row.items()} for row in rows]
+
+
+def write_spreadsheet_header(writer: Any) -> None:
+    """``writeheader`` de um ``csv.DictWriter`` com os nomes de coluna neutralizados (``spreadsheet_text``)."""
+    writer.writerow({k: spreadsheet_text(k) for k in writer.fieldnames})
 
 
 def spreadsheet_frame(frame: Any) -> Any:

@@ -23,18 +23,21 @@ from polycalc.services import estagio7
 HOSTILE = '=HYPERLINK("http://exemplo.invalid","x")'
 
 
-@pytest.mark.parametrize("value", ["-1.5", "+2", "1e-3", "-4E+2", ".5", "-1,5", "abc", "", "a=b", 3, -2.5, None])
+@pytest.mark.parametrize("value", ["-1.5", "+2", "1e-3", "-4E+2", ".5", "-.5", "-1,5", "abc", "", "a=b", 3, -2.5, None])
 def test_numbers_and_plain_text_pass_unchanged(value):
     assert spreadsheet_text(value) == value
 
 
-@pytest.mark.parametrize("value", [HOSTILE, "+1+cmd", "-2+3", "@SOMA(A1)", "\tx", "\rx", "-", "-x", "=1"])
+# "-\u0661\u0662": algarismos não latinos não contam como número, como no JS
+@pytest.mark.parametrize("value", [HOSTILE, "+1+cmd", "-2+3", "@SOMA(A1)", "\tx", "\rx", "-", "-x", "=1",
+                                   "-\u0661\u0662"])
 def test_text_that_would_be_a_formula_gets_a_quote(value):
     assert spreadsheet_text(value) == "'" + value
 
 
 def test_rows_and_frame_neutralize_keys_names_and_text_cells_only():
-    assert spreadsheet_rows([{"=k": "@v", "n": -1.0, "t": "-1"}]) == [{"'=k": "'@v", "n": -1.0, "t": "-1"}]
+    # as chaves ficam iguais (o DictWriter confere com o fieldnames); o cabeçalho é protegido à parte
+    assert spreadsheet_rows([{"=k": "@v", "n": -1.0, "t": "-1"}]) == [{"=k": "'@v", "n": -1.0, "t": "-1"}]
     frame = pd.DataFrame({"nome": [HOSTILE, "ok", None], "x": [-1.5, 2.0, None], "=c": [1, 2, 3],
                           "cat": pd.Categorical(["+a", "b", "b"])})
     out = spreadsheet_frame(frame)
@@ -110,3 +113,17 @@ def test_stage0_report_and_stage7_tables_do_not_open_names_as_formula(tmp_path: 
 
     path = estagio7.write_csv([{"estudo": "@fic", "lambda_nm": -1.5}], tmp_path / "e7.csv")
     assert path.read_text(encoding="utf-8").splitlines() == ["estudo,lambda_nm", "'@fic,-1.5"]
+    path = estagio7.write_csv([{"=k": "+v", "n": 1}], tmp_path / "e7b.csv")  # coluna com nome hostil não quebra
+    assert path.read_text(encoding="utf-8").splitlines() == ["'=k,n", "'+v,1"]
+
+
+def test_stage0_report_first_line_is_one_cell_with_the_file_name_only(tmp_path: Path):
+    pytest.importorskip("rdkit")
+    src = tmp_path / "pasta_do_usuario" / "dados,=1+1.csv"
+    src.parent.mkdir()
+    src.write_text("mol_name,smiles_F*\nA,[*:1]c1ccc([*:2])s1\n", encoding="utf-8")
+    out = write_report(validate_csv(src), tmp_path / "rel.csv")
+    text = out.read_text(encoding="utf-8")
+    first = next(csv.reader(text.splitlines()))
+    assert len(first) == 1 and first[0].startswith("# PolyCalc estágio 0 — dados,=1+1.csv — sha256 ")
+    assert "pasta_do_usuario" not in text and str(tmp_path) not in text

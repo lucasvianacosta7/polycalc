@@ -19,7 +19,7 @@ import hashlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from ..files import spreadsheet_rows
+from ..files import spreadsheet_rows, write_spreadsheet_header
 from ._rdkit import Chem, require_rdkit
 from .capping import cap_side_chains
 
@@ -220,8 +220,11 @@ def write_report(result: dict, out: str | Path) -> Path:
     for r in rows:
         keys += [k for k in r if k not in keys]
     with open(out, "w", newline="", encoding="utf-8") as fh:
-        fh.write(f"# PolyCalc estágio 0 — {result['file']} — sha256 {result['sha256']}\n")
+        # Só o nome do arquivo (o caminho traz a pasta do usuário) e numa célula só: um nome com vírgula, como
+        # "dados,=1+1.csv", não abre uma segunda célula com fórmula.
+        name = Path(result["file"]).name
+        csv.writer(fh).writerow([f"# PolyCalc estágio 0 — {name} — sha256 {result['sha256']}"])
         writer = csv.DictWriter(fh, fieldnames=keys)
-        writer.writeheader()
+        write_spreadsheet_header(writer)
         writer.writerows(spreadsheet_rows(rows))  # nome e SMILES vêm do CSV do usuário: nada vira fórmula
     return out
