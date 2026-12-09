@@ -641,7 +641,7 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         *(["rm -f .polycalc_freq_gate polycalc_freq.log"] if stage == "dft" else []),
         *reuse,
         start,
-        'if [ -n "${POLYCALC_SCRATCH:-}" ]; then',
+        'if [ -n "${POLYCALC_SCRATCH:-}" ] && scratch_fits "$POLYCALC_SCRATCH"; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
         '  rm -rf "$w"; mkdir -p "$w"',
         f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
@@ -725,6 +725,28 @@ package_aborted() {{   # $1 = sinal recebido pelo próprio run.sh (TERM, INT, HU
 trap 'package_aborted TERM' TERM
 trap 'package_aborted INT' INT
 trap 'package_aborted HUP' HUP
+
+polycalc_size_mb() {{   # $1 = MB inteiros; acima de 1024 MB, em GB com uma casa
+  awk -v m="$1" 'BEGIN {{ if (m >= 1024) printf "%.1f GB", m / 1024; else printf "%d MB", m }}'
+}}
+
+scratch_fits() {{   # $1 = disco do nó; compara o espaço livre com a estimativa (MB) gravada no envio ao lado do .inp
+  local need="" free
+  # só arquivo comum (nem link nem FIFO), lido com limite: um /dev/zero ou FIFO no lugar não trava o run.sh
+  if [ -f .polycalc_scratch_mb ] && [ ! -L .polycalc_scratch_mb ]; then
+    need="$( {{ head -c 32 < .polycalc_scratch_mb | tr -dc 0-9; }} 2>/dev/null | head -c 12)"
+  fi
+  [ -n "$need" ] || return 0   # sem estimativa (base sem tabela, pacote antigo): usa o disco do nó como antes
+  need=$((10#$need))   # base 10: zero à esquerda não vira octal
+  free="$(df -Pk -- "$1" 2>/dev/null | awk 'NR > 1 {{ a = $4 }} END {{ print a + 0 }}')"
+  [ "${{free:-0}}" -gt 0 ] || return 0   # df ilegível: não decide pelo disco
+  if [ "$free" -lt "$((need * 1024))" ]; then
+    echo "scratch: $(polycalc_size_mb $((free / 1024))) livres em $1, menos que os $(polycalc_size_mb "$need")" \
+      "estimados; o ORCA roda na pasta da etapa" | tee polycalc_scratch.log >&2
+    return 1
+  fi
+  rm -f polycalc_scratch.log
+}}
 
 freq_gate() {{   # $1 = saída com as frequências, $2 = formato (g98 | orca), $3 = tolerância em cm-1, $4 = máximo aceito
   local src="$1" fmt="$2" tol="$3" maxn="$4" b=0 n=0 v=""

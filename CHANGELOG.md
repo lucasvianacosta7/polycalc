@@ -15,6 +15,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   vazias nos valores já importados). A nota cita o polímero cuja média junta repetições de escalas diferentes e
   diz como informar a escala. O CSV experimental passa a aceitar o sinal tipográfico de menos (−) nas colunas
   numéricas.
+- **Scratch estimado antes do envio** (ORCA, só no envio pela tela): piso grosseiro, sem calibração, pelo número
+  de funções de base (geometria inicial e tabela pública de bases, H–Kr) e pela tarefa (SCF, `Freq`, TD-DFT, com
+  tripletos), conferido contra o espaço livre da pasta do pacote no cluster (`df -Pk`). Conta só as matrizes N×N:
+  as integrais RI de 3 índices do TD-DFT e da Hessiana (≈ N³) e os arquivos por processo ficam de fora. Pouco espaço
+  bloqueia o envio, com as saídas na mensagem; com `POLYCALC_SCRATCH`, o `run.sh` confere o disco do nó e, sem
+  espaço, roda o ORCA na pasta da etapa. Fator de ajuste `fator_scratch` no `checagem_envio.json` local.
 - **Troca de ramo na varredura torsional** (pedido 0820, parte B): a leitura do `xtbscan.log` mede, em cada ponto,
   as outras torções do esqueleto e compara com a partida (`dimero.xyz`); troca de sinal fora da faixa plana, ou
   variação acima de um limite configurável (padrão desligado), conta como troca de ramo e gera aviso com os pontos.
