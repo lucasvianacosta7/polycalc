@@ -10,6 +10,7 @@ Saídas, entradas, energias, tempos e nós são fictícios; nenhum programa de q
 from __future__ import annotations
 
 import json
+import math
 import time
 import tracemalloc
 from pathlib import Path
@@ -17,7 +18,8 @@ from pathlib import Path
 import pytest
 
 from polycalc.cli import main as cli_main
-from polycalc.pipeline import sizing
+from polycalc.parsers import orca
+from polycalc.pipeline import gates, sizing
 from polycalc.services import run_compare as rc
 
 from .conftest import make_symlink
@@ -402,3 +404,47 @@ def test_cli_envio_checar_with_passes(tmp_path, capsys):
                        (["--passadas", "2", "--saida-referencia", str(inp)], "tempo total da execução")):
         assert cli_main([*base, *extra]) == 1, extra
         assert msg in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- tempo da saída de referência (Custos O15)
+
+XTB_WALL = " total:\n * wall-time:     0 d,  0 h,  1 min,  1.500 sec\n *  cpu-time:     0 d,  0 h,  4 min,  6.000 sec\n"
+
+
+def test_reference_time_is_read_from_xtb_and_orca():
+    assert gates.xtb_walltime_s(XTB_WALL) == 61.5
+    assert gates.xtb_walltime_s(XTB_WALL.replace("\n", "\r\n")) == 61.5, "saída gravada no Windows"
+    assert gates.xtb_walltime_s(XTB_WALL.replace("total:\n", "total:  \n\n   \n")) == 61.5, "linhas em branco no meio"
+    assert gates.xtb_walltime_s(XTB_WALL.replace("1.500 sec", "12 sec")) == 72.0
+    assert gates.orca_walltime_s("TOTAL RUN TIME: 0 days 1 hours 2 minutes 3 seconds 400 msec\n") == 3723.4
+
+
+def test_forged_reference_times_neither_hang_nor_crash():
+    """Custos O15: quebras de linha em série não travam, e número malformado ou gigante dá "sem tempo", sem traceback."""
+    for bad in ("1.2.3", "9" * 400, "9" * 400 + ".5", "1." + "9" * 400):
+        assert gates.xtb_walltime_s(XTB_WALL.replace("1.500", bad)) is None, bad
+    assert gates.xtb_walltime_s(XTB_WALL.replace("0 d,", "9" * 400 + " d,")) is None
+    assert gates.orca_walltime_s("TOTAL RUN TIME: " + "9" * 400 + " days 0 hours 0 minutes 0 seconds 0 msec") is None
+    assert orca.extract_walltime_min("TOTAL RUN TIME: " + "9" * 5000 + " days 0 hours 0 minutes 0 seconds\n") is None
+    biggest = gates.xtb_walltime_s(XTB_WALL.replace("0 d,", "9" * 9 + " d,"))
+    assert biggest is not None and math.isfinite(biggest) and sizing.fmt_duration(biggest * 100_000)
+    start = time.perf_counter()
+    for forged in ("total:" + "\n" * 1_000_000, "total:" + (" " * 50 + "\n") * 20_000, "total:\n" * 200_000,
+                   "TOTAL RUN TIME:" + " " * 1_000_000):
+        assert gates.xtb_walltime_s(forged) is None and gates.orca_walltime_s(forged) is None
+    assert time.perf_counter() - start < 1.0
+
+
+def test_cli_refuses_a_reference_without_a_usable_time(tmp_path, capsys, monkeypatch):
+    inp = _write(tmp_path, "a.inp", INPUT)
+    base = ["estudo", "--home", str(tmp_path / "home"), "envio", "checar", "--entrada", str(inp), "--ram-no", "16gb",
+            "--passadas", "2", "--saida-referencia"]
+    forged = _write(tmp_path, "forjada.out", XTB_WALL.replace("1.500", "9" * 400))
+    assert cli_main([*base, str(forged)]) == 1
+    assert "não traz o tempo total da execução" in capsys.readouterr().err
+    good = _write(tmp_path, "xtb.out", XTB_WALL)
+    assert cli_main([*base, str(good), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["passadas"]["tempo_por_passada_s"] == 61.5
+    monkeypatch.setattr(gates, "xtb_walltime_s", lambda text: math.inf)
+    assert cli_main([*base, str(good)]) == 1, "tempo infinito não chega à conta das passadas"
+    assert "não traz o tempo total da execução" in capsys.readouterr().err

@@ -74,7 +74,10 @@ def _orca(text: str, path: Path) -> dict:
     }
 
 
-_XTB_WALL = re.compile(r"^\s*total:\s*\n\s*\*\s*wall-time:\s*(\d+)\s*d,\s*(\d+)\s*h,\s*(\d+)\s*min,\s*([\d.]+)\s*sec", re.M)
+# Linear (sem "\s*" que atravesse linhas antes do "*") e com no máximo 9 algarismos: saída forjada não trava nem
+# derruba a importação (mesma forma de pipeline/gates.py).
+_XTB_WALL = re.compile(r"^[ \t]*total:(?:[ \t\r]*\n)+[ \t]*\*\s*wall-time:\s*(\d{1,9})\s*d,\s*(\d{1,9})\s*h,"
+                       r"\s*(\d{1,9})\s*min,\s*(\d{1,9}(?:\.\d{1,9})?)\s*sec", re.M)
 
 
 def _xtb(text: str, path: Path) -> dict:

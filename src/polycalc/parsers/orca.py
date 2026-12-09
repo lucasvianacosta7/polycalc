@@ -104,7 +104,9 @@ def _add_energies(result: ParseResult, text: str, path: Path, *, always: bool) -
 
 def extract_walltime_min(text: str) -> float | None:
     m = None
-    for m in re.finditer(r"TOTAL RUN TIME:\s*(\d+)\s+days\s+(\d+)\s+hours\s+(\d+)\s+minutes\s+(\d+)\s+seconds(?:\s+(\d+)\s+msec)?", text):
+    # teto de dígitos: centenas de dígitos numa saída forjada passariam do limite do int() do Python
+    for m in re.finditer(r"TOTAL RUN TIME:\s*(\d{1,9})\s+days\s+(\d{1,9})\s+hours\s+(\d{1,9})\s+minutes\s+(\d{1,9})\s+"
+                         r"seconds(?:\s+(\d{1,9})\s+msec)?", text):
         pass
     if not m:
         return None

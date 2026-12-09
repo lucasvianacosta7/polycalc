@@ -991,7 +991,7 @@ def _passadas(args: argparse.Namespace) -> tuple[int | None, float | None]:
     if args.saida_referencia:
         p, text = _read_output(args.saida_referencia, "Saída de referência")
         seconds = gates.orca_walltime_s(text) or gates.xtb_walltime_s(text)
-        if not seconds:
+        if not seconds or not math.isfinite(seconds):
             raise Recusado(f"{p.name} não traz o tempo total da execução (TOTAL RUN TIME do ORCA ou wall-time do xtb).")
         return args.passadas, seconds
     return args.passadas, None
