@@ -358,7 +358,7 @@ def add_parser(sub: Any) -> None:
                     "girado até o ângulo do ponto (partida.xyz), o bloco $constrain do xtb que fixa esse diedro "
                     "(restricao.inp) e origem.json (SHA-256 da referência e da varredura, ângulos e as outras "
                     "torções do ponto). Não roda cálculo: otimize cada partida.xyz com o mesmo método e nível da "
-                    "varredura e --input restricao.inp. Só lê e grava arquivos: não abre o banco.")
+                    "varredura, usando o xtb com a opção --input restricao.inp. Só lê e grava arquivos: não abre o banco.")
     ref_p.add_argument("varredura", help="pasta da etapa de varredura (xtbscan.log, dihedral.json e dimero.xyz)")
     ref_p.add_argument("--saida", required=True, help="pasta onde gravar ponto_NNN/ (criada se não existir)")
     ref_p.add_argument("--pontos", type=int, nargs="+", default=None, metavar="N",
@@ -369,8 +369,9 @@ def add_parser(sub: Any) -> None:
                             "de lado do plano)")
     ref_p.add_argument("--faixa-plana", type=float, default=5.0, dest="faixa_plana", metavar="GRAUS",
                        help="torção a até isso de 0° ou 180° não tem lado (padrão 5)")
-    ref_p.add_argument("--constante-forca", type=float, default=0.5, dest="constante_forca",
-                       help="constante de força da restrição do diedro, unidades do xtb (padrão 0,5, a da varredura)")
+    ref_p.add_argument("--constante-forca", type=float, default=None, dest="constante_forca",
+                       help="constante de força da restrição do diedro, unidades do xtb (padrão: a do scan.inp da "
+                            "pasta; sem ele, 0,5)")
     ref_p.add_argument("--sobrescrever", action="store_true", help="substitui ponto_NNN/ se já existir")
     json_flag(ref_p)
 
@@ -1405,6 +1406,34 @@ def _scan_file(folder: Path, name: str, max_bytes: int, what: str) -> Path:
     return _input_file(str(p), max_bytes, what)
 
 
+SCAN_INP_MAX_BYTES = 64 * 1024
+FORCE_CONSTANT_DEFAULT = 0.5  # o mesmo padrão do scan.inp do pacote
+
+
+def _scan_force_constant(folder: Path) -> tuple[float, str]:
+    """A constante de força da restrição da varredura (``force constant=`` do scan.inp da pasta), com a origem."""
+    inp = folder / "scan.inp"
+    try:
+        if inp.is_symlink() or not inp.is_file() or inp.stat().st_size > SCAN_INP_MAX_BYTES:
+            return FORCE_CONSTANT_DEFAULT, "padrão (sem scan.inp legível)"
+        found = re.search(r"force constant\s*=\s*([-+0-9.eE]+)", inp.read_text(encoding="utf-8", errors="replace"))
+        value = float(found.group(1)) if found else math.nan
+    except (OSError, ValueError):
+        value = math.nan
+    if math.isfinite(value) and value > 0:
+        return value, "scan.inp"
+    return FORCE_CONSTANT_DEFAULT, "padrão (scan.inp sem force constant)"
+
+
+def _write_replacing(path: Path, text: str) -> None:
+    """Grava num arquivo novo ao lado e troca pelo nome: nunca escreve através de um link (simbólico ou físico)."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    with open(tmp, "x", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
 def _range(value: float, low: float, high: float, flag: str) -> float:
     if not (math.isfinite(value) and low <= value <= high):
         raise Recusado(f"{flag} precisa estar entre {low:g} e {high:g} graus.")
@@ -1425,7 +1454,11 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
     folder = folder.resolve()
     threshold = _range(args.limite_ramo, 0.0, 180.0, "--limite-ramo")
     band = _range(args.faixa_plana, 0.0, 90.0, "--faixa-plana")
-    if not (math.isfinite(args.constante_forca) and args.constante_forca > 0):
+    if args.constante_forca is None:
+        force, force_origin = _scan_force_constant(folder)
+    elif math.isfinite(args.constante_forca) and args.constante_forca > 0:
+        force, force_origin = float(args.constante_forca), "--constante-forca"
+    else:
         raise Recusado("--constante-forca precisa ser um número positivo.")
     log = _scan_file(folder, "xtbscan.log", SCAN_LOG_MAX_BYTES, "xtbscan.log")
     meta_file = _scan_file(folder, "dihedral.json", SCAN_META_MAX_BYTES, "dihedral.json")
@@ -1435,7 +1468,9 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
     reference = _read_xyz_file(str(ref_file))
     try:
         atoms = [int(i) for i in json.loads(meta_file.read_text(encoding="utf-8"))["atoms"]]
-    except (ValueError, KeyError, TypeError) as exc:
+    except RecursionError as exc:  # aninhado demais (cabe no teto de bytes)
+        raise Recusado("dihedral.json ilegível: não é um JSON.") from exc
+    except (ValueError, KeyError, TypeError) as exc:  # JSONDecodeError e UnicodeDecodeError são ValueError
         raise Recusado(f"dihedral.json sem a lista de átomos do diedro varrido (atoms): {exc}") from exc
     if len(atoms) != 4 or min(atoms) < 0 or max(atoms) >= len(reference.symbols):
         raise Recusado(f"dihedral.json: o diedro varrido precisa de 4 átomos da referência (0 a "
@@ -1471,8 +1506,8 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
               "varredura": {"arquivo": log.name, "sha256": T.sha256_bytes(log_bytes)},
               "diedro_varrido": [i + 1 for i in atoms],
               "troca_de_ramo": {"limiar_graus": threshold, "faixa_plana_graus": band},
-              "constante_forca": args.constante_forca,
-              "uso": "otimize partida.xyz com o mesmo método e nível da varredura e --input restricao.inp; "
+              "constante_forca": force, "constante_forca_origem": force_origin,
+              "uso": "otimize partida.xyz com o mesmo método e nível da varredura, usando o xtb com a opção --input restricao.inp; "
                      "compare a energia com a do ponto da varredura (partida encadeada)"}
     written = []
     lines = [f"Varredura: {T.plural(len(by_point), 'ponto legível', 'pontos legíveis')}; trocaram de ramo: "
@@ -1480,7 +1515,9 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
     if not chosen:
         lines.append("Nenhum ponto a refazer: nada gravado (escolha pontos com --pontos).")
         return _emit(args, {**common, "pontos_com_troca": flagged, "pontos": []}, lines)
-    out_root.mkdir(exist_ok=True)
+    # Tudo calculado e conferido antes de gravar o primeiro arquivo: uma recusa não deixa pontos pela metade.
+    sources = [str(log), str(meta_file), str(ref_file)]
+    planned = []
     for k, sub in targets:
         coords = np.asarray(frames[k - 1][1], dtype=float)
         if len(coords) != len(reference.symbols):
@@ -1500,11 +1537,19 @@ def _partida_da_referencia(args: argparse.Namespace, settings: Any, db: Any) -> 
                   "partida": {"arquivo": "partida.xyz", "sha256": T.sha256_bytes(text.encode("utf-8"))},
                   "outras_torcoes_no_ponto": [{**t, "atomos": [i + 1 for i in t["atomos"]]}
                                               for t in point.get("torcoes", [])]}
+        files = {"partida.xyz": text, "restricao.inp": SB.restraint_input(atoms, target, force),
+                 "origem.json": json.dumps(record, ensure_ascii=False, indent=2) + "\n"}
+        if sub.is_dir():  # só com --sobrescrever: nenhum dos 3 pode ser link nem um dos arquivos de entrada
+            for name in files:
+                _output_file(str(sub / name), True, sources, f"ponto_{k:03d}/{name}")
+        planned.append((k, sub, target, record, files))
+    out_root.mkdir(exist_ok=True)
+    for k, sub, target, record, files in planned:
         sub.mkdir(exist_ok=True)
-        (sub / "partida.xyz").write_text(text, encoding="utf-8")
-        (sub / "restricao.inp").write_text(SB.restraint_input(atoms, target, args.constante_forca), encoding="utf-8")
-        (sub / "origem.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        for name, content in files.items():
+            _write_replacing(sub / name, content)
         written.append({"ponto": k, "pasta": str(sub), "alvo_graus": record["alvo_graus"], "motivo": record["motivo"]})
         lines.append(f"  ponto {k} ({record['motivo']}): diedro {T.fmt_deg(target)}° → {sub}")
-    lines.append("Otimize cada partida.xyz com o mesmo método e nível da varredura e --input restricao.inp.")
+    lines.append("Otimize cada partida.xyz com o mesmo método e nível da varredura, usando o xtb com a opção "
+                 "--input restricao.inp.")
     return _emit(args, {**common, "pontos_com_troca": flagged, "pontos": written}, lines)

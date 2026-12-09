@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -96,16 +97,60 @@ def test_boltzmann_mean_weights():
         SB.boltzmann_mean([], [], 300.0)
 
 
+def _pt(k: float, phi: float | None, switched: bool | None = False) -> dict:
+    return {"ponto": k, "abs_dihedral_deg": 10.0 + 30.0 * (k - 1), "rel_kcal_mol": 0.0, "troca_de_ramo": switched,
+            "torcoes": [{"atomos": [0, 1, 2, 3], "phi_graus": phi}]}
+
+
 def test_thermal_average_labels():
-    one = [{"ponto": 1, "abs_dihedral_deg": 10.0, "rel_kcal_mol": 0.0, "troca_de_ramo": False},
-           {"ponto": 2, "abs_dihedral_deg": 40.0, "rel_kcal_mol": 0.0, "troca_de_ramo": False}]
+    one = [_pt(1, 150.0), _pt(2, 140.0)]
     assert SB.thermal_average(one, 300.0)["valor"] == pytest.approx(25.0)
     assert SB.thermal_average(one, 300.0)["rotulo"] == SB.ONE_BRANCH
-    mixed = SB.thermal_average([one[0], {**one[1], "troca_de_ramo": True}], 300.0)
+    assert "fora_do_ramo_da_partida" not in SB.thermal_average(one, 300.0)
+    mixed = SB.thermal_average([one[0], _pt(2, -140.0, True)], 300.0)
     assert mixed["valor"] is None and mixed["rotulo"] == SB.MIXED and mixed["pontos_fora_do_ramo"] == [2]
-    unchecked = SB.thermal_average([one[0], {**one[1], "troca_de_ramo": None}], 300.0)
+    assert mixed["pontos_em_conflito"] == [1, 2]
+    unchecked = SB.thermal_average([one[0], _pt(2, None, None)], 300.0)
     assert unchecked["valor"] is None and unchecked["rotulo"] == SB.UNCHECKED
     assert unchecked["pontos_sem_conferencia"] == [2]
+    # Um ponto em conflito vale mais que outro sem medida: o rótulo é "misturados", não "não conferido".
+    assert SB.thermal_average([*one, _pt(3, -140.0, True), _pt(4, None, None)], 300.0)["rotulo"] == SB.MIXED
+    holes = SB.thermal_average(one, 300.0, unreadable=[3])
+    assert holes["rotulo"] == SB.UNCHECKED and holes["valor"] is None and holes["pontos_ilegiveis"] == [3]
+
+
+def test_all_points_together_away_from_the_start_is_one_branch():
+    """A partida (geometria do campo de força) num ramo e todos os pontos no outro: um ramo só, com a marca."""
+    away = [_pt(1, -150.0, True), _pt(2, -140.0, True), _pt(3, 3.0, False)]  # 3°: dentro da faixa plana, sem lado
+    avg = SB.thermal_average(away, 300.0)
+    assert avg["rotulo"] == SB.ONE_BRANCH and avg["valor"] == pytest.approx(40.0)
+    assert avg["fora_do_ramo_da_partida"] == [1, 2]
+
+
+def test_mixed_pairs_borders():
+    check = SB.BranchCheck(threshold_deg=30.0, sign_band_deg=5.0)
+    assert SB.mixed_pairs([_pt(1, 150.0), _pt(2, 120.0)], check) == []           # Δ = 30°: no limite, não passa
+    assert SB.mixed_pairs([_pt(1, 150.0), _pt(2, 119.0)], check) == [1, 2]       # Δ = 31°
+    assert SB.mixed_pairs([_pt(1, 5.0), _pt(2, -30.0)], SB.BranchCheck()) == []  # 5°: na borda da faixa plana
+    assert SB.mixed_pairs([_pt(1, 5.5), _pt(2, -30.0)], SB.BranchCheck()) == [1, 2]
+    assert SB.mixed_pairs([_pt(1, -179.0), _pt(2, 179.0)], SB.BranchCheck(threshold_deg=5.0)) == []  # Δ = 2°
+
+
+def test_point_report_a_seen_switch_beats_a_missing_measure():
+    ref, scanned, other = _setup()
+    flipped, _ = T.rotate_dihedrals(ref, [T.Request(other, -150.0)])
+    broken = (other[0], other[0], other[2], other[3])  # átomos repetidos: sem medida
+    report = SB.point_report(ref.coords, flipped, [other, broken], SB.BranchCheck())
+    assert report["troca_de_ramo"] is True
+    assert report["torcoes"][0]["troca_de_sinal"] is True and report["torcoes"][1]["phi_graus"] is None
+    same = SB.point_report(ref.coords, ref.coords, [other, broken], SB.BranchCheck())
+    assert same["troca_de_ramo"] is None
+    assert SB.point_report(ref.coords, ref.coords, [other], SB.BranchCheck(threshold_deg=1.0))["troca_de_ramo"] is False
+    moved, _ = T.rotate_dihedrals(ref, [T.Request(other, 170.0)])  # mesmo lado, Δ ≈ 20°
+    delta = abs(SB.point_report(ref.coords, moved, [other], SB.BranchCheck())["torcoes"][0]["delta_graus"])
+    assert delta == pytest.approx(20.0, abs=1e-4)
+    assert SB.point_report(ref.coords, moved, [other], SB.BranchCheck(threshold_deg=delta))["troca_de_ramo"] is False
+    assert SB.point_report(ref.coords, moved, [other], SB.BranchCheck(threshold_deg=19.0))["troca_de_ramo"] is True
 
 
 def test_restraint_input_is_one_based():
@@ -134,19 +179,69 @@ def test_one_branch_gives_the_thermal_average(tmp_path):
         assert abs(row["delta_graus"]) < 1e-6 and p["troca_de_ramo"] is False
 
 
+def test_branch_warning_with_one_point_is_singular(tmp_path):
+    folder, *_ = _scan_folder(tmp_path / "scan", {3: -150.0})
+    (warning,) = [w for w in parse_xtb_scan(folder).warnings if "Troca de ramo" in w]
+    assert "no ponto 3 (diedro de 80°), outra torção" in warning and "nos pontos" not in warning
+
+
 def test_sign_flip_is_a_branch_switch_and_blocks_the_average(tmp_path):
     folder, *_ = _scan_folder(tmp_path / "scan", {3: -150.0, 4: -140.0})
     r = parse_xtb_scan(folder)
     assert not r.errors
     assert r.metadata["branch_check"]["pontos_com_troca"] == [3, 4]
     (warning,) = [w for w in r.warnings if "Troca de ramo" in w]
-    assert "nos pontos 3 (|φ| = 80°), 4 (|φ| = 110°)" in warning and "partida-da-referencia" in warning
+    assert "nos pontos 3 (diedro de 80°) e 4 (diedro de 110°), outra torção" in warning
+    assert "a média térmica não é dada" in warning and "partida-da-referencia" in warning
     avg = r.metadata["thermal_average"]
     assert avg["rotulo"] == SB.MIXED and avg["valor"] is None and avg["pontos_fora_do_ramo"] == [3, 4]
+    assert avg["pontos_em_conflito"] == [1, 2, 3, 4, 5, 6]
     assert "scan_boltzmann_mean_abs_dihedral_deg" not in [p.key for p in r.properties]  # nem como valor vazio
     flipped = {p["ponto"]: p for p in r.metadata["profile"]}
     assert flipped[3]["torcoes"][0]["troca_de_sinal"] is True and flipped[3]["torcoes"][0]["alem_do_limiar"] is False
     assert flipped[1]["troca_de_ramo"] is False
+
+
+def test_whole_scan_away_from_the_start_gives_the_average_with_the_mark(tmp_path):
+    """O xtb vira a outra torção já no 1º ponto e ela fica lá até o fim: os pontos concordam entre si."""
+    folder, *_ = _scan_folder(tmp_path / "scan", {k: -150.0 for k in range(1, 7)})
+    r = parse_xtb_scan(folder)
+    avg = r.metadata["thermal_average"]
+    assert avg["rotulo"] == SB.ONE_BRANCH and avg["fora_do_ramo_da_partida"] == [1, 2, 3, 4, 5, 6]
+    assert r.get("scan_boltzmann_mean_abs_dihedral_deg") == pytest.approx(_expected_mean(), abs=1e-6)
+    (warning,) = [w for w in r.warnings if "Troca de ramo" in w]
+    assert "não se contradizem entre si" in warning and "mistura" not in warning
+    assert "nos pontos 1 (diedro de 20°), 2 (diedro de 50°)" in warning and "e 6 (diedro de 170°)," in warning
+
+
+def test_unreadable_point_leaves_a_hole_and_no_average(tmp_path):
+    folder, *_ = _scan_folder(tmp_path / "scan")
+    log = folder / "xtbscan.log"
+    log.write_text(log.read_text().replace(f"energy: {ENERGIAS[1]:.10f}", "energy: ilegivel", 1))
+    r = parse_xtb_scan(folder)
+    assert not r.errors
+    avg = r.metadata["thermal_average"]
+    assert avg["rotulo"] == SB.UNCHECKED and avg["pontos_ilegiveis"] == [2] and avg["valor"] is None
+    assert any("1 ponto(s) sem energia ou sem diedro (2)" in w for w in r.warnings)
+
+
+def test_switched_points_with_a_hole_say_why_there_is_no_average(tmp_path):
+    folder, *_ = _scan_folder(tmp_path / "scan", {k: -150.0 for k in range(1, 7)})
+    log = folder / "xtbscan.log"
+    log.write_text(log.read_text().replace(f"energy: {ENERGIAS[1]:.10f}", "energy: ilegivel", 1))
+    r = parse_xtb_scan(folder)
+    assert r.metadata["thermal_average"]["rotulo"] == SB.UNCHECKED
+    (warning,) = [w for w in r.warnings if "Troca de ramo" in w]
+    assert "A média térmica não é dada (há pontos sem conferência)." in warning and "mistura" not in warning
+
+
+def test_warning_lists_at_most_eight_points():
+    from polycalc.parsers.scan import _points_text
+
+    pts = [{"ponto": k, "dihedral_deg": 10.0 * k} for k in range(1, 10)]
+    text = _points_text(pts)
+    assert text.startswith("nos pontos 1 (diedro de 10°), ") and text.endswith("e 8 (diedro de 80°), …")
+    assert _points_text(pts[:8]).endswith("e 8 (diedro de 80°)")
 
 
 def test_threshold_counts_a_large_move_on_the_same_side(tmp_path):
@@ -317,6 +412,53 @@ def test_cli_refuses_missing_or_unsafe_inputs(tmp_path, capsys):
     assert _partida(folder_link, tmp_path / "out") == 1
     assert "Pasta da varredura não encontrada (ou é um link simbólico)" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_cli_never_writes_through_a_link_and_refuses_before_writing(tmp_path, capsys):
+    folder, *_ = _scan_folder(tmp_path / "scan")
+    out = tmp_path / "refazer"
+    assert _partida(folder, out, "--pontos", "2") == 0
+    ref_sha = T.sha256_bytes((folder / "dimero.xyz").read_bytes())
+    outside = tmp_path / "fora.txt"
+    outside.write_text("fora")
+    target = out / "ponto_002" / "partida.xyz"
+    target.unlink()
+    target.symlink_to(outside)
+    # ponto 1 seria gravado antes do 2: a recusa vem antes de qualquer gravação
+    assert _partida(folder, out, "--pontos", "1", "2", "--sobrescrever") == 1
+    assert "ponto_002/partida.xyz não pode ser um link simbólico" in capsys.readouterr().err
+    assert outside.read_text() == "fora" and not (out / "ponto_001").exists()
+    target.unlink()
+    os.link(folder / "dimero.xyz", target)  # link físico do bruto
+    assert _partida(folder, out, "--pontos", "2", "--sobrescrever") == 1
+    assert "cairia em cima do arquivo de entrada dimero.xyz" in capsys.readouterr().err
+    assert T.sha256_bytes((folder / "dimero.xyz").read_bytes()) == ref_sha
+    target.unlink()
+    os.link(outside, target)  # link físico de um arquivo qualquer: o PolyCalc troca o arquivo, não escreve nele
+    assert _partida(folder, out, "--pontos", "2", "--sobrescrever") == 0
+    assert outside.read_text() == "fora" and target.read_text().startswith(str(len(_setup()[0].symbols)))
+    assert not list((out / "ponto_002").glob(".*.tmp"))
+
+
+def test_cli_refuses_a_deeply_nested_dihedral_json(tmp_path, capsys):
+    folder, *_ = _scan_folder(tmp_path / "scan")
+    (folder / "dihedral.json").write_text("[" * 200000)
+    assert _partida(folder, tmp_path / "out") == 1
+    assert "dihedral.json ilegível: não é um JSON" in capsys.readouterr().err
+
+
+def test_cli_force_constant_comes_from_the_scan_input(tmp_path, capsys):
+    folder, *_ = _scan_folder(tmp_path / "scan")
+    assert _partida(folder, tmp_path / "a", "--pontos", "1", "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["constante_forca"] == 0.5 and data["constante_forca_origem"].startswith("padrão")
+    (folder / "scan.inp").write_text("$constrain\n   force constant=1.25\n   dihedral: 1,2,3,4,0.0\n$end\n")
+    assert _partida(folder, tmp_path / "b", "--pontos", "1", "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["constante_forca"] == 1.25 and data["constante_forca_origem"] == "scan.inp"
+    assert "force constant=1.25" in (tmp_path / "b" / "ponto_001" / "restricao.inp").read_text()
+    assert _partida(folder, tmp_path / "c", "--pontos", "1", "--constante-forca", "2", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["constante_forca_origem"] == "--constante-forca"
 
 
 def test_reference_start_rotates_only_the_scanned_dihedral():

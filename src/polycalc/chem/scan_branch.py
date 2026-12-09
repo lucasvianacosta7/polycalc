@@ -13,8 +13,10 @@ histerese (ida e volta dão curvas diferentes).
 - Limiar: |Δ| acima de ``threshold_deg`` também é troca de ramo (0 desliga: só a troca de sinal vale).
 - Segunda partida: para os pontos escolhidos, a geometria de referência com só o diedro varrido girado até o ângulo
   do ponto (``torsions.rotated_xyz``), com a restrição do diedro para a otimização.
-- Média térmica (Boltzmann sobre os pontos da grade): só quando todos os pontos estão no ramo da referência; senão, a
-  saída leva o rótulo e não dá um número.
+- Média térmica (Boltzmann sobre os pontos da grade): só quando todos os pontos estão no mesmo ramo **entre si**
+  (nenhum par com a mesma torção em lados opostos do plano nem, com limite, mais longe que ele) e nenhum ponto da grade
+  ficou ilegível; senão, a saída leva o rótulo e não dá um número. Todos fora do ramo da referência, mas juntos, ainda
+  é um ramo só: sai o número, com a marca ``fora_do_ramo_da_partida``.
 """
 
 from __future__ import annotations
@@ -60,25 +62,44 @@ def side_of_plane(phi: float, band: float) -> int:
 
 def point_report(ref_coords: np.ndarray, coords: np.ndarray, torsions: Sequence[tuple[int, int, int, int]],
                  check: BranchCheck) -> dict:
-    """As outras torções num ponto, comparadas com a referência. ``troca_de_ramo`` é None se alguma não tem medida."""
+    """As outras torções num ponto, comparadas com a referência. ``troca_de_ramo``: True se alguma trocou (mesmo que
+    outra não tenha medida); senão None se alguma não tem medida; senão False."""
     rows: list[dict] = []
-    switched: bool | None = False
+    switched = False
+    unmeasured = False
     for atoms in torsions:
         try:
             ref, phi = T.measure(ref_coords, atoms), T.measure(coords, atoms)
         except T.TorsionError:
             rows.append({"atomos": list(atoms), "phi_ref_graus": None, "phi_graus": None, "delta_graus": None,
                          "troca_de_sinal": None, "alem_do_limiar": None})
-            switched = None
+            unmeasured = True
             continue
         delta = T._wrap(phi - ref)
         flipped = side_of_plane(ref, check.sign_band_deg) * side_of_plane(phi, check.sign_band_deg) == -1
         far = check.threshold_deg > 0 and abs(delta) > check.threshold_deg
         rows.append({"atomos": list(atoms), "phi_ref_graus": ref, "phi_graus": phi, "delta_graus": delta,
                      "troca_de_sinal": flipped, "alem_do_limiar": far})
-        if switched is not None and (flipped or far):
-            switched = True
-    return {"torcoes": rows, "troca_de_ramo": switched}
+        switched = switched or flipped or far
+    return {"torcoes": rows, "troca_de_ramo": True if switched else (None if unmeasured else False)}
+
+
+def mixed_pairs(points: Sequence[dict], check: BranchCheck) -> list[int]:
+    """Pontos em ramos diferentes entre si: para alguma torção, um par de pontos em lados opostos do plano (fora da
+    faixa plana) ou, com limite, mais longe que ele. Devolve os pontos envolvidos (vazio = um ramo só)."""
+    by_torsion: dict[tuple[int, ...], list[tuple[int, float]]] = {}
+    for p in points:
+        for row in p.get("torcoes") or []:
+            if row.get("phi_graus") is not None:
+                by_torsion.setdefault(tuple(row["atomos"]), []).append((p["ponto"], float(row["phi_graus"])))
+    involved: set[int] = set()
+    for values in by_torsion.values():
+        for i, (k, phi) in enumerate(values):
+            for k2, phi2 in values[i + 1:]:
+                opposite = side_of_plane(phi, check.sign_band_deg) * side_of_plane(phi2, check.sign_band_deg) == -1
+                if opposite or (check.threshold_deg > 0 and abs(T._wrap(phi - phi2)) > check.threshold_deg):
+                    involved.update((k, k2))
+    return sorted(involved)
 
 
 def boltzmann_mean(values: Sequence[float], rel_kcal_mol: Sequence[float], temperature_K: float) -> float:
@@ -93,19 +114,24 @@ def boltzmann_mean(values: Sequence[float], rel_kcal_mol: Sequence[float], tempe
     return sum(w * v for w, v in zip(weights, values)) / sum(weights)
 
 
-def thermal_average(points: Sequence[dict], temperature_K: float) -> dict:
-    """``points``: dicts com ``abs_dihedral_deg``, ``rel_kcal_mol`` e ``troca_de_ramo`` (True, False ou None).
-    Dá o número só com todos os pontos no ramo da referência; senão, o rótulo e os pontos fora."""
-    out_of_branch = [p["ponto"] for p in points if p.get("troca_de_ramo")]
-    unchecked = [p["ponto"] for p in points if p.get("troca_de_ramo") is None]
+def thermal_average(points: Sequence[dict], temperature_K: float, check: BranchCheck = BranchCheck(),
+                    unreadable: Sequence[int] = ()) -> dict:
+    """``points``: dicts com ``ponto``, ``abs_dihedral_deg``, ``rel_kcal_mol``, ``troca_de_ramo`` (True, False ou None)
+    e ``torcoes`` (as linhas de :func:`point_report`). ``unreadable``: pontos da grade sem energia ou sem diedro.
+    Dá o número só com todos os pontos no mesmo ramo entre si e a grade completa; senão, o rótulo e os pontos."""
     base = {"temperatura_K": temperature_K, "grandeza": "|φ| do diedro varrido", "valor": None}
-    if out_of_branch:
-        return {**base, "rotulo": MIXED, "pontos_fora_do_ramo": out_of_branch}
-    if unchecked or not points:
-        return {**base, "rotulo": UNCHECKED, "pontos_sem_conferencia": unchecked}
+    mixed = mixed_pairs(points, check)
+    if mixed:
+        return {**base, "rotulo": MIXED, "pontos_fora_do_ramo": [p["ponto"] for p in points if p.get("troca_de_ramo")],
+                "pontos_em_conflito": mixed}  # fora do ramo da partida; em conflito entre si
+    unchecked = [p["ponto"] for p in points if p.get("troca_de_ramo") is None]
+    if unchecked or unreadable or not points:
+        return {**base, "rotulo": UNCHECKED, "pontos_sem_conferencia": unchecked,
+                **({"pontos_ilegiveis": list(unreadable)} if unreadable else {})}
     value = boltzmann_mean([p["abs_dihedral_deg"] for p in points], [p["rel_kcal_mol"] for p in points],
                            temperature_K)
-    return {**base, "rotulo": ONE_BRANCH, "valor": value}
+    away = [p["ponto"] for p in points if p.get("troca_de_ramo")]
+    return {**base, "rotulo": ONE_BRANCH, "valor": value, **({"fora_do_ramo_da_partida": away} if away else {})}
 
 
 def restraint_input(atoms: Sequence[int], target_deg: float, force_constant: float) -> str:

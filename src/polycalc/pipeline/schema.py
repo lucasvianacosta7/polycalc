@@ -515,16 +515,16 @@ STAGES: list[dict] = [
             p("end_deg", "Diedro final (°)", "number", 180.0, "sugestão", advanced=True, help="Fim da varredura (anti plano = 180°)."),
             p("steps", "Pontos", "number", 19, "sugestão", min=3, step=1, advanced=True, help="19 pontos = passo de 10°."),
             p("threads", "Núcleos", "number", 4, "sugestão", advanced=True, min=1, help=H_THREADS),
-            p("branch_switch_deg", "Troca de ramo: variação máxima das outras torções (°)", "number", 0.0, "sugestão",
+            p("branch_switch_deg", "Troca de ramo: limite de variação das outras torções (°)", "number", 0.0, "sugestão",
               min=0, max=180, advanced=True, unit="°",
-              help="Na leitura: um ponto em que outra torção do esqueleto andou mais que isso em relação à partida da "
-                   "varredura conta como troca de ramo. 0 = desligado (só a troca de lado do plano conta)."),
+              help="Ao ler o resultado: um ponto em que outra torção do esqueleto andou mais que isso, em relação à "
+                   "partida da varredura, conta como troca de ramo. 0 = desligado (só a troca de lado do plano conta)."),
             p("branch_sign_band_deg", "Troca de ramo: faixa plana (°)", "number", 5.0, "sugestão", min=0, max=90,
               advanced=True, unit="°",
-              help="Na leitura: torção a até isso de 0° ou de 180° não tem lado; passar de um lado ao outro do plano só "
+              help="Ao ler o resultado: torção a até isso de 0° ou de 180° não tem lado; passar de um lado ao outro do plano só "
                    "conta fora dessa faixa."),
             p("boltzmann_T_K", "Temperatura da média térmica (K)", "number", 298.15, "sugestão", min=1, advanced=True,
-              unit="K", help="Na leitura: média de Boltzmann de |φ| sobre os pontos, só quando todos estão no mesmo ramo."),
+              unit="K", help="Ao ler o resultado: média de Boltzmann de |φ| sobre os pontos, só quando todos estão no mesmo ramo."),
         ],
         "notes": ["Precisa da construção por unidades (o PolyCalc sabe quais átomos formam o diedro entre as unidades). "
                   "A sintaxe dos blocos $constrain e $scan segue a documentação do xtb; confira o primeiro resultado."],

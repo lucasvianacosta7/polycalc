@@ -133,29 +133,51 @@ def parse_xtb_scan(folder: str | Path, *, branch_threshold_deg: float = 0.0, bra
                "kcal/mol", source_file=log.name, derived_from="E(menor diedro) − E(maior diedro)")
     result.metadata.update(profile=sorted(valid, key=lambda p: p["dihedral_deg"]), bond_type=meta.get("bond_type"), atoms=atoms,
                            preferred="anti" if best["dihedral_deg"] > 90 else "syn")
-    _branch_and_average(result, valid, branch, temperature_K, log.name)
+    unreadable = [p["ponto"] for p in profile if p["energy_Eh"] is None or p["dihedral_deg"] is None]
+    _branch_and_average(result, valid, unreadable, branch, check, temperature_K, log.name)
     lo, hi = min(p["dihedral_deg"] for p in valid), max(p["dihedral_deg"] for p in valid)
     if hi - lo < 120:
         result.warnings.append(f"A varredura cobriu só {lo:.0f}°–{hi:.0f}°: confira a restrição no scan.out.")
     return result
 
 
-def _branch_and_average(result: ParseResult, valid: list[dict], branch: dict, temperature_K: float, source: str) -> None:
-    """Pontos que trocaram de ramo (aviso) e a média térmica, só com todos no ramo da referência."""
+def _points_text(points: list[dict]) -> str:
+    """"no ponto 3 (diedro de 80°)" ou "nos pontos 3 (…) e 4 (…)", com no máximo 8 pontos e "…" no fim."""
+    pts = [f"{p['ponto']} (diedro de {p['dihedral_deg']:.0f}°)" for p in points[:8]]
+    where = pts[0] if len(pts) == 1 else ", ".join(pts[:-1]) + " e " + pts[-1]
+    where += ", …" if len(points) > 8 else ""
+    return f"{'no ponto' if len(points) == 1 else 'nos pontos'} {where}"
+
+
+def _branch_and_average(result: ParseResult, valid: list[dict], unreadable: list[int], branch: dict,
+                        check: SB.BranchCheck, temperature_K: float, source: str) -> None:
+    """Pontos que trocaram de ramo em relação à partida (aviso) e a média térmica, só com todos os pontos no mesmo ramo
+    entre si e a grade completa."""
+    points = [{"ponto": p["ponto"], "abs_dihedral_deg": p["dihedral_deg"], "rel_kcal_mol": p["rel_kcal_mol"],
+               "troca_de_ramo": p.get("troca_de_ramo") if branch["conferido"] else None,
+               "torcoes": p.get("torcoes") or []} for p in valid]
+    average = SB.thermal_average(points, float(temperature_K), check, unreadable)
     if branch["conferido"]:
         switched = [p for p in valid if p.get("troca_de_ramo")]
         branch["pontos_com_troca"] = [p["ponto"] for p in switched]
         if switched:
             limit = (f" ou andou mais de {branch['limiar_graus']:g}°" if branch["limiar_graus"] > 0 else "")
-            where = ", ".join(f"{p['ponto']} (|φ| = {p['dihedral_deg']:.0f}°)" for p in switched[:8])
+            if average["rotulo"] == SB.MIXED:
+                ending = "O perfil mistura dois ramos e a média térmica não é dada."
+            elif average["valor"] is not None:
+                ending = ("Os pontos não se contradizem entre si (o perfil fica num ramo só, diferente do da partida), "
+                          "então a média térmica é dada.")
+            else:
+                ending = "A média térmica não é dada (há pontos sem conferência)."
             result.warnings.append(
-                f"Troca de ramo na varredura: nos pontos {where}{', …' if len(switched) > 8 else ''} outra torção do "
-                f"esqueleto passou para o outro lado do plano{limit} em relação à partida. O perfil mistura ramos; "
-                "refaça esses pontos partindo da geometria de referência (polycalc estudo partida-da-referencia).")
+                f"Troca de ramo na varredura: {_points_text(switched)}, outra torção do esqueleto passou para o outro "
+                f"lado do plano{limit} em relação à partida. {ending} Refaça esses pontos partindo da geometria de "
+                "referência (polycalc estudo partida-da-referencia).")
+        if unreadable:
+            result.warnings.append(f"Varredura com {len(unreadable)} ponto(s) sem energia ou sem diedro "
+                                   f"({', '.join(map(str, unreadable[:8]))}{', …' if len(unreadable) > 8 else ''}): "
+                                   "a grade fica com buraco e a média térmica não é dada.")
     result.metadata["branch_check"] = branch
-    points = [{"ponto": p["ponto"], "abs_dihedral_deg": p["dihedral_deg"], "rel_kcal_mol": p["rel_kcal_mol"],
-               "troca_de_ramo": p.get("troca_de_ramo") if branch["conferido"] else None} for p in valid]
-    average = SB.thermal_average(points, float(temperature_K))
     result.metadata["thermal_average"] = average
     if average["valor"] is not None:
         result.add("scan_boltzmann_mean_abs_dihedral_deg", average["valor"], "°", source_file=source,

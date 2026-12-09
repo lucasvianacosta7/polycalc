@@ -153,12 +153,15 @@ curvas diferentes. `partida-da-referencia` lê a pasta da etapa de varredura de 
 - `origem.json`: o número do ponto, o motivo (`troca de ramo` ou `escolhido`), os ângulos, o SHA-256 da referência,
   da varredura e da partida, e as outras torções medidas no ponto.
 
-Sem `--pontos`, os pontos são os que trocaram de ramo pelos mesmos critérios da leitura (`--limite-ramo`, padrão 0
-= só a troca de lado do plano; `--faixa-plana`, padrão 5°); os números são os da ordem do `xtbscan.log`, a começar
-em 1. Se nenhum trocou, nada é gravado. O comando não roda cálculo: otimize cada `partida.xyz` com o mesmo método e
-nível da varredura e `--input restricao.inp`, e compare a energia com a do ponto encadeado. Recusa link simbólico,
-`--saida` igual à pasta da varredura e `ponto_NNN/` já existente sem `--sobrescrever`. Só lê e grava arquivos: não
-cria a pasta `--home` nem o banco.
+Sem `--pontos`, os pontos são os que trocaram de ramo pelos mesmos critérios da leitura (`--limite-ramo`, padrão 0 =
+só a troca de lado do plano; `--faixa-plana`, padrão 5°); os números são os da ordem do `xtbscan.log`, a começar em 1.
+Se nenhum trocou, nada é gravado. O comando não roda cálculo: otimize cada `partida.xyz` com o mesmo método e nível da
+varredura, usando o xtb com a opção `--input restricao.inp`, e compare a energia com a do ponto encadeado. Recusa link
+simbólico, `--saida` igual à pasta da varredura e `ponto_NNN/` já existente sem `--sobrescrever`; com ele, recusa
+arquivo de `ponto_NNN/` que seja link simbólico ou o mesmo arquivo de uma entrada, e grava cada arquivo num novo (nunca através de
+um link). Tudo é conferido antes de gravar o primeiro ponto: uma recusa não deixa pontos pela metade. A constante de
+força da restrição vem do `scan.inp` da pasta (sem ele, 0,5) e vai para `origem.json` com a origem;
+`--constante-forca` troca. Só lê e grava arquivos: não cria a pasta `--home` nem o banco.
 
 Exemplo fictício (os pontos e ângulos são ilustrativos):
 
@@ -167,7 +170,7 @@ $ polycalc estudo partida-da-referencia pacote/MOLECULA/07_scan --saida refazer
 Varredura: 19 pontos legíveis; trocaram de ramo: 12, 13.
   ponto 12 (troca de ramo): diedro 110.00° → refazer/ponto_012
   ponto 13 (troca de ramo): diedro 120.00° → refazer/ponto_013
-Otimize cada partida.xyz com o mesmo método e nível da varredura e --input restricao.inp.
+Otimize cada partida.xyz com o mesmo método e nível da varredura, usando o xtb com a opção --input restricao.inp.
 ```
 
 ### Configuração do pacote
