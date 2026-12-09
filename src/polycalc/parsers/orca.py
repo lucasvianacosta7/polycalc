@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..chem.valence import valence_report_for_file, valence_warnings
-from . import execution
+from . import execution, method_warnings
 from .common import ParseResult, read_text
 from .spectra import DEFAULT_SETTINGS, SUMMARY_UNITS, SpectrumSettings, summarize_states
 
@@ -412,6 +412,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
     complete = add_frontier(result, (tables[-1] if orbital_table == "last" else tables[0]) if tables
                             else {"restrito": []}, path, always=True)
     add_stability(result, text, tables)
+    method_warnings.add(result, text)
     result.add("walltime_min", extract_walltime_min(text), "min", source_file=path.name)
 
     if not result.metadata["normal_termination"]:
@@ -514,6 +515,7 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
     if tables:
         add_frontier(result, tables[-1], path, always=False)
     add_stability(result, text, tables)
+    method_warnings.add(result, text)
     if not terminated:
         result.warnings.append("Tabela de absorção lida, mas o marcador de terminação normal não foi encontrado.")
     return result

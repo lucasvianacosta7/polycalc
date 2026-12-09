@@ -6,6 +6,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Escada do SCF, retirada da estabilidade e método efetivo** (pedido 0320, itens 1 a 3): a escada de convergência
+  do SCF no reenvio automático não desce quando a mesma etapa (ou o log do job) mostra outra causa do término anormal
+  (memória, entrada, multiplicidade, disco, programa ausente, falha de segmentação); a correção para com a causa na
+  tela. Nova lista opcional, no DFT e no TD-DFT, de mensagens literais que retiram a análise de estabilidade: só com
+  uma delas na saída (o código de saída não basta) a etapa roda de novo sem `STABPerform`, a partir da entrada
+  original, e a mensagem fica em `stability_dropped_because`. Avisos do ORCA que trocam ou desligam algo pedido vão
+  para `method_warnings` nos metadados do cálculo, com aviso, selo "método efetivo ≠ pedido" na lista e no detalhe
+  das execuções e coluna na proveniência do dataset.
 - **Os dois padrões conformacionais num pacote** (pedido 2012, item 1a): diedro entre unidades `anti+syn` (construção
   por unidades). Cada N a partir de 2 vira uma pasta por padrão (`_N<n>_anti`, `_N<n>_syn`) com geometria, entradas,
   linha no `manifesto_calculos.csv` e cálculo importado próprios; o padrão entra nos parâmetros e na assinatura do

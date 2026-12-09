@@ -21,6 +21,7 @@ from pathlib import Path
 
 from ..files import is_within
 from . import inputs
+from .schema import STABILITY_DROP_PARAM, STABILITY_DROP_REASON, drop_message_errors, drop_messages
 
 MAX_AUTO_RETRIES = 2          # o terceiro reenvio é sempre do pesquisador
 WALLTIME_CEILING_H = 168.0    # uma semana: acima disso nenhuma fila dos clusters do lab aceita
@@ -180,7 +181,19 @@ RULES: tuple[Rule, ...] = (
          "O programa abortou. Em xTB/ORCA costuma ser pilha (stack) ou memória insuficiente.",
          "Confira a memória pedida ao nó e os limites de pilha (OMP_STACKSIZE, ulimit -s).", False),
 )
-RULES_BY_ID = {r.id: r for r in RULES}
+# Retirar a análise de estabilidade só com uma mensagem literal da lista que o pesquisador escreveu na etapa
+# (``stability_drop_messages``): o código de saída não basta, e a regra fica fora de RULES porque não tem padrão fixo.
+STABILITY_DROP = Rule(
+    "stability_drop", "Análise de estabilidade retirada pela mensagem da saída", "scf", r"$^",
+    "A saída trouxe, palavra por palavra, uma das mensagens que você listou na etapa para retirar a análise de "
+    "estabilidade do SCF.",
+    "Repete a etapa sem a análise de estabilidade, a partir da entrada original (não da última geometria), e guarda a "
+    "mensagem nos parâmetros do cálculo (stability_dropped_because).", True, ORCA_STAGES)
+RULES_BY_ID = {r.id: r for r in (*RULES, STABILITY_DROP)}
+# Uma destas causas na mesma etapa (ou a memória do nó no log do job) para a escada do SCF: o término anormal não foi
+# falha de convergência, e descer de degrau só esconderia a causa.
+LADDER_STOPPERS = ("orca_memory", "orca_keyword", "orca_multiplicity", "disk_full", "node_memory", "missing_program",
+                   "segfault")
 UNKNOWN = Rule("unknown", "Falha sem assinatura conhecida", "desconhecido", r"$^",
                "Nenhuma mensagem de erro conhecida apareceu nas saídas. As últimas linhas estão abaixo.",
                "Leia as últimas linhas; a consulta à IA pode ajudar a interpretar.", False)
@@ -297,6 +310,27 @@ def _skipped_after(root: Path, mol: str, sid: str, config: dict, enabled: list[s
     return skipped
 
 
+def _stability_drop(folder: Path, root: Path, prm: dict) -> tuple[str, str, str] | None:
+    """(arquivo, linha, mensagem) da primeira mensagem literal da lista achada nas saídas da etapa.
+
+    Só com a análise ligada e a lista válida. Comparação literal, com maiúsculas e espaços como escritos: nada de
+    expressão regular vinda da tela.
+    """
+    messages = drop_messages(prm.get(STABILITY_DROP_PARAM))
+    if not prm.get("stability") or not messages or drop_message_errors(prm.get(STABILITY_DROP_PARAM)):
+        return None
+    for f in sorted(p for pattern in STAGE_LOGS for p in folder.glob(pattern)):
+        text = _tail(f)
+        for message in messages:
+            at = text.find(message)
+            if at >= 0:
+                start = text.rfind("\n", 0, at) + 1
+                end = text.find("\n", at)
+                line = text[start:end if end >= 0 else len(text)].strip()[:300]
+                return f.relative_to(root).as_posix(), line, message
+    return None
+
+
 def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> list[Diagnosis]:
     """Um diagnóstico por erro reconhecido; etapas que falharam sem erro reconhecido viram ``unknown``."""
     root = Path(root)
@@ -343,6 +377,11 @@ def diagnose(root: Path, config: dict, scheduler_state: str | None = None) -> li
                 elif hit:
                     found.append(_make(rule, sid, mol, f.relative_to(root).as_posix(), hit[0], [sid], hit[1]))
                     hits += 1
+        if sid in ORCA_STAGES:
+            dropped = _stability_drop(folder, root, config["stages"][sid]["params"])
+            if dropped is not None:
+                found.append(_make(STABILITY_DROP, sid, mol, dropped[0], dropped[1], [sid], {"message": dropped[2]}))
+                hits += 1
         if any(d.rule == "swap_reject" and d.stage == sid and d.mol_dir == mol for d in found):
             kept = [d for d in found if not (d.rule == "freq_reject" and d.stage == sid and d.mol_dir == mol)]
             hits -= len(found) - len(kept)
@@ -399,6 +438,11 @@ def _fix(rule: str, prm: dict, sid: str, d: Diagnosis, profile: dict) -> dict | 
             return None
         word, body = step[current]
         return {"auto_keywords": word, "auto_blocks": _set_block(prm.get("auto_blocks", ""), "scf", body)}
+    if rule == "stability_drop":
+        if not prm.get("stability"):
+            return None
+        # recomeça da entrada original: a última geometria da tentativa anterior não entra
+        return {"stability": False, STABILITY_DROP_REASON: d.data.get("message"), "restart_from_last": False}
     if rule == "orca_memory":
         n = int(prm.get("nprocs") or 1)
         return None if n <= 1 else {"nprocs": n // 2, "maxcore": int(prm["maxcore"]) * 2}
@@ -458,9 +502,14 @@ def plan(config: dict, diagnoses: list[Diagnosis], profile: dict | None = None) 
     fixed: list[Diagnosis] = []
     manual: list[Diagnosis] = []
     done: set[tuple[str, str]] = set()
+    job_stop = any(d.stage is None and d.rule in LADDER_STOPPERS for d in diagnoses)
     for d in diagnoses:
         if not d.auto:
             manual.append(d)
+            continue
+        if d.rule == "orca_scf" and (job_stop or any(
+                o.rule in LADDER_STOPPERS and o.stage == d.stage and o.mol_dir == d.mol_dir for o in diagnoses)):
+            manual.append(d)   # término anormal por outra causa: a escada do SCF não desce
             continue
         if d.rule in ("node_failure", "busy", "no_result", "aborted"):  # nada a corrigir: só reenviar
             fixed.append(d)
@@ -493,6 +542,13 @@ def plan(config: dict, diagnoses: list[Diagnosis], profile: dict | None = None) 
             done.add((d.rule, sid))
             ok = True
         (fixed if ok else manual).append(d)
+    # Retirada da estabilidade parte da entrada original, mesmo que outra correção da mesma etapa peça a última geometria.
+    for sid in sorted({sid for rule, sid in done if rule == "stability_drop"}):
+        prm = new["stages"][sid]["params"]
+        if prm.get("restart_from_last"):
+            changes.append({"stage": sid, "param": "restart_from_last", "before": True, "after": False,
+                            "rule": "stability_drop"})
+            prm["restart_from_last"] = False
     if resubmit:
         new["resubmit"] = resubmit
     return Plan(new, changes, fixed, manual)
