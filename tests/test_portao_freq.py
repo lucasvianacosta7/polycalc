@@ -500,7 +500,7 @@ def test_manifest_lists_the_count_and_character(tmp_path):
     out = write_calc_manifest(tmp_path / "pkg", default_config(), {"A_N1": "OLIG-X"})
     row = next(r for r in csv.DictReader(out.open(encoding="utf-8")) if r["etapa"] == "xtb")
     assert row["imaginarias_alem_da_tolerancia"] == "1" and row["portao_passou"] == "False"
-    # começa com "-" e não é número: a planilha leria como fórmula, por isso o prefixo ' (CHANGELOG, fórmula em planilha)
+    # começa com "-" e não é número: a planilha leria como fórmula, por isso o prefixo '
     assert row["carater_modos_imaginarios"].startswith("'-45,1 cm⁻¹: rotação de metila")
 
 

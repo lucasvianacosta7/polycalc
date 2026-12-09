@@ -1,7 +1,7 @@
 """Planilhas exportadas não abrem texto como fórmula (injeção de fórmula em CSV/XLSX).
 
-Nome, máquina, motivo ou comando vindo de fora que começa com = + - @, tabulação ou retorno ganha o prefixo ' no CSV;
-no XLSX a célula fica como texto, com o valor exato. Números (inclusive negativos) não mudam.
+Nome, máquina, motivo ou comando vindo de fora que começa com = + - @, tabulação ou retorno ganha o prefixo '
+no CSV; no XLSX a célula fica como texto, com o valor exato. Números (inclusive negativos) não mudam.
 
 Só dados sintéticos: nomes e valores inventados.
 """
