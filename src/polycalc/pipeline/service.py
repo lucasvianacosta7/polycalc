@@ -36,7 +36,7 @@ from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_me
                                      version_divergences)
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
-from . import gates, inputs, notify, powershell, sizing
+from . import gates, inputs, notify, powershell, scratch, sizing
 from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
@@ -1999,7 +1999,20 @@ def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) 
             node_text = out if code == 0 else None
         except Exception as exc:  # noqa: BLE001 - sem o estado dos nós, só a coerência local é checada
             log(f"Estado dos nós indisponível: {exc}")
-    report = sizing.check_package(root, scheduler, node_text=node_text, config=config)
+    remote_parent = str(profile.get("remote_dir") or "").rstrip("/")
+    free_text = None
+    if remote_parent:
+        try:
+            code, out, _err = conn.run(scratch.free_space_command(remote_parent))
+            free_text = out if code == 0 else None
+        except Exception as exc:  # noqa: BLE001 - sem o df, o scratch estimado só vira aviso
+            log(f"Espaço livre da pasta do pacote indisponível: {exc}")
+    try:
+        node_scratch = any(name == "POLYCALC_SCRATCH" for name, _ in inputs.parse_env_exports(profile.get("env_exports")))
+    except ValueError:
+        node_scratch = False
+    report = sizing.check_package(root, scheduler, node_text=node_text, config=config, free_text=free_text,
+                                  free_path=remote_parent or None, node_scratch=node_scratch)
     for line in report.lines():
         log(line)
     if not report.ok:

@@ -15,7 +15,10 @@ do script de fila (``walltime``/``--time``) não cobre todas.
 
 A lista de exclusão e o limite ficam num arquivo local, fora do git (``$POLYCALC_HOME/checagem_envio.json``)::
 
-    {"limite_ram": 0.75, "folga_mb_por_processo": 0, "nos_excluidos": ["nome-do-no", "prefixo*"]}
+    {"limite_ram": 0.75, "folga_mb_por_processo": 0, "nos_excluidos": ["nome-do-no", "prefixo*"], "fator_scratch": 1}
+
+O ``fator_scratch`` multiplica a estimativa do disco temporário do ORCA (:mod:`.scratch`), conferida contra o espaço
+livre da pasta do pacote no cluster.
 
 O limite de 75 % já é a folga recomendada pelo manual do ORCA (``%maxcore`` ≈ 75 % da memória física por núcleo),
 por isso a folga extra por processo começa em zero e só sobe quando o programa precisar de mais.
@@ -32,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from ..services.errors import ServiceError
+from . import scratch as scratch_mod
 
 DEFAULT_LIMIT = 0.75
 CONFIG_NAME = "checagem_envio.json"
@@ -429,6 +433,7 @@ class LocalConfig:
     limit: float = DEFAULT_LIMIT
     overhead_mb_per_proc: float = 0.0
     excluded: tuple[str, ...] = ()
+    scratch_factor: float = scratch_mod.DEFAULT_FACTOR
 
 
 def validate_limit(value: Any) -> float:
@@ -453,6 +458,19 @@ def validate_overhead(value: Any) -> float:
     if not math.isfinite(overhead) or overhead < 0:
         raise ServiceError(f"Folga por processo inválida: {value!r} (MB, número ≥ 0).")
     return overhead
+
+
+def validate_scratch_factor(value: Any) -> float:
+    message = f"Fator do scratch inválido: {value!r} (número > 0; 1 = estimativa sem ajuste)."
+    if isinstance(value, bool):
+        raise ServiceError(message)
+    try:
+        factor = float(value)
+    except (TypeError, ValueError):
+        raise ServiceError(message) from None
+    if not math.isfinite(factor) or not 0 < factor <= 1000:
+        raise ServiceError(message)
+    return factor
 
 
 def parse_exclusions(text: str) -> tuple[str, ...]:
@@ -488,7 +506,7 @@ def load_local_config(home: Path) -> LocalConfig:
         raise ServiceError(f"{CONFIG_NAME} ilegível: {exc}") from exc
     if not isinstance(data, dict):
         raise ServiceError(f"{CONFIG_NAME} precisa ser um objeto JSON.")
-    unknown = set(data) - {"limite_ram", "folga_mb_por_processo", "nos_excluidos"}
+    unknown = set(data) - {"limite_ram", "folga_mb_por_processo", "nos_excluidos", "fator_scratch"}
     if unknown:
         raise ServiceError(f"{CONFIG_NAME}: chave(s) desconhecida(s): {', '.join(sorted(unknown))}.")
     excluded = data.get("nos_excluidos", [])
@@ -498,7 +516,8 @@ def load_local_config(home: Path) -> LocalConfig:
         raise ServiceError(f"{CONFIG_NAME}: lista de exclusão grande demais (máx. {MAX_EXCLUSIONS} nomes).")
     return LocalConfig(limit=validate_limit(data.get("limite_ram", DEFAULT_LIMIT)),
                        overhead_mb_per_proc=validate_overhead(data.get("folga_mb_por_processo", 0)),
-                       excluded=tuple(x.strip() for x in excluded))
+                       excluded=tuple(x.strip() for x in excluded),
+                       scratch_factor=validate_scratch_factor(data.get("fator_scratch", scratch_mod.DEFAULT_FACTOR)))
 
 
 def is_excluded(name: str, patterns: tuple[str, ...] | list[str]) -> bool:
@@ -525,6 +544,7 @@ class SizingReport:
     refused_nodes: list[dict] = field(default_factory=list)
     inputs: list[dict] = field(default_factory=list)
     passes: dict | None = None
+    scratch: dict | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -538,7 +558,7 @@ class SizingReport:
                 "limite_ram": self.limit, "fila": self.queue, "no_alvo": self.target,
                 "ram_no_alvo_mb": self.node_ram_mb, "fracao_ram_no_alvo": self.node_fraction,
                 "nos_aptos": self.apt_nodes, "nos_recusados": self.refused_nodes, "entradas": self.inputs,
-                "passadas": self.passes, "erros": self.errors, "avisos": self.warnings}
+                "passadas": self.passes, "scratch": self.scratch, "erros": self.errors, "avisos": self.warnings}
 
     def lines(self) -> list[str]:
         out = ["Dimensionamento do envio:"]
@@ -570,6 +590,11 @@ class SizingReport:
             p = self.passes
             out.append(f"  passadas: {p['passadas']} × {fmt_duration(p['tempo_por_passada_s'])} = "
                        f"{fmt_duration(p['tempo_total_s'])} (limite do job {fmt_duration(p['limite_s'])})")
+        if self.scratch and self.scratch.get("estimativa_mb") is not None:
+            sc = self.scratch
+            where = (f"; livre em {sc['pasta']}: {_fmt_mb(sc['livre_mb'])}" if sc.get("livre_mb") is not None else "")
+            out.append(f"  scratch estimado (piso, maior input): {_fmt_mb(sc['estimativa_mb'])} ({sc['arquivo']}: "
+                       f"{sc['funcoes_de_base']} funções de base, {sc['base']}){where}")
         out += [f"  AVISO: {w}" for w in self.warnings]
         out += [f"  BLOQUEIO: {e}" for e in self.errors]
         ok = "apto para envio" + {0: "", 1: " (com aviso)"}.get(len(self.warnings), " (com avisos)")
@@ -769,11 +794,70 @@ def node_state_command(scheduler: str, partition: str | None = None) -> str | No
     return "free -k"
 
 
-def check_package(root: Path, scheduler: str, *, node_text: str | None, config: LocalConfig) -> SizingReport:
+def check_scratch(report: SizingReport, estimates: list[scratch_mod.ScratchEstimate], *, free_text: str | None,
+                  free_path: str | None, node_scratch: bool) -> None:
+    """Scratch estimado × espaço livre da pasta do pacote (``df -Pk``).
+
+    Sem ``POLYCALC_SCRATCH`` o ORCA escreve os temporários na pasta da etapa: espaço livre menor que a estimativa
+    bloqueia, menor que ``FREE_MARGIN`` vezes ela avisa. Com ``POLYCALC_SCRATCH`` (``node_scratch``) os temporários vão
+    para o disco do nó, que o run.sh confere na hora; aqui só avisa, porque a pasta da etapa é o plano B. A estimativa
+    é um piso (só os termos N×N, ver :mod:`.scratch`): abaixo dela bloqueia com segurança, acima dela não prova nada."""
+    known = [e for e in estimates if e.mb is not None]
+    missing = [e for e in estimates if e.mb is None]
+    if missing:
+        listed = "; ".join(f"{e.source} ({e.reason})" for e in missing[:3])
+        more = f" e mais {len(missing) - 3}" if len(missing) > 3 else ""
+        which = "desse input" if len(missing) == 1 else "desses inputs"
+        report.warnings.append(f"Scratch (disco temporário) não estimado: {listed}{more}; o espaço em disco {which} "
+                               "não foi conferido.")
+    if not known:
+        return
+    peak = max(known, key=lambda e: e.mb or 0.0)
+    free = scratch_mod.parse_df_free_mb(free_text) if free_text else None
+    report.scratch = {"estimativa_mb": peak.mb, "arquivo": peak.source, "base": peak.basis,
+                      "funcoes_de_base": peak.n_basis, "atomos": peak.n_atoms, "pasta": free_path, "livre_mb": free,
+                      "disco_do_no": node_scratch}
+    mb = peak.mb
+    if mb is None:
+        return
+    # sem artigo: cada frase põe o seu ("os", "dos")
+    need = (f"{_fmt_mb(mb)} de scratch (disco temporário) estimados para o {peak.source} ({peak.n_basis} funções de "
+            f"base em {peak.basis})")
+    if free is None:
+        report.warnings.append(f"Espaço livre da pasta do pacote não conferido; confira à mão que há pelo menos os "
+                               f"{need}.")
+    elif free < mb and not node_scratch:
+        report.errors.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) menor que os {need}. Libere espaço, "
+                             "escolha outra pasta remota com mais disco ou ponha POLYCALC_SCRATCH (disco local do nó) "
+                             "no perfil. Se a estimativa parecer alta demais, ajuste fator_scratch no "
+                             "checagem_envio.json.")
+    elif free < mb:
+        report.warnings.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) menor que os {need}; se o disco do nó "
+                               "também não couber, o ORCA não tem onde escrever os temporários.")
+    elif free < scratch_mod.FREE_MARGIN * mb:
+        report.warnings.append(f"Espaço livre em {free_path} ({_fmt_mb(free)}) é menos que o dobro dos {need}; a "
+                               "estimativa é um piso (não conta as integrais RI do TD-DFT e da Hessiana), então o "
+                               "espaço pode não bastar.")
+
+
+def check_package(root: Path, scheduler: str, *, node_text: str | None, config: LocalConfig,
+                  free_text: str | None = None, free_path: str | None = None,
+                  node_scratch: bool = False) -> SizingReport:
     """Checagem de um pacote do PolyCalc antes de ``qsub``/``sbatch``/``nohup``.
 
     Coerência input × script de fila sempre; memória × RAM e nós down/excluídos quando o estado dos nós veio
-    (``node_text``). Sem estado dos nós (comando indisponível no cluster) → só aviso."""
+    (``node_text``). Sem estado dos nós (comando indisponível no cluster) → só aviso. Com ``free_text`` (saída de
+    ``df -Pk`` da pasta do pacote), confere o scratch estimado de cada input do ORCA (:func:`check_scratch`) e grava a
+    estimativa ao lado do input para o run.sh conferir o disco do nó."""
+    report = _check_package(root, scheduler, node_text=node_text, config=config)
+    inps = [Path(root) / i["arquivo"] for i in report.inputs if i.get("arquivo")]
+    estimates = scratch_mod.package_estimates(Path(root), inps, factor=config.scratch_factor)
+    scratch_mod.write_estimates(Path(root), estimates)
+    check_scratch(report, estimates, free_text=free_text, free_path=free_path, node_scratch=node_scratch)
+    return report
+
+
+def _check_package(root: Path, scheduler: str, *, node_text: str | None, config: LocalConfig) -> SizingReport:
     jobs = package_jobs(root)
     queue = None
     if scheduler in ("pbs", "slurm"):
