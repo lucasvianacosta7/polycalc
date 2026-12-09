@@ -138,6 +138,12 @@ export function pairCategory(c) {
   const k = PAIRS.indexOf(`${bare(c.from)}→${bare(c.to)}`);
   return k < 0 ? 4 : k;
 }
+// Venustas (#84 r1): saída irrestrita tem um HOMO por spin; a nota mostra os dois (só o α contradiria "cada spin").
+export function homoText(data) {
+  return "homo_index_beta" in data
+    ? `HOMO α = orbital ${data.homo_index}, HOMO β = orbital ${data.homo_index_beta ?? "—"}.`
+    : `HOMO = orbital ${data.homo_index}.`;
+}
 // R6 (E-4): o resumo diz que molécula foi calculada: fórmula e tamanho, cadeias laterais, pontas, fase e métodos.
 // Só o que o estudo registrou (oligômero e parâmetros da execução); o que falta não aparece.
 // Venustas (#55 r1): "se houver" (um polímero sem cadeia lateral também é "truncated").
@@ -768,7 +774,7 @@ export async function tabAnalysis(project, body) {
         helpTip("Força do oscilador (f): o quanto o estado absorve luz; f perto de zero é um estado escuro, que quase não aparece no espectro. Cada barra colorida mostra de quais pares de orbitais a excitação vem: um estado 90% HOMO→LUMO é uma transição limpa; vários pares indicam um estado misto.", "força do oscilador e contribuições")),
       h("div", { class: "tr-head small muted" }, h("span", {}, "Estado"), h("span", {}, "Força do oscilador"), h("span", {}, "De onde vem a excitação (peso de cada par de orbitais)"), h("span", {})),
       states.length ? states.map(row) : h("div", { class: "empty" }, "Nenhum estado com essa força de oscilador."),
-      h("p", { class: "origin-note" }, `${data.note} HOMO = orbital ${data.homo_index}. A barra da força do oscilador é relativa ao estado mais forte mostrado.`),
+      h("p", { class: "origin-note" }, `${data.note} ${homoText(data)} A barra da força do oscilador é relativa ao estado mais forte mostrado.`),
       dataTable([{ label: "Estado", render: (r) => `S${r.state}` }, { label: "E (eV)", class: "num", render: (r) => fmtNumber(r.energy_eV, 3) },
         { label: "f", class: "num", render: (r) => fmtNumber(r.f ?? 0, 4) }, { label: "Par", render: (r) => `${r.from} → ${r.to}` },
         { label: "Orbitais", render: (r) => `${r.from_idx} → ${r.to_idx}` }, { label: "Peso", class: "num", render: (r) => fmtNumber(r.weight, 3) }],

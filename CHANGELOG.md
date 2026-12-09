@@ -14,6 +14,31 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   irrestrita com simetria quebrada) e aviso quando uma comparação junta simetria quebrada com outro tipo: Níveis de energia,
   Método × método, Cálculo × experimento, Custo × precisão, Convergência com N e datasets (aviso no relatório e coluna
   `funcao_de_onda`).
+- **Valores por spin em saída irrestrita do ORCA (UKS/UHF)**: HOMO, LUMO e gap de cada spin (`HOMO_alpha_eV`,
+  `gap_beta_eV`…), com o global (maior ocupado e menor vazio entre os dois spins) e a origem declarada; o portão do
+  SCF grava `ks_gap_alfa_Eh` e `ks_gap_beta_Eh`, e o `manifesto_calculos.csv` ganha a coluna `orbitais_spin`. Na aba
+  de transições, cada par é nomeado pelo HOMO do seu spin e a nota mostra o HOMO α e o β.
+- **Versão do programa no manifesto e aviso de versões diferentes no estudo**: o `manifesto_calculos.csv` ganha as
+  colunas `programa` e `versao_programa` (lida da saída da etapa como o parser a lê; vazia se a saída não diz). Quando o
+  mesmo programa aparece em mais de uma versão entre os cálculos em vigor de um estudo, o cálculo novo recebe um aviso
+  com as versões, e a importação lista uma linha por programa nos avisos do pipeline, no registro da importação por
+  pasta e em `importar-saidas` (`avisos_versao`, linha `VERSÃO:`). A versão vai limpa ao banco e à tela (sem caracteres de
+  controle, até 200 caracteres).
+  Um cálculo que falhou não gera o aviso de versão do cálculo (o resumo do estudo continua contando as versões em
+  vigor). A importação por pasta passa a gravar o DFTB+ com nome e versão como o pipeline já fazia: a assinatura de
+  protocolo dos cálculos DFTB+ importados por pasta muda (de `dftb ?` para `DFTB+ <versão>`): reimportar um cálculo
+  DFTB+ antigo não substitui o que já estava no banco (ficam os dois, como protocolos diferentes).
+- **Mapa de fragmentos de um oligômero** (`polycalc estudo mapa-fragmentos` e `conferir-mapa-aneis`): diz que átomos
+  de um XYZ pronto pertencem a cada unidade repetitiva. Regra oficial (elo-ponte): cortes nas pontes do grafo que
+  separam unidades inteiras, cada pedaço conferido contra o grafo da unidade de referência (`[*:1]`/`[*:2]`); a
+  unidade que não casa é recusada. Caminho alternativo por sistemas de anéis, só com uma conferência registrada
+  (JSON com SHA-256) que concordou com o mapa oficial num XYZ em que os dois saem. O mapa grava a regra, o SHA-256 do
+  XYZ e o do próprio mapa e, no caminho alternativo, a conferência usada.
+- **Reotimização deslocada, andou?**: o portão do xTB mede o RMSD (depois do alinhamento) entre a partida deslocada
+  (`hess/xtbhess.xyz`) e o fim (`hess2/xtbopt.xyz`), e entre a geometria de antes e o fim, e avisa quando a
+  otimização praticamente não andou ou voltou para a de antes (`displaced_rmsd_min_A`, padrão 0,01 Å; 0 desliga).
+- **Torção perto de 90° = lado indefinido** no guarda de troca (`swap_dihedral_band_deg`, padrão 0, desligado): o
+  par não conta como troca e o portão avisa.
 - **Torções de um XYZ pronto** (`polycalc estudo girar-diedros` e `tabela-torcoes`): gira diedros escolhidos de um
   XYZ (rotação rígida do lado menor da ligação central, recusa de ligação em anel e de rotação que muda as ligações,
   conferida no arquivo gravado com a medida de diedro do PolyCalc) e grava a origem (SHA-256 da entrada e da saída,
@@ -169,6 +194,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ### Alterado
 - **Portão do SCF com análise instável:** continua reprovando, e a falha agora diz quando o ORCA reiniciou o SCF e
   qual função de onda saiu (o autovalor, as energias e ⟨S²⟩ ficam no registro).
+- **Empate de energia na troca de geometria**: a faixa passa a ser o maior entre `swap_energy_tol_kcal` e o critério
+  de energia do otimizador lido na saída do xtb (`energy convergence`, teto 100 kcal/mol). Com tolerância 0, uma
+  diferença dentro do critério do otimizador já conta como empate; a recusa diz qual faixa valeu.
 - xTB (GFN2 e g-xTB): "Quadrupolo na geometria centrada" vem ligado por padrão. O xtb refere dipolo e quadrupolo à
   origem das coordenadas; com a cópia centrada, o cálculo padrão deixa de terminar em "Atenção" pelo centro de massa
   fora da origem. Energia, HOMO/LUMO, IP/EA e espectro não mudam; as componentes do quadrupolo passam ao referencial
@@ -186,6 +214,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- **Saída irrestrita do ORCA lida só pelo spin α**: a leitura parava em `SPIN DOWN ORBITALS`, e o HOMO, o LUMO e o
+  gap do spin α saíam como se fossem da molécula toda (no parser e no portão do SCF). Agora os dois conjuntos são
+  lidos; sem o β (saída cortada), os globais ficam vazios com erro e o portão reprova. Gap não finito também reprova.
 - Comparador: contador de job ou de ciclo de otimização com mais de 9 algarismos não vira marca, e a frase de
   convergência com contador de ciclos de mais de 9 algarismos não é lida (estado "sem registro"), em vez de derrubar o
   comando (Custos O19). `comparar-execucoes` só lê arquivos: não cria a pasta `--home` nem o banco.

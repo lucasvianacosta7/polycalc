@@ -24,6 +24,8 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização; do g-xTB só os ciclos) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
 | `polycalc estudo girar-diedros ENTRADA.xyz --base 0\|1 --diedro a,b,c,d=GRAUS [--diedro …] --saida SAIDA.xyz` | Gira diedros escolhidos de um XYZ pronto até o ângulo pedido, movendo em bloco o lado menor da ligação central, e grava `SAIDA.origem.json` ao lado (veja [Torções de um XYZ pronto](#torções-de-um-xyz-pronto)). |
 | `polycalc estudo tabela-torcoes A.xyz [B.xyz …] --base 0\|1 [--saida tabela.csv] [--incluir-laterais]` | CSV das torções entre anéis do esqueleto de cada XYZ: os 4 átomos, φ, \|φ\|, desvio do plano, quadrante e o SHA-256 do arquivo. |
+| `polycalc estudo mapa-fragmentos O.xyz --unidade SMILES --base 0\|1 --saida MAPA.json [--por-aneis --conferencia CONF.json]` | Mapa de fragmentos de um oligômero: os átomos de cada unidade repetitiva, pela regra oficial (elo-ponte) ou, se a unidade não casa, pelos sistemas de anéis com uma conferência que concordou (veja [Mapa de fragmentos de um oligômero](#mapa-de-fragmentos-de-um-oligômero)). |
+| `polycalc estudo conferir-mapa-aneis O.xyz --unidade SMILES --base 0\|1 --saida CONF.json` | Confere o caminho por sistemas de anéis contra o mapa oficial num XYZ em que os dois saem e grava o resultado (`concorda` ou `discorda`, código 4). |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -79,6 +81,62 @@ próximo: min(|φ|, 180° − |φ|)) e `quadrante` (`syn` até 90°, `anti` acim
 casas. Texto que a planilha leria como fórmula ganha o prefixo `'`, como nas outras tabelas. Sem `--saida`, o CSV
 sai no terminal (os avisos vão para o stderr).
 
+### Mapa de fragmentos de um oligômero
+
+`mapa-fragmentos` diz que átomos de um XYZ pronto (mesmo formato e limites da seção anterior) pertencem a cada
+unidade repetitiva. `--unidade` é a string de referência, com `[*:1]` e `[*:2]` (ex.: `[*:1]c1ccc([*:2])s1`), e o
+oligômero tem de ter as pontas com H. A regra oficial (elo-ponte):
+
+- a composição do XYZ tem de ser n × unidade + 2 H; senão a unidade não casa;
+- a molécula é cortada nas pontes do grafo (ligações fora de anel) em que um dos lados tem a composição de k
+  unidades inteiras + 1 H da ponta;
+- cada pedaço tem de ter o grafo da unidade (elementos e ligações, sem ordem de ligação): no meio, sem os dois
+  `[*]`; nas pontas, com um `[*]` trocado por H. Um pedaço diferente recusa o mapa (nunca sai um mapa aproximado);
+- `MAPA.json` traz a regra, a unidade (como digitada e canônica), a base dos índices, o nome e o SHA-256 do XYZ, as
+  unidades na ordem da cadeia (começando pela ponta que tem o menor átomo), as pontes cortadas e o `sha256_mapa`
+  (SHA-256 do JSON canônico, sem esse campo). Grave o mapa antes do cálculo que vai usá-lo.
+
+Quando a unidade não casa (pontas com outro grupo, por exemplo), o comando recusa e aponta o caminho alternativo:
+`--por-aneis --conferencia CONF.json`. Nele, cada sistema de anéis (anéis fundidos contam como um só) é um fragmento,
+os átomos fora de anel vão para o sistema mais perto pelo grafo e k sistemas seguidos formam uma unidade. Ele só vale
+com uma conferência feita antes por `conferir-mapa-aneis`, num XYZ da mesma unidade em que o mapa oficial sai e com
+pelo menos 3 unidades (com menos, não há uma unidade do meio, entre duas junções, e a conferência não testaria nada;
+ela é recusada e nada é gravado):
+
+- a conferência faz os dois mapas no mesmo XYZ e dá `concorda` só se k sistemas seguidos são exatamente as unidades
+  oficiais e se o caminho por anéis, só com k e a assinatura (os elementos sem H de cada sistema da unidade), refaz
+  o mapa oficial. Um átomo a igual distância de dois anéis (um CH₂ entre dois anéis, por exemplo) costuma dar
+  `discorda`: qual unidade fica com ele depende do sentido de leitura da cadeia;
+- `CONF.json` é gravado nos dois casos, com o resultado, o motivo, os átomos fora do lugar, a assinatura, o SHA-256 do
+  XYZ e o `sha256_conferencia`; `discorda` sai com o código 4;
+- `mapa-fragmentos --por-aneis` só aceita uma conferência sem alteração (o SHA-256 confere), que concordou e da mesma
+  unidade (comparada pela forma canônica). O mapa oficial é tentado primeiro: se ele sai, o caminho por anéis não é
+  usado. No caminho por anéis, o sentido de leitura é o que repete a assinatura nos grupos do meio; se os dois
+  sentidos a repetem com mapas diferentes, ou nenhum, o comando recusa. O `MAPA.json` cita a conferência (nome,
+  SHA-256, SHA-256 do XYZ conferido) e o motivo de o mapa oficial não ter saído. O SHA-256 detecta uma edição sem
+  querer, mas não prova quem gravou o arquivo: qualquer pessoa pode editar o JSON e recalcular o hash. O mapa nunca é
+  gravado em cima da conferência.
+
+Exemplo com uma molécula fictícia (tiofeno, pontas com metila):
+
+```text
+$ polycalc estudo conferir-mapa-aneis ref.xyz --unidade '[*:1]c1ccc([*:2])s1' --base 1 --saida conf.json
+Conferência: concorda (conf.json)
+3 unidades, 1 sistema de anéis por unidade; assinatura C4S1.
+$ polycalc estudo mapa-fragmentos metilas.xyz --unidade '[*:1]c1ccc([*:2])s1' --base 1 --saida mapa.json \
+    --por-aneis --conferencia conf.json
+Mapa: 4 unidades pelo caminho por sistemas de anéis em mapa.json (índices na base 1).
+O mapa oficial não saiu. A composição do XYZ não é n × unidade de referência + 2 H das pontas: … Usada a conferência conf.json.
+  unidade 1: 11 átomos
+  …
+```
+
+Quando a conferência dá `discorda`, a segunda linha é `Motivo: …` e termina com "O caminho por anéis não vale para
+esta unidade."
+
+Cadeias sem anel ou com anel pendurado fora do esqueleto não têm caminho por anéis. Os dois comandos só leem e
+gravam arquivos: não criam a pasta `--home` nem o banco.
+
 ### Configuração do pacote
 
 `--config` recebe um JSON com a mesma forma da configuração da tela (`{"stages": {…}}`). O que não estiver no arquivo
@@ -106,7 +164,8 @@ formal, declare carga e multiplicidade das etapas quânticas no `--config` e con
 descartar; o diagnóstico de birradical segue no limite fixo de 0,3 eV. A importação também roda a validação
 geométrica pós-otimização (planaridade de anéis aromáticos/fundidos, variação intra-anel entre vizinhos, contatos
 não-ligados curtos, *ring piercing*, grafo contra o SMILES e troca de quadrante `syn`/`anti`), listada em
-`avisos_geometria`. Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
+`avisos_geometria`. Programa com mais de uma versão entre os cálculos do estudo sai em `avisos_versao` e na linha
+`VERSÃO:`, que diz o programa e as versões (ex.: `VERSÃO: Versões diferentes do xTB neste estudo: 8.8.8, 9.9.9. …`). Na exportação por oligômero, quebras em `ΔE(n) − ΔE(n−1)` e desvios da tendência `1/n` saem em
 `avisos_serie` e nos avisos do dataset.
 
 ## Automação

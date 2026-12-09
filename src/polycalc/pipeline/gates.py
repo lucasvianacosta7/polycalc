@@ -5,7 +5,8 @@ cálculo importado (status ``failed``): ele fica no histórico, mas fora dos dat
 os da diretriz de 30/11/2026 e ficam fixos aqui, antes de ver os dados.
 
 - C (xTB): mensagem de convergência na última tentativa e nenhum NOT_CONVERGED; gap HOMO–LUMO positivo; fórmula e
-  conectividade de ``xtbopt.xyz`` iguais às da geometria de entrada; onde o --ohess rodou, o portão de frequências.
+  conectividade de ``xtbopt.xyz`` iguais às da geometria de entrada; onde o --ohess rodou, o portão de frequências;
+  onde houve reotimização deslocada, o RMSD partida × fim, com aviso quando ela praticamente não andou.
 - D (DFT): otimização convergida, terminação normal, conectividade preservada; com Freq, o portão de frequências.
 
 Portão de frequências: o ``freq_gate`` do run.sh conta os modos imaginários além da tolerância e reprova a geometria
@@ -25,7 +26,7 @@ import re
 from pathlib import Path
 
 from ..parsers.orca import extract_orbital_sets, extract_stability, final_wavefunction, frontier_from_sets
-from .swap_guard import OLD_DIR, REJECTED_DIR, SWAP_FILE
+from .swap_guard import DISPLACED_FILE, DISPLACED_RMSD_MAX_A, DISPLACED_RMSD_MIN_A, OLD_DIR, REJECTED_DIR, SWAP_FILE
 
 HIGHEST_ROOT_MIN_EV = 3.4
 EH_TO_EV = 27.211386245988
@@ -122,6 +123,7 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     if not freq_gate(folder, checks, failures, warnings) and hess == "imaginary":
         failures.append("frequência imaginária depois da reotimização a partir da geometria distorcida")
     geometry_swap(folder, checks, failures, warnings)
+    displaced_reopt(folder, checks, warnings)
     return {"gate": "C", "passed": not failures, "failures": failures, "warnings": warnings, "checks": checks}
 
 
@@ -247,6 +249,11 @@ def geometry_swap(folder: Path, checks: dict, failures: list[str], warnings: lis
     if swap is None:
         return
     checks["geometry_swap"] = swap
+    if swap.get("dihedrals_undefined"):
+        band = swap.get("dihedral_band_deg", "?").replace(".", ",")
+        detail = re.sub(r"(\d)\.(\d)", r"\1,\2", swap["dihedrals_undefined"].replace(" -> ", " → "))
+        warnings.append(f"Torção entre anéis a menos de {band}° de 90° antes ou depois da reotimização: lado "
+                        f"indefinido, não contou como troca. Ligação (átomos) e ângulos: {detail}.")
     why = rejected_swap(folder)
     if why is None:
         return
@@ -260,6 +267,70 @@ def geometry_swap(folder: Path, checks: dict, failures: list[str], warnings: lis
         warnings.append(f"Geometria anterior liberada à mão. Motivo: {release['reason']}")
     warnings.append(f"Troca de geometria recusada ({why}). Os resultados na geometria anterior são provisórios até "
                     f"serem refeitos na nova (em {REJECTED_DIR}/).")
+
+
+# Reotimização deslocada: o xtb grava a partida deslocada no hess/; o hess2 reotimiza a partir dela
+DISPLACED_PATHS = {"before": "hess/xtbopt.xyz", "start": "hess/xtbhess.xyz", "end": "hess2/xtbopt.xyz"}
+DISPLACED_MAX_BYTES = 5_000_000
+
+
+def _package_xyz(folder: Path, rel: str) -> str | None:
+    """XYZ de um pacote importado: arquivo comum dentro da etapa, sem atalho e de tamanho razoável."""
+    path = folder / rel
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file() or path.stat().st_size > DISPLACED_MAX_BYTES:
+            return None
+    except OSError:
+        return None
+    return _read(path)
+
+
+def read_displaced_min(folder: Path) -> float:
+    """Limiar do aviso (Å) que o run.sh grava ao reotimizar; pacotes anteriores não têm, e vale o padrão."""
+    text = _read(folder / DISPLACED_FILE).strip()
+    try:
+        value = float(text.removeprefix("rmsd_min_A="))
+    except ValueError:
+        return DISPLACED_RMSD_MIN_A
+    return min(max(0.0, value), DISPLACED_RMSD_MAX_A) if math.isfinite(value) else DISPLACED_RMSD_MIN_A
+
+
+def displaced_reopt(folder: Path, checks: dict, warnings: list[str]) -> None:
+    """RMSD (Å, depois do melhor alinhamento) entre a partida deslocada e o fim da reotimização, e de cada uma com a
+    geometria de antes do deslocamento. Avisa quando a otimização praticamente não andou ou voltou para a de antes."""
+    from .geometry_store import rmsd
+
+    texts = {key: _package_xyz(folder, rel) for key, rel in DISPLACED_PATHS.items()}
+    if texts["start"] is None or texts["end"] is None:
+        return
+
+    def between(a: str, b: str) -> float | None:
+        first, second = texts[a], texts[b]
+        if first is None or second is None:
+            return None
+        try:
+            value = rmsd(first, second)
+        except ValueError:  # XYZ ilegível (inclui o SVD do numpy que não converge)
+            return None
+        return value if value is not None and math.isfinite(value) else None
+
+    start_end, before_start, before_end = between("start", "end"), between("before", "start"), between("before", "end")
+    limit = read_displaced_min(folder)
+    checks["displaced_reopt"] = {"rmsd_start_end_A": None if start_end is None else round(start_end, 4),
+                                 "rmsd_before_start_A": None if before_start is None else round(before_start, 4),
+                                 "rmsd_before_end_A": None if before_end is None else round(before_end, 4),
+                                 "rmsd_min_A": limit}
+
+    def fmt(value: float) -> str:
+        return f"{value:.4f}".replace(".", ",")
+
+    if start_end is not None and start_end < limit:
+        warnings.append(f"A reotimização deslocada praticamente não andou: RMSD partida × fim {fmt(start_end)} Å, abaixo "
+                        f"de {fmt(limit)} Å. Provavelmente a superfície é plana no nível do critério do otimizador; confira "
+                        "a saída do hess2.")
+    elif before_end is not None and before_end < limit:
+        warnings.append(f"A reotimização deslocada voltou para a geometria de antes do deslocamento: RMSD {fmt(before_end)} "
+                        f"Å, abaixo de {fmt(limit)} Å.")
 
 
 def orca_walltime_s(text: str) -> float | None:
@@ -312,8 +383,15 @@ def _orca_ks_gaps_eh(sets: list) -> dict | None:
 
     out = {"spin": frontier["spin"], "gap": gap(frontier)}
     if frontier["spin"] == "irrestrito":
-        out.update(alfa=gap(frontier["alfa"]), beta=gap(frontier["beta"]))
+        out.update(alfa=gap(frontier["alfa"]), beta=gap(frontier["beta"]), beta_lido=frontier["beta_lido"],
+                   lumo_beta_abaixo=frontier["beta"]["LUMO"] is not None and frontier["alfa"]["HOMO"] is not None
+                   and frontier["beta"]["LUMO"] < frontier["alfa"]["HOMO"])
     return out
+
+
+def _gap_check(value: float | None) -> float | None:
+    """Gap para ``checks``: arredondado; ``nan``/``inf`` viram None (não são JSON válido para o navegador)."""
+    return None if value is None or not math.isfinite(value) else round(value, 6)
 
 
 def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[str], dict]:
@@ -351,12 +429,23 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
         checks["wavefunction"] = kind
     gaps = _orca_ks_gaps_eh(sets) or {}
     gap = gaps.get("gap")
-    checks["ks_gap_Eh"] = None if gap is None else round(gap, 6)
-    if gaps.get("spin") == "irrestrito":  # rótulo e gap de cada spin: o global sozinho não diz de que spin veio
+    unrestricted = gaps.get("spin") == "irrestrito"
+    checks["ks_gap_Eh"] = _gap_check(gap)
+    if unrestricted:  # rótulo e gap de cada spin: o global sozinho não diz de que spin veio
         checks["orbitais"] = "irrestrito"
         for spin in ("alfa", "beta"):
-            checks[f"ks_gap_{spin}_Eh"] = None if gaps[spin] is None else round(gaps[spin], 6)
-    if gap is not None and gap <= 0:
+            checks[f"ks_gap_{spin}_Eh"] = _gap_check(gaps[spin])
+    per_spin = [gaps.get("alfa"), gaps.get("beta")] if unrestricted else []
+    if unrestricted and not gaps["beta_lido"]:
+        failures.append("saída irrestrita sem o conjunto β (SPIN DOWN ORBITALS): a tabela de orbitais parece "
+                        "cortada; o gap não pode vir só do spin α")
+    elif any(v is not None and not math.isfinite(v) for v in [gap, *per_spin]):
+        failures.append("gap de Kohn–Sham não finito: confira a tabela ORBITAL ENERGIES")
+    elif gap is not None and gap <= 0 and per_spin and all(v is not None and v > 0 for v in per_spin):
+        lower, upper = ("β", "α") if gaps["lumo_beta_abaixo"] else ("α", "β")
+        failures.append(f"gap entre spins negativo ({gap:.4f} Eh): LUMO {lower} abaixo do HOMO {upper} "
+                        f"(gap α {per_spin[0]:.4f} Eh, gap β {per_spin[1]:.4f} Eh); confira a multiplicidade")
+    elif gap is not None and gap <= 0:
         failures.append(f"gap de Kohn–Sham não positivo ({gap:.4f} Eh)")
     elif gap is not None and abs(gap - SUSPECT_GAP_EH) < 1e-6:
         failures.append("gap de Kohn–Sham de exatamente 0,1 Eh: investigar o output antes de usar")

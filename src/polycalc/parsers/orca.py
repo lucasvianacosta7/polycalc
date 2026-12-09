@@ -55,8 +55,8 @@ def extract_keywords(input_lines: list[str]) -> list[str]:
 
 
 def extract_version(text: str) -> str | None:
-    m = re.search(r"Program Version\s+([\d.]+)", text)
-    return m.group(1) if m else None
+    m = execution.VERSION_PATTERNS["ORCA"].search(text)
+    return execution.clean_text(m.group(1)) if m else None
 
 
 _FINAL_ENERGY = re.compile(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)")
@@ -202,16 +202,21 @@ def frontier_from_sets(orbital_set: dict[str, list[Orbital]], unit: str = "eV") 
     """Fronteira de um conjunto de orbitais, restrito ou irrestrito.
 
     Irrestrito: HOMO e LUMO de cada spin, e os globais: HOMO = o maior ocupado e LUMO = o menor vazio entre os dois
-    spins (o gap global pode ser bem menor que o de cada spin). ``spin``: ``"restrito"`` ou ``"irrestrito"``."""
+    spins (o gap global pode ser bem menor que o de cada spin). ``spin``: ``"restrito"`` ou ``"irrestrito"``.
+    Sem o conjunto β (tabela cortada antes do ``SPIN DOWN ORBITALS``), os globais ficam vazios: vindos só do α,
+    seriam o valor de um spin com cara de molécula toda."""
 
     if "restrito" in orbital_set:
         return {"spin": "restrito", **frontier_from_table(orbital_set["restrito"], unit)}
     alpha = frontier_from_table(orbital_set["alfa"], unit)
     beta = frontier_from_table(orbital_set["beta"], unit)
-    homos = [v for v in (alpha["HOMO"], beta["HOMO"]) if v is not None]
-    lumos = [v for v in (alpha["LUMO"], beta["LUMO"]) if v is not None]
-    return {"spin": "irrestrito", "HOMO": max(homos) if homos else None, "LUMO": min(lumos) if lumos else None,
-            "alfa": alpha, "beta": beta}
+    out = {"spin": "irrestrito", "HOMO": None, "LUMO": None, "alfa": alpha, "beta": beta,
+           "beta_lido": bool(orbital_set["beta"])}
+    if out["beta_lido"]:
+        homos = [v for v in (alpha["HOMO"], beta["HOMO"]) if v is not None]
+        lumos = [v for v in (alpha["LUMO"], beta["LUMO"]) if v is not None]
+        out.update(HOMO=max(homos) if homos else None, LUMO=min(lumos) if lumos else None)
+    return out
 
 
 def _gap(frontier: dict) -> float | None:
@@ -224,27 +229,36 @@ def _fmt(value: float | None) -> str:
     return "—" if value is None else f"{value:.2f}".replace(".", ",")
 
 
-def add_frontier(result: ParseResult, orbital_set: dict[str, list[Orbital]], path: Path, *, always: bool) -> None:
+def add_frontier(result: ParseResult, orbital_set: dict[str, list[Orbital]], path: Path, *, always: bool) -> bool:
     """HOMO, LUMO e gap no resultado (``always``: grava o gap mesmo sem valor, como o DFT sempre fez). Saída irrestrita: também os valores de cada spin, o rótulo ``irrestrito`` nos
-    metadados e um aviso dizendo de onde vêm os valores globais (nenhum número único sem aviso)."""
+    metadados e um aviso dizendo de onde vêm os valores globais (nenhum número único sem aviso). Devolve False
+    quando a saída é irrestrita e o conjunto β não foi lido (o erro já fica no resultado)."""
 
     frontier = frontier_from_sets(orbital_set)
     result.metadata["orbital_spin"] = frontier["spin"]
-    result.add("HOMO_eV", frontier["HOMO"], "eV", source_file=path.name)
-    result.add("LUMO_eV", frontier["LUMO"], "eV", source_file=path.name)
+    both = frontier["spin"] == "irrestrito"  # globais vindos dos dois spins: a origem vai junto
+    result.add("HOMO_eV", frontier["HOMO"], "eV", source_file=path.name,
+               derived_from="max(HOMO α, HOMO β)" if both else None)
+    result.add("LUMO_eV", frontier["LUMO"], "eV", source_file=path.name,
+               derived_from="min(LUMO α, LUMO β)" if both else None)
     if frontier["spin"] == "restrito":
         if always or _gap(frontier) is not None:
             result.add("gap_eV", _gap(frontier), "eV", derived_from="LUMO - HOMO")
-        return
+        return True
     result.add("gap_eV", _gap(frontier), "eV", derived_from="min(LUMO α, LUMO β) - max(HOMO α, HOMO β)")
     for spin, tag in (("alfa", "alpha"), ("beta", "beta")):
         result.add(f"HOMO_{tag}_eV", frontier[spin]["HOMO"], "eV", source_file=path.name)
         result.add(f"LUMO_{tag}_eV", frontier[spin]["LUMO"], "eV", source_file=path.name)
         result.add(f"gap_{tag}_eV", _gap(frontier[spin]), "eV", derived_from=f"LUMO {tag} - HOMO {tag}")
+    if not frontier["beta_lido"]:
+        result.errors.append("Saída irrestrita sem o conjunto β (SPIN DOWN ORBITALS) lido: a tabela de orbitais "
+                             "parece cortada. HOMO, LUMO e gap globais ficam vazios.")
+        return False
     result.warnings.append(
         "Saída irrestrita (dois conjuntos de spin, α e β): HOMO é o maior orbital ocupado e LUMO o menor vazio "
         f"entre os dois spins; gap global {_fmt(_gap(frontier))} eV, gap α {_fmt(_gap(frontier['alfa']))} eV, "
         f"gap β {_fmt(_gap(frontier['beta']))} eV. Não compare com gap de camada fechada sem olhar os dois spins.")
+    return True
 
 
 # Análise de estabilidade do SCF (STABPerform). Formato do ORCA 6: título "WAVEFUNCTION STABILITY ANALYSIS", raízes
@@ -382,8 +396,8 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
 
     tables = extract_orbital_sets(text)
     result.metadata["n_orbital_tables"] = len(tables)
-    add_frontier(result, (tables[-1] if orbital_table == "last" else tables[0]) if tables else {"restrito": []}, path,
-                 always=True)
+    complete = add_frontier(result, (tables[-1] if orbital_table == "last" else tables[0]) if tables
+                            else {"restrito": []}, path, always=True)
     add_stability(result, text, tables)
     result.add("walltime_min", extract_walltime_min(text), "min", source_file=path.name)
 
@@ -393,7 +407,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
         result.metadata["optimization_converged"] = "HURRAY" in text or "THE OPTIMIZATION HAS CONVERGED" in text
         if not result.metadata["optimization_converged"]:
             result.warnings.append("Não foi encontrada a indicação de convergência da otimização.")
-    if result.get("HOMO_eV") is None:
+    if complete and result.get("HOMO_eV") is None:
         result.errors.append("Tabela ORBITAL ENERGIES não encontrada ou incompleta.")
     if geometry_xyz:
         report = valence_report_for_file(geometry_xyz)
