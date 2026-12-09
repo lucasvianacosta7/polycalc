@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ... import presets
 from ...services import analysis, experimental, external
 from ...services import structures as svc
 from ...services.errors import ServiceError
@@ -28,7 +29,8 @@ def _context(s: Session, uid: str, polymers: str | None = None):
     if polymers:
         chosen = {p.strip() for p in polymers.split(",") if p.strip()}
         records = [r for r in records if r["polymer"] in chosen]
-    return project, records, experimental.summary(s, project)
+    # Escala-alvo dos HOMO/LUMO experimentais: só a do pacote de padrões local; sem ela, nada é convertido (pedido 1205).
+    return project, records, experimental.summary(s, project, target=presets.target_scale())
 
 
 def _quantity(name: str) -> str:
@@ -52,8 +54,10 @@ def import_experimental(uid: str, body: ExperimentalIn, request: Request, s: Ses
 
 @router.get("/projects/{uid}/experimental")
 def get_experimental(uid: str, s: Session = Depends(get_session)):
-    summary = experimental.summary(s, svc.get_project(s, uid))
-    return {"polymers": summary, "keys": experimental.keys_of(summary), "labels": experimental.LABELS}
+    target = presets.target_scale()
+    summary = experimental.summary(s, svc.get_project(s, uid), target=target)
+    return {"polymers": summary, "keys": experimental.keys_of(summary), "labels": experimental.LABELS,
+            "target_scale": target}
 
 
 @router.get("/projects/{uid}/analysis/external")
@@ -113,9 +117,9 @@ def cost(uid: str, quantity: str, exp_key: str, n_units: int, variant: str | Non
     _, records, exp = _context(s, uid, polymers)
     rows = analysis.cost_accuracy(records, exp, _quantity(quantity), exp_key, analysis.run_walltimes(s),
                                   n_units=n_units, variant=variant)
-    note = analysis.versus_experimental(records, exp, _quantity(quantity), exp_key, n_units=n_units,
-                                        variant=variant)["wavefunction_note"]
-    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "rows": rows, "wavefunction_note": note}
+    versus = analysis.versus_experimental(records, exp, _quantity(quantity), exp_key, n_units=n_units, variant=variant)
+    return {"quantity": quantity, "exp_key": exp_key, "n_units": n_units, "rows": rows,
+            "wavefunction_note": versus["wavefunction_note"], "scale_note": versus["scale_note"]}
 
 
 @router.get("/projects/{uid}/analysis/spectra")

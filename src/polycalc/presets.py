@@ -16,6 +16,9 @@ Arquivo malformado → nada é aplicado e o motivo fica em :func:`status`.
 
 O pacote só pode mudar ``default``, ``source``, ``help`` e ``options`` de parâmetros que já existem, a base
 padrão e o grupo de funcionais recomendados. Etapa ou parâmetro desconhecido invalida o pacote inteiro.
+
+Opcional: ``experimental_target_scale`` (``{"escala_referencia": "<rótulo>", "ref_vs_vacuo_eV": <número < 0>}``), a
+escala-alvo para comparar HOMO/LUMO experimentais absolutos (``services/experimental.py``). Sem ela, nada é convertido.
 """
 
 from __future__ import annotations
@@ -33,7 +36,9 @@ from pathlib import Path
 FORMAT = "polycalc-presets/1"
 FILENAME = "presets.json"
 PARAM_FIELDS = {"default", "source", "help", "options"}
-TOP_FIELDS = {"format", "name", "version", "description", "default_basis", "functionals", "params"}
+TOP_FIELDS = {"format", "name", "version", "description", "default_basis", "functionals", "params",
+              "experimental_target_scale"}
+SCALE_FIELDS = {"escala_referencia", "ref_vs_vacuo_eV"}
 MAX_SIZE = 2 * 1024 * 1024
 # Valor de opção vindo do pacote: as mesmas regras de um valor de diretiva do escalonador (revisão de segurança B4), sem
 # espaço nem quebra de linha, para nunca chegar cru a um #SBATCH/#PBS ou a um .inp.
@@ -41,6 +46,7 @@ OPTION_VALUE = re.compile(r"^[A-Za-z0-9_.:@+/()-]{1,64}$")
 
 _LOCK = threading.Lock()
 _NEUTRAL: dict | None = None
+_TARGET_SCALE: dict | None = None
 _STATUS: dict = {"active": False, "origin": "neutral", "message": "Padrões neutros (nenhum pacote de padrões carregado)."}
 log = logging.getLogger("polycalc")
 
@@ -107,6 +113,32 @@ def validate(doc: dict) -> None:
     basis = doc.get("default_basis")
     if basis is not None and not (isinstance(basis, dict) and isinstance(basis.get("value"), str)):
         raise PresetsError("'default_basis' deve ter 'value' (texto) e 'source'.")
+    if doc.get("experimental_target_scale") is not None:
+        _target_scale(doc["experimental_target_scale"])
+
+
+def _target_scale(raw) -> dict:
+    """Confere a escala-alvo do pacote e devolve ``{"label", "ref_eV"}`` (a forma de ``services/experimental``)."""
+    from .services.experimental import scale_label, valid_ref
+
+    if not isinstance(raw, dict) or set(raw) != SCALE_FIELDS:
+        raise PresetsError("'experimental_target_scale' deve ter só 'escala_referencia' e 'ref_vs_vacuo_eV'.")
+    label, ref = raw["escala_referencia"], raw["ref_vs_vacuo_eV"]
+    if not isinstance(label, str) or not scale_label(label) or scale_label(label) != label.strip():
+        raise PresetsError("'experimental_target_scale.escala_referencia' deve ser um texto curto (até 60 caracteres).")
+    try:  # True/False viram 1/0 (nunca negativos); inteiro enorme estoura o float
+        number = float(ref) if isinstance(ref, (int, float)) else None
+    except OverflowError:
+        number = None
+    ref_eV = valid_ref(number)
+    if ref_eV is None:
+        raise PresetsError("'experimental_target_scale.ref_vs_vacuo_eV' deve ser um número negativo em eV, acima de −1000 (nível contra o vácuo).")
+    return {"label": label.strip(), "ref_eV": ref_eV}
+
+
+def target_scale() -> dict | None:
+    """Escala-alvo do pacote ativo (``{"label", "ref_eV"}``) ou ``None``: sem ela, nenhum valor é convertido."""
+    return dict(_TARGET_SCALE) if _TARGET_SCALE else None
 
 
 def apply(doc: dict) -> None:
@@ -126,13 +158,17 @@ def apply(doc: dict) -> None:
                 if fields:
                     prm.update(deepcopy(fields))
         _install(s, stages, functionals, doc.get("default_basis"))
+        global _TARGET_SCALE
+        raw = doc.get("experimental_target_scale")
+        _TARGET_SCALE = _target_scale(raw) if raw is not None else None
 
 
 def reset() -> None:
     """Volta aos padrões neutros."""
     s = _schema()
-    global _STATUS
+    global _STATUS, _TARGET_SCALE
     with _LOCK:
+        _TARGET_SCALE = None
         neutral = _neutral()
         _install(s, deepcopy(neutral["STAGES"]), s._functionals(),
                  {"value": neutral["DEFAULT_BASIS"], "source": neutral["DEFAULT_BASIS_SOURCE"]})
