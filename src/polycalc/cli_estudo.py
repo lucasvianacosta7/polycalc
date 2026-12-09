@@ -10,6 +10,8 @@
     polycalc estudo envio checar --entrada dft.inp [--fila job.pbs] --nos estado.txt [--no ALVO]  # memória e nós
     polycalc estudo envio checar … [--passadas N --tempo-por-passada HH:MM:SS | --saida-referencia dft.out]
     polycalc estudo comparar-execucoes a.out b.out [c.out …] [--entrada a.inp --entrada b.inp]  # repetibilidade
+    polycalc estudo girar-diedros ENTRADA.xyz --base 1 --diedro a,b,c,d=GRAUS --saida SAIDA.xyz  # XYZ pronto
+    polycalc estudo tabela-torcoes a.xyz [b.xyz …] --base 1 [--saida tabela.csv]  # torções entre anéis
 
 Tudo reaproveita os serviços da interface (importação de CSV, lote do pipeline em modo pacote, importação de
 resultados e datasets). Nada aqui pede senha, conecta a cluster ou roda cálculo: o pacote é gerado para rodar
@@ -278,6 +280,36 @@ def add_parser(sub: Any) -> None:
                        help="maior diferença aceita no número de ciclos do SCF (padrão: não reprova, só tira o 'iguais')")
     json_flag(cmp_p)
 
+    rot_p = est_sub.add_parser(
+        "girar-diedros", help="gira diedros escolhidos de um XYZ pronto (rotação rígida do lado menor)",
+        description="Gira cada diedro a-b-c-d pedido até o ângulo-alvo, movendo em bloco o lado menor da ligação b-c "
+                    "(empate: o lado de c). Recusa ligação central em anel e rotação que muda as ligações (átomos que "
+                    "encostam). Confere cada ângulo no arquivo gravado com a medida de diedro do PolyCalc e grava, ao "
+                    "lado da saída, SAIDA.origem.json com o SHA-256 da entrada e da saída, as ligações giradas e os "
+                    "ângulos antes e depois. Só lê e grava arquivos: não abre o banco.")
+    rot_p.add_argument("entrada", help="XYZ da molécula (contagem, título e uma linha por átomo)")
+    rot_p.add_argument("--base", type=int, choices=[0, 1], required=True,
+                       help="base dos índices dos átomos: 1 = o 1º átomo do XYZ é o 1; 0 = é o 0")
+    rot_p.add_argument("--diedro", action="append", required=True, metavar="a,b,c,d=GRAUS",
+                       help="diedro e ângulo-alvo em graus, ex.: 4,3,5,9=30 (repita para girar vários)")
+    rot_p.add_argument("--saida", required=True, help="XYZ girado a gravar")
+    rot_p.add_argument("--sobrescrever", action="store_true", help="substitui a saída e a origem se já existirem")
+    json_flag(rot_p)
+
+    tor_p = est_sub.add_parser(
+        "tabela-torcoes", help="tabela (CSV) das torções entre anéis do esqueleto de vários XYZ",
+        description="Para cada XYZ, uma linha por ligação direta entre dois sistemas de anéis do esqueleto (o caminho "
+                    "mais longo de anel em anel): os 4 átomos, φ, |φ|, desvio do plano e quadrante (syn até 90°, anti "
+                    "acima), com o SHA-256 do arquivo. Sem --saida, o CSV sai no terminal. Só lê e grava arquivos: "
+                    "não abre o banco.")
+    tor_p.add_argument("xyz", nargs="+", help="arquivos XYZ (um por molécula)")
+    tor_p.add_argument("--base", type=int, choices=[0, 1], required=True, help="base dos índices escritos na tabela")
+    tor_p.add_argument("--saida", default=None, help="CSV a gravar (sem ela, o CSV vai para o terminal)")
+    tor_p.add_argument("--sobrescrever", action="store_true", help="substitui o CSV se já existir")
+    tor_p.add_argument("--incluir-laterais", action="store_true", dest="incluir_laterais",
+                       help="inclui as torções de anéis pendurados fora do esqueleto (parte = lateral)")
+    json_flag(tor_p)
+
 
 # --------------------------------------------------------------------------- #
 # Saída
@@ -384,7 +416,7 @@ def _study_row(p: Any) -> dict:
 # --------------------------------------------------------------------------- #
 
 # Comandos que só leem arquivos: não criam a pasta --home nem abrem o banco
-_SEM_BANCO = frozenset({"comparar-execucoes"})
+_SEM_BANCO = frozenset({"comparar-execucoes", "girar-diedros", "tabela-torcoes"})
 
 
 def run(args: argparse.Namespace) -> int:
@@ -403,7 +435,8 @@ def run(args: argparse.Namespace) -> int:
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
                    "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio,
-                   "comparar-execucoes": _comparar_execucoes}[args.estudo_command]
+                   "comparar-execucoes": _comparar_execucoes, "girar-diedros": _girar_diedros,
+                   "tabela-torcoes": _tabela_torcoes}[args.estudo_command]
         return handler(args, settings, db)
     except Recusado as exc:
         return _fail(args, str(exc))
@@ -1025,3 +1058,114 @@ def _comparar_execucoes(args: argparse.Namespace, settings: Any, db: Any) -> int
     lines = [f"Resultado: {verdict}", *rc.report_lines(outputs, inputs)]
     data = {"veredito": verdict, "entradas": inputs, "execucoes": outputs}
     return _emit(args, data, lines, EXIT_DIVERGENTE if verdict == rc.DIFERENTES else EXIT_OK)
+
+
+# --------------------------------------------------------------------------- #
+# Torções de um XYZ pronto
+# --------------------------------------------------------------------------- #
+
+XYZ_MAX_BYTES = 16 * 1024 * 1024
+_DIEDRO = re.compile(r"[ \t]*(\d{1,6})[ \t]*,[ \t]*(\d{1,6})[ \t]*,[ \t]*(\d{1,6})[ \t]*,[ \t]*(\d{1,6})[ \t]*=[ \t]*"
+                     r"([-+]?\d{1,4}(?:\.\d{1,9})?)[ \t]*", re.ASCII)
+
+
+def _read_xyz_file(path_str: str) -> Any:
+    from .chem import torsions as T
+
+    raw = Path(path_str).expanduser()
+    if raw.is_symlink():
+        raise Recusado(f"XYZ não pode ser um link simbólico: {raw}")
+    p = _input_file(str(raw), XYZ_MAX_BYTES, "XYZ")
+    try:
+        return T.read_xyz(p.read_bytes())
+    except T.TorsionError as exc:
+        raise Recusado(f"{p.name}: {exc}") from exc
+
+
+def _output_file(path_str: str, overwrite: bool) -> Path:
+    """Arquivo a gravar: pasta já existente, sem link simbólico e sem substituir nada sem --sobrescrever."""
+    p = Path(path_str).expanduser()
+    if p.is_symlink():
+        raise Recusado(f"A saída não pode ser um link simbólico: {p}")
+    if p.exists() and (p.is_dir() or not overwrite):
+        raise Recusado(f"Já existe (use --sobrescrever): {p}" if not p.is_dir() else f"A saída é uma pasta: {p}")
+    if not p.parent.resolve().is_dir():
+        raise Recusado(f"Pasta da saída não existe: {p.parent}")
+    return p
+
+
+def _girar_diedros(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from . import __version__
+    from .chem import torsions as T
+
+    base = args.base
+    requests = []
+    for item in args.diedro:
+        m = _DIEDRO.fullmatch(item)
+        if not m:
+            raise Recusado(f"--diedro ilegível: {item!r} (use a,b,c,d=GRAUS, ex.: 4,3,5,9=30).")
+        atoms = [int(g) - base for g in m.groups()[:4]]
+        if min(atoms) < 0:
+            raise Recusado(f"--diedro {item}: com --base 1 o primeiro átomo é o 1, não o 0.")
+        requests.append(T.Request((atoms[0], atoms[1], atoms[2], atoms[3]), float(m.group(5))))
+    geo = _read_xyz_file(args.entrada)
+    out = _output_file(args.saida, args.sobrescrever)
+    origin = _output_file(str(out.with_suffix(".origem.json")), args.sobrescrever)
+    if out.resolve() == Path(args.entrada).expanduser().resolve():
+        raise Recusado("A saída não pode ser o próprio XYZ de entrada.")
+    try:
+        text, done = T.rotated_xyz(geo, requests, f"PolyCalc girar-diedros; entrada sha256 {geo.sha256}", base)
+    except T.TorsionError as exc:
+        raise Recusado(str(exc)) from exc
+    data = text.encode("utf-8")
+    rows = [{"atomos": [i + base for i in r["atomos"]], "ligacao": [i + base for i in r["ligacao"]],
+             "antes_graus": round(r["antes_graus"], 6), "alvo_graus": round(r["alvo_graus"], 6),
+             "depois_graus": round(r["depois_graus"], 6), "atomos_movidos": r["atomos_movidos"]} for r in done]
+    record = {"programa": "PolyCalc", "versao": __version__, "comando": "estudo girar-diedros",
+              "medida": "geometry_check.dihedral_deg: convenção do RDKit, graus em (-180, 180], relida no XYZ gravado",
+              "lado_girado": "o menor lado da ligação central (empate: o lado do 3º átomo), em bloco",
+              "base_indices": base,
+              "entrada": {"arquivo": Path(args.entrada).name, "sha256": geo.sha256},
+              "saida": {"arquivo": out.name, "sha256": T.sha256_bytes(data)},
+              "diedros": rows}
+    out.write_bytes(data)
+    origin.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    lines = [f"Girado: {out} (origem em {origin.name})", f"Índices na base {base}."]
+    lines += [f"  {'-'.join(map(str, r['atomos']))}: {r['antes_graus']:.2f}° → {r['depois_graus']:.2f}° "
+              f"(alvo {r['alvo_graus']:.2f}°; {r['atomos_movidos']} átomos movidos)" for r in rows]
+    return _emit(args, {**record, "arquivo_saida": str(out), "arquivo_origem": str(origin)}, lines)
+
+
+def _tabela_torcoes(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    import csv
+    import io
+
+    from .chem import torsions as T
+    from .files import spreadsheet_rows, write_spreadsheet_header
+
+    out = _output_file(args.saida, args.sobrescrever) if args.saida else None
+    rows: list[dict] = []
+    empty: list[str] = []
+    for item in args.xyz:
+        found = T.table_rows(item, _read_xyz_file(item), args.base, include_lateral=args.incluir_laterais)
+        if not found:
+            empty.append(item)
+        rows += found
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=list(T.CSV_COLUMNS), lineterminator="\n")
+    write_spreadsheet_header(writer)
+    writer.writerows(spreadsheet_rows(rows))
+    notes = [f"Sem torção entre anéis: {e}" for e in empty]
+    data = {"colunas": list(T.CSV_COLUMNS), "linhas": rows, "sem_torcao": empty}
+    if out is not None:
+        with open(out, "w", encoding="utf-8", newline="") as fh:
+            fh.write(buffer.getvalue())
+        return _emit(args, {**data, "arquivo_saida": str(out)},
+                     [f"Tabela: {len(rows)} torções de {len(args.xyz)} arquivos em {out} (índices na base {args.base}).",
+                      *notes])
+    if getattr(args, "json", False):
+        return _emit(args, data, [])
+    for note in notes:
+        print(note, file=sys.stderr)
+    sys.stdout.write(buffer.getvalue())
+    return EXIT_OK

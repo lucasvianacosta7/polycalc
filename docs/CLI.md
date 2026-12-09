@@ -22,6 +22,8 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo tabelas juntar\|versionar\|comparar\|limpar-2d\|congelar\|reconsolidar …` | Junta por InChIKey (falhando alto), versiona estruturas com regressão, limpa descritores 2D com auditoria, congela 2D+quânticos com SHA-256/diff numérico e reconsolida lotes parcialmente (veja [`TABELAS.md`](TABELAS.md)). |
 | `polycalc estudo envio checar --entrada X.inp [--fila job.pbs] --nos estado.txt [--no NOME]` | Antes de enviar: memória `nprocs × %maxcore` contra o limite da RAM do nó (75 %), coerência input × script de fila e recusa de nós down/excluídos; código 1 = bloqueado (veja [`CHECAGEM-ENVIO.md`](CHECAGEM-ENVIO.md)). Com `--passadas N` e `--tempo-por-passada` (ou `--saida-referencia`), avisa quando o limite de tempo do job não cobre as passadas. |
 | `polycalc estudo comparar-execucoes A.out B.out [C.out …] [--entrada A.inp --entrada B.inp] [--limite-energia Eh] [--limite-ciclos-scf N]` | Repetibilidade e plataforma: compara cada saída com a primeira, sub-cálculo por sub-cálculo (job e ciclo de otimização), no estado de convergência (SCF do ORCA, SCC do xtb, otimização; do g-xTB só os ciclos) e nas energias em todas as casas impressas. Padrão: energias com todas as casas iguais; diferença de ciclos do SCF só tira o `iguais` (com `--limite-ciclos-scf`, acima do limite reprova). As entradas são comparadas depois de normalizar o fim de linha (CRLF × LF, quebra no fim do arquivo) e tirar a marca BOM. Veredito `iguais`, `dentro dos limites` ou `diferentes` (código 4). |
+| `polycalc estudo girar-diedros ENTRADA.xyz --base 0\|1 --diedro a,b,c,d=GRAUS [--diedro …] --saida SAIDA.xyz` | Gira diedros escolhidos de um XYZ pronto até o ângulo pedido, movendo em bloco o lado menor da ligação central, e grava `SAIDA.origem.json` ao lado (veja [Torções de um XYZ pronto](#torções-de-um-xyz-pronto)). |
+| `polycalc estudo tabela-torcoes A.xyz [B.xyz …] --base 0\|1 [--saida tabela.csv] [--incluir-laterais]` | CSV das torções entre anéis do esqueleto de cada XYZ: os 4 átomos, φ, \|φ\|, desvio do plano, quadrante e o SHA-256 do arquivo. |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -37,6 +39,39 @@ g-xTB, o SCC sai como tabela sem frase de convergência: o número de ciclos é 
 tela só o mostra quando o outro lado tem estado). Ciclos lidos numa saída e não na outra dão "não lido" na nota e
 `dentro dos limites`, não `iguais`. Contador com mais de 9 algarismos (job, ciclo, ciclos do SCF) não é lido. O
 comando só lê os arquivos: não cria a pasta `--home` nem o banco.
+
+### Torções de um XYZ pronto
+
+Os dois comandos leem um XYZ comum (contagem na 1ª linha, título, uma linha por átomo com símbolo e três
+coordenadas em Å; até 10 000 átomos e 16 MB, sem link simbólico) e acham as ligações pelas distâncias (raios
+covalentes × 1,2). `--base` é obrigatório: diz se o 1º átomo do arquivo é o 1 ou o 0, nas entradas e nas saídas.
+Os ângulos usam a medida de diedro do PolyCalc (convenção do RDKit, graus em (−180°, 180°]). Só leem e gravam
+arquivos: não criam a pasta `--home` nem o banco.
+
+`girar-diedros` gira cada `--diedro a,b,c,d=GRAUS` até o ângulo pedido (ex.: `--diedro 5,4,6,10=30`):
+
+- a–b, b–c e c–d têm de estar ligados, e a ligação central b–c não pode estar num anel;
+- o lado menor da ligação b–c gira em bloco (empate: o lado de c), e o outro lado não sai do lugar;
+- vários `--diedro` giram na ordem dada, cada um numa ligação diferente;
+- o arquivo gravado é relido e cada diedro conferido com o alvo (até 0,001°); se a rotação fizer átomos se
+  encostarem (ligação nova) ou se afastarem, o comando recusa e não grava nada;
+- `SAIDA.origem.json` guarda o SHA-256 da entrada e da saída, a base dos índices e, por diedro, os átomos, a
+  ligação, o ângulo antes, o alvo, o ângulo depois e quantos átomos se moveram. O título do XYZ gravado traz o
+  SHA-256 da entrada. Saída e origem só são substituídas com `--sobrescrever`; a saída não pode ser a entrada.
+
+`tabela-torcoes` escreve uma linha por ligação direta entre dois sistemas de anéis (anéis fundidos contam como um
+sistema só). Entram as do esqueleto, o caminho mais longo de anel em anel, na ordem do caminho; anéis pendurados fora
+dele só entram com `--incluir-laterais` (`parte` = `lateral`). Cadeias sem anel, como alquilas, não entram, e anéis
+ligados por uma ponte de átomos fora de anel (como um vinileno) não dão torção: o arquivo sem nenhuma torção é
+avisado. Em cada ponta, o átomo do diedro é o vizinho no próprio anel de maior número atômico (empate: menor
+índice), como S–C–C–S num bitiofeno. Quando duas pontas do esqueleto empatam no comprimento, fica a de menores
+índices.
+
+Colunas, nesta ordem: `arquivo` (como digitado), `sha256_xyz`, `base_indices`, `parte`, `atomo_a`, `atomo_b`,
+`atomo_c`, `atomo_d`, `elementos`, `phi_graus`, `abs_phi_graus`, `desvio_do_plano_graus` (distância ao plano mais
+próximo: min(|φ|, 180° − |φ|)) e `quadrante` (`syn` até 90°, `anti` acima, pelo valor impresso). Ângulos com 2
+casas. Texto que a planilha leria como fórmula ganha o prefixo `'`, como nas outras tabelas. Sem `--saida`, o CSV
+sai no terminal (os avisos vão para o stderr).
 
 ### Configuração do pacote
 
