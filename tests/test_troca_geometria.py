@@ -163,9 +163,9 @@ def test_energy_tolerance_reaches_run_sh_clamped():
     for value, expected in ((0.5, 0.5), (-3, 0.0), ("abc", 0.0), (float("nan"), 0.0), (1e9, ENERGY_TOL_MAX_KCAL)):
         assert swap_energy_tol({"swap_energy_tol_kcal": value}) == expected
     body = inputs.xtb_stage_script({**prm, "swap_energy_tol_kcal": 0.25})
-    assert "geometria_anterior/xtb.out xtbopt.xyz xtb.out 0.25 > .polycalc_swap" in body
+    assert "geometria_anterior/xtb.out xtbopt.xyz xtb.out 0.25 0 > .polycalc_swap" in body
     fine = inputs.xtb_stage_script({**prm, "swap_energy_tol_kcal": 0.0003})
-    assert "xtb.out 0.0003 > .polycalc_swap" in fine, "quarta casa decimal chega inteira ao run.sh"
+    assert "xtb.out 0.0003 0 > .polycalc_swap" in fine, "quarta casa decimal chega inteira ao run.sh"
     assert "POLYCALC_SWAP" not in inputs.xtb_stage_script({**prm, "hessian_max_n": 0}), "sem --ohess, sem troca"
 
 
