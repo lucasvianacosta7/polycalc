@@ -150,8 +150,8 @@ RULES: tuple[Rule, ...] = (
     # fila, memória do nó) e a qualquer outra regra da etapa que explique a parada.
     Rule("aborted", "Etapa interrompida por sinal", "etapa",
          r"POLYCALC_ABORTED",
-         "O programa desta etapa foi encerrado por um sinal antes do fim: falta de memória, guarda de temperatura, tempo "
-         "esgotado ou alguém o interrompeu (kill, Ctrl+C). O que ela gravou ficou pela metade e não conta como "
+         "O programa desta etapa foi encerrado por um sinal antes do fim: falta de memória, proteção contra "
+         "superaquecimento da máquina, tempo esgotado ou alguém o interrompeu (kill, Ctrl+C). O que ela gravou ficou pela metade e não conta como "
          "concluído: a etapa fica para refazer.",
          "Roda a etapa de novo sem mudar nada; o que já terminou não roda de novo. No pacote, rode `bash run.sh` outra "
          "vez. Se a interrupção se repetir, resolva a causa antes (memória, temperatura ou tempo da máquina).", True, None),

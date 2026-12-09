@@ -74,6 +74,7 @@ def test_stage_killed_by_a_signal_gets_its_own_abort_marker_and_never_completed(
         "]", "")
     last = out.stdout.strip().splitlines()[-1]
     assert "COM 1 etapa(s) interrompida(s) por sinal" in last and "concluído" not in last, "fim nunca sem aviso"
+    assert last.endswith("Rode bash run.sh de novo para refazê-las."), "o rodapé diz o que fazer"
     found = D.diagnose(tmp_path, default_config())
     assert [(d.rule, d.mol_dir, d.stage, d.auto) for d in found] == [("aborted", "A_N1", "xtb", True)]
     assert D.plan(default_config(), found).can_auto, "nada a corrigir: refazer a etapa"
@@ -190,6 +191,23 @@ def test_package_signal_reads_the_code_and_the_root_mark(tmp_path):
     assert "pelo sinal INT" in P.package_signal(tmp_path, 128 + signal.SIGINT)
     (tmp_path / ".polycalc_status").write_text(f"{inputs.PACKAGE_ABORTED}\n")
     assert "por um sinal antes do fim" in P.package_signal(tmp_path, 0)
+    (tmp_path / ".polycalc_status").write_bytes(b"\xff\xfe" + b"x" * 5_000_000)  # lixo binário grande
+    assert P.package_signal(tmp_path, 0) is None, "lixo no status não é marca nem derruba a leitura"
+    (tmp_path / ".polycalc_status").write_bytes(inputs.PACKAGE_ABORTED.encode() + b"\n" + b" " * 40)
+    assert "por um sinal antes do fim" in P.package_signal(tmp_path, 0)
+
+
+def test_end_text_says_the_action_once():
+    """run.sh interrompido + etapa morta: o fato do run.sh, e a ação só na frase das etapas (sem repetir)."""
+    stopped = P._stopped_text(signal.SIGTERM)
+    assert stopped == "O run.sh foi interrompido pelo sinal TERM antes do fim: o pacote não terminou e o que faltou fica " \
+                      "para refazer."
+    both = P.end_text({"package_signal": stopped, "aborted": ["A_N1 · xTB"]})
+    assert both.startswith("O run.sh foi interrompido pelo sinal TERM antes do fim: o pacote não terminou. 1 etapa(s) ")
+    assert both.count("refazer") == 1 and both.count("não conta") == 1, both
+    assert both.endswith("Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
+    assert P.end_text({"package_signal": stopped}) == stopped, "sozinho, o aviso do run.sh diz a consequência"
+    assert P.end_text({}) is None
 
 
 # --------------------------------------------------------------------------- diagnóstico

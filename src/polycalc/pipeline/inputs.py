@@ -62,7 +62,7 @@ NO_VIPEA_METHODS = ("gfnff", "gxtb_tblite")
 # roda com set -e (o run_stage chama a função fora de qualquer "if" ou "||", senão o bash o ignoraria): um comando que
 # falha para a etapa com o código dele. Falha que pode seguir é explícita e comentada na própria linha: BUSY_OR_GO (só o
 # 75 para a etapa) ou "|| true". BUSY_OR_FAIL mantém o código da falha e repassa o 75.
-# Código 129 a 192 (128 + número do sinal): o programa foi morto (falta de memória, guarda térmica, tempo esgotado,
+# Código 129 a 192 (128 + número do sinal): o programa foi morto (falta de memória, proteção contra superaquecimento, tempo esgotado,
 # kill). Nem o BUSY_OR_GO segue: a etapa para com esse código e o run_stage a marca como interrompida (ABORTED_LOG).
 BUSY_OR_GO = '|| { r=$?; [ "$r" = 75 ] && exit 75; [ "$r" -gt 128 ] && [ "$r" -le 192 ] && exit "$r"; true; }'
 BUSY_OR_FAIL = '|| { r=$?; [ "$r" = 75 ] && exit 75; (exit "$r"); }'
@@ -871,7 +871,7 @@ def run_script(uid: str, version: str, created: str, config: dict, molecule_dirs
 RUN_FOOTER = f"""echo "completed" > "$ROOT/.polycalc_status"
 if [ "$ABORTS" -gt 0 ]; then
   echo "PolyCalc: pacote terminou $(date '+%F %T') COM $ABORTS etapa(s) interrompida(s) por sinal; elas não contam \\
-como concluídas e ficam para refazer (veja {ABORTED_LOG} em cada uma)."
+como concluídas e ficam para refazer (veja {ABORTED_LOG} em cada uma). Rode bash run.sh de novo para refazê-las."
 else
   echo "PolyCalc: pacote concluído $(date '+%F %T')"
 fi"""

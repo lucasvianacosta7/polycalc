@@ -1368,9 +1368,10 @@ ABORTED_TEXT = "etapa(s) interrompida(s) por sinal antes do fim ("
 
 
 def aborted_message(stages: list[str], package_pending: bool = False) -> str:
-    """Etapas mortas por sinal (falta de memória, guarda térmica, tempo esgotado, kill): pendência a refazer."""
-    again = ("Para refazer, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
-             else "Para refazer, abra este cálculo e veja o Diagnóstico.")
+    """Etapas mortas por sinal (falta de memória, proteção contra superaquecimento, tempo esgotado, kill): pendência a
+    refazer."""
+    again = ("Para rodar de novo, rode `bash run.sh` outra vez e traga a pasta ou o .zip de volta." if package_pending
+             else "Para rodar de novo, abra este cálculo e veja o Diagnóstico.")
     return (f"{len(stages)} {ABORTED_TEXT}{', '.join(stages[:6])}{', …' if len(stages) > 6 else ''}). Elas não "
             f"contam como concluídas e ficam para refazer. {again}")
 
@@ -1382,6 +1383,9 @@ def _end_messages(result: dict) -> list[str]:
 
 
 PACKAGE_STOPPED = "O run.sh foi interrompido"
+# Consequência do aviso do run.sh interrompido; sai do aviso de fim quando a frase das etapas interrompidas já a diz.
+STOPPED_CONSEQUENCE = " e o que faltou fica para refazer"
+STATUS_READ_BYTES = 64  # o .polycalc_status tem uma palavra; ler mais que isso não serve para nada
 
 
 def package_signal(root: Path, returncode: int | None = None) -> str | None:
@@ -1393,7 +1397,9 @@ def package_signal(root: Path, returncode: int | None = None) -> str | None:
     elif returncode is not None and 128 < returncode <= 192:
         sig = returncode - 128
     try:
-        marked = (root / ".polycalc_status").read_text().strip() == inputs.PACKAGE_ABORTED
+        with (root / ".polycalc_status").open("rb") as fh:
+            head = fh.read(STATUS_READ_BYTES)
+        marked = head.decode("utf-8", errors="replace").strip() == inputs.PACKAGE_ABORTED
     except OSError:
         marked = False
     if sig is None and not marked:
@@ -1406,8 +1412,7 @@ def _stopped_text(sig: int | None) -> str:
         name = f" pelo sinal {signal.Signals(sig).name.removeprefix('SIG')}" if sig else " por um sinal"
     except ValueError:
         name = f" pelo sinal {sig}"
-    return (f"{PACKAGE_STOPPED}{name} antes do fim: o pacote não terminou, e o que não terminou não conta como "
-            "concluído e fica para refazer.")
+    return f"{PACKAGE_STOPPED}{name} antes do fim: o pacote não terminou{STOPPED_CONSEQUENCE}."
 
 
 def _note_package_signal(db: Database, uid: str, result: dict, message: str | None) -> None:
@@ -1423,11 +1428,18 @@ def _note_package_signal(db: Database, uid: str, result: dict, message: str | No
     result["package_signal"] = message
 
 
+def end_text(result: dict) -> str | None:
+    """Aviso de fim: o run.sh interrompido diz só o fato quando a frase das etapas interrompidas já diz o que fazer."""
+    stopped = result.get("package_signal")
+    if stopped and result.get("aborted"):
+        stopped = stopped.replace(f"{STOPPED_CONSEQUENCE}.", ".")
+    return " ".join([*([stopped] if stopped else []), *_end_messages(result)]) or None
+
+
 def _finish(db: Database, settings: Settings, uid: str, result: dict) -> None:
     """Aviso de fim: "falhou" só quando nada voltou; com parte importada, o aviso de fim diz o que ficou sem resultado
     ou interrompido por sinal."""
-    message = " ".join([*([result["package_signal"]] if result.get("package_signal") else []),
-                        *_end_messages(result)]) or None
+    message = end_text(result)
     if result.get("status") == "failed":
         finalize(db, settings, uid, failure=message)
     else:
