@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from ..files import spreadsheet_rows, write_spreadsheet_header
+from . import provenance as PROV
 
 HC_EV_NM = 1239.84198
 VIS = (380.0, 780.0)
@@ -370,7 +371,8 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
 
     # Extrapolação: IP, EA e gaps do xTB e o máximo da banda de cada método
     series: dict[tuple, list[tuple[int, float]]] = {}
-    for rec in collect(s, project):
+    records = collect(s, project)
+    for rec in records:
         for q, item in rec["quantities"].items():  # homo = −IP, lumo = −EA, gap = IP − EA (xTB); orbitais (ORCA); e_opt
             if item.get("value") is not None:
                 series.setdefault((rec["polymer"], rec["variant"], rec["label"], q), []).append((rec["n_units"], item["value"]))
@@ -395,9 +397,21 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
         res = calibrate([g[1] for g in group], [g[2] for g in group])
         calib.append({"label": label, "variant": variant, "n_units": n, "n_polymers": len(group),
                       **(res or {"note": "menos de 4 polímeros com λmax medido"})})
+    # Pedido 0812: de onde veio cada número (versões, convergência, identidade), um cálculo por linha.
+    used: dict[str, dict] = {}
+    for r in [*spectra, *records]:
+        used.setdefault(r["run_uid"], {k: r[k] for k in ("polymer", "variant", "n_units", "module", "label")})
+    runs = {run.uid: run for run in s.execute(select(CalculationRun).where(CalculationRun.uid.in_(list(used))))
+            .scalars()} if used else {}
+    prov = [{"run_uid": uid, **info, **PROV.run_provenance(runs[uid]), **PROV.export_header()}
+            for uid, info in sorted(used.items(), key=lambda kv: (str(kv[1]["polymer"]), str(kv[1]["variant"]),
+                                                                  str(kv[1]["label"]), kv[1]["n_units"] or 0))
+            if uid in runs]
     paths = {"espectros": write_csv(spectra, out_dir / "estagio7_espectros.csv"),
              "extrapolacao": write_csv(extrap, out_dir / "estagio7_extrapolacao.csv"),
-             "calibracao": write_csv(calib, out_dir / "estagio7_calibracao.csv")}
+             "calibracao": write_csv(calib, out_dir / "estagio7_calibracao.csv"),
+             "proveniencia": write_csv(prov, out_dir / "estagio7_proveniencia.csv")}
     return {"n_spectra": len(spectra), "n_series": len(extrap), "n_calibrations": len(calib),
             "n_tied": sum(1 for r in spectra if r["tied_bands"]),
+            "n_identity_failed": sum(1 for r in prov if r["identity"] == "falha"),
             "files": {k: str(v) for k, v in paths.items()}}

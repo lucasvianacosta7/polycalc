@@ -11,7 +11,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a
   identidade da estrutura: fórmula esperada (n × unidade + terminais) × fórmula do arquivo de saída, com `ok`,
   `falha` ou `não conferida`. Falhas viram aviso na exportação e um resumo na aba `sobre`. As colunas do CSV do
-  dataset não mudam. Novo comando `polycalc auditar-identidade PASTA [--unidade U --terminais T] [--saida rel.csv]`
+  dataset não mudam. O estágio 7 grava também `estagio7_proveniencia.csv` (um cálculo por linha). Novo comando `polycalc auditar-identidade PASTA [--unidade U --terminais T] [--saida rel.csv]`
   confere pastas antigas só lendo (código 1 quando há falha). A importação passa a ler a geometria de cada etapa pelo
   mesmo código (arquivo com atalho ou grande demais não é lido; do `dft.out` só o começo).
 - **S₁ e bandas empatadas no estágio 7** (pedido 0830, item 2): `estagio7_espectros.csv` traz o S₁ (energia,

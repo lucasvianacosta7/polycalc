@@ -24,6 +24,8 @@ from polycalc.pipeline import identity as ID
 from polycalc.pipeline.inputs import STAGE_DIRS
 from polycalc.services import provenance as PROV
 
+from .test_estagio7 import client  # noqa: F401 - fixture
+
 
 def _xyz(path: Path, symbols: list[str]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -225,3 +227,34 @@ def test_exportacao_leva_a_proveniencia_e_avisa_a_falha_de_identidade(tmp_path: 
     sobre = {r["campo"]: r["valor"] for r in json.loads(Path(files["sobre"]).read_text(encoding="utf-8"))}
     assert sobre["identidade"].startswith("1 ok, 1 com fórmula diferente")
     assert Path(files["proveniencia"]).name in sobre["proveniencia_por_calculo"]
+
+
+def test_estagio7_grava_a_proveniencia_de_cada_calculo_usado(client, settings, tmp_path, capsys):  # noqa: F811
+    from polycalc.db import CalculationRun, ExcitedState, Oligomer
+
+    from .test_api import new_project, seed
+
+    uid = new_project(client)
+    olig_uid = seed(client, uid, "PolSintetico", "truncated", {1: "C4H4S"})[1]
+    with client.app.state.db.session() as s:
+        run = CalculationRun(oligomer_id=s.query(Oligomer).filter_by(uid=olig_uid).one().id, module="stda",
+                             mode="imported", status="completed", protocol_signature="stda teste",
+                             polycalc_version="9.9.9", software={"name": "stda", "version": "1.6.3"},
+                             parameters={"method": "stda"},
+                             run_metadata={"structure_check": {"checked": True, "match": False, "expected": "C4H4S",
+                                                               "observed": "C4H2S"}})
+        s.add(run)
+        s.flush()
+        run_uid = run.uid
+        s.add(ExcitedState(run_id=run.id, state=1, energy_eV=3.0, wavelength_nm=1239.84198 / 3.0,
+                           oscillator_strength=0.5))
+    out = tmp_path / "e7"
+    assert main(["estagio7", uid, "--saida", str(out), "--home", str(settings.home)]) == 0
+    assert "1 cálculo(s) com fórmula diferente da esperada" in capsys.readouterr().out
+    rows = list(csv.DictReader((out / "estagio7_proveniencia.csv").open(encoding="utf-8")))
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row["run_uid"], row["polymer"], row["module"]) == (run_uid, "PolSintetico", "stda")
+    assert (row["polycalc_version"], row["program"], row["program_version"]) == ("9.9.9", "stda", "1.6.3")
+    assert (row["formula_expected"], row["formula_observed"], row["identity"]) == ("C4H4S", "C4H2S", "falha")
+    assert row["convergence"] == PROV.NOT_RECORDED and row["polycalc_version_export"] == __version__

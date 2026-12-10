@@ -190,6 +190,9 @@ def main(argv: list[str] | None = None) -> int:
         if res["n_tied"]:
             print(f"  {res['n_tied']} espectro(s) com bandas empatadas (tied_bands): o máximo pode trocar de banda entre "
                   "tamanhos; veja local_maxima e s1_eV.")
+        if res["n_identity_failed"]:
+            print(f"  {res['n_identity_failed']} cálculo(s) com fórmula diferente da esperada (identity = falha); veja "
+                  "estagio7_proveniencia.csv.")
         for name, path in res["files"].items():
             print(f"  {name}: {path}")
         return 0

@@ -406,3 +406,7 @@ Gera três tabelas:
   condição acima de 10⁸) ou não sobra grau de liberdade, para não mostrar um "±" pequeno sem sentido.
 - **`estagio7_calibracao.csv`**: E_exp = a + b·E_calc contra o λmax medido (média dos lotes), com leave-one-out,
   IC de 95% por bootstrap, Spearman e o erro sem calibração ao lado.
+- **`estagio7_proveniencia.csv`**: um cálculo por linha (os usados nos espectros e nas séries), ligado às outras
+  tabelas pelo `run_uid`: versão do PolyCalc que importou e a que gerou a tabela, programa e versão, nível de
+  convergência e identidade da estrutura (fórmula esperada × obtida; veja
+  [Identidade da estrutura](#identidade-da-estrutura-polycalc-auditar-identidade)). Com alguma `falha`, a CLI avisa.
