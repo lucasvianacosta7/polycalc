@@ -294,9 +294,13 @@ que sai é a cópia extraída do .zip.
   entrada foi desligado, trocado, ignorado ou não está disponível, o texto do aviso, em inglês, como o programa escreveu (até 20
   avisos, 200 caracteres cada), fica em `method_warnings` nos metadados do cálculo, com
   `effective_method_differs = true`. O cálculo ganha um aviso, a lista de execuções e o detalhe mostram o selo
-  "método efetivo ≠ pedido", e a proveniência do dataset leva a coluna `method_warnings`. Avisos de rotina sem efeito
-  no método (o `AutoStart` desligado numa otimização, ou um aviso que diz que pode ser ignorado) ficam de fora, a menos
-  que o mesmo aviso diga que outra coisa mudou.
+  "método efetivo ≠ pedido", e a proveniência do dataset leva a coluna `method_warnings`. Avisos **condicionais**
+  (por exemplo, "parâmetros dados à mão são ignorados" ou "if given") só viram selo quando a entrada traz de fato
+  uma das palavras-chave citadas no aviso; sem ela, ficam registrados como informativos em `method_warnings_info`, sem
+  selo e sem entrar na proveniência como "≠ pedido". Avisos de rotina sem efeito no método (`AutoStart` ou `AutoTRAH`
+  desligados, ou um aviso que diz que pode ser ignorado) ficam de fora, a menos que o mesmo aviso diga que outra coisa
+  mudou. Em bancos com corridas já importadas, a atualização do banco (`polycalc db upgrade` / abertura do app) e a
+  recontagem limpam selos falsos movendo o aviso para `method_warnings_info`, sem apagá-lo.
 
 Uma falha de portão vira erro do cálculo: ele fica no histórico, mas fora dos datasets e das análises. O detalhe fica
 em `gate_*.json` na pasta da etapa.

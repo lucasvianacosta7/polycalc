@@ -50,6 +50,30 @@ def extract_input_echo(text: str) -> list[str]:
     return lines
 
 
+_GEOMETRY_START = re.compile(r"^\s*\*\s*(?:xyz|int|gzmt|internal)\b", re.IGNORECASE)
+
+
+def without_geometry(input_lines: list[str]) -> list[str]:
+    """Entrada ecoada sem as linhas de átomos de ``* xyz ... *`` (ficam o cabeçalho e o ``*`` que fecha).
+
+    Assim um bloco ``%...`` escrito depois de uma geometria grande continua no eco curto guardado nos metadados.
+    """
+
+    kept: list[str] = []
+    in_coords = False
+    for line in input_lines:
+        stripped = line.strip()
+        if in_coords:
+            if stripped == "*":
+                in_coords = False
+                kept.append(line)
+            continue
+        if _GEOMETRY_START.match(line):
+            in_coords = True
+        kept.append(line)
+    return kept
+
+
 def extract_keywords(input_lines: list[str]) -> list[str]:
     return [line.strip() for line in input_lines if line.strip().startswith("!")]
 
@@ -399,7 +423,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
         program="ORCA",
         orca_version=extract_version(text),
         keywords=extract_keywords(input_lines),
-        input_echo=input_lines[:60],
+        input_echo=without_geometry(input_lines)[:60],
         normal_termination=normal_termination(text),
         orbital_table=orbital_table,
     )
@@ -412,7 +436,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
     complete = add_frontier(result, (tables[-1] if orbital_table == "last" else tables[0]) if tables
                             else {"restrito": []}, path, always=True)
     add_stability(result, text, tables)
-    method_warnings.add(result, text)
+    method_warnings.add(result, text, input_lines)
     result.add("walltime_min", extract_walltime_min(text), "min", source_file=path.name)
 
     if not result.metadata["normal_termination"]:
@@ -515,7 +539,7 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
     if tables:
         add_frontier(result, tables[-1], path, always=False)
     add_stability(result, text, tables)
-    method_warnings.add(result, text)
+    method_warnings.add(result, text, input_lines)
     if not terminated:
         result.warnings.append("Tabela de absorção lida, mas o marcador de terminação normal não foi encontrado.")
     return result

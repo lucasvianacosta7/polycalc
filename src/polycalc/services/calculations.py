@@ -18,6 +18,7 @@ from ..config import Settings
 from ..db import CalculationRun, Database, ExcitedState, MonomerUnit, Oligomer, Result, RunFile
 from ..db.models import RepeatUnitTemplate, utcnow
 from ..modules import get_module
+from ..parsers import method_warnings as MW
 from ..parsers.common import ParseResult, sha256_file
 from ..parsers.execution import clean_text
 from ..files import is_within
@@ -728,7 +729,8 @@ def run_dict(run: CalculationRun, deep: bool = False) -> dict:
         "oligomer_uid": o.uid, "polymer": o.template.monomer.name, "variant": o.template.monomer.variant,
         "n_units": o.n_units, "n_results": len(run.results), "n_states": len(run.states),
         # selo "método efetivo ≠ pedido": avisos do programa que trocaram ou desligaram algo da entrada
-        "method_warnings": list((run.run_metadata or {}).get("method_warnings") or []),
+        "method_warnings": MW.effective_warnings(run.run_metadata),
+        "method_warnings_info": MW.info_warnings(run.run_metadata),
         # rótulo da geometria (mínimo, não é mínimo, não caracterizada), da etapa que a otimizou
         "geometry_characterization": _characterization((run.run_metadata or {}).get("geometry_characterization")),
         # teste de sensibilidade à partida (opção da etapa xTB): deslocada − controle
@@ -752,3 +754,34 @@ def run_dict(run: CalculationRun, deep: bool = False) -> dict:
             for st in sorted(run.states, key=lambda x: x.state)
         ]
     return data
+
+
+def reprocess_method_warnings(s: Session, project_uid: str | None = None) -> dict[str, int]:
+    """Reclassifica avisos de método já gravados: limpa selos falsos sem apagar o aviso do registro."""
+
+    stmt = select(CalculationRun)
+    if project_uid is not None:
+        project = get_project(s, project_uid)
+        stmt = (
+            stmt.join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+            .where(MonomerUnit.project_id == project.id)
+        )
+    checked = updated = cleared = kept = 0
+    for run in s.scalars(stmt):
+        checked += 1
+        changed, meta, warnings, status = MW.reclassify_record(run.run_metadata, run.warnings, run.status)
+        if not changed:
+            continue
+        run.run_metadata = meta
+        run.warnings = warnings
+        run.status = status
+        updated += 1
+        if meta.get("method_warnings"):
+            kept += 1
+        else:
+            cleared += 1
+    if updated:
+        s.flush()
+    return {"checked": checked, "updated": updated, "cleared": cleared, "kept": kept}
