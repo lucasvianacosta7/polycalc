@@ -92,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="espectro de uma fonte (λ em nm, irradiância espectral); repita para LED 2700 K, AM1.5G etc.")
     e7.add_argument("--fluxo-fotons", action="store_true", help="os arquivos de fonte já estão em fluxo de fótons")
     e7.add_argument("--n-min-linear", type=int, default=5, help="menor n da reta em 1/n (padrão 5)")
+    e7.add_argument("--limiar-empate", type=float, default=0.90,
+                    help="bandas empatadas: a segunda maior altura chega a esta fração da maior (padrão 0,90)")
     e7.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
 
     man = sub.add_parser("manuais", help="biblioteca de manuais dos programas (baixar, importar, buscar)")
@@ -179,12 +181,15 @@ def main(argv: list[str] | None = None) -> int:
             with db.session() as s:
                 project = structures.get_project(s, args.projeto)
                 res = estagio7.project_report(s, project, out_dir=args.saida, fwhm_eV=args.fwhm, sources=sources,
-                                              n_min_linear=args.n_min_linear,
+                                              n_min_linear=args.n_min_linear, tie_ratio=args.limiar_empate,
                                               source_kind="photon_flux" if args.fluxo_fotons else "irradiance")
         except (ServiceError, ValueError, OSError) as exc:
             print(f"Recusado: {exc}", file=sys.stderr)
             return 1
         print(f"{res['n_spectra']} espectros, {res['n_series']} séries extrapoladas, {res['n_calibrations']} calibrações.")
+        if res["n_tied"]:
+            print(f"  {res['n_tied']} espectro(s) com bandas empatadas (tied_bands): o máximo pode trocar de banda entre "
+                  "tamanhos; veja local_maxima e s1_eV.")
         for name, path in res["files"].items():
             print(f"  {name}: {path}")
         return 0

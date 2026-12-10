@@ -14,6 +14,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   dataset não mudam. Novo comando `polycalc auditar-identidade PASTA [--unidade U --terminais T] [--saida rel.csv]`
   confere pastas antigas só lendo (código 1 quando há falha). A importação passa a ler a geometria de cada etapa pelo
   mesmo código (arquivo com atalho ou grande demais não é lido; do `dft.out` só o começo).
+- **S₁ e bandas empatadas no estágio 7** (pedido 0830, item 2): `estagio7_espectros.csv` traz o S₁ (energia,
+  comprimento de onda e força), o máximo global, a lista dos máximos locais e a bandeira `tied_bands` quando a segunda
+  maior altura chega a `--limiar-empate` × a maior (padrão 0,90); a CLI avisa quantos espectros têm a bandeira.
+  Só contam máximos internos: um espectro que ainda sobe na borda da grade (estado acima de 7 eV) não ganha máximo
+  ali, e as alturas ficam relativas ao maior máximo local interno.
 - **Etapa com aviso** (pedido 1350): a etapa herda o pior estado dos seus cálculos. Quando a leitura dos resultados
   levanta aviso, a etapa deixa de aparecer como "Concluído" e mostra "Concluído com aviso", com o mesmo selo e a mesma
   cor do pacote. Isso vale na janela da execução, na tabela técnica e nas bolinhas da lista. No andamento, a linha do
