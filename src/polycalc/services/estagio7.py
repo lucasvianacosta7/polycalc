@@ -160,12 +160,15 @@ N0_GRID = np.geomspace(0.2, 30.0, 400)
 COND_MAX = 1e8
 
 
-def _lstsq(basis: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[float] | None]:
-    """Coeficientes pela pseudo-inversa e erro-padrão de cada um, s²·(XᵀX)⁺; erro None sem grau de liberdade sobrando
-    ou com a matriz mal condicionada (número de condição acima de ``COND_MAX``)."""
+def _lstsq(basis: np.ndarray, y: np.ndarray, extra_dof: int = 0
+           ) -> tuple[np.ndarray, np.ndarray, list[float] | None]:
+    """Coeficientes pela pseudo-inversa e erro-padrão de cada um, s²·(XᵀX)⁺ com s² = RSS/(m − p − ``extra_dof``); erro
+    None sem grau de liberdade sobrando ou com a matriz mal condicionada (número de condição acima de ``COND_MAX``).
+    ``extra_dof``: parâmetros ajustados fora da matriz (o n₀ escolhido na grade conta 1)."""
     coef = np.linalg.pinv(basis) @ y
     res = y - basis @ coef
     m, p = basis.shape
+    p += extra_dof
     cond = float(np.linalg.cond(basis))
     if m <= p or not math.isfinite(cond) or cond > COND_MAX:
         return coef, res, None
@@ -173,11 +176,16 @@ def _lstsq(basis: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, li
     return coef, res, [math.sqrt(max(float(v), 0.0)) for v in np.diag(cov)]
 
 
+def _br(v: float) -> str:
+    """Número para texto lido por gente: vírgula decimal ("0,2")."""
+    return f"{v:g}".replace(".", ",")
+
+
 def extrapolate(ns: list[int], ys: list[float], n_min_linear: int = 5) -> dict:
     """Reta em 1/n (n ≥ ``n_min_linear``) e forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀), com n₀ na grade.
 
     ``*_inf_fit_error``: erro do ajuste, o erro-padrão de E∞ pela pseudo-inversa; na forma que satura, com n₀ fixo no
-    melhor valor da grade. Não é a incerteza do limite (essa é a diferença entre as formas). n₀ no limite da grade:
+    melhor valor da grade, que conta como parâmetro (s² = RSS/(m − 3); erro só com m ≥ 4). Não é a incerteza do limite (essa é a diferença entre as formas). n₀ no limite da grade:
     ``saturating_inf`` None e ``saturating_note`` com o motivo.
     """
     pts = sorted((int(n), float(y)) for n, y in zip(ns, ys) if y is not None and math.isfinite(y))
@@ -199,17 +207,21 @@ def extrapolate(ns: list[int], ys: list[float], n_min_linear: int = 5) -> dict:
         n = np.array([p[0] for p in pts], dtype=float)
         y = np.array([p[1] for p in pts])
         best: tuple[float, float, int, list[float] | None] | None = None
-        for k, n0 in enumerate(N0_GRID):
-            coef, res, se = _lstsq(np.column_stack([np.ones_like(n), np.exp(-(n - 1) / n0)]), y)
-            rmse = float(np.sqrt(np.mean(res ** 2)))
-            if best is None or rmse < best[0]:
-                best = (rmse, float(coef[0]), k, se)
+        with np.errstate(over="ignore", invalid="ignore"):                       # entrada degenerada: sai None, sem aviso
+            for k, n0 in enumerate(N0_GRID):
+                coef, res, se = _lstsq(np.column_stack([np.ones_like(n), np.exp(-(n - 1) / n0)]), y, extra_dof=1)
+                rmse = float(np.sqrt(np.mean(res ** 2)))
+                if best is None or rmse < best[0]:
+                    best = (rmse, float(coef[0]), k, se)
         assert best is not None
         rmse, inf, k, se = best
         out.update(saturating_n0=float(N0_GRID[k]), saturating_rmse=rmse)
-        if k in (0, len(N0_GRID) - 1):
-            out["saturating_note"] = (f"não determinado: n₀ no limite da grade ({N0_GRID[0]:g} a {N0_GRID[-1]:g}); "
-                                      "a série não satura nesse intervalo")
+        if k == 0:
+            out["saturating_note"] = (f"não determinado: n₀ abaixo de {_br(N0_GRID[0])}; a série só muda no primeiro n "
+                                      "(já satura)")
+        elif k == len(N0_GRID) - 1:
+            out["saturating_note"] = (f"não determinado: n₀ acima de {_br(N0_GRID[-1])}; a série não satura nesse "
+                                      "intervalo")
         else:
             out.update(saturating_inf=inf, saturating_inf_fit_error=None if se is None else se[0])
     if out["linear_inf"] is not None and out["saturating_inf"] is not None:

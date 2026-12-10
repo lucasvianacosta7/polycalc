@@ -46,10 +46,11 @@ def test_serie_que_nao_satura_da_nao_determinado_sem_numero():
     e = E7.extrapolate(ns, [1.0 + 0.1 * n for n in ns])                          # cresce sem saturar
     assert e["saturating_inf"] is None and e["saturating_inf_fit_error"] is None and e["difference"] is None
     assert e["saturating_n0"] == pytest.approx(float(E7.N0_GRID[-1]))
-    assert e["saturating_note"].startswith("não determinado: n₀ no limite da grade")
+    assert e["saturating_note"] == "não determinado: n₀ acima de 30; a série não satura nesse intervalo"
     assert e["linear_inf"] is not None                                           # a reta continua relatada
     fast = E7.extrapolate(ns, [1.0 + 5.0 * (n == 1) for n in ns])                # salto só em n = 1: n₀ no limite de baixo
     assert fast["saturating_inf"] is None and fast["saturating_n0"] == pytest.approx(float(E7.N0_GRID[0]))
+    assert fast["saturating_note"] == "não determinado: n₀ abaixo de 0,2; a série só muda no primeiro n (já satura)"
 
 
 def test_serie_que_satura_tem_erro_padrao_e_sem_nota():
@@ -60,6 +61,19 @@ def test_serie_que_satura_tem_erro_padrao_e_sem_nota():
     assert e["saturating_note"] is None and e["saturating_inf"] == pytest.approx(1.5, abs=0.01)
     assert 0 < e["saturating_inf_fit_error"] < 0.01 and e["linear_inf_fit_error"] > 0
     assert abs(e["saturating_inf"] - 1.5) < 5 * e["saturating_inf_fit_error"]
+    # o erro é o de E∞ (coluna 0), com o n₀ contado como parâmetro: s² = RSS/(m − 3)
+    n = np.array(ns, dtype=float)
+    _, _, se = E7._lstsq(np.column_stack([np.ones_like(n), np.exp(-(n - 1) / e["saturating_n0"])]), np.array(ys),
+                         extra_dof=1)
+    assert se is not None and e["saturating_inf_fit_error"] == pytest.approx(se[0], rel=1e-12)
+
+
+def test_satura_com_3_pontos_relata_e_infinito_sem_erro():
+    """3 pontos e 3 parâmetros (E∞, A e o n₀ da grade): o ajuste é quase exato e um "±" sairia sem sentido."""
+    ns = [1, 2, 3]
+    e = E7.extrapolate(ns, [1.5 + math.exp(-(n - 1) / 2.0) for n in ns])
+    assert e["saturating_note"] is None and e["saturating_inf"] is not None
+    assert e["saturating_inf_fit_error"] is None
 
 
 def test_matriz_mal_condicionada_nao_da_erro_padrao():

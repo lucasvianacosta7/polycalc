@@ -9,7 +9,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Extrapolação "não determinada"** (pedido 0320, item 11): no `estagio7_extrapolacao.csv`, a forma que satura com
   n₀ no limite da grade de busca não relata E∞ e diz o motivo (`saturating_note`). Erro do ajuste (erro-padrão
   de E∞ pela pseudo-inversa: `linear_inf_fit_error`, `saturating_inf_fit_error`), rotulado como tal e vazio quando a
-  matriz do ajuste é mal condicionada; a incerteza do limite continua sendo a diferença entre as formas.
+  matriz do ajuste é mal condicionada; a incerteza do limite continua sendo a diferença entre as formas. As colunas
+  novas mudam a posição das seguintes no CSV: leia pelo nome da coluna.
 - **Mesmo oligômero no mesmo nível** (pedido 0320, itens 4b e 5b): num pacote com anti e syn, os cálculos de xTB
   e DFT das duas estruturas saem lado a lado no detalhe (energia relativa em kcal/mol, gap e Δgap contra a de
   energia mais baixa); na lista, a que não é a mais baixa ganha o selo "há estrutura de menor energia". Na API, `same_level`.

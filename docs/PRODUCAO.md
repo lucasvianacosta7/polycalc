@@ -371,7 +371,8 @@ Gera três tabelas:
   a 30; quando o melhor n₀ cai no limite da grade, o mínimo do ajuste não foi achado (a série não satura nesse
   intervalo, ou satura já no primeiro n): `saturating_inf` fica vazio e `saturating_note` diz "não determinado" com o
   motivo. `linear_inf_fit_error` e `saturating_inf_fit_error` são o erro do ajuste: o erro-padrão de E∞ pela pseudo-inversa (na
-  forma que satura, com n₀ fixo, sem a incerteza do próprio n₀). Não são a incerteza do limite, que continua sendo a
+  forma que satura, com n₀ fixo, sem a incerteza do próprio n₀, que entra como parâmetro: s² = RSS/(m − 3), erro só
+  com 4 pontos ou mais). Não são a incerteza do limite, que continua sendo a
   diferença entre as duas formas. Ficam vazios quando a matriz do ajuste é mal condicionada (número de
   condição acima de 10⁸) ou não sobra grau de liberdade, para não mostrar um "±" pequeno sem sentido.
 - **`estagio7_calibracao.csv`**: E_exp = a + b·E_calc contra o λmax medido (média dos lotes), com leave-one-out,
