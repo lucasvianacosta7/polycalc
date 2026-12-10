@@ -192,6 +192,33 @@ geometria de antes (`hess/xtbopt.xyz`): RMSD depois do melhor alinhamento, em `c
 cálculo sai com aviso: a otimização praticamente não andou da partida (provavelmente superfície plana no nível do
 critério do otimizador) ou voltou para a geometria de antes. O limiar vai no `run.sh` (`.polycalc_displaced`).
 
+**Teste de sensibilidade à partida** (xTB, opção avançada `sensitivity_shift_deg`, em graus; 0 desliga, máximo 90;
+pedido 0320, item 7). Uma otimização local termina no mínimo da bacia em que começou; o teste mostra se a geometria
+aceita depende da partida. Depois da otimização aceita (e da troca de geometria, quando houver), a etapa reotimiza
+duas cópias dela, com o mesmo método, critério e `xtb` da etapa:
+
+- **deslocada** (`sens/shifted/`): todas as torções entre anéis do esqueleto giradas deste ângulo, cada uma em torno
+  da sua ligação, levando junto o resto da cadeia daquele lado (rotação rígida: ligações e as outras torções não
+  mudam);
+- **controle** (`sens/control/`): a geometria aceita sem deslocamento, na mesma máquina e versão. Ela separa o efeito
+  da partida do ruído numérico (critério de convergência, máquina).
+
+As torções saem da geometria de partida no build (`01_xtb/sens_torsions.txt`, com os átomos que giram; a 1ª linha declara que os índices começam em 0, e a lista sem essa linha não é usada). No
+detalhe do cálculo xTB, a linha "Sensibilidade à partida" traz o desvio médio e máximo dos diedros do esqueleto entre
+as duas geometrias finais e a energia (kcal/mol) e o gap HOMO-LUMO (eV) da deslocada menos os do controle; os mesmos
+números ficam em `start_sensitivity` nos metadados. Desvio perto de zero e ΔE perto de zero: a mesma bacia. Desvio
+grande com ΔE negativo: a deslocada achou uma geometria de menor energia, e a aceita não é a melhor disponível. Desvio
+grande com ΔE perto de zero pode ser só o espelho (diedro de sinal trocado, p. ex. +150° e −150°): numa cadeia sem
+centro quiral, as duas são a mesma conformação em energia; confira o sinal dos diedros antes de concluir que a partida
+mudou o resultado.
+
+O teste é extra: não muda a geometria nem os resultados da etapa, não derruba a etapa quando falha e fica fora do
+tempo de parede da etapa. Fica "não concluído", com o motivo, quando uma das duas não converge, quando a deslocada
+termina com ligações diferentes das do controle (átomos que se encostaram: diminua o deslocamento) ou quando não
+rodou. Roda pelo `run.sh` (Linux, macOS, cluster), que precisa de `python3` no computador de cálculo; o `run.ps1` do
+Windows não tem o teste. Sem torção entre anéis no esqueleto (monômero, anéis fundidos), o build avisa e o teste não
+roda. g-xTB (`gxtb`) não tem o teste. Custa duas otimizações a mais por oligômero.
+
 **Pacote trazido de volta** (modo pacote): ao importar os resultados, o PolyCalc guarda qual pasta voltou: a extraída
 do .zip (em `pipelines/retornos/`, dentro da pasta de dados) ou a outra pasta que você indicou. O
 diagnóstico, o "Tentar de novo", a liberação à mão e a árvore, a leitura de arquivo e o download do pacote passam a ler

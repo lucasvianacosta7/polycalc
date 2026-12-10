@@ -1097,6 +1097,32 @@ export function geometryText(r) {
     h("span", { title: `SHA-256 do arquivo de entrada: ${g.origin_sha256}` }, `SHA-256 ${g.origin_sha256.slice(0, 12)}…`));
 }
 
+// Venustas (#98 r1, sugestão 2): a leitura rápida fica na tela, sem abrir o PRODUCAO.md.
+export const SENS_READING = "Diferença dos diedros perto de zero e energia perto de zero: as duas partidas caíram na mesma "
+  + "forma. Diferença grande com energia negativa: a partida deslocada achou uma forma de menor energia, e a geometria "
+  + "aceita não é a melhor disponível.";
+
+// Teste de sensibilidade à partida (pedido 0320, item 7): sempre deslocada − controle, nunca contra a geometria aceita.
+export function sensitivityText(r) {
+  const s = r.start_sensitivity;
+  if (!s) return null;
+  if (s.state !== "ok") return `Não concluído: ${s.note || "sem relatório"}.`;
+  // Venustas (#98 r1): vírgula decimal e sinal de menos "−", como as linhas vizinhas do painel.
+  // Censor (#98 r1): sem notação exponencial (fmt usa toExponential abaixo de 1e-3); o valor já vem arredondado.
+  const num = (v, d) => (typeof v === "number" && Number.isFinite(v)
+    ? String(Number(v.toFixed(d))).replace(".", ",").replace(/^-/, "−") : "—");
+  const signed = (v, d) => v == null ? "—" : `${v > 0 ? "+" : ""}${num(v, d)}`;
+  const n = s.n_torsions == null ? "" : ` ${s.n_torsions === 1 ? "na torção" : `nas ${s.n_torsions} torções`} do esqueleto`;
+  return `Partida deslocada ${num(s.shift_deg, 1)}°${n}, reotimizada ao lado de um controle (a geometria aceita `
+    + `reotimizada na mesma máquina e versão). Diedros do esqueleto: diferença média ${num(s.dihedral_mean_abs_deg, 2)}° `
+    + `(máxima ${num(s.dihedral_max_abs_deg, 2)}°). Deslocada − controle: energia ${signed(s.delta_energy_kcal_mol, 3)} `
+    + `kcal/mol, gap ${signed(s.delta_gap_eV, 4)} eV.`;
+}
+
+// Concluído: a frase e a dica "como ler"; não concluído: só o motivo.
+export const sensitivityCell = (r) => (r.start_sensitivity?.state === "ok"
+  ? [sensitivityText(r), " ", helpTip(SENS_READING, "como ler")] : sensitivityText(r));
+
 async function showRun(uid) {
   const r = await api.get(`/api/runs/${uid}`);
   const resultsTable = table([
@@ -1118,6 +1144,8 @@ async function showRun(uid) {
       h("div", {}, h("h3", {}, "Proveniência"), h("dl", { class: "kv" },
         h("dt", {}, "Protocolo"), h("dd", { class: "mono small" }, r.protocol_signature || "—"),
         h("dt", {}, "Geometria"), h("dd", {}, geometryText(r)),
+        ...(r.start_sensitivity ? [h("dt", {}, "Sensibilidade à partida"),
+          h("dd", {}, sensitivityCell(r))] : []),
         h("dt", {}, "Software"), h("dd", {}, hideJson(r.software)),
         h("dt", {}, "Parâmetros"), h("dd", { class: "mono small" }, hideJson(r.parameters)),
         // R5 (privacidade): só o fim do caminho; o começo traz o nome do usuário da máquina (capturas para artigo).

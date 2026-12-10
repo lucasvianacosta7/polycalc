@@ -208,7 +208,8 @@ function respond(url, method = "GET") {
   if (url === "/api/projects/PRJ-SINT1") return PROJECT;
   if (url === "/api/projects/PRJ-SINT1/runs") return RUNS;
   if (url === "/api/runs/RUN-GEO1") return { ...RUNS[0], software: {}, parameters: {}, source_dir: null, files: [],
-    metadata: {}, results: [], states: [] };
+    metadata: {}, results: [], states: [],
+    start_sensitivity: { state: "incomplete", shift_deg: 20, n_torsions: 2, note: "o controle não convergiu" } };
   if (url === "/api/projects/PRJ-SINT1/jobs") return JOBS;
   if (url === "/api/projects/PRJ-SINT1/plans") return [];
   if (url === "/api/projects/PRJ-SINT1/monomers") return [MONOMER];
@@ -249,7 +250,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText, sensitivityText, sensitivityCell, SENS_READING } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -722,6 +723,11 @@ const dts = find(modalBody, (e) => e.tagName === "dt");
 const geoDt = dts.find((e) => e.textContent === "Geometria");
 geometryWiring.detailBadge = find(modalBody, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length;
 geometryWiring.detailRow = geoDt ? geoDt.parentNode.childNodes[geoDt.parentNode.childNodes.indexOf(geoDt) + 1].textContent : null;
+const sensDt = dts.find((e) => e.textContent === "Sensibilidade à partida");
+geometryWiring.sensRow = sensDt ? sensDt.parentNode.childNodes[sensDt.parentNode.childNodes.indexOf(sensDt) + 1].textContent : null;
+// Venustas (#98 r1): a dica "como ler" só aparece com o teste concluído (o RUN-GEO1 sai incompleto).
+geometryWiring.sensTip = sensDt ? find(sensDt.parentNode.childNodes[sensDt.parentNode.childNodes.indexOf(sensDt) + 1], (e) => e.tagName === "button" && e.getAttribute("aria-label") === "Ajuda: como ler").length : null;
+geometryWiring.sensAfterGeometry = sensDt && geoDt ? dts.indexOf(sensDt) === dts.indexOf(geoDt) + 1 : null;
 light.calcOrder = find(appEl, (e) => (e.tagName === "h2" || e.tagName === "h3")
   && ["Tarefas", "Execuções", "Importar resultados de uma pasta", "Módulos disponíveis"].includes(e.textContent)).map((e) => e.textContent);
 light.placeholder = find(appEl, (e) => e.tagName === "input" && (e.getAttribute("placeholder") || "").startsWith("pasta com as saídas"))
@@ -755,6 +761,19 @@ console.log(JSON.stringify({
         { origin_stage: "xtb", origin_sha256: null }))),
       detailRestart: text(geometryText(g("uncharacterized", "ponto estacionário não caracterizado: otimizada por DFT, sem frequências",
         { origin_stage: "xtb", origin_sha256: null, origin_matches: false }))) };
+  })(),
+  // Pedido 0320, item 7: teste de sensibilidade à partida no detalhe (números sintéticos).
+  sensitivity: (() => {
+    const s = (extra) => ({ start_sensitivity: { state: "ok", shift_deg: 20, n_torsions: 2, dihedral_mean_abs_deg: 1.25,
+      dihedral_max_abs_deg: 2.5, delta_energy_kcal_mol: 0.123, delta_gap_eV: -0.0123, note: null, ...extra } });
+    return { none: sensitivityText({}), ok: sensitivityText(s({})), one: sensitivityText(s({ n_torsions: 1 })),
+      noEnergy: sensitivityText(s({ delta_energy_kcal_mol: null })),
+      negative: sensitivityText(s({ delta_energy_kcal_mol: -1.5, delta_gap_eV: 0.02 })),
+      tiny: sensitivityText(s({ shift_deg: 12.5, delta_energy_kcal_mol: -0.0004, delta_gap_eV: 0.0005 })),
+      incomplete: sensitivityText(s({ state: "incomplete", note: "a deslocada não convergiu" })),
+      noNote: sensitivityText(s({ state: "incomplete", note: null })),
+      okTip: (() => { const c = sensitivityCell(s({})); return Array.isArray(c) ? c.map((x) => (typeof x === "string" ? x : x.textContent)) : c; })(),
+      reading: SENS_READING };
   })(),
   resultNotes: (() => {
     const ok = (key) => ({ key, status: "ok", value: 1.0 });

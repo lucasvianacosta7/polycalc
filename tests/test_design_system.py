@@ -697,6 +697,27 @@ def test_rotulo_da_geometria_ligado_a_lista_e_ao_detalhe(ux2_nav):
                               f"xTB, SHA-256 {'b' * 12}…")
 
 
+def test_sensibilidade_a_partida_no_detalhe(ux2_nav):
+    """Pedido 0320, item 7: a linha do detalhe compara sempre a deslocada com o controle; incompleto mostra o motivo."""
+    s = ux2_nav["sensitivity"]
+    assert s["none"] is None
+    assert s["ok"] == ("Partida deslocada 20° nas 2 torções do esqueleto, reotimizada ao lado de um controle (a geometria "
+                       "aceita reotimizada na mesma máquina e versão). Diedros do esqueleto: diferença média 1,25° "
+                       "(máxima 2,5°). Deslocada − controle: energia +0,123 kcal/mol, gap −0,0123 eV.")
+    assert "energia −1,5 kcal/mol, gap +0,02 eV." in s["negative"]                  # Venustas (#98 r1): vírgula e "−"
+    assert s["tiny"].startswith("Partida deslocada 12,5°")                         # Censor (#98 r1): sem expoente
+    assert "energia 0 kcal/mol" in s["tiny"] and "gap +0,0005 eV." in s["tiny"] and "e-" not in s["tiny"]
+    assert "na torção do esqueleto" in s["one"]
+    assert "energia — kcal/mol" in s["noEnergy"]
+    assert s["incomplete"] == "Não concluído: a deslocada não convergiu."
+    assert s["noNote"] == "Não concluído: sem relatório."
+    assert s["okTip"][0] == s["ok"] and s["reading"] in s["okTip"][2]                # Venustas (#98 r1): "como ler"
+    assert "mesma forma" in s["reading"] and "menor energia" in s["reading"]
+    w = ux2_nav["geometryWiring"]
+    assert w["sensRow"] == "Não concluído: o controle não convergiu." and w["sensAfterGeometry"] is True
+    assert w["sensTip"] == 0                                                         # incompleto: sem "como ler"
+
+
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
     """Maquete 01 aprovada (07/12): três passos, só o primeiro visível, e os três atalhos de etapas."""
     home = ux2_nav["results"]["#/"]
