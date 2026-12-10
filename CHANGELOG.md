@@ -6,6 +6,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Etapa com aviso** (pedido 1350): a etapa herda o pior estado dos seus cálculos. Quando a leitura dos resultados
+  levanta aviso, a etapa deixa de aparecer como "Concluído" e mostra "Concluído com aviso", com o mesmo selo e a mesma
+  cor do pacote. Isso vale na janela da execução, na tabela técnica e nas bolinhas da lista. No andamento, a linha do
+  tamanho afetado abre com um clique a lista dos avisos em frase simples, com a etapa e o que afetam. O estado gravado
+  da etapa não muda: o pior estado é calculado na leitura (`stage_status` e `stage_warnings` da API). Etapas sem aviso
+  ficam como estavam. Vale só a importação mais recente de cada etapa (depois de um reenvio que deu certo, a falha
+  antiga não conta; cálculo substituído também não). A linha que falhou ou ficou pela metade também abre as frases
+  coletadas, e a lista aberta continua aberta quando a janela se atualiza.
 - **Extrapolação "não determinada"** (pedido 0320, item 11): no `estagio7_extrapolacao.csv`, a forma que satura com
   n₀ no limite da grade de busca não relata E∞ e diz o motivo (`saturating_note`). Erro do ajuste (erro-padrão
   de E∞ pela pseudo-inversa: `linear_inf_fit_error`, `saturating_inf_fit_error`), rotulado como tal e vazio quando a
