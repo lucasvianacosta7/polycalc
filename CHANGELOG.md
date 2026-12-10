@@ -6,6 +6,15 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
+  irmão `<nome>.proveniencia.csv` (também na tela, ao lado de "Sobre (JSON)") trazem, por cálculo, a versão do
+  PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a
+  identidade da estrutura: fórmula esperada (n × unidade + terminais) × fórmula do arquivo de saída, com `ok`,
+  `falha` ou `não conferida`. Falhas viram aviso na exportação e um resumo na aba `sobre`. As colunas do CSV do
+  dataset não mudam. O estágio 7 grava também `estagio7_proveniencia.csv` (um cálculo por linha). Novo comando `polycalc auditar-identidade PASTA [--unidade U --terminais T] [--saida rel.csv]`
+  confere pastas antigas só lendo (código 1 quando há falha). A importação passa a ler a geometria de cada etapa pelo
+  mesmo código: uma pasta importada com geometria por atalho (symlink) ou XYZ acima de 20 MB passa a ter a identidade
+  "não conferida" em vez de lida, e do `dft.out` só se lê o começo (onde fica o eco da entrada).
 - **Portão de reprodutibilidade (job 0)** (pedido 0830, item 1): antes do primeiro lote num perfil de computador de
   cálculo (ou com ORCA, módulos ou variáveis novos), o PolyCalc envia um cálculo de referência e compara energia,
   geometria (RMSD) e frequências com o resultado conhecido, com tolerâncias configuráveis. O lote depende do job 0 no

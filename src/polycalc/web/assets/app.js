@@ -1436,6 +1436,9 @@ async function tabDatasets(project, body) {
             // R7 (M7, opção a do Nexus): as linhas da aba "sobre" num arquivo à parte; datasets antigos não têm.
             d.files && d.files.sobre ? [" · ", h("a", { href: `/api/datasets/${d.uid}/download/sobre`,
               title: "Data, versão, configuração e avisos da exportação, com a faixa de comprimento de onda quando houver (as mesmas linhas da aba sobre do XLSX)" }, "Sobre (JSON)")] : null,
+            // Pedido 0812: proveniência por cálculo (versões, convergência, fórmula esperada × obtida); datasets antigos não têm.
+            d.files && d.files.proveniencia ? [" · ", h("a", { href: `/api/datasets/${d.uid}/download/proveniencia`,
+              title: "Um cálculo por linha: versão do PolyCalc, programa e versão, nível de convergência e fórmula esperada × obtida (as mesmas colunas da aba proveniencia do XLSX)" }, "Proveniência (CSV)")] : null,
             // R7 (M7), decisão do Nexus (opção c): o CSV não leva a faixa nem o dicionário; quem baixa só ele precisa saber onde estão.
             hasSpectrum(d) ? h("span", { class: "small muted", style: { display: "block" } }, d.files && d.files.sobre
               ? "A faixa de comprimento de onda está no XLSX (aba sobre) e no Sobre (JSON); a descrição das colunas, só no XLSX (aba colunas)."

@@ -6,6 +6,7 @@
     polycalc timing scan PASTA   # lê os tempos de parede das saídas de uma pasta (base da estimativa)
     polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
     polycalc limpar-retornos [--apagar]   # pastas de retorno (.zip extraídos) que nenhum cálculo usa e quanto liberam
+    polycalc auditar-identidade PASTA [--unidade C4H2S --terminais H2] [--saida rel.csv]   # fórmula esperada × obtida
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -92,9 +93,17 @@ def main(argv: list[str] | None = None) -> int:
     val.add_argument("csv", help="CSV com mol_name, smiles_F* e (opcional) smiles_T*")
     val.add_argument("--saida", default=None, help="relatório CSV (padrão: <csv>_estagio0.csv ao lado do arquivo)")
 
+    ident = sub.add_parser("auditar-identidade",
+                           help="confere, só lendo, a fórmula esperada × a do arquivo de saída numa pasta de resultados")
+    ident.add_argument("pasta", help="pacote do PolyCalc (com manifest.json) ou pasta com vários pacotes")
+    ident.add_argument("--unidade", default=None, help="fórmula da unidade de repetição (ex.: C4H2S); sem ela, usa o "
+                       "manifest.json")
+    ident.add_argument("--terminais", default=None, help="soma dos dois terminais (ex.: H2), junto com --unidade")
+    ident.add_argument("--saida", default=None, help="relatório CSV, fora da pasta auditada (padrão: só na tela)")
+
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
-    e7.add_argument("--saida", required=True, help="pasta onde ficam as três tabelas CSV")
+    e7.add_argument("--saida", required=True, help="pasta onde ficam as quatro tabelas CSV")
     e7.add_argument("--fwhm", type=float, default=0.40, help="largura das gaussianas em eV (padrão 0,40)")
     e7.add_argument("--fonte", action="append", default=[], metavar="NOME=arquivo.csv",
                     help="espectro de uma fonte (λ em nm, irradiância espectral); repita para LED 2700 K, AM1.5G etc.")
@@ -198,6 +207,9 @@ def main(argv: list[str] | None = None) -> int:
         if res["n_tied"]:
             print(f"  {res['n_tied']} espectro(s) com bandas empatadas (tied_bands): o máximo pode trocar de banda entre "
                   "tamanhos; veja local_maxima e s1_eV.")
+        if res["n_identity_failed"]:
+            print(f"  {res['n_identity_failed']} cálculo(s) com fórmula diferente da esperada (identity = falha); veja "
+                  "estagio7_proveniencia.csv.")
         for name, path in res["files"].items():
             print(f"  {name}: {path}")
         return 0
@@ -219,6 +231,42 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  REVISAR {c.name}: {msg}")
         print(f"Relatório: {out}")
         return 0 if result["n_ok"] == result["n"] else 1
+
+    if args.command == "auditar-identidade":
+        from .pipeline import identity as ID
+
+        if args.terminais and not args.unidade:
+            print("Use --terminais junto com --unidade.", file=sys.stderr)
+            return 2
+        try:
+            result = ID.audit_folder(args.pasta, unit=args.unidade, terminals=args.terminais)
+        except (ID.IdentityError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if not result["rows"]:
+            print("Nenhum resultado para conferir nesta pasta. Aponte para um pacote do PolyCalc (com pastas como "
+                  "01_xtb) ou para a pasta que reúne vários.", file=sys.stderr)
+            return 2
+        if args.unidade and not args.terminais:
+            print("Atenção: sem --terminais, a fórmula esperada é só n × unidade (os terminais não entram).")
+        for row in result["rows"]:
+            if row["resultado"] != ID.OK:
+                detail = (f"esperada {row['formula_esperada']}, obtida {row['formula_obtida']}"
+                          if row["resultado"] == ID.FAIL else row["motivo"])
+                print(f"  {row['resultado'].upper():14} {row['pasta']} · {row['arquivo']}: {detail}")
+        print(f"{len(result['rows'])} arquivo(s): {result['ok']} ok, {result['falha']} com falha, "
+              f"{result['nao_conferida']} não conferido(s). Nada foi alterado na pasta.")
+        if args.saida:
+            try:
+                print(f"Relatório: {ID.write_report(result, args.saida)}")
+            except ID.IdentityError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except OSError:
+                print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
+                      file=sys.stderr)
+                return 2
+        return 1 if result["falha"] else 0
 
     if args.command == "check":
         import platform as py_platform

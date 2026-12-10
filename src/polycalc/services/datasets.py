@@ -38,6 +38,7 @@ from ..db import CalculationRun, Dataset, MonomerUnit, Oligomer, Result
 from ..db.models import RepeatUnitTemplate
 from ..descriptors.common import audit_features
 from ..modules import MODULES
+from . import provenance as PROV
 from .errors import ServiceError
 from .series_consistency import check_dataframe_series
 from .structures import get_project, safe_name
@@ -350,6 +351,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                     "geometry_characterization": (meta_run.get("geometry_characterization") or {}).get("label"),
                     "wavefunction": kinds.get(run.uid),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+                    **PROV.run_provenance(run),   # pedido 0812: versões, convergência e identidade da estrutura
                 }
                 for res in by_run.get(run.id, []):
                     row[col_name[res.key]] = res.value if res.value is not None else np.nan
@@ -384,8 +386,24 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
             "columns": conformer_cols,
             "note": "Dipolo e quadrupolo vêm de um único confôrmero (não são médias de ensemble).",
         }
+    failed = sorted(f"{p['polymer']} N={p['n_units']} ({p['module']}): esperada {p['formula_expected']}, "
+                    f"obtida {p['formula_observed']}" for p in provenance.values() if p.get("identity") == "falha")
+    if failed:
+        report["warnings"].append(
+            f"{len(failed)} cálculo(s) com fórmula diferente da esperada (estrutura com átomos a mais ou a menos?): "
+            + "; ".join(failed[:10]) + (" …" if len(failed) > 10 else "") + ". Depois de exportar, veja a aba/arquivo de proveniência.")
+    report["identity"] = {k: sum(1 for p in provenance.values() if p.get("identity") == k)
+                          for k in ("ok", "falha", "não conferida")}
     return {"data": df, "columns": pd.DataFrame(columns), "provenance": pd.DataFrame(list(provenance.values())),
             "audit": audit, "report": report, "catalog": catalog}
+
+
+def _identity_text(counts: dict) -> str:
+    """Resumo do portão de identidade para a aba "sobre"."""
+    if not any(counts.values()):
+        return "nenhum cálculo no dataset"
+    return (f"{counts.get('ok', 0)} ok, {counts.get('falha', 0)} com fórmula diferente da esperada, "
+            f"{counts.get('não conferida', 0)} não conferido(s) (fórmula esperada = n × unidade + terminais)")
 
 
 IDENTITY = ("polymer", "variant", "n_units")
@@ -473,12 +491,18 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
     xlsx_path = folder / f"{stem}.xlsx"
     # R7 (M7, opção a do Nexus): as linhas da aba "sobre" também num arquivo irmão, para quem baixa só o CSV.
     sobre_path = folder / f"{stem}.sobre.json"
+    # Pedido 0812: a proveniência por cálculo (versões, convergência, identidade) também em CSV, ao lado do dataset.
+    prov_path = folder / f"{stem}.proveniencia.csv"
 
     meta_rows = [
         {"campo": "dataset_uid", "valor": dataset.uid},
         {"campo": "projeto", "valor": f"{project.name} ({project.uid})"},
         {"campo": "gerado_em", "valor": dataset.created_at.isoformat()},
         {"campo": "polycalc_version", "valor": __version__},
+        {"campo": "proveniencia_por_calculo",
+         "valor": f"{prov_path.name} e aba 'proveniencia': versão do PolyCalc que importou, programa e versão, "
+                  "nível de convergência e identidade (fórmula esperada × obtida) de cada cálculo"},
+        {"campo": "identidade", "valor": _identity_text(built["report"].get("identity") or {})},
         {"campo": "configuracao", "valor": json.dumps(config, ensure_ascii=False)},
         {"campo": "avisos", "valor": " | ".join(built["report"]["warnings"]) or "nenhum"},
         {"campo": "limpeza", "valor": json.dumps(built["report"]["cleaning"], ensure_ascii=False)},
@@ -496,10 +520,12 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
     meta = pd.DataFrame(meta_rows)
     # Escrita atômica (NFR-CONF-3): os três arquivos vão para *.tmp e só ganham o nome final no fim.
     try:
-        with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx, atomic_path(sobre_path) as tmp_sobre:
+        with atomic_path(csv_path) as tmp_csv, atomic_path(xlsx_path) as tmp_xlsx, atomic_path(sobre_path) as tmp_sobre, \
+                atomic_path(prov_path) as tmp_prov:
             # Texto que abriria como fórmula: prefixo ' no CSV; no XLSX a célula fica como texto (valor exato).
             spreadsheet_frame(built["data"]).to_csv(tmp_csv, index=False, encoding="utf-8-sig", na_rep="")
             tmp_sobre.write_text(json.dumps(meta_rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            spreadsheet_frame(built["provenance"]).to_csv(tmp_prov, index=False, encoding="utf-8-sig", na_rep="")
             writer = pd.ExcelWriter(tmp_xlsx, engine="openpyxl")
             try:
                 built["data"].to_excel(writer, sheet_name="dataset", index=False)
@@ -521,7 +547,8 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
 
     dataset.n_rows = int(len(built["data"]))
     dataset.n_columns = int(len(built["data"].columns))
-    dataset.files = {"csv": str(csv_path), "xlsx": str(xlsx_path), "sobre": str(sobre_path)}
+    dataset.files = {"csv": str(csv_path), "xlsx": str(xlsx_path), "sobre": str(sobre_path),
+                     "proveniencia": str(prov_path)}
     dataset.report = built["report"]
     s.flush()
     return dataset

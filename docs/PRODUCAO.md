@@ -354,13 +354,36 @@ Têm nomes e rótulos próprios; uma nunca substitui a outra. Comparar a SCF de 
 mistura essas correções. Numa saída sem terminação normal, as duas podem ser de geometrias diferentes (os
 metadados avisam).
 
+## Identidade da estrutura: `polycalc auditar-identidade`
+
+A fórmula esperada de um oligômero é n × unidade de repetição + os dois terminais. A importação confere essa fórmula
+contra a do arquivo de saída de cada etapa (xTB: `xtbopt.xyz`; DFTB+: `geo_end.xyz`; DFT: o eco do input no
+`dft.out`, senão `geom.xyz`; varredura: `dimero.xyz`; as outras: `geom.xyz`) e grava o resultado na proveniência do
+cálculo (`formula_expected`, `formula_observed`, `identity` = `ok`, `falha` ou `não conferida`). Uma estrutura com
+átomos a mais ou a menos (um H perdido no terminal, por exemplo) sai como `falha` e vira aviso na exportação.
+
+Para resultados antigos, a mesma conferência sobre uma pasta, **só lendo**:
+
+```bash
+polycalc auditar-identidade pacotes_antigos/ --saida relatorio_identidade.csv
+polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
+```
+
+- A fórmula esperada vem do `manifest.json` de cada pacote. Sem manifesto, informe `--unidade` e `--terminais`
+  (soma dos dois terminais); o n vem do manifesto ou do nome da pasta (`…_N4…`).
+- Uma linha por arquivo: pasta, etapa, arquivo, n, fórmula esperada, fórmula obtida, resultado e, quando não deu para
+  conferir, o motivo. Atalho (symlink), arquivo fora da pasta ou grande demais não é lido e fica "não conferida".
+- Nada é gravado, movido ou apagado na pasta auditada; o relatório (`--saida`) tem de ficar fora dela.
+- Sem `--terminais`, a fórmula esperada é só n × unidade (o comando avisa).
+- Código de saída: 0 sem falha, 1 com alguma falha, 2 para erro de uso ou pasta sem nada para conferir.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash
 polycalc estagio7 PRJ-XXXX --saida resultados/ --fonte LED2700K=led_2700k.csv --fonte AM15G=am15g.csv
 ```
 
-Gera três tabelas:
+Gera quatro tabelas:
 
 - **`estagio7_espectros.csv`**: espectro alargado em energia (gaussianas, FWHM padrão de 0,40 eV, uma largura só
   para tudo). Traz a banda de menor energia (máximo, início a 10% no lado vermelho, largura), a área entre 380 e
@@ -384,3 +407,7 @@ Gera três tabelas:
   condição acima de 10⁸) ou não sobra grau de liberdade, para não mostrar um "±" pequeno sem sentido.
 - **`estagio7_calibracao.csv`**: E_exp = a + b·E_calc contra o λmax medido (média dos lotes), com leave-one-out,
   IC de 95% por bootstrap, Spearman e o erro sem calibração ao lado.
+- **`estagio7_proveniencia.csv`**: um cálculo por linha (os usados nos espectros e nas séries), ligado às outras
+  tabelas pelo `run_uid`: versão do PolyCalc que importou e a que gerou a tabela, programa e versão, nível de
+  convergência e identidade da estrutura (fórmula esperada × obtida; veja
+  [Identidade da estrutura](#identidade-da-estrutura-polycalc-auditar-identidade)). Com alguma `falha`, a CLI avisa.
