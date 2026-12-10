@@ -168,6 +168,71 @@ def run_warnings(s, p: PipelineRun) -> list[dict]:
     return list(groups.values())
 
 
+# Pedido 1350: a etapa herda o pior estado das suas execuções. O marcador do run.sh diz só que a etapa rodou; a leitura
+# dos resultados pode ter levantado aviso (ou falha) no cálculo. Calculado na leitura, sem mexer no estado gravado.
+RUN_RANK = {"completed": 0, "completed_with_warnings": 1, "failed": 2}
+STAGE_RAN = ("completed", "done", "ok")
+_STAGE_OF_DIR = {folder: sid for sid, folder in inputs.STAGE_DIRS.items()}
+
+
+def _stage_of_run(source_dir: str | None) -> tuple[str, str] | None:
+    """(pasta do oligômero, etapa) de uma execução importada de um pacote: ``.../<oligômero>/<NN_etapa>``."""
+    parts = [x for x in str(source_dir or "").replace("\\", "/").split("/") if x]
+    if len(parts) < 2 or parts[-1] not in _STAGE_OF_DIR:
+        return None
+    return parts[-2], _STAGE_OF_DIR[parts[-1]]
+
+
+def stage_states(s, pipes: list[PipelineRun]) -> dict[str, dict[str, dict[str, dict]]]:
+    """Etapas cujas execuções não terminaram limpas, por pipeline: {uid: {pasta: {etapa: {status, warnings}}}}.
+
+    Vale só a importação mais recente de cada etapa: depois de um reenvio que deu certo, o cálculo antigo que falhou
+    (na mesma pasta) não conta mais, nem o marcado como substituído. O sTDA "both" tem dois cálculos legítimos na
+    mesma pasta (um por método): cada método vale pelo seu mais recente, e a etapa fica com o pior dos dois.
+    ``status`` é o pior estado; ``warnings`` traz as frases simples (``plain_warning``), sem repetir, com o que afeta e
+    o que fazer. Etapa sem aviso fica de fora (nada muda nela)."""
+    from ..db import CalculationRun
+
+    owner = {uid: p.uid for p in pipes for uid in (p.run_uids or [])}
+    out: dict[str, dict[str, dict[str, dict]]] = {}
+    if not owner:
+        return out
+    rows = s.execute(select(CalculationRun.uid, CalculationRun.status, CalculationRun.source_dir, CalculationRun.warnings,
+                            CalculationRun.errors, CalculationRun.parameters)
+                     .where(CalculationRun.uid.in_(list(owner)), CalculationRun.superseded.is_(False))
+                     .order_by(CalculationRun.id))
+    latest: dict[tuple, tuple] = {}
+    for uid, status, source_dir, warnings, errors, params in rows:
+        where = _stage_of_run(source_dir)
+        if where is None:
+            continue
+        variant = (params or {}).get("method") if where[1] == "stda" else None
+        latest[(owner[uid], where[0], where[1], variant)] = (status, warnings, errors)   # o id maior (mais recente) fica
+    for (pipe_uid, mol, sid, _variant), (status, warnings, errors) in latest.items():
+        if RUN_RANK.get(status, 0) == 0:
+            continue
+        slot = out.setdefault(pipe_uid, {}).setdefault(mol, {}).setdefault(sid, {"status": status, "warnings": []})
+        if RUN_RANK[status] > RUN_RANK[slot["status"]]:
+            slot["status"] = status
+        for raw in [*(errors or []), *(warnings or [])]:
+            item = plain_warning(str(raw))
+            if all(w["text"] != item["text"] for w in slot["warnings"]):
+                slot["warnings"].append({k: item[k] for k in ("text", "affects", "fix")})
+    return out
+
+
+def with_stage_states(d: dict, states: dict[str, dict[str, dict]]) -> dict:
+    """``pipeline_dict`` com o estado de cada etapa já herdado das execuções e ``stage_warnings`` para a tela."""
+    status = {mol: dict(st) for mol, st in (d.get("stage_status") or {}).items()}
+    found: dict[str, dict[str, list]] = {}
+    for mol, per in states.items():
+        for sid, slot in per.items():
+            if status.get(mol, {}).get(sid) in STAGE_RAN:
+                status[mol][sid] = slot["status"]
+                found.setdefault(mol, {})[sid] = slot["warnings"]
+    return {**d, "stage_status": status, "stage_warnings": found}
+
+
 # --------------------------------------------------------------------------- #
 # Início
 # --------------------------------------------------------------------------- #

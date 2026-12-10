@@ -69,7 +69,7 @@ function releaseForm(d, p, reopen) {
 
 // Falha num passo intermediário (o resultado principal existe, um passo seguinte falhou): diz quais etapas foram puladas
 // por dependerem desta. Elas rodam quando esta for refeita.
-const STAGE_NAME = { xtb: "xTB", stda: "sTDA", dftb: "DFTB+", dft: "DFT", tddft: "TD-DFT", md: "dinâmica", scan: "varredura" };
+export const STAGE_NAME = { xtb: "xTB", stda: "sTDA", dftb: "DFTB+", dft: "DFT", tddft: "TD-DFT", md: "dinâmica", scan: "varredura" };
 export function skippedText(d) {
   if (d.rule !== "step_failed") return null;
   const names = ((d.data && d.data.skipped) || []).map((sid) => STAGE_NAME[sid] || sid);
