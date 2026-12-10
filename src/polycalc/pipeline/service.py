@@ -27,7 +27,7 @@ from ..config import Settings
 from ..db import Database, MonomerUnit, Oligomer, PipelineRun, Project, User
 from ..db.models import utcnow
 from ..parsers.common import ParseResult
-from ..parsers.geometry import compare_formula, elements_from_orca_echo, elements_from_xyz
+from ..parsers.geometry import compare_formula, elements_from_xyz
 from ..runners import JobContext, Runner
 from ..services import access
 from ..services import structures as S
@@ -39,6 +39,7 @@ from . import environment as env
 from . import gates, inputs, notify, powershell, scratch, sizing
 from . import patterns as CP
 from . import characterization as CH
+from . import identity as ID
 from . import sensitivity as SENS
 from .schema import STAGES, parameter_sources, validate_config
 
@@ -1018,7 +1019,6 @@ def _number(value: Any, default: float) -> float:
 def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = None,
                  params: dict | None = None) -> tuple[ParseResult, dict, Counter | None]:
     from ..parsers import dftb, orca, stda, xtb
-    from ..parsers.common import read_text
 
     if sid == "xtb":
         roles = {"main_out": folder / "xtb.out", "props_out": folder / "props.out", "opt_xyz": folder / "xtbopt.xyz"}
@@ -1031,20 +1031,18 @@ def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = N
             roles[f"props_alpb_{solvent}"] = path
         if (folder / ".polycalc_attempts").is_file():  # pacote da rodada de produção: portão C
             _apply_gate(parsed, folder, gates.gate_xtb(folder, parsed.metadata, {p.key: p.value for p in parsed.properties}))
-        return parsed, roles, elements_from_xyz(roles["opt_xyz"]) if "opt_xyz" in roles else None
+        return parsed, roles, ID.stage_elements(sid, folder)[0]
     if sid == "stda":
         found = stda.find_stda_files(folder)
         roles = {k: found[k] for k in ("spectrum_dat", "stda_out") if found.get(k)}
         if not found.get("spectrum_dat"):
             return ParseResult(module="stda", errors=["Nenhum espectro sTDA (tda.dat) encontrado."]), roles, None
         parsed = stda.parse_stda_run(found["spectrum_dat"], found.get("stda_out"))
-        geom = folder / "geom.xyz"
-        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+        return parsed, roles, ID.stage_elements(sid, folder)[0]
     if sid == "dftb":
         parsed = dftb.parse_dftb_run(folder)
         roles = {k: folder / f for k, f in (("detailed_out", "detailed.out"), ("band_out", "band.out"), ("hsd", "dftb_in.hsd")) if (folder / f).is_file()}
-        geo = folder / "geo_end.xyz"
-        return parsed, roles, elements_from_xyz(geo) if geo.is_file() else None
+        return parsed, roles, ID.stage_elements(sid, folder)[0]
     if sid == "dft":
         out = folder / "dft.out"
         roles = {k: v for k, v in (("orca_out", out), ("orca_inp", folder / "dft.inp"), ("geometry_xyz", folder / "dft.xyz")) if v.is_file()}
@@ -1052,8 +1050,7 @@ def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = N
             return ParseResult(module="dft", errors=["dft.out não encontrado."]), roles, None
         parsed = orca.parse_orca_dft(out, orbital_table="last", geometry_xyz=roles.get("geometry_xyz"))
         _apply_gate(parsed, folder, gates.gate_dft(folder, *_charge_mult(folder / "dft.inp")))
-        return parsed, roles, elements_from_orca_echo(orca.extract_input_echo(read_text(out))) or (
-            elements_from_xyz(folder / "geom.xyz") if (folder / "geom.xyz").is_file() else None)
+        return parsed, roles, ID.stage_elements(sid, folder)[0]
     if sid == "tddft":
         out = folder / "tddft.out"
         roles = {k: v for k, v in (("tddft_out", out), ("tddft_inp", folder / "tddft.inp")) if v.is_file()}
@@ -1061,26 +1058,23 @@ def _parse_stage(sid: str, folder: Path, *, xtb_gap_suspect_eV: float | None = N
             return ParseResult(module="tddft", errors=["tddft.out não encontrado."]), roles, None
         parsed = orca.parse_orca_tddft(out)
         _apply_gate(parsed, folder, gates.gate_tddft(folder, parsed.states, *_charge_mult(folder / "tddft.inp")))
-        geom = folder / "geom.xyz"
-        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+        return parsed, roles, ID.stage_elements(sid, folder)[0]
     if sid == "scan":
         from ..parsers.scan import parse_xtb_scan
 
         roles = {k: folder / f for k, f in (("scan_log", "xtbscan.log"), ("scan_out", "scan.out"), ("scan_inp", "scan.inp"))
                  if (folder / f).is_file()}
-        geom = folder / "dimero.xyz"
         prm = params or {}
         parsed = parse_xtb_scan(folder, branch_threshold_deg=_number(prm.get("branch_switch_deg"), 0.0),
                                 branch_sign_band_deg=_number(prm.get("branch_sign_band_deg"), 5.0),
                                 temperature_K=_number(prm.get("boltzmann_T_K"), 298.15))
-        return parsed, roles, elements_from_xyz(geom) if geom.is_file() else None
+        return parsed, roles, ID.stage_elements(sid, folder)[0]
     if sid == "md":
         from ..parsers.md import parse_xtb_md
 
         roles = {k: folder / f for k, f in (("trajectory", "xtb.trj"), ("md_out", "md.out"), ("md_inp", "md.inp"))
                  if (folder / f).is_file()}
-        geom = folder / "geom.xyz"
-        return parse_xtb_md(folder), roles, elements_from_xyz(geom) if geom.is_file() else None
+        return parse_xtb_md(folder), roles, ID.stage_elements(sid, folder)[0]
     raise ValueError(sid)
 
 

@@ -116,6 +116,12 @@ A API é documentada automaticamente em `http://127.0.0.1:8765/docs`.
   avisos e, quando há colunas `_in_window`, a faixa do λmax) também saem em `<nome>.sobre.json`, ao lado do CSV,
   para quem usa só o CSV. A exportação pela tela e a CLI `polycalc estudo exportar` gravam esse arquivo em qualquer
   formato.
+- Proveniência por cálculo: a aba `proveniencia` e o arquivo irmão `<nome>.proveniencia.csv` trazem, para cada
+  cálculo, a versão do PolyCalc que o importou, o programa e a versão dele, o nível de convergência (`opt_level`,
+  `acc`, `scf`, `grid`, `scc_tolerance` ou as palavras do ORCA como `TightSCF`; sem nada, "não registrado") e a
+  identidade da estrutura: fórmula esperada (n × unidade + terminais) × fórmula do arquivo de saída, com `ok`,
+  `falha` ou `não conferida`. Uma falha também vira aviso na exportação. Para conferir uma pasta antiga, só lendo:
+  `polycalc auditar-identidade PASTA` (veja [`docs/PRODUCAO.md`](docs/PRODUCAO.md#identidade-da-estrutura-polycalc-auditar-identidade)).
 
 ## Testes
 

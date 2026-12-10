@@ -6,6 +6,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
+  irmão `<nome>.proveniencia.csv` (também na tela, ao lado de "Sobre (JSON)") trazem, por cálculo, a versão do
+  PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a
+  identidade da estrutura: fórmula esperada (n × unidade + terminais) × fórmula do arquivo de saída, com `ok`,
+  `falha` ou `não conferida`. Falhas viram aviso na exportação e um resumo na aba `sobre`. As colunas do CSV do
+  dataset não mudam. Novo comando `polycalc auditar-identidade PASTA [--unidade U --terminais T] [--saida rel.csv]`
+  confere pastas antigas só lendo (código 1 quando há falha). A importação passa a ler a geometria de cada etapa pelo
+  mesmo código (arquivo com atalho ou grande demais não é lido; do `dft.out` só o começo).
 - **Etapa com aviso** (pedido 1350): a etapa herda o pior estado dos seus cálculos. Quando a leitura dos resultados
   levanta aviso, a etapa deixa de aparecer como "Concluído" e mostra "Concluído com aviso", com o mesmo selo e a mesma
   cor do pacote. Isso vale na janela da execução, na tabela técnica e nas bolinhas da lista. No andamento, a linha do

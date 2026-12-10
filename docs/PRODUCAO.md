@@ -354,6 +354,28 @@ Têm nomes e rótulos próprios; uma nunca substitui a outra. Comparar a SCF de 
 mistura essas correções. Numa saída sem terminação normal, as duas podem ser de geometrias diferentes (os
 metadados avisam).
 
+## Identidade da estrutura: `polycalc auditar-identidade`
+
+A fórmula esperada de um oligômero é n × unidade de repetição + os dois terminais. A importação confere essa fórmula
+contra a do arquivo de saída de cada etapa (xTB: `xtbopt.xyz`; DFTB+: `geo_end.xyz`; DFT: o eco do input no
+`dft.out`, senão `geom.xyz`; varredura: `dimero.xyz`; as outras: `geom.xyz`) e grava o resultado na proveniência do
+cálculo (`formula_expected`, `formula_observed`, `identity` = `ok`, `falha` ou `não conferida`). Uma estrutura com
+átomos a mais ou a menos (um H perdido no terminal, por exemplo) sai como `falha` e vira aviso na exportação.
+
+Para resultados antigos, a mesma conferência sobre uma pasta, **só lendo**:
+
+```bash
+polycalc auditar-identidade pacotes_antigos/ --saida relatorio_identidade.csv
+polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
+```
+
+- A fórmula esperada vem do `manifest.json` de cada pacote. Sem manifesto, informe `--unidade` e `--terminais`
+  (soma dos dois terminais); o n vem do manifesto ou do nome da pasta (`…_N4…`).
+- Uma linha por arquivo: pasta, etapa, arquivo, n, fórmula esperada, fórmula obtida, resultado e, quando não deu para
+  conferir, o motivo. Arquivo com atalho (symlink), fora da pasta ou grande demais não é lido e fica "não conferida".
+- Nada é gravado, movido ou apagado na pasta auditada; o relatório (`--saida`) tem de ficar fora dela.
+- Código de saída: 0 sem falha, 1 com alguma falha, 2 para erro de uso.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash
