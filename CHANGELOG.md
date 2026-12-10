@@ -9,7 +9,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Admissão no lançador local** (pedido 0830, item 3a): antes de iniciar o `run.sh` na própria máquina, o PolyCalc
   confere quantos cálculos locais já rodam (`max_locais`, padrão 1), os núcleos pedidos contra os da máquina e a
   carga, e a temperatura (`temperatura_max_C`, padrão 90 °C, onde houver sensor). Com a vaga ocupada, o novo espera o
-  outro terminar (sem teto); com a máquina quente, espera esfriar até 1 h. Núcleos demais viram aviso na execução, sem
+  outro terminar (sem teto); com a máquina quente, espera esfriar até 1 h. Pipelines rodam em threads próprias:
+  quem calcula ou espera a vaga não segura importações, descritores e outras tarefas curtas. Núcleos demais viram aviso na execução, sem
   mudar o estado final; a carga de fundo vai só para o log. Limites no `checagem_envio.json`; ver
   `docs/CHECAGEM-ENVIO.md`.
 - **Etapa com aviso** (pedido 1350): a etapa herda o pior estado dos seus cálculos. Quando a leitura dos resultados

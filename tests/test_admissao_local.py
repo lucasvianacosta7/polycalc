@@ -254,3 +254,40 @@ def test_admission_warning_is_not_repeated_on_a_second_pass(tmp_path):
     with db.session() as s:
         after = list(s.query(PipelineRun).filter_by(uid=uid).one().warnings or [])
     assert after == [*before, "Admissão: 16 núcleos pedidos", "Admissão: outro"]
+
+
+def test_pipeline_esperando_vaga_nao_prende_as_tarefas_curtas(tmp_path):
+    """Custos r2 C1: com max_locais=1 e o pool de 2 threads, A calcula e B espera a vaga; uma terceira tarefa curta
+    (importar, descritores) roda mesmo assim, antes de A terminar."""
+    from polycalc.config import load_settings
+    from polycalc.db import Database
+    from polycalc.db.migrate import ensure_schema
+    from polycalc.runners import local as L
+
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    runner = L.LocalRunner(db, workers=2)
+    a_inside, b_inside, release_a, third_ran = (threading.Event() for _ in range(4))
+
+    def pipeline(uid, inside, release=None):
+        def task(ctx, payload):
+            with A.admitted(uid, cores=1, max_local=1, **_quiet(), sleep=lambda _s: inside.wait(0.01) or None):
+                inside.set()
+                if release is not None:
+                    assert release.wait(10)
+        return task
+
+    try:
+        runner.submit("pipeline", pipeline("PIPE-A", a_inside, release_a), {})
+        assert a_inside.wait(10)
+        runner.submit("pipeline", pipeline("PIPE-B", b_inside), {})
+        runner.submit("descriptors", lambda ctx, payload: third_ran.set(), {})
+        assert third_ran.wait(10), "a tarefa curta ficou presa atrás do pipeline que espera a vaga"
+        assert not b_inside.is_set()   # B continua esperando: A ainda calcula
+        release_a.set()
+        assert b_inside.wait(10)
+    finally:
+        release_a.set()
+        runner.shutdown()
+        A._active.clear()
