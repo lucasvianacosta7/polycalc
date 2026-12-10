@@ -10,6 +10,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   e DFT das duas estruturas saem lado a lado no detalhe (energia relativa em kcal/mol, gap e Δgap contra a de
   energia mais baixa); na lista, a que não é a mais baixa ganha o selo "há estrutura de menor energia". Na API, `same_level`.
   A escada automática do SCF não separa o par; DFTB+ fica de fora (a assinatura não separa a parametrização).
+- **Teste de sensibilidade à partida** (pedido 0320, item 7): opção avançada `sensitivity_shift_deg` na etapa xTB.
+  Depois da otimização aceita, a etapa reotimiza uma cópia com todas as torções entre anéis do esqueleto deslocadas do
+  ângulo pedido e um controle sem deslocamento, na mesma máquina e versão. O detalhe do cálculo mostra o desvio médio e
+  máximo dos diedros e as diferenças de energia e gap (deslocada − controle), com uma dica de como ler; o relatório fica em `start_sensitivity`
+  nos metadados. Extra: não muda a geometria, não derruba a etapa e fica fora do tempo de parede. Só no `run.sh`. Lista de
+  torções vazia fica incompleta; diferença que estoura vira vazia; diedro espelhado (φ e −φ) conta como desvio (`docs/PRODUCAO.md`).
 - **Rótulo da geometria** (pedido 0320, itens 4 a 6): cada cálculo de xTB, DFTB+, DFT, sTDA e TD-DFT diz se a
   geometria em que foi feito é mínimo (frequências sem imaginária além da tolerância), não é mínimo, ponto
   estacionário não caracterizado (otimizada sem frequências) ou não caracterizada, vindo da etapa que a otimizou.

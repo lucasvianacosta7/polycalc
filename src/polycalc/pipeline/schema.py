@@ -287,6 +287,11 @@ STAGES: list[dict] = [
               help="Já vem ligado; não precisa mexer. Não muda geometria, espectro, HOMO, LUMO nem gap: refaz dipolo e "
                    "quadrupolo com a molécula centrada (quad.out). Íons e polares (μ·d): compare só com o mesmo "
                    "quad_origin_offset_A. Centra só H, B, C, N, O, F, Si, P, S, Cl, Se, Br, I."),
+            p("sensitivity_shift_deg", "Teste de sensibilidade à partida: deslocamento (graus)", "number", 0, "sugestão",
+              min=0, max=90, step=1, advanced=True, show_if={"method": ["gfn0", "gfn1", "gfn2", "gfnff", "gxtb_tblite"]},
+              help="0 desliga. Reotimiza a geometria aceita com as torções entre anéis do esqueleto deslocadas deste "
+                   "ângulo, ao lado de um controle sem deslocamento. O detalhe mostra o desvio dos diedros e ΔE e Δgap "
+                   "contra o controle. Não muda a etapa; custa duas otimizações. Só no run.sh, não no run.ps1."),
             p("vipea_solvents", "IP/EA também em solvente (ALPB)", "text", "", None, optional=True, show_if={"vipea": [True]},
               placeholder="ex.: chloroform", suggestions=XTB_SOLVENTS,
               help="Solventes ALPB, separados por vírgula, para repetir o --vipea na mesma geometria (a otimização continua em gás)."),

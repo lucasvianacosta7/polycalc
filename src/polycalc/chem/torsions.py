@@ -165,7 +165,7 @@ def bridges(adj: Sequence[set[int]]) -> set[tuple[int, int]]:
     return out
 
 
-def _side(adj: Sequence[set[int]], start: int, cut: tuple[int, int]) -> set[int]:
+def side(adj: Sequence[set[int]], start: int, cut: tuple[int, int]) -> set[int]:
     """Átomos alcançados a partir de ``start`` sem passar pela ligação ``cut``."""
     seen, stack = {start}, [start]
     while stack:
@@ -177,7 +177,7 @@ def _side(adj: Sequence[set[int]], start: int, cut: tuple[int, int]) -> set[int]
     return seen
 
 
-def _wrap(deg: float) -> float:
+def wrap(deg: float) -> float:
     """Ângulo em (-180, 180]."""
     out = math.fmod(deg, 360.0)
     if out <= -180.0:
@@ -185,6 +185,12 @@ def _wrap(deg: float) -> float:
     elif out > 180.0:
         out -= 360.0
     return out
+
+
+# Censor (#98 r1): ``side`` e ``wrap`` são usados fora daqui (sensibilidade à partida, padrões, varredura); os nomes
+# antigos ficam como apelidos para quem já os usa.
+_side = side
+_wrap = wrap
 
 
 def _rotate(coords: np.ndarray, atoms: Iterable[int], origin: np.ndarray, axis: np.ndarray, deg: float) -> None:

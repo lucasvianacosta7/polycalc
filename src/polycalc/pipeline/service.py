@@ -39,6 +39,7 @@ from . import environment as env
 from . import gates, inputs, notify, powershell, scratch, sizing
 from . import patterns as CP
 from . import characterization as CH
+from . import sensitivity as SENS
 from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
@@ -809,6 +810,14 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                     run_uids.append(run.uid)
         # Entradas das demais etapas
         elements = inputs.elements_of(formula or "")
+        if st["xtb"]["enabled"] and st["xtb"]["params"]["method"] != "gxtb" and inputs.sensitivity_shift(st["xtb"]["params"]):
+            start = geometries.get(mol_dir)
+            listed = "" if start is None or isinstance(start, GeometryError) else SENS.torsion_lines(start.xyz)
+            if listed:  # mesma ordem de átomos da geometria aceita: as torções valem para ela
+                atomic_write_text(base / "01_xtb" / inputs.SENS_TORSIONS, listed)
+            elif start is not None and not isinstance(start, GeometryError):
+                warnings.append(f"{mol_dir}: teste de sensibilidade à partida sem torção entre anéis no esqueleto; "
+                                "não roda.")
         if st["dftb"]["enabled"]:
             try:
                 atomic_write_text(base / "03_dftb" / "dftb_in.hsd", inputs.dftb_hsd(st["dftb"]["params"], elements))
@@ -1587,6 +1596,8 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
                     parsed.metadata["geometry_characterization"] = geo
                     if note := CH.downstream_warning(geo, sid):
                         parsed.warnings.append(note)
+                if sid == "xtb" and (sens := SENS.summarize(root, folder, config["stages"][sid]["params"])):
+                    parsed.metadata["start_sensitivity"] = sens
                 if provisional:
                     parsed.metadata["geometry_provisional"] = provisional
                     if gates.rejected_swap(folder) is None:  # na própria etapa, o portão C já avisa

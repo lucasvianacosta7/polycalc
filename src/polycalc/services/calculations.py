@@ -604,6 +604,27 @@ def task_descriptors(db: Database, settings: Settings):
 # Serialização
 # --------------------------------------------------------------------------- #
 
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _start_sensitivity(info: object) -> dict | None:
+    """Só os campos do relatório, com número finito ou None e nota curta (o metadado vem de arquivo importado)."""
+    if not isinstance(info, dict) or info.get("state") not in ("ok", "incomplete"):
+        return None
+    count = info.get("n_torsions")
+    note = info.get("note")
+    return {"state": info["state"], "shift_deg": _number(info.get("shift_deg")),
+            "n_torsions": count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else None,
+            "dihedral_mean_abs_deg": _number(info.get("dihedral_mean_abs_deg")),
+            "dihedral_max_abs_deg": _number(info.get("dihedral_max_abs_deg")),
+            "delta_energy_kcal_mol": _number(info.get("delta_energy_kcal_mol")),
+            "delta_gap_eV": _number(info.get("delta_gap_eV")),
+            "note": note[:200] if isinstance(note, str) else None}
+
+
 def _characterization(info: object) -> dict | None:
     if not isinstance(info, dict) or info.get("state") not in ("minimum", "not_minimum", "uncharacterized"):
         return None
@@ -710,6 +731,8 @@ def run_dict(run: CalculationRun, deep: bool = False) -> dict:
         "method_warnings": list((run.run_metadata or {}).get("method_warnings") or []),
         # rótulo da geometria (mínimo, não é mínimo, não caracterizada), da etapa que a otimizou
         "geometry_characterization": _characterization((run.run_metadata or {}).get("geometry_characterization")),
+        # teste de sensibilidade à partida (opção da etapa xTB): deslocada − controle
+        "start_sensitivity": _start_sensitivity((run.run_metadata or {}).get("start_sensitivity")),
     }
     if deep:
         data["metadata"] = run.run_metadata

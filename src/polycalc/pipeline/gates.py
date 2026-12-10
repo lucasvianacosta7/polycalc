@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from ..parsers.orca import extract_orbital_sets, extract_stability, final_wavefunction, frontier_from_sets
+from .inputs import SENS_DIR
 from .swap_guard import DISPLACED_FILE, DISPLACED_RMSD_MAX_A, DISPLACED_RMSD_MIN_A, OLD_DIR, REJECTED_DIR, SWAP_FILE
 
 HIGHEST_ROOT_MIN_EV = 3.4
@@ -97,7 +98,8 @@ def gate_xtb(folder: Path, parsed_metadata: dict, features: dict) -> dict:
     cyc = _XTB_CYCLES.search(main)
     checks["cycles"] = int(cyc.group(1)) if cyc else None
     wall = [xtb_walltime_s(_read(p)) for p in sorted(folder.rglob("*.out"))
-            if OLD_DIR not in p.relative_to(folder).parts]  # cópias da geometria anterior: o tempo já contou
+            if OLD_DIR not in p.relative_to(folder).parts  # cópias da geometria anterior: o tempo já contou
+            and p.relative_to(folder).parts[0] != SENS_DIR]  # teste de sensibilidade: extra, fora da base de tempos
     checks["walltime_s"] = round(sum(w for w in wall if w), 3) if any(wall) else None
     gap = features.get("hl_gap_eV")
     checks["hl_gap_eV"] = gap
