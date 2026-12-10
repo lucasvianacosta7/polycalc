@@ -28,10 +28,15 @@ def _xtb_out(energy: float, gap: float) -> str:
             "   delta SCC EA (eV):      3.0000\n total:\n * wall-time:     0 d,  0 h,  0 min,  1.234 sec\n")
 
 
+# Chaves escritas aqui, não lidas do módulo: um erro de digitação lá apareceria como teste vermelho (Censor #97)
+KEYS = {"xtb": ("total_energy_Eh", "hl_gap_eV"), "dft": ("final_energy_Eh", "gap_eV")}
+
+
 def _run(uid: str, pattern: str | None, energy: float | None, gap: float | None = 4.0, *, module: str = "xtb",
-         oligomer: int = 1, status: str = "completed", superseded: bool = False, base: str = BASE) -> CalculationRun:
-    keys = C.SAME_LEVEL_KEYS.get(module, ("total_energy_Eh", "gap_eV"))
-    results = [Result(key=keys[0], value=energy, status="ok" if energy is not None else "missing"),
+         oligomer: int = 1, status: str = "completed", superseded: bool = False, base: str = BASE,
+         energy_status: str | None = None) -> CalculationRun:
+    keys = KEYS.get(module, ("total_energy_Eh", "gap_eV"))
+    results = [Result(key=keys[0], value=energy, status=energy_status or ("ok" if energy is not None else "missing")),
                Result(key=keys[1], value=gap, status="ok" if gap is not None else "missing")]
     sig = f"{base} | padrão: {pattern}" if pattern else base
     return CalculationRun(uid=uid, module=module, oligomer_id=oligomer, status=status, superseded=superseded,
@@ -46,7 +51,7 @@ def test_anti_e_syn_no_mesmo_nivel_saem_lado_a_lado_contra_a_mais_baixa():
     low, other = level["A"]["rows"]
     assert (low["uid"], low["energy_rel_kcal_mol"], low["delta_gap_eV"]) == ("S", 0.0, 0.0)
     assert other["uid"] == "A" and other["pattern"] == "anti"
-    assert other["energy_rel_kcal_mol"] == pytest.approx(0.002 * C.EH_TO_KCAL_MOL)
+    assert other["energy_rel_kcal_mol"] == pytest.approx(1.25502, abs=1e-5)   # 0,002 Eh
     assert other["gap_eV"] == 4.0 and other["delta_gap_eV"] == pytest.approx(0.25)
 
 
@@ -67,11 +72,42 @@ def test_so_compara_o_mesmo_nivel_e_o_que_tem_energia():
     assert level["S"]["rows"][1]["gap_eV"] is None and level["S"]["rows"][1]["delta_gap_eV"] is None
 
 
-def test_dft_e_dftb_usam_a_energia_de_cada_programa():
-    dft = C.same_level([_run("A", "anti", -500.0, module="dft"), _run("S", "syn", -500.001, module="dft")])
-    assert dft["S"]["lowest"] and dft["A"]["rows"][1]["energy_rel_kcal_mol"] == pytest.approx(0.001 * C.EH_TO_KCAL_MOL)
-    dftb = C.same_level([_run("A", "anti", -20.0, module="dftb"), _run("S", "syn", -19.0, module="dftb")])
-    assert dftb["A"]["lowest"]
+DFT = "ORCA 6.0.1 | ! B3LYP def2-SVP Opt | geometria: xtb"
+
+
+def test_dft_usa_a_energia_final_e_dftb_fica_de_fora():
+    dft = C.same_level([_run("A", "anti", -500.0, module="dft", base=DFT), _run("S", "syn", -500.001, module="dft", base=DFT)])
+    assert dft["S"]["lowest"] and dft["A"]["rows"][1]["energy_rel_kcal_mol"] == pytest.approx(0.627509, abs=1e-5)
+    # Censor #97: a assinatura do DFTB+ (nome e versão) não separa parametrização nem método; não forma par
+    assert C.same_level([_run("A", "anti", -20.0, module="dftb", base="DFTB+ 24.1"),
+                         _run("S", "syn", -19.0, module="dftb", base="DFTB+ 24.1")]) == {}
+
+
+def test_escada_automatica_do_scf_nao_separa_o_par_dft():
+    """Censor #97: anti convergiu de primeira, syn precisou de SlowConv (e depois VerySlowConv): mesmo nível."""
+    slow = "ORCA 6.0.1 | ! B3LYP def2-SVP Opt SlowConv | %scf MaxIter 500 end | geometria: xtb"
+    very = ("ORCA 6.0.1 | ! B3LYP def2-SVP Opt VerySlowConv | %scf MaxIter 1000 DIISMaxEq 15 directresetfreq 1 end"
+            " | geometria: xtb")
+    for base in (slow, very):
+        level = C.same_level([_run("A", "anti", -500.0, module="dft", base=DFT),
+                              _run("S", "syn", -500.001, module="dft", base=base)])
+        assert set(level) == {"A", "S"} and level["S"]["lowest"]
+    # o que o usuário escolheu continua separando: outro funcional, ou um %scf escrito à mão
+    for other in ("ORCA 6.0.1 | ! PBE0 def2-SVP Opt SlowConv | %scf MaxIter 500 end | geometria: xtb",
+                  "ORCA 6.0.1 | ! B3LYP def2-SVP Opt | %scf TolE 1e-9 end | geometria: xtb"):
+        assert C.same_level([_run("A", "anti", -500.0, module="dft", base=DFT),
+                             _run("S", "syn", -500.001, module="dft", base=other)]) == {}
+
+
+def test_energia_com_status_missing_nao_entra():
+    """Censor #97: valor presente mas marcado ``missing`` (o parser não confiou nele) não compara."""
+    assert C.same_level([_run("A", "anti", -10.0), _run("S", "syn", -10.1, energy_status="missing")]) == {}
+
+
+def test_empate_de_energia_poe_anti_primeiro():
+    """Censor #97 (nit): energias iguais não dependem da ordem de entrada."""
+    for runs in ([_run("A", "anti", -10.0), _run("S", "syn", -10.0)], [_run("S", "syn", -10.0), _run("A", "anti", -10.0)]):
+        assert C.same_level(runs)["A"]["lowest"]
 
 
 def test_diferenca_que_estoura_vira_none_e_a_resposta_continua_json():
@@ -127,7 +163,7 @@ def test_lista_e_detalhe_levam_a_comparacao(lab):
         anti, syn = listed[(2, "anti")], listed[(2, "syn")]
         assert (anti["same_level"]["lowest"], syn["same_level"]["lowest"]) == (False, True)
         assert [x["pattern"] for x in anti["same_level"]["rows"]] == ["syn", "anti"]
-        assert anti["same_level"]["rows"][1]["energy_rel_kcal_mol"] == pytest.approx(0.001 * C.EH_TO_KCAL_MOL)
+        assert anti["same_level"]["rows"][1]["energy_rel_kcal_mol"] == pytest.approx(0.627509, abs=1e-5)   # 0,001 Eh
         assert anti["same_level"]["rows"][1]["delta_gap_eV"] == pytest.approx(0.1)
         detail = get_run(anti["uid"], s=s)
         assert detail["same_level"] == anti["same_level"]

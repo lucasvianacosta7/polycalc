@@ -726,6 +726,8 @@ await settle(); await settle(); await settle();
 const dts = find(modalBody, (e) => e.tagName === "dt");
 const geoDt = dts.find((e) => e.textContent === "Geometria");
 geometryWiring.detailBadge = find(modalBody, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length;
+// Censor (#97 r1, item 4): o selo também está no cabeçalho do detalhe da estrutura que não é a mais baixa
+geometryWiring.sameLevelDetailBadge = find(modalBody, (e) => e.tagName === "span" && e.textContent === "há estrutura de menor energia").length;
 geometryWiring.sameLevelRows = find(modalBody, (e) => e.tagName === "h3" && e.textContent === "Mesmo oligômero no mesmo nível")
   .length ? find(modalBody, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
     .filter((cells) => cells.length === 4) : null;
@@ -774,6 +776,12 @@ console.log(JSON.stringify({
     return { none: sameLevelBadge({}), lowest: sameLevelBadge({ uid: "B", same_level: { pattern: "syn", lowest: true, rows } }),
       text: notLow?.textContent ?? null, cls: notLow?.getAttribute?.("class") ?? null, title: notLow?.getAttribute?.("title") ?? null,
       tableNone: sameLevelTable({}),
+      // Censor (#97 r1, item 4): a mais alta com gap menor dá Δgap negativo; o que arredonda para zero sai sem sinal
+      negCells: find(sameLevelTable({ uid: "A", same_level: { pattern: "anti", lowest: false, rows: [
+        { uid: "B", pattern: "syn", energy_rel_kcal_mol: 0, gap_eV: 4, delta_gap_eV: 0 },
+        { uid: "A", pattern: "anti", energy_rel_kcal_mol: 0.004, gap_eV: 3.9, delta_gap_eV: -0.1 },
+        { uid: "C", pattern: "syn", energy_rel_kcal_mol: 2, gap_eV: 4, delta_gap_eV: -0.0001 }] } }), (e) => e.tagName === "tr")
+        .map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent)).filter((c) => c.length),
       cells: find(table, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
         .filter((c) => c.length) };
   })(),

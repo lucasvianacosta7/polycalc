@@ -698,13 +698,15 @@ def test_estruturas_do_mesmo_nivel_selo_e_tabela(ux2_nav):
     assert s["title"] == ("Mesmo oligômero, mesmo nível: a estrutura syn tem energia 1,25 kcal/mol mais baixa que esta "
                           "(anti). Veja as duas lado a lado no detalhe.")
     assert s["cells"] == [["syn (este cálculo)", "0 (mais baixa)", "3,900", "—"], ["anti", "+1,25", "—", "—"]]
+    assert s["negCells"] == [["syn", "0 (mais baixa)", "4,000", "—"], ["anti (este cálculo)", "0,00", "3,900", "−0,100"],
+                             ["syn", "+2,00", "4,000", "0,000"]]   # Censor (#97 r1, item 4)
 
 
 def test_rotulo_da_geometria_ligado_a_lista_e_ao_detalhe(ux2_nav):
     """Censor (#96 r1, item 4): selo na coluna Status da lista e no cabeçalho do detalhe, e a linha "Geometria"."""
     w = ux2_nav["geometryWiring"]
     assert w["listBadge"] == 1 and w["detailBadge"] == 1
-    assert w["sameLevelListBadge"] == 1   # pedido 0320, 4b e 5b: o selo e a tabela também estão ligados à tela
+    assert w["sameLevelListBadge"] == 1 and w["sameLevelDetailBadge"] == 1   # pedido 0320, 4b e 5b: selo e tabela ligados
     assert w["sameLevelRows"] == [["syn", "0 (mais baixa)", "3,900", "—"], ["anti (este cálculo)", "+0,63", "4,000", "+0,100"]]
     assert w["detailRow"] == ("Não é mínimo: otimizada por xTB, 1 modo imaginário além de 50 cm⁻¹. Geometria recebida de: "
                               f"xTB, SHA-256 {'b' * 12}…")

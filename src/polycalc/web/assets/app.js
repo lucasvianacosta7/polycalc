@@ -1101,7 +1101,12 @@ export function geometryText(r) {
 // mesmo nível. Na lista, selo cinza (informação, não alerta) só na que não é a de energia mais baixa; no detalhe, as
 // estruturas lado a lado com as diferenças contra a mais baixa.
 const comma = (v, digits) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits).replace(".", ",") : "—");
-const signed = (v, digits) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? `+${comma(v, digits)}` : comma(v, digits));
+// sinal explícito: "+" acima de zero, "−" (U+2212) abaixo; o que arredonda para zero sai sem sinal
+const signed = (v, digits) => {
+  const text = comma(v, digits);
+  if (text === "—" || /^-?0(,0*)?$/.test(text)) return text.replace(/^-/, "");
+  return v > 0 ? `+${text}` : text.replace(/^-/, "−");
+};
 export function sameLevelBadge(r) {
   const s = r.same_level;
   if (!s || s.lowest || !s.rows?.length) return null;

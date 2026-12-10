@@ -187,8 +187,10 @@ mínimo vinda de outra etapa (estados excitados, por exemplo) ganha um aviso.
 
 **Mesmo oligômero, outra estrutura no mesmo nível.** Num pacote com os dois padrões conformacionais (diedro
 `anti+syn`), cada N a partir de 2 tem duas estruturas do mesmo oligômero calculadas no mesmo nível: é a segunda
-partida. Para xTB, DFT e DFTB+, o PolyCalc compara as duas quando ambas têm energia total (mesmo módulo e mesma
-assinatura do protocolo, tirando o padrão; cálculos que falharam ou foram substituídos ficam de fora):
+partida. Para xTB e DFT, o PolyCalc compara as duas quando ambas têm energia total (mesmo módulo e mesma
+assinatura do protocolo, tirando o padrão; cálculos que falharam ou foram substituídos ficam de fora). No DFT, a
+escada automática do SCF (`SlowConv`, `VerySlowConv` e o bloco `%scf` que ela escreve) não separa as duas: só ajuda a
+convergir, não muda o nível:
 
 - no detalhe do cálculo, a tabela "Mesmo oligômero no mesmo nível" mostra as estruturas lado a lado, com a energia
   relativa à mais baixa (kcal/mol; energia total do cálculo, sem correção térmica, então não é ΔG), o gap e o Δgap
@@ -199,6 +201,8 @@ assinatura do protocolo, tirando o padrão; cálculos que falharam ou foram subs
 
 Estados excitados (sTDA, TD-DFT) não entram: a energia total deles não compara estruturas. O rótulo da geometria
 continua valendo para cada estrutura: "mínimo" diz que não há modo imaginário, não que é a estrutura mais baixa.
+Limite conhecido: o DFTB+ fica de fora, porque a assinatura dele (nome e versão do programa) não separa a
+parametrização nem o método, e duas estruturas em níveis diferentes sairiam comparadas.
 
 **Reotimização deslocada, andou?** Sempre que o `hess2` roda, o portão C compara a partida deslocada
 (`hess/xtbhess.xyz`, que agora volta do computador de cálculo) com o fim (`hess2/xtbopt.xyz`) e as duas com a
