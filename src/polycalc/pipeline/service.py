@@ -2055,26 +2055,42 @@ def run_descriptors(db: Database, settings: Settings, uid: str, ctx: JobContext)
             pipe.warnings = [*(pipe.warnings or []), f"Descritores não calculados: {exc}"]
 
 
+_PREP_SLOTS: dict[int, threading.BoundedSemaphore] = {}
+_PREP_LOCK = threading.Lock()
+
+
+def prep_slots(workers: int) -> threading.BoundedSemaphore:
+    """Vagas para a parte do pipeline antes do cálculo (montar o pacote, descritores, envio por SSH). Os pipelines
+    rodam em threads próprias (até 64, para a espera pela vaga não prender as tarefas curtas); esta parte continua
+    limitada a ``workers`` de cada vez, como antes: sem dezenas de montagens 3D na máquina nem de logins SSH no
+    computador de cálculo ao mesmo tempo (Custos #102 r3 C2)."""
+    with _PREP_LOCK:
+        return _PREP_SLOTS.setdefault(max(1, int(workers)), threading.BoundedSemaphore(max(1, int(workers))))
+
+
 def task_pipeline(db: Database, settings: Settings):
     def run(ctx: JobContext, payload: dict) -> str:
         uid = payload["pipeline_uid"]
         try:
-            root = build_package(db, settings, uid, ctx)
-            run_descriptors(db, settings, uid, ctx)
-            with db.session() as s:
-                pipe = get_pipeline(s, uid)
-                mode, dirs, config, profile_name = pipe.mode, dict(pipe.molecule_dirs), pipe.config, pipe.profile_name
-            if mode == "package":
-                zip_base = settings.home / "pipelines" / f"polycalc_{uid}"
-                zip_path = shutil.make_archive(str(zip_base), "zip", root.parent, root.name)
-                _set(db, uid, zip_path=zip_path, status="ready")
-                ctx.log(f"Pacote pronto: {Path(zip_path).name}")
-                return "completed"
-            if mode == "local":
-                return _run_local(db, settings, uid, root, dirs, config, ctx)
-            if mode == "remote":
-                return _submit_remote(db, settings, uid, root, profile_name, ctx)
-            raise ServiceError(f"Modo desconhecido: {mode}")
+            with prep_slots(settings.workers):
+                root = build_package(db, settings, uid, ctx)
+                run_descriptors(db, settings, uid, ctx)
+                with db.session() as s:
+                    pipe = get_pipeline(s, uid)
+                    mode, dirs, config, profile_name = (pipe.mode, dict(pipe.molecule_dirs), pipe.config,
+                                                        pipe.profile_name)
+                if mode == "package":
+                    zip_base = settings.home / "pipelines" / f"polycalc_{uid}"
+                    zip_path = shutil.make_archive(str(zip_base), "zip", root.parent, root.name)
+                    _set(db, uid, zip_path=zip_path, status="ready")
+                    ctx.log(f"Pacote pronto: {Path(zip_path).name}")
+                    return "completed"
+                if mode == "remote":
+                    return _submit_remote(db, settings, uid, root, profile_name, ctx)
+                if mode != "local":
+                    raise ServiceError(f"Modo desconhecido: {mode}")
+            # Fora das vagas de preparo: a espera pela admissão e o cálculo local podem levar dias.
+            return _run_local(db, settings, uid, root, dirs, config, ctx)
         except Exception as exc:
             # Mensagens já escritas para a pessoa (serviço, envio) vão sem o nome da classe; erro inesperado mantém.
             text = str(exc) if isinstance(exc, (ServiceError, env.RemoteError)) else f"{type(exc).__name__}: {exc}"

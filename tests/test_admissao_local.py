@@ -291,3 +291,48 @@ def test_pipeline_esperando_vaga_nao_prende_as_tarefas_curtas(tmp_path):
         release_a.set()
         runner.shutdown()
         A._active.clear()
+
+
+def test_preparo_dos_pipelines_fica_limitado_a_workers(tmp_path, monkeypatch):
+    """Custos r3 C2: com os pipelines em threads próprias, a parte antes do cálculo (montar o pacote, descritores,
+    envio por SSH) continua limitada a ``workers`` de cada vez; 12 pipelines enviados juntos não preparam 12 juntos."""
+    import time
+    from types import SimpleNamespace
+
+    from polycalc.config import load_settings
+    from polycalc.db import Database
+    from polycalc.db.migrate import ensure_schema
+    from polycalc.runners import local as L
+
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    runner = L.LocalRunner(db, workers=settings.workers)
+    lock, active, peak, done = threading.Lock(), [0], [0], threading.Semaphore(0)
+
+    def fake_build(_db, _settings, _uid, _ctx):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        time.sleep(0.05)
+        with lock:
+            active[0] -= 1
+        return tmp_path
+
+    def fake_submit(*_args, **_kw):
+        done.release()
+        return "completed"
+
+    monkeypatch.setattr(P, "build_package", fake_build)
+    monkeypatch.setattr(P, "run_descriptors", lambda *_a: None)
+    monkeypatch.setattr(P, "get_pipeline", lambda _s, _uid: SimpleNamespace(
+        mode="remote", molecule_dirs={}, config={}, profile_name="perfil-ficticio"))
+    monkeypatch.setattr(P, "_submit_remote", fake_submit)
+    try:
+        for i in range(12):
+            runner.submit("pipeline", P.task_pipeline(db, settings), {"pipeline_uid": f"PIPE-{i}"})
+        for _ in range(12):
+            assert done.acquire(timeout=20)
+    finally:
+        runner.shutdown()
+    assert 1 <= peak[0] <= settings.workers

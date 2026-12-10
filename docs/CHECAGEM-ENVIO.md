@@ -57,7 +57,8 @@ resultado no log da tarefa (linhas "Admissão: …"):
   espera a vez em vez de disputar a CPU. Essa espera não tem teto: o cálculo começa quando o outro termina (a
   execução fica em "Preparando" e o log diz "Admissão: aguardando para começar: já há 1 cálculo…"). Os pipelines
   rodam num conjunto de threads só deles: um cálculo longo ou na fila não segura as tarefas curtas (importar pasta,
-  descritores, varredura de tempos), que seguem rodando.
+  descritores, varredura de tempos), que seguem rodando. A parte antes do cálculo (montar o pacote, descritores, envio
+  por SSH) continua limitada ao número de tarefas simultâneas (`workers`, padrão 2).
 - **Núcleos:** o maior "Núcleos" (`threads`/`nprocs`) das etapas ligadas contra os núcleos da máquina e a carga
   média do último minuto. Pedir mais núcleos que a máquina tem gera um aviso na execução (o cálculo roda, mais
   devagar); esse aviso não muda o estado final, e um cálculo limpo termina "Concluído". A carga de fundo de outros
