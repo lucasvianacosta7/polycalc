@@ -107,8 +107,10 @@ def summarize(root: Path, folder: Path, params: dict) -> dict | None:
     control, shifted = _end(root, sens / "control"), _end(root, sens / "shifted")
     base["control_converged"], base["shifted_converged"] = control["converged"], shifted["converged"]
     if not control["converged"] or not shifted["converged"]:
-        which = " e ".join(n for n, e in (("controle", control), ("deslocada", shifted)) if not e["converged"])
-        return {**base, "note": f"otimização sem convergir: {which}"}
+        # Venustas (#98 r1): frase sem dois-pontos duplo na tela ("Não concluído: a deslocada não convergiu.").
+        which = " e a ".join(n for n, e in (("controle", control), ("deslocada", shifted)) if not e["converged"])
+        verb = "não convergiram" if " e a " in which else "não convergiu"
+        return {**base, "note": f"{'o' if which.startswith('controle') else 'a'} {which} {verb}"}
     gc, gs = control["geo"], shifted["geo"]
     n = len(gc.symbols)
     if gs.symbols != gc.symbols or any(max(r) >= n for r in rows):

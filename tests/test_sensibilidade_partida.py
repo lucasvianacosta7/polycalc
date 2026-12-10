@@ -185,7 +185,7 @@ def test_sem_convergir_fica_incompleto_e_diz_qual(tmp_path):
     stage = _stage(tmp_path, converged=False)
     (stage / inputs.SENS_DIR / "control" / "NOT_CONVERGED").write_text("")
     got = SENS.summarize(tmp_path, stage, ON)
-    assert got["state"] == "incomplete" and got["note"] == "otimização sem convergir: controle e deslocada"
+    assert got["state"] == "incomplete" and got["note"] == "o controle e a deslocada não convergiram"
     assert "dihedral_mean_abs_deg" not in got
 
 
@@ -231,6 +231,7 @@ def test_atalho_para_fora_do_pacote_nao_e_lido(tmp_path):
     target.symlink_to(outside / "xtbopt.xyz")
     got = SENS.summarize(root, stage, ON)
     assert got["state"] == "incomplete" and got["shifted_converged"] is False
+    assert got["note"] == "a deslocada não convergiu"                              # Venustas (#98 r1): sem ":" duplo
 
 
 def test_tempo_do_teste_nao_entra_no_tempo_da_etapa(tmp_path):

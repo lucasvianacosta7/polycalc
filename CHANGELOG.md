@@ -9,7 +9,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **Teste de sensibilidade à partida** (pedido 0320, item 7): opção avançada `sensitivity_shift_deg` na etapa xTB.
   Depois da otimização aceita, a etapa reotimiza uma cópia com todas as torções entre anéis do esqueleto deslocadas do
   ângulo pedido e um controle sem deslocamento, na mesma máquina e versão. O detalhe do cálculo mostra o desvio médio e
-  máximo dos diedros e as diferenças de energia e gap (deslocada − controle); o relatório fica em `start_sensitivity`
+  máximo dos diedros e as diferenças de energia e gap (deslocada − controle), com uma dica de como ler; o relatório fica em `start_sensitivity`
   nos metadados. Extra: não muda a geometria, não derruba a etapa e fica fora do tempo de parede. Só no `run.sh`.
 - **Rótulo da geometria** (pedido 0320, itens 4 a 6): cada cálculo de xTB, DFTB+, DFT, sTDA e TD-DFT diz se a
   geometria em que foi feito é mínimo (frequências sem imaginária além da tolerância), não é mínimo, ponto

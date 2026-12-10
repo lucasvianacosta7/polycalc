@@ -702,14 +702,18 @@ def test_sensibilidade_a_partida_no_detalhe(ux2_nav):
     s = ux2_nav["sensitivity"]
     assert s["none"] is None
     assert s["ok"] == ("Partida deslocada 20° nas 2 torções do esqueleto, reotimizada ao lado de um controle (a geometria "
-                       "aceita reotimizada na mesma máquina e versão). Diedros do esqueleto: diferença média 1.25° "
-                       "(máxima 2.5°). Deslocada − controle: energia +0.123 kcal/mol, gap -0.0123 eV.")
+                       "aceita reotimizada na mesma máquina e versão). Diedros do esqueleto: diferença média 1,25° "
+                       "(máxima 2,5°). Deslocada − controle: energia +0,123 kcal/mol, gap −0,0123 eV.")
+    assert "energia −1,5 kcal/mol, gap +0,02 eV." in s["negative"]                  # Venustas (#98 r1): vírgula e "−"
     assert "na torção do esqueleto" in s["one"]
     assert "energia — kcal/mol" in s["noEnergy"]
-    assert s["incomplete"] == "Não concluído: otimização sem convergir: deslocada."
+    assert s["incomplete"] == "Não concluído: a deslocada não convergiu."
     assert s["noNote"] == "Não concluído: sem relatório."
+    assert s["okTip"][0] == s["ok"] and s["reading"] in s["okTip"][2]                # Venustas (#98 r1): "como ler"
+    assert "mesma forma" in s["reading"] and "menor energia" in s["reading"]
     w = ux2_nav["geometryWiring"]
-    assert w["sensRow"] == "Não concluído: otimização sem convergir: controle." and w["sensAfterGeometry"] is True
+    assert w["sensRow"] == "Não concluído: o controle não convergiu." and w["sensAfterGeometry"] is True
+    assert w["sensTip"] == 0                                                         # incompleto: sem "como ler"
 
 
 def test_ux3_new_calculation_opens_on_step_one_of_three(ux2_nav):
