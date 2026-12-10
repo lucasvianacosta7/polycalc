@@ -1046,7 +1046,9 @@ def parse_env_exports(text: str | None) -> list[tuple[str, str]]:
     return out
 
 
-def submit_script(scheduler: str, uid: str, profile: dict) -> str:
+def submit_script(scheduler: str, uid: str, profile: dict, *, entry: str = "run.sh", job_name: str | None = None) -> str:
+    """Script de fila do pacote. ``entry``/``job_name``: o job 0 do portão de reprodutibilidade usa o mesmo cabeçalho
+    (mesma fila, conta e ambiente) com outro script e outro nome."""
     module_list = [m.strip() for m in (profile.get("modules") or "").split(",") if m.strip()]
     # 'module' é uma função do shell de login: o job roda em bash simples, então carrega o /etc/profile antes.
     modules = "\n".join((["[ -r /etc/profile ] && . /etc/profile >/dev/null 2>&1"] if module_list else [])
@@ -1060,7 +1062,7 @@ def submit_script(scheduler: str, uid: str, profile: dict) -> str:
     profile = {**profile, "partition": scheduler_value("Partição/fila", profile.get("partition")),
                "account": scheduler_value("Conta", profile.get("account")), "mem": scheduler_mem(profile.get("mem"))}
     if scheduler == "slurm":
-        head = ["#!/bin/bash", f"#SBATCH -J polycalc-{uid}", "#SBATCH -N 1", f"#SBATCH --ntasks={ntasks}",
+        head = ["#!/bin/bash", f"#SBATCH -J {job_name or f'polycalc-{uid}'}", "#SBATCH -N 1", f"#SBATCH --ntasks={ntasks}",
                 f"#SBATCH -t {walltime}", "#SBATCH -o polycalc-%j.log"]
         if profile.get("partition"):
             head.append(f"#SBATCH -p {profile['partition']}")
@@ -1070,7 +1072,7 @@ def submit_script(scheduler: str, uid: str, profile: dict) -> str:
             head += ["#SBATCH --mail-type=END,FAIL", f"#SBATCH --mail-user={profile['notify_email']}"]
         cd = 'cd "$SLURM_SUBMIT_DIR"'
     else:
-        head = ["#!/bin/bash", f"#PBS -N pc-{uid[-8:]}", f"#PBS -l nodes=1:ppn={ntasks}", f"#PBS -l walltime={walltime}",
+        head = ["#!/bin/bash", f"#PBS -N {job_name or f'pc-{uid[-8:]}'}", f"#PBS -l nodes=1:ppn={ntasks}", f"#PBS -l walltime={walltime}",
                 "#PBS -j oe"]
         if profile.get("mem"):  # sem isto o PBS dá a memória padrão da fila, pouca para DFT/TD-DFT
             head.append(f"#PBS -l mem={profile['mem']}")
@@ -1086,7 +1088,7 @@ def submit_script(scheduler: str, uid: str, profile: dict) -> str:
     stack = omp_stacksize(profile.get("mem"), ntasks)
     if stack:  # sem memória pedida, vale o padrão do run.sh (4G)
         exports = "\n".join(filter(None, [exports, f"export POLYCALC_OMP_STACKSIZE={stack}"]))
-    return "\n".join(head + ["", modules, exports, cd, "bash run.sh"]) + "\n"
+    return "\n".join(head + ["", modules, exports, cd, f"bash {entry}"]) + "\n"
 
 
 # --------------------------------------------------------------------------- #

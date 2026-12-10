@@ -12,6 +12,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 
 | Comando | O que faz |
 |---|---|
+| `polycalc portao status\|referencia\|esquecer …` | Portão de reprodutibilidade: instala a referência do job 0 (fora do git), mostra o que ela cobre e não cobre e os perfis aprovados, ou tira perfis do registro (veja [`REPRODUTIBILIDADE.md`](REPRODUTIBILIDADE.md#portão-de-reprodutibilidade-job-0-antes-do-primeiro-lote-num-perfil)). |
 | `polycalc estudo criar NOME [--codigo C] [--descricao D]` | Cria o estudo. Se já existe um com o mesmo código ou nome, só o localiza (não duplica). |
 | `polycalc estudo listar` | Lista os estudos, com código e número de polímeros. |
 | `polycalc estudo importar-polimeros ESTUDO arquivo.csv [--n 1 2 3]` | Importa polímeros de um CSV no formato do estágio 0 (`mol_name`, `smiles_F*`, `smiles_T*`). Com `--n`, já gera os oligômeros. |
