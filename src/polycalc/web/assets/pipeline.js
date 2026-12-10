@@ -1,6 +1,6 @@
 // Tela principal do PolyCalc: SMILES → pontas → etapas (toggles + parâmetros) → execução.
 import { liveSends, sendNotSent, sendStatusLabel, sendUnconfirmed, stateLabel } from "./states.js";
-import { diagnosisSection, manualRefs } from "./diagnosis.js";
+import { diagnosisSection, manualRefs, STAGE_NAME as DIAG_STAGE_NAME } from "./diagnosis.js";
 import { molecule3d } from "./molview.js";
 import { api } from "./api.js";
 import { draftKey } from "./session.js";
@@ -1289,16 +1289,24 @@ function failedText(st, stages) {
   const plural = (list) => list.length > 1 || /s$/.test(list[0].split(" ")[0]);  // "orbitais prontos", "espectro pronto"
   return `: ${done.length ? `${andJoin(done)} pronto${plural(done) ? "s" : ""}; ` : ""}${andJoin(bad)} não ${plural(bad) ? "terminaram" : "terminou"}`;
 }
-// Pedido 1350: um clique abre os avisos da linha, em frase simples, com a etapa onde apareceram e o que afetam.
-const STAGE_NAME = { ff: "geometria", xtb: "xTB", stda: "sTDA", dftb: "DFTB+", dft: "DFT", tddft: "TD-DFT", md: "MD", scan: "varredura" };
-function stageWarnings(p, x, stages, label) {
+// Pedido 1350: um clique abre os avisos da linha, em frase simples, com a etapa onde apareceram e o que afetam. Vale
+// também para a linha que falhou ou ficou pela metade quando a leitura deixou frases (Censor e Venustas, PR 100 r1).
+const STAGE_NAME = { ff: "geometria", ...DIAG_STAGE_NAME };
+const warnOpen = new Set();  // a janela se redesenha (3 s/30 s): a lista aberta continua aberta
+function warningList(p, x, stages) {
   const per = (p.stage_warnings || {})[x.mol] || {};
-  const list = stages.filter((sid) => x.st[sid] === STAGE_WARNED).flatMap((sid) => (per[sid]?.length ? per[sid]
-    : [{ text: "o cálculo terminou com um aviso; abra-o em Ver resultados para ler o detalhe." }]).map((w) => ({ sid, ...w })));
-  return h("details", { class: "pp-item warning" }, h("summary", {}, label),
-    h("ul", { class: "small", style: { margin: "4px 0 0", paddingLeft: "20px" } }, list.map((w) => h("li", {},
-      h("strong", {}, `${STAGE_NAME[w.sid] || w.sid}: `), hidePaths(w.text),
-      w.affects ? h("div", {}, w.affects) : null, w.fix ? h("div", { class: "muted" }, w.fix) : null))));
+  return stages.flatMap((sid) => (per[sid]?.length ? per[sid]
+    : x.st[sid] === STAGE_WARNED ? [{ text: "o cálculo terminou com um aviso; para ler o detalhe, abra o estudo na aba "
+      + "Cálculos e clique no cálculo." }] : []).map((w) => ({ sid, ...w })));
+}
+function stageWarnings(p, x, list, kind, label) {
+  const key = `${p.uid}:${x.mol}`;
+  return h("details", { class: `pp-item ${kind}`, open: warnOpen.has(key) || null,
+    ontoggle: (e) => { if (e.target.open) warnOpen.add(key); else warnOpen.delete(key); } },
+  h("summary", {}, label),
+  h("ul", { class: "small", style: { margin: "4px 0 0", paddingLeft: "20px" } }, list.map((w) => h("li", {},
+    h("strong", {}, `${STAGE_NAME[w.sid] || w.sid}: `), hidePaths(w.text),
+    w.affects ? h("div", {}, w.affects) : null, w.fix ? h("div", { class: "muted" }, w.fix) : null))));
 }
 
 export function plainProgress(p, stages) {
@@ -1328,10 +1336,13 @@ export function plainProgress(p, stages) {
   const mark = { done: "✓", warning: "!", running: "●", failed: "✕", partial: "◐", waiting: "○" };
   return h("div", { class: "plain-progress", role: "status" },
     h("strong", {}, head),
-    h("div", { class: "row small" }, items.map((x) => x.state.kind === "warning"
-      ? stageWarnings(p, x, stages, `${mark.warning} ${unitsText(x.n, x.pattern)}: concluído com aviso`)
-      : h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n, x.pattern)}`,
-        x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? failedText(x.st, stages) : ""))),
+    h("div", { class: "row small" }, items.map((x) => {
+      const kind = x.state.kind;
+      const label = `${mark[kind]} ${unitsText(x.n, x.pattern)}${kind === "warning" ? ": concluído com aviso"
+        : kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : kind === "failed" ? failedText(x.st, stages) : ""}`;
+      const list = kind === "running" ? [] : warningList(p, x, stages);
+      return list.length ? stageWarnings(p, x, list, kind, label) : h("span", { class: `pp-item ${kind}` }, label);
+    })),
     // O tempo típico só vale para as etapas rápidas do primeiro uso (sem DFT, TD-DFT, MD nem varredura).
     running && stages.every((sid) => sid === "ff" || FIRST_USE_STAGES.includes(sid)) ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);
 }

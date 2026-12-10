@@ -480,6 +480,12 @@ button.primary.big { padding: 11px 26px; font-size: 15px; border-radius: var(--r
 .dot.running { background: var(--tail); animation: pulse 1.2s infinite; }
 .dot.failed { background: var(--fail); }
 .dot.skipped, .dot.completed_with_warnings { background: var(--warn); }
+/* Pedido 1350 (Venustas, PR 100 r1): a linha com aviso tem a cor de aviso e cara de clicável; ao abrir, os vizinhos
+   ficam na primeira linha dela. */
+.plain-progress .row { align-items: baseline; }
+details.pp-item > summary { cursor: pointer; padding: 3px 0; }
+details.pp-item.warning > summary { color: var(--warn); font-weight: 500; }
+details.pp-item.failed > summary { color: var(--fail); }
 @keyframes pulse { 50% { opacity: .35; } }
 .side-links { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; font-size: 13px; }
 

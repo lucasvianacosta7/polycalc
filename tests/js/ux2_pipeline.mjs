@@ -338,6 +338,24 @@ pkgDir = null; remoteDir = null; jobId = null;
   await settle();
   out.stageWarn.noText = find(modalBody, (e) => e.tagName === "details" && e.className === "pp-item warning")
     .map((d) => find(d, (e) => e.tagName === "li").map((e) => e.textContent))[0];
+  // Censor #100 r1, itens 2 e 3: a linha que falhou mostra as frases coletadas; caminho no texto some; o "fix" aparece.
+  // Venustas sugestão 1: a lista aberta continua aberta depois do redesenho.
+  stageOverride = { P3HT_truncated_N1: { ff: "done", xtb: "completed", stda: "failed" },
+    P3HT_truncated_N2: { ff: "done", xtb: "completed_with_warnings", stda: "completed" } };
+  stageWarn = { P3HT_truncated_N1: { stda: [{ text: "Espectro não encontrado em /home/x/pacote/P3HT_N1/02_stda.",
+    affects: null, fix: null }] },
+  P3HT_truncated_N2: { xtb: [{ text: "Ocupação fracionária no HOMO.", affects: null, fix: "Refaça com mais iterações." }] } };
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  const rows = () => find(find(modalBody, (e) => e.className === "plain-progress")[0], (e) => e.tagName === "details");
+  out.stageWarn.failedRow = rows().map((d) => [d.className, find(d, (e) => e.tagName === "summary")[0].textContent,
+    find(d, (e) => e.tagName === "li").map((e) => e.textContent)]);
+  const before = rows()[1];
+  before.open = true;
+  before.listeners.toggle.forEach((fn) => fn({ target: before }));
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  out.stageWarn.keptOpen = rows().map((d) => d.getAttribute("open") !== null);
   const ctx3 = { pollers: new Set() };
   const runs3 = recentRuns(ctx3);
   body.append(runs3.host);

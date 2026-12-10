@@ -11,7 +11,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   cor do pacote. Isso vale na janela da execução, na tabela técnica e nas bolinhas da lista. No andamento, a linha do
   tamanho afetado abre com um clique a lista dos avisos em frase simples, com a etapa e o que afetam. O estado gravado
   da etapa não muda: o pior estado é calculado na leitura (`stage_status` e `stage_warnings` da API). Etapas sem aviso
-  ficam como estavam.
+  ficam como estavam. Vale só a importação mais recente de cada etapa (depois de um reenvio que deu certo, a falha
+  antiga não conta; cálculo substituído também não). A linha que falhou ou ficou pela metade também abre as frases
+  coletadas, e a lista aberta continua aberta quando a janela se atualiza.
 - **Mesmo oligômero no mesmo nível** (pedido 0320, itens 4b e 5b): num pacote com anti e syn, os cálculos de xTB
   e DFT das duas estruturas saem lado a lado no detalhe (energia relativa em kcal/mol, gap e Δgap contra a de
   energia mais baixa); na lista, a que não é a mais baixa ganha o selo "há estrutura de menor energia". Na API, `same_level`.

@@ -186,8 +186,11 @@ def _stage_of_run(source_dir: str | None) -> tuple[str, str] | None:
 def stage_states(s, pipes: list[PipelineRun]) -> dict[str, dict[str, dict[str, dict]]]:
     """Etapas cujas execuções não terminaram limpas, por pipeline: {uid: {pasta: {etapa: {status, warnings}}}}.
 
-    ``status`` é o pior estado das execuções da etapa; ``warnings`` traz as frases simples (``plain_warning``), sem
-    repetir, com o que afeta e o que fazer. Etapa sem aviso fica de fora (nada muda nela)."""
+    Vale só a importação mais recente de cada etapa: depois de um reenvio que deu certo, o cálculo antigo que falhou
+    (na mesma pasta) não conta mais, nem o marcado como substituído. O sTDA "both" tem dois cálculos legítimos na
+    mesma pasta (um por método): cada método vale pelo seu mais recente, e a etapa fica com o pior dos dois.
+    ``status`` é o pior estado; ``warnings`` traz as frases simples (``plain_warning``), sem repetir, com o que afeta e
+    o que fazer. Etapa sem aviso fica de fora (nada muda nela)."""
     from ..db import CalculationRun
 
     owner = {uid: p.uid for p in pipes for uid in (p.run_uids or [])}
@@ -195,13 +198,20 @@ def stage_states(s, pipes: list[PipelineRun]) -> dict[str, dict[str, dict[str, d
     if not owner:
         return out
     rows = s.execute(select(CalculationRun.uid, CalculationRun.status, CalculationRun.source_dir, CalculationRun.warnings,
-                            CalculationRun.errors).where(CalculationRun.uid.in_(list(owner))).order_by(CalculationRun.id))
-    for uid, status, source_dir, warnings, errors in rows:
+                            CalculationRun.errors, CalculationRun.parameters)
+                     .where(CalculationRun.uid.in_(list(owner)), CalculationRun.superseded.is_(False))
+                     .order_by(CalculationRun.id))
+    latest: dict[tuple, tuple] = {}
+    for uid, status, source_dir, warnings, errors, params in rows:
         where = _stage_of_run(source_dir)
-        if where is None or RUN_RANK.get(status, 0) == 0:
+        if where is None:
             continue
-        mol, sid = where
-        slot = out.setdefault(owner[uid], {}).setdefault(mol, {}).setdefault(sid, {"status": status, "warnings": []})
+        variant = (params or {}).get("method") if where[1] == "stda" else None
+        latest[(owner[uid], where[0], where[1], variant)] = (status, warnings, errors)   # o id maior (mais recente) fica
+    for (pipe_uid, mol, sid, _variant), (status, warnings, errors) in latest.items():
+        if RUN_RANK.get(status, 0) == 0:
+            continue
+        slot = out.setdefault(pipe_uid, {}).setdefault(mol, {}).setdefault(sid, {"status": status, "warnings": []})
         if RUN_RANK[status] > RUN_RANK[slot["status"]]:
             slot["status"] = status
         for raw in [*(errors or []), *(warnings or [])]:
