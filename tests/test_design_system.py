@@ -705,6 +705,8 @@ def test_sensibilidade_a_partida_no_detalhe(ux2_nav):
                        "aceita reotimizada na mesma máquina e versão). Diedros do esqueleto: diferença média 1,25° "
                        "(máxima 2,5°). Deslocada − controle: energia +0,123 kcal/mol, gap −0,0123 eV.")
     assert "energia −1,5 kcal/mol, gap +0,02 eV." in s["negative"]                  # Venustas (#98 r1): vírgula e "−"
+    assert s["tiny"].startswith("Partida deslocada 12,5°")                         # Censor (#98 r1): sem expoente
+    assert "energia 0 kcal/mol" in s["tiny"] and "gap +0,0005 eV." in s["tiny"] and "e-" not in s["tiny"]
     assert "na torção do esqueleto" in s["one"]
     assert "energia — kcal/mol" in s["noEnergy"]
     assert s["incomplete"] == "Não concluído: a deslocada não convergiu."

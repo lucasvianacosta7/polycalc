@@ -43,7 +43,7 @@ def torsion_lines(xyz: str) -> str:
     out = []
     for row in rows:
         a, b, c, d = row["atomos"]
-        moving = T._side(geo.adj, c, (b, c))
+        moving = T.side(geo.adj, c, (b, c))
         if b in moving:  # ligação dentro de um ciclo: girar um lado arrastaria o outro
             return ""
         out.append(f"{a} {b} {c} {d} :" + "".join(f" {i}" for i in sorted(moving)) + "\n")
@@ -65,6 +65,11 @@ def _last(pattern: re.Pattern[str], text: str) -> float | None:
     if not found:
         return None
     value = float(found[-1])
+    return value if math.isfinite(value) else None
+
+
+def _finite(value: float) -> float | None:
+    """Censor (#98 r1): diferença de dois números finitos pode estourar; ``inf`` não vai para os metadados (JSON)."""
     return value if math.isfinite(value) else None
 
 
@@ -99,6 +104,8 @@ def summarize(root: Path, folder: Path, params: dict) -> dict | None:
         if not match:
             return {"state": "incomplete", "shift_deg": shift, "note": "lista de torções ilegível"}
         rows.append(tuple(int(match.group(i)) for i in range(1, 5)))
+    if not rows:  # Censor (#98 r1): só o cabeçalho (pacote editado); o run.sh normal não roda o teste sem torção
+        return {"state": "incomplete", "shift_deg": shift, "note": "lista de torções vazia"}
     base = {"state": "incomplete", "shift_deg": shift, "n_torsions": len(rows)}
     sens = folder / inputs.SENS_DIR
     if not sens.is_dir() or sens.is_symlink():
@@ -118,12 +125,12 @@ def summarize(root: Path, folder: Path, params: dict) -> dict | None:
     if T.bond_set(gs.adj) != T.bond_set(gc.adj):  # átomos que encostaram na rotação: outra molécula, não outra partida
         return {**base, "note": "a deslocada terminou com ligações diferentes das do controle; diminua o deslocamento"}
     try:
-        dev = [abs(T._wrap(T.measure(gs.coords, r) - T.measure(gc.coords, r))) for r in rows]
+        dev = [abs(T.wrap(T.measure(gs.coords, r) - T.measure(gc.coords, r))) for r in rows]
     except T.TorsionError:
         return {**base, "note": "diedro sem medida numa das geometrias finais"}
-    de = (shifted["energy"] - control["energy"]) * EH_TO_KCAL_MOL if None not in (shifted["energy"], control["energy"]) \
-        else None
-    dg = shifted["gap"] - control["gap"] if None not in (shifted["gap"], control["gap"]) else None
+    de = _finite((shifted["energy"] - control["energy"]) * EH_TO_KCAL_MOL) \
+        if None not in (shifted["energy"], control["energy"]) else None
+    dg = _finite(shifted["gap"] - control["gap"]) if None not in (shifted["gap"], control["gap"]) else None
     return {**base, "state": "ok",
             "dihedral_mean_abs_deg": round(sum(dev) / len(dev), 2), "dihedral_max_abs_deg": round(max(dev), 2),
             "delta_energy_kcal_mol": None if de is None else round(de, 3),

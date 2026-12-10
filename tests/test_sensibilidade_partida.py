@@ -90,6 +90,25 @@ def test_run_sh_com_o_teste_ligado_e_bash_valido():
     assert subprocess.run(["bash", "-n"], input=run_sh, text=True, capture_output=True).returncode == 0
 
 
+def test_bloco_do_script_limpa_parte_da_geometria_aceita_e_limpa_na_falha():
+    """Censor (#98 r1): as três linhas que nenhum outro teste segurava, na ordem do bloco."""
+    prm = {**default_config()["stages"]["xtb"]["params"], **ON}
+    block = inputs.xtb_stage_script(prm).splitlines()
+    start = next(i for i, line in enumerate(block) if line.startswith("# Teste de sensibilidade à partida"))
+    assert block[start + 1] == f"rm -rf {inputs.SENS_DIR}"                       # não sobra teste velho
+    assert block[start + 3] == (f"  mkdir -p {inputs.SENS_DIR}/control {inputs.SENS_DIR}/shifted; "
+                                f"cp xtbopt.xyz {inputs.SENS_DIR}/control/input.xyz")  # controle = geometria aceita
+    fail = next(line for line in block[start:] if "teste não rodou" in line)
+    assert fail.endswith(f"rm -rf {inputs.SENS_DIR}; fi")                         # falha: nada pela metade
+
+
+def test_relatorio_volta_da_maquina_de_calculo():
+    from polycalc.pipeline import environment
+
+    for level in ("summary", "important"):
+        assert inputs.SENS_TORSIONS in environment.FETCH_PATTERNS[level]
+
+
 # --------------------------------------------------------------------------- torções e deslocamento
 
 
@@ -114,7 +133,7 @@ def test_deslocamento_gira_cada_torcao_do_mesmo_angulo_e_preserva_as_ligacoes(tm
     out = T.read_xyz(run.stdout.encode())
     assert out.symbols == GEO.symbols and T.bond_set(out.adj) == T.bond_set(GEO.adj)
     for row in ROWS:
-        assert math.isclose(T._wrap(T.measure(out.coords, row) - T.measure(GEO.coords, row)), SHIFT, abs_tol=1e-4)
+        assert math.isclose(T.wrap(T.measure(out.coords, row) - T.measure(GEO.coords, row)), SHIFT, abs_tol=1e-4)
     # comprimentos de ligação iguais: rotação rígida
     for a, b in T.bond_set(GEO.adj):
         assert math.isclose(math.dist(out.coords[a], out.coords[b]), math.dist(GEO.coords[a], GEO.coords[b]),
@@ -208,6 +227,57 @@ def test_teste_que_nao_rodou_explica_onde_olhar(tmp_path):
     shutil.rmtree(stage / inputs.SENS_DIR)
     got = SENS.summarize(tmp_path, stage, ON)
     assert got["state"] == "incomplete" and "run.ps1" in got["note"] and "xtb.err" in got["note"]
+
+
+def test_lista_so_com_cabecalho_fica_incompleta_sem_erro(tmp_path):
+    """Censor (#98 r1): antes, ZeroDivisionError derrubava a importação do pacote inteiro."""
+    stage = _stage(tmp_path)
+    (stage / inputs.SENS_TORSIONS).write_text(SENS.HEADER + "\n")
+    assert SENS.summarize(tmp_path, stage, ON) == {"state": "incomplete", "shift_deg": SHIFT,
+                                                   "note": "lista de torções vazia"}
+
+
+def test_diferenca_que_estoura_vira_none_e_o_relatorio_continua_json(tmp_path):
+    import json
+
+    huge = "9" * 308 + ".0"                                                        # finito, perto do teto do float
+    got = SENS.summarize(tmp_path, _stage(tmp_path, energy=huge, gap=huge), ON)
+    assert got["state"] == "ok" and got["delta_energy_kcal_mol"] is None and got["delta_gap_eV"] is not None
+    json.dumps(got, allow_nan=False)
+    other = tmp_path / "b"
+    other.mkdir()
+    got = SENS.summarize(other, _stage(other, energy="9" * 400 + ".0"), ON)       # infinito já na leitura
+    assert got["delta_energy_kcal_mol"] is None
+    json.dumps(got, allow_nan=False)
+
+
+def test_duas_torcoes_com_desvios_diferentes_dao_media_e_maxima_diferentes(tmp_path):
+    one = SENS.HEADER + "\n" + LINES.splitlines()[1] + "\n"                       # só a primeira torção gira
+    work = tmp_path / "w"
+    work.mkdir()
+    run = _shifted(work, lines=one)
+    assert run.returncode == 0, run.stderr
+    got = SENS.summarize(tmp_path, _stage(tmp_path, run.stdout), ON)
+    assert math.isclose(got["dihedral_max_abs_deg"], SHIFT, abs_tol=0.01)
+    assert math.isclose(got["dihedral_mean_abs_deg"], SHIFT / 2, abs_tol=0.01)
+
+
+def test_torcao_dentro_de_ciclo_nao_entra_na_lista(monkeypatch):
+    benzene = T.read_xyz(b"6\nanel\nC 1.39 0 0\nC 0.695 1.204 0\nC -0.695 1.204 0\nC -1.39 0 0\n"
+                         b"C -0.695 -1.204 0\nC 0.695 -1.204 0\n")
+    monkeypatch.setattr(T, "inter_ring_torsions", lambda geo: [{"atomos": [0, 1, 2, 3]}])
+    assert SENS.torsion_lines(T.write_xyz(benzene.symbols, benzene.coords, "anel")) == ""
+
+
+def test_pasta_sens_como_atalho_ou_arquivo_grande_nao_sao_lidos(tmp_path, monkeypatch):
+    stage = _stage(tmp_path)
+    real = tmp_path / "sens_real"
+    (stage / inputs.SENS_DIR).rename(real)
+    (stage / inputs.SENS_DIR).symlink_to(real, target_is_directory=True)
+    got = SENS.summarize(tmp_path, stage, ON)
+    assert got["state"] == "incomplete" and "não rodou" in got["note"]
+    monkeypatch.setattr(SENS, "MAX_READ_BYTES", 10)                               # acima do teto: nem a lista é lida
+    assert SENS.summarize(tmp_path, stage, ON) is None
 
 
 def test_lista_ilegivel_fica_incompleta(tmp_path):

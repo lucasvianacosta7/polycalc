@@ -769,6 +769,7 @@ console.log(JSON.stringify({
     return { none: sensitivityText({}), ok: sensitivityText(s({})), one: sensitivityText(s({ n_torsions: 1 })),
       noEnergy: sensitivityText(s({ delta_energy_kcal_mol: null })),
       negative: sensitivityText(s({ delta_energy_kcal_mol: -1.5, delta_gap_eV: 0.02 })),
+      tiny: sensitivityText(s({ shift_deg: 12.5, delta_energy_kcal_mol: -0.0004, delta_gap_eV: 0.0005 })),
       incomplete: sensitivityText(s({ state: "incomplete", note: "a deslocada não convergiu" })),
       noNote: sensitivityText(s({ state: "incomplete", note: null })),
       okTip: (() => { const c = sensitivityCell(s({})); return Array.isArray(c) ? c.map((x) => (typeof x === "string" ? x : x.textContent)) : c; })(),

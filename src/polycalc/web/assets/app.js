@@ -1108,10 +1108,12 @@ export function sensitivityText(r) {
   if (!s) return null;
   if (s.state !== "ok") return `Não concluído: ${s.note || "sem relatório"}.`;
   // Venustas (#98 r1): vírgula decimal e sinal de menos "−", como as linhas vizinhas do painel.
-  const num = (v, d) => fmt(v, d).replace(".", ",").replace(/^-/, "−");
+  // Censor (#98 r1): sem notação exponencial (fmt usa toExponential abaixo de 1e-3); o valor já vem arredondado.
+  const num = (v, d) => (typeof v === "number" && Number.isFinite(v)
+    ? String(Number(v.toFixed(d))).replace(".", ",").replace(/^-/, "−") : "—");
   const signed = (v, d) => v == null ? "—" : `${v > 0 ? "+" : ""}${num(v, d)}`;
   const n = s.n_torsions == null ? "" : ` ${s.n_torsions === 1 ? "na torção" : `nas ${s.n_torsions} torções`} do esqueleto`;
-  return `Partida deslocada ${fmt(s.shift_deg, 0)}°${n}, reotimizada ao lado de um controle (a geometria aceita `
+  return `Partida deslocada ${num(s.shift_deg, 1)}°${n}, reotimizada ao lado de um controle (a geometria aceita `
     + `reotimizada na mesma máquina e versão). Diedros do esqueleto: diferença média ${num(s.dihedral_mean_abs_deg, 2)}° `
     + `(máxima ${num(s.dihedral_max_abs_deg, 2)}°). Deslocada − controle: energia ${signed(s.delta_energy_kcal_mol, 3)} `
     + `kcal/mol, gap ${signed(s.delta_gap_eV, 4)} eV.`;

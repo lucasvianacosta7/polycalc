@@ -207,7 +207,10 @@ As torções saem da geometria de partida no build (`01_xtb/sens_torsions.txt`, 
 detalhe do cálculo xTB, a linha "Sensibilidade à partida" traz o desvio médio e máximo dos diedros do esqueleto entre
 as duas geometrias finais e a energia (kcal/mol) e o gap HOMO-LUMO (eV) da deslocada menos os do controle; os mesmos
 números ficam em `start_sensitivity` nos metadados. Desvio perto de zero e ΔE perto de zero: a mesma bacia. Desvio
-grande com ΔE negativo: a deslocada achou uma geometria de menor energia, e a aceita não é a melhor disponível.
+grande com ΔE negativo: a deslocada achou uma geometria de menor energia, e a aceita não é a melhor disponível. Desvio
+grande com ΔE perto de zero pode ser só o espelho (diedro de sinal trocado, p. ex. +150° e −150°): numa cadeia sem
+centro quiral, as duas são a mesma conformação em energia; confira o sinal dos diedros antes de concluir que a partida
+mudou o resultado.
 
 O teste é extra: não muda a geometria nem os resultados da etapa, não derruba a etapa quando falha e fica fora do
 tempo de parede da etapa. Fica "não concluído", com o motivo, quando uma das duas não converge, quando a deslocada
