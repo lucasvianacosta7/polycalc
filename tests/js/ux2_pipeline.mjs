@@ -79,10 +79,11 @@ let refreshError = null;       // mensagem do 502 de /refresh (cenário do compu
 let remoteDir = null;          // pasta no computador de cálculo: gravada assim que o pacote é copiado (R6)
 let pipeErrors = [];
 let stageOverride = null;   // R7 (M3)
+let stageWarn = null;       // pedido 1350: avisos por etapa (a API já manda o pior estado em stage_status)
 const PIPE = () => ({ uid: "PIPE-TESTE", name: "P3HT", mode: pipeMode, status: pipeStatus, project_uid: "PRJ-TESTE",
   errors: pipeErrors, warnings: [], run_uids: pipeStatus === "running" || pipeMode === "package" ? [] : ["RUN-1", "RUN-2"], package_dir: pkgDir, remote_job_id: jobId, remote_dir: remoteDir,
   created_at: "2026-11-30T12:00:00Z", enabled_stages: ["xtb", "stda", "scan"],
-  stage_status: stageOverride || { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
+  stage_warnings: stageWarn || {}, stage_status: stageOverride || { P3HT_truncated_N1: { ff: "done", xtb: "done", stda: pipeStatus === "running" ? "running" : "done", scan: "pending" } } });
 function route(url) {
   calls.push(url);
   if (url.startsWith("/api/pipeline?limit=")) return [PIPE(), { ...PIPE(), uid: "PIPE-VELHO", status: "completed", run_uids: ["RUN-0"] }];
@@ -310,4 +311,41 @@ for (const st of ["preparing", "submitted", "running", "collecting", "completed"
   timers.clear();
 }
 pkgDir = null; remoteDir = null; jobId = null;
+// Pedido 1350: N2 com aviso no xTB, N1 sem aviso. A etapa e o pacote mostram o aviso; a lista abre com um clique.
+{
+  timers.clear();
+  pipeMode = "local"; pipeStatus = "completed_with_warnings";
+  stageOverride = { P3HT_truncated_N1: { ff: "done", xtb: "completed", stda: "completed" },
+    P3HT_truncated_N2: { ff: "done", xtb: "completed_with_warnings", stda: "completed" } };
+  stageWarn = { P3HT_truncated_N2: { xtb: [{ text: "A geometria final do xTB ficou com o centro de massa fora da origem.",
+    affects: "Afeta só o quadrupolo.", fix: null }] } };
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  const pp = find(modalBody, (e) => e.className === "plain-progress")[0];
+  const warned = find(pp, (e) => e.tagName === "details");
+  const cells = find(modalBody, (e) => e.tagName === "td").map((e) => find(e, (x) => x.tagName === "span" && x.className.startsWith("badge"))[0])
+    .filter(Boolean).map((e) => [e.textContent, e.className]);
+  out.stageWarn = {
+    head: find(pp, (e) => e.tagName === "strong")[0].textContent,
+    items: find(pp, (e) => e.className.startsWith("pp-item")).map((e) => [e.tagName, e.className]),
+    summary: warned.map((d) => find(d, (e) => e.tagName === "summary")[0].textContent),
+    list: warned.map((d) => find(d, (e) => e.tagName === "li").map((e) => e.textContent)),
+    cells,
+    packageBadge: find(modalBody, (e) => e.tagName === "span" && e.className.startsWith("badge"))[0].className,
+  };
+  stageWarn = { P3HT_truncated_N2: {} };          // aviso sem frase gravada: a linha diz onde olhar
+  await showPipeline("PIPE-TESTE");
+  await settle();
+  out.stageWarn.noText = find(modalBody, (e) => e.tagName === "details" && e.className === "pp-item warning")
+    .map((d) => find(d, (e) => e.tagName === "li").map((e) => e.textContent))[0];
+  const ctx3 = { pollers: new Set() };
+  const runs3 = recentRuns(ctx3);
+  body.append(runs3.host);
+  await runs3.draw();
+  out.stageWarn.dots = find(runs3.host, (e) => e.tagName === "span" && e.className === "dot completed_with_warnings")
+    .map((e) => e.getAttribute("aria-label"));
+  for (const id of ctx3.pollers) clearInterval(id);
+  timers.clear();
+  stageOverride = null; stageWarn = null;
+}
 console.log(JSON.stringify(out));

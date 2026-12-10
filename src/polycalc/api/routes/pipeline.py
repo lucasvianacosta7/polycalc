@@ -95,7 +95,9 @@ def list_pipelines(request: Request, limit: int = 30):
                          .order_by(PipelineRun.created_at.desc()).limit(limit))
         follow = P.follow_profiles(request.app.state.settings)
         vigia = getattr(request.app.state, "watcher", None)
-        return [_with_follow(P.pipeline_dict(p), follow, vigia) for p in rows]
+        pipes = list(rows)
+        states = P.stage_states(s, pipes)  # pedido 1350: a etapa herda o pior estado das execuções
+        return [_with_follow(P.with_stage_states(P.pipeline_dict(p), states.get(p.uid, {})), follow, vigia) for p in pipes]
 
 
 def _with_follow(d: dict, profiles: dict[str, bool] | None, vigia) -> dict:
@@ -128,7 +130,8 @@ def get_pipeline(uid: str, request: Request):
         p = P.get_pipeline(s, uid)
         follow = P.follow_profiles(request.app.state.settings)
         vigia = getattr(request.app.state, "watcher", None)
-        return {**_with_follow(P.pipeline_dict(p), follow, vigia), "run_warnings": P.run_warnings(s, p)}
+        d = P.with_stage_states(P.pipeline_dict(p), P.stage_states(s, [p]).get(p.uid, {}))
+        return {**_with_follow(d, follow, vigia), "run_warnings": P.run_warnings(s, p)}
 
 
 @router.post("/pipeline/{uid}/refresh")

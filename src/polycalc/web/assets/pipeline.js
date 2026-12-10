@@ -1245,6 +1245,10 @@ export function liveSendsBlock(projectUid, pipes, { pollers, get = (u) => api.ge
   return host;
 }
 
+// Pedido 1350: etapa que rodou mas cujo cálculo tem aviso (a API já entrega o pior estado das execuções da etapa).
+export const STAGE_WARNED = "completed_with_warnings";
+const stageLabel = (st) => (st === STAGE_WARNED ? "Concluído com aviso" : stateLabel(st));
+
 function stageDots(r) {
   const mols = Object.entries(r.stage_status || {});
   if (!mols.length) return null;
@@ -1253,7 +1257,7 @@ function stageDots(r) {
     Object.entries(stages).map(([sid, st]) => {
       const label = isPackageReady(r) && st === "pending" ? "falta calcular"
         : unsentLabel(r) && ["pending", "queued", "submitted"].includes(st) ? unsentLabel(r)
-          : sendStatusLabel(r) && ["pending", "queued", "submitted"].includes(st) ? "aguardando" : stateLabel(st);  // R7 (M3)
+          : sendStatusLabel(r) && ["pending", "queued", "submitted"].includes(st) ? "aguardando" : stageLabel(st);  // R7 (M3)
       return h("span", { class: `dot ${st}`, role: "img", title: `${sid}: ${label}`, "aria-label": `${sid}: ${label}` });
     }))));
 }
@@ -1285,32 +1289,49 @@ function failedText(st, stages) {
   const plural = (list) => list.length > 1 || /s$/.test(list[0].split(" ")[0]);  // "orbitais prontos", "espectro pronto"
   return `: ${done.length ? `${andJoin(done)} pronto${plural(done) ? "s" : ""}; ` : ""}${andJoin(bad)} não ${plural(bad) ? "terminaram" : "terminou"}`;
 }
+// Pedido 1350: um clique abre os avisos da linha, em frase simples, com a etapa onde apareceram e o que afetam.
+const STAGE_NAME = { ff: "geometria", xtb: "xTB", stda: "sTDA", dftb: "DFTB+", dft: "DFT", tddft: "TD-DFT", md: "MD", scan: "varredura" };
+function stageWarnings(p, x, stages, label) {
+  const per = (p.stage_warnings || {})[x.mol] || {};
+  const list = stages.filter((sid) => x.st[sid] === STAGE_WARNED).flatMap((sid) => (per[sid]?.length ? per[sid]
+    : [{ text: "o cálculo terminou com um aviso; abra-o em Ver resultados para ler o detalhe." }]).map((w) => ({ sid, ...w })));
+  return h("details", { class: "pp-item warning" }, h("summary", {}, label),
+    h("ul", { class: "small", style: { margin: "4px 0 0", paddingLeft: "20px" } }, list.map((w) => h("li", {},
+      h("strong", {}, `${STAGE_NAME[w.sid] || w.sid}: `), hidePaths(w.text),
+      w.affects ? h("div", {}, w.affects) : null, w.fix ? h("div", { class: "muted" }, w.fix) : null))));
+}
+
 export function plainProgress(p, stages) {
   // Pasta "<nome>_N<n>" ou, num pacote com os dois padrões, "<nome>_N<n>_anti|syn".
   const mols = Object.entries(p.stage_status || {}).map(([mol, st]) => {
     const m = /_N(\d+)(?:_(anti|syn))?$/.exec(mol);
-    return { n: Number(m?.[1]) || null, pattern: m?.[2] || null, st };
+    return { mol, n: Number(m?.[1]) || null, pattern: m?.[2] || null, st };
   }).sort((a, b) => (a.n ?? 0) - (b.n ?? 0) || (a.pattern || "").localeCompare(b.pattern || ""));
   if (!mols.length) return null;
   const stateOf = (st) => {
     const vals = stages.map((sid) => st[sid]).filter(Boolean);
     const cur = stages.find((sid) => st[sid] === "running");
     if (cur) return { kind: "running", stage: cur };
-    if (vals.length && vals.every((v) => STAGE_DONE.includes(v))) return { kind: "done" };
+    if (vals.length && vals.every((v) => STAGE_DONE.includes(v))) {
+      return { kind: vals.includes(STAGE_WARNED) ? "warning" : "done" };  // pedido 1350: pronto, mas com aviso
+    }
     if (vals.some((v) => STAGE_BAD.includes(v)) && !vals.some((v) => v === "pending")) return { kind: "failed" };
     return { kind: vals.some((v) => STAGE_DONE.includes(v)) ? "partial" : "waiting" };
   };
   const items = mols.map((m) => ({ ...m, state: stateOf(m.st) }));
   const running = items.find((x) => x.state.kind === "running");
-  const done = items.filter((x) => x.state.kind === "done").length;
-  const head = done === items.length ? `${p.name}: tudo calculado`
+  const warned = items.filter((x) => x.state.kind === "warning").length;
+  const done = items.filter((x) => x.state.kind === "done").length + warned;
+  const head = done === items.length ? `${p.name}: tudo calculado${warned ? `, ${warned} com aviso` : ""}`
     : running ? `${p.name}: calculando ${unitsText(running.n, running.pattern)} (${items.indexOf(running) + 1} de ${items.length})`
       : `${p.name}: ${done} de ${items.length} prontos`;
-  const mark = { done: "✓", running: "●", failed: "✕", partial: "◐", waiting: "○" };
+  const mark = { done: "✓", warning: "!", running: "●", failed: "✕", partial: "◐", waiting: "○" };
   return h("div", { class: "plain-progress", role: "status" },
     h("strong", {}, head),
-    h("div", { class: "row small" }, items.map((x) => h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n, x.pattern)}`,
-      x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? failedText(x.st, stages) : ""))),
+    h("div", { class: "row small" }, items.map((x) => x.state.kind === "warning"
+      ? stageWarnings(p, x, stages, `${mark.warning} ${unitsText(x.n, x.pattern)}: concluído com aviso`)
+      : h("span", { class: `pp-item ${x.state.kind}` }, `${mark[x.state.kind]} ${unitsText(x.n, x.pattern)}`,
+        x.state.kind === "running" ? `: ${STAGE_PLAIN[x.state.stage] || "calculando"}…` : x.state.kind === "failed" ? failedText(x.st, stages) : ""))),
     // O tempo típico só vale para as etapas rápidas do primeiro uso (sem DFT, TD-DFT, MD nem varredura).
     running && stages.every((sid) => sid === "ff" || FIRST_USE_STAGES.includes(sid)) ? h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Costuma levar de segundos a poucos minutos. Pode sair desta tela.") : null);
 }
@@ -1397,7 +1418,8 @@ export async function showPipeline(uid) {
     const unsent = unsentLabel(p);
     // R7 (M3): no computador de cálculo, etapa que ainda não rodou é "Aguardando" (não "Na fila", que não existia).
     const cell = (st) => unsent && ["pending", "queued", "submitted"].includes(st) ? badge("pending", unsent)
-      : sendStatusLabel(p) && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "Aguardando") : badge(st);
+      : sendStatusLabel(p) && ["pending", "queued", "submitted"].includes(st) ? badge("pending", "Aguardando")
+        : badge(st, st === STAGE_WARNED ? stageLabel(st) : undefined);  // pedido 1350: mesmo selo e cor da importação
     mount(statusHost, packageReady() ? h("span", { class: "badge warning" }, "Pacote pronto: falta calcular") : badge(p.status, sendStatusLabel(p) || undefined));
     mount(liveHost,
       [...p.errors.map(errorCallout), ...p.warnings.map((w) => h("div", { class: "callout warn" }, hidePaths(w)))],

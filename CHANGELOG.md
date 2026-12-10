@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Etapa com aviso** (pedido 1350): a etapa herda o pior estado dos seus cálculos. Quando a leitura dos resultados
+  levanta aviso, a etapa deixa de aparecer como "Concluído" e mostra "Concluído com aviso", com o mesmo selo e a mesma
+  cor do pacote. Isso vale na janela da execução, na tabela técnica e nas bolinhas da lista. No andamento, a linha do
+  tamanho afetado abre com um clique a lista dos avisos em frase simples, com a etapa e o que afetam. O estado gravado
+  da etapa não muda: o pior estado é calculado na leitura (`stage_status` e `stage_warnings` da API). Etapas sem aviso
+  ficam como estavam.
 - **Mesmo oligômero no mesmo nível** (pedido 0320, itens 4b e 5b): num pacote com anti e syn, os cálculos de xTB
   e DFT das duas estruturas saem lado a lado no detalhe (energia relativa em kcal/mol, gap e Δgap contra a de
   energia mais baixa); na lista, a que não é a mais baixa ganha o selo "há estrutura de menor energia". Na API, `same_level`.

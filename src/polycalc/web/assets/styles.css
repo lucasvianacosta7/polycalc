@@ -479,7 +479,7 @@ button.primary.big { padding: 11px 26px; font-size: 15px; border-radius: var(--r
 .dot.completed { background: var(--ok); }
 .dot.running { background: var(--tail); animation: pulse 1.2s infinite; }
 .dot.failed { background: var(--fail); }
-.dot.skipped { background: var(--warn); }
+.dot.skipped, .dot.completed_with_warnings { background: var(--warn); }
 @keyframes pulse { 50% { opacity: .35; } }
 .side-links { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; font-size: 13px; }
 
