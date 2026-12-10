@@ -36,7 +36,7 @@ from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_me
                                      version_divergences)
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
-from . import gates, inputs, notify, powershell, scratch, sizing
+from . import admission, gates, inputs, notify, powershell, scratch, sizing
 from . import patterns as CP
 from . import characterization as CH
 from . import sensitivity as SENS
@@ -2034,20 +2034,28 @@ def _notify_start_failure(db: Database, settings: Settings, uid: str, text: str)
 
 
 def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
-    _set(db, uid, status="running")
-    script = platform.local_script_name()
-    ctx.log(f"Executando {script} localmente…")
-    log = (root / "run.log").open("w")
-    proc = subprocess.Popen(platform.script_command(root / script), cwd=root, stdout=log, stderr=subprocess.STDOUT, env=env.tool_env(settings))
-    total = sum(1 for _ in dirs) * sum(1 for s in EXEC_STAGES if config["stages"][s]["enabled"])
-    ctx.set_total(total)
-    while proc.poll() is None:
-        time.sleep(2)
-        status = read_stage_status(root, dirs, config)
-        done = sum(1 for m in status.values() for sid, v in m.items() if sid != "ff" and v in ("completed", "failed", "skipped"))
-        _set(db, uid, stage_status=status)
-        ctx.progress(done)
-    log.close()
+    limits = sizing.load_local_config(settings.home)
+    # Admissão (pedido 0830, item 3a): espera a vez se já há cálculo local rodando ou a máquina está quente.
+    with admission.admitted(uid, cores=admission.requested_cores(config, EXEC_STAGES), max_local=limits.max_local,
+                            max_temp_C=limits.max_temp_C, log=ctx.log) as adm:
+        if adm.warnings:
+            _warn_once(db, uid, adm.warnings)
+        _set(db, uid, status="running")
+        script = platform.local_script_name()
+        ctx.log(f"Executando {script} localmente…")
+        log = (root / "run.log").open("w")
+        proc = subprocess.Popen(platform.script_command(root / script), cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                                env=env.tool_env(settings))
+        total = sum(1 for _ in dirs) * sum(1 for s in EXEC_STAGES if config["stages"][s]["enabled"])
+        ctx.set_total(total)
+        while proc.poll() is None:
+            time.sleep(2)
+            status = read_stage_status(root, dirs, config)
+            done = sum(1 for m in status.values() for sid, v in m.items()
+                       if sid != "ff" and v in ("completed", "failed", "skipped"))
+            _set(db, uid, stage_status=status)
+            ctx.progress(done)
+        log.close()
     stopped = package_signal(root, proc.returncode)
     if stopped:
         ctx.log(stopped)
@@ -2063,6 +2071,16 @@ def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
             return "completed" if get_pipeline(s, uid).status == "completed" else "completed_with_warnings"
     _finish(db, settings, uid, result)
     return {"completed": "completed", "failed": "failed"}.get(result["status"], "completed_with_warnings")
+
+
+def _warn_once(db: Database, uid: str, lines: list[str]) -> None:
+    """Avisos da admissão na execução, sem repetir os que já estão lá (o reenvio automático passa de novo aqui)."""
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        old = list(pipe.warnings or [])
+        new = [f"Admissão: {w}" for w in lines if f"Admissão: {w}" not in old]
+        if new:
+            pipe.warnings = [*old, *new]
 
 
 def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) -> None:

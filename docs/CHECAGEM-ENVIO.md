@@ -48,6 +48,27 @@ cluster não deixar ler o estado dos nós, vale só a coerência input × fila, 
 `fator_scratch` multiplica a estimativa do scratch (padrão 1); ajuste comparando com o disco que os seus cálculos
 usaram de fato.
 
+## Admissão no lançador local
+
+Na execução local (o `run.sh` na própria máquina), o PolyCalc confere três coisas antes de começar e escreve o
+resultado no log da tarefa (linhas "Admissão: …"):
+
+- **Cargas:** quantos cálculos locais deste PolyCalc já estão rodando. No limite (`max_locais`, padrão 1), o novo
+  espera a vez em vez de disputar a CPU.
+- **Núcleos:** o maior "Núcleos" (`threads`/`nprocs`) das etapas ligadas contra os núcleos da máquina e a carga
+  média do último minuto. Passar do total só gera aviso na execução: o cálculo roda, mais devagar.
+- **Temperatura:** a maior leitura dos sensores térmicos do sistema (Linux). Acima de `temperatura_max_C` (padrão
+  90 °C), espera esfriar. Sem sensor legível (macOS, Windows), o log diz "temperatura não conferida".
+
+A espera tem teto de 1 hora; passado o teto, o cálculo não começa e o motivo fica na execução. Os limites vão no
+mesmo arquivo:
+
+```json
+{"max_locais": 1, "temperatura_max_C": 90}
+```
+
+`max_locais` aceita inteiros de 1 a 64; `temperatura_max_C`, de 40 a 120 °C.
+
 Nomes aceitam `*` e `?` e valem também para o nome curto (sem domínio).
 
 ## Linha de comando

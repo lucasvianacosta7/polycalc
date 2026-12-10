@@ -6,6 +6,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Admissão no lançador local** (pedido 0830, item 3a): antes de iniciar o `run.sh` na própria máquina, o PolyCalc
+  confere quantos cálculos locais já rodam (`max_locais`, padrão 1), os núcleos pedidos contra os da máquina e a
+  carga, e a temperatura (`temperatura_max_C`, padrão 90 °C, onde houver sensor). Cargas e temperatura fazem esperar
+  (até 1 h); núcleos demais viram aviso. Limites no `checagem_envio.json`; ver `docs/CHECAGEM-ENVIO.md`.
 - **Extrapolação "não determinada"** (pedido 0320, item 11): no `estagio7_extrapolacao.csv`, a forma que satura com
   n₀ no limite da grade de busca não relata E∞ e diz o motivo (`saturating_note`). Erro do ajuste (erro-padrão
   de E∞ pela pseudo-inversa: `linear_inf_fit_error`, `saturating_inf_fit_error`), rotulado como tal e vazio quando a
