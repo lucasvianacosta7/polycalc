@@ -8,7 +8,8 @@ e calibração contra o UV-vis (diretrizes de 30/11/2026).
 - LED: Φ(λ) = E_λ(λ)·λ/(hc) (irradiância espectral → fluxo de fótons) e J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com a(λ) o espectro
   normalizado ao máximo. A escala da irradiância cancela; se o arquivo já for fluxo de fótons, use ``photon_flux``.
 - Extrapolação: reta em 1/n para n ≥ n_min e, ao lado, uma forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀). A diferença
-  entre os dois limites é a incerteza da extrapolação.
+  entre os dois limites é a incerteza da extrapolação. n₀ no limite da grade: E∞ da forma que satura "não determinado";
+  erro-padrão pela pseudo-inversa só com a matriz bem condicionada.
 - Calibração: E_exp = a + b·E_calc, com leave-one-out (um polímero de cada vez fora) e intervalo de 95% por bootstrap.
 
 Só cálculo: nada aqui grava no banco.
@@ -152,10 +153,37 @@ def overlap_J(energy: np.ndarray, spectrum: np.ndarray, source_nm: np.ndarray, s
 # Extrapolação em n
 # --------------------------------------------------------------------------- #
 
+# Grade de n₀ da forma que satura e teto do número de condição da matriz de projeto (pedido 0320, item 11). Com n₀ no
+# limite da grade, o mínimo do ajuste não foi achado (a série não satura dentro da grade): E∞ sai "não determinado".
+# Acima do teto, as colunas são quase iguais e o erro-padrão não tem sentido: sai None, nunca um "±" pequeno.
+N0_GRID = np.geomspace(0.2, 30.0, 400)
+COND_MAX = 1e8
+
+
+def _lstsq(basis: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[float] | None]:
+    """Coeficientes pela pseudo-inversa e erro-padrão de cada um, s²·(XᵀX)⁺; erro None sem grau de liberdade sobrando
+    ou com a matriz mal condicionada (número de condição acima de ``COND_MAX``)."""
+    coef = np.linalg.pinv(basis) @ y
+    res = y - basis @ coef
+    m, p = basis.shape
+    cond = float(np.linalg.cond(basis))
+    if m <= p or not math.isfinite(cond) or cond > COND_MAX:
+        return coef, res, None
+    cov = float(res @ res) / (m - p) * np.linalg.pinv(basis.T @ basis)
+    return coef, res, [math.sqrt(max(float(v), 0.0)) for v in np.diag(cov)]
+
+
 def extrapolate(ns: list[int], ys: list[float], n_min_linear: int = 5) -> dict:
+    """Reta em 1/n (n ≥ ``n_min_linear``) e forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀), com n₀ na grade.
+
+    ``*_inf_fit_error``: erro do ajuste, o erro-padrão de E∞ pela pseudo-inversa; na forma que satura, com n₀ fixo no
+    melhor valor da grade. Não é a incerteza do limite (essa é a diferença entre as formas). n₀ no limite da grade:
+    ``saturating_inf`` None e ``saturating_note`` com o motivo.
+    """
     pts = sorted((int(n), float(y)) for n, y in zip(ns, ys) if y is not None and math.isfinite(y))
-    out: dict = {"n_points": len(pts), "linear_inf": None, "linear_r2": None, "linear_n": 0, "saturating_inf": None,
-                 "saturating_n0": None, "saturating_rmse": None, "difference": None, "n_max_value": None}
+    out: dict = {"n_points": len(pts), "linear_inf": None, "linear_inf_fit_error": None, "linear_r2": None, "linear_n": 0,
+                 "saturating_inf": None, "saturating_inf_fit_error": None, "saturating_n0": None, "saturating_rmse": None,
+                 "saturating_note": None, "difference": None, "n_max_value": None}
     if not pts:
         return out
     out["n_max_value"] = pts[-1][1]
@@ -163,22 +191,27 @@ def extrapolate(ns: list[int], ys: list[float], n_min_linear: int = 5) -> dict:
     if len(lin) >= 3:
         x = np.array([1.0 / n for n, _ in lin])
         y = np.array([v for _, v in lin])
-        slope, intercept = np.polyfit(x, y, 1)
-        res = float(np.sum((y - (intercept + slope * x)) ** 2))
+        coef, res, se = _lstsq(np.column_stack([np.ones_like(x), x]), y)
         tot = float(np.sum((y - y.mean()) ** 2))
-        out.update(linear_inf=float(intercept), linear_r2=1.0 - res / tot if tot > 0 else 1.0, linear_n=len(lin))
+        out.update(linear_inf=float(coef[0]), linear_inf_fit_error=None if se is None else se[0],
+                   linear_r2=1.0 - float(res @ res) / tot if tot > 0 else 1.0, linear_n=len(lin))
     if len(pts) >= 3:
         n = np.array([p[0] for p in pts], dtype=float)
         y = np.array([p[1] for p in pts])
-        best = None
-        for n0 in np.geomspace(0.2, 30.0, 400):
-            basis = np.column_stack([np.ones_like(n), np.exp(-(n - 1) / n0)])
-            coef, *_ = np.linalg.lstsq(basis, y, rcond=None)
-            rmse = float(np.sqrt(np.mean((basis @ coef - y) ** 2)))
+        best: tuple[float, float, int, list[float] | None] | None = None
+        for k, n0 in enumerate(N0_GRID):
+            coef, res, se = _lstsq(np.column_stack([np.ones_like(n), np.exp(-(n - 1) / n0)]), y)
+            rmse = float(np.sqrt(np.mean(res ** 2)))
             if best is None or rmse < best[0]:
-                best = (rmse, float(coef[0]), float(n0))
-        if best is not None:
-            out.update(saturating_inf=best[1], saturating_n0=best[2], saturating_rmse=best[0])
+                best = (rmse, float(coef[0]), k, se)
+        assert best is not None
+        rmse, inf, k, se = best
+        out.update(saturating_n0=float(N0_GRID[k]), saturating_rmse=rmse)
+        if k in (0, len(N0_GRID) - 1):
+            out["saturating_note"] = (f"não determinado: n₀ no limite da grade ({N0_GRID[0]:g} a {N0_GRID[-1]:g}); "
+                                      "a série não satura nesse intervalo")
+        else:
+            out.update(saturating_inf=inf, saturating_inf_fit_error=None if se is None else se[0])
     if out["linear_inf"] is not None and out["saturating_inf"] is not None:
         out["difference"] = out["linear_inf"] - out["saturating_inf"]
     return out

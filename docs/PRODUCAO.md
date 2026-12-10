@@ -367,6 +367,12 @@ Gera três tabelas:
   780 nm do espectro normalizado e o J de cada fonte: J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com Φ = E_λ·λ/hc. Use
   `--fluxo-fotons` se o arquivo já estiver em fótons.
 - **`estagio7_extrapolacao.csv`**: reta em 1/n (n ≥ `--n-min-linear`) e uma forma que satura,
-  E∞ + A·exp(−(n − 1)/n₀), lado a lado. A diferença entre as duas é a incerteza.
+  E∞ + A·exp(−(n − 1)/n₀), lado a lado. A diferença entre as duas é a incerteza. n₀ é buscado numa grade de 0,2
+  a 30; quando o melhor n₀ cai no limite da grade, o mínimo do ajuste não foi achado (a série não satura nesse
+  intervalo, ou satura já no primeiro n): `saturating_inf` fica vazio e `saturating_note` diz "não determinado" com o
+  motivo. `linear_inf_fit_error` e `saturating_inf_fit_error` são o erro do ajuste: o erro-padrão de E∞ pela pseudo-inversa (na
+  forma que satura, com n₀ fixo, sem a incerteza do próprio n₀). Não são a incerteza do limite, que continua sendo a
+  diferença entre as duas formas. Ficam vazios quando a matriz do ajuste é mal condicionada (número de
+  condição acima de 10⁸) ou não sobra grau de liberdade, para não mostrar um "±" pequeno sem sentido.
 - **`estagio7_calibracao.csv`**: E_exp = a + b·E_calc contra o λmax medido (média dos lotes), com leave-one-out,
   IC de 95% por bootstrap, Spearman e o erro sem calibração ao lado.
