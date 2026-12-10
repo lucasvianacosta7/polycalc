@@ -142,6 +142,51 @@ for e, y in zip(el, Y):
 '''
 
 
+# Teste de sensibilidade à partida (pedido 0320, item 7): as torções entre anéis do esqueleto (escritas no build, em
+# SENS_TORSIONS: "a b c d : átomos que giram", base 0) são deslocadas do mesmo ângulo a partir da geometria aceita, e a
+# cópia deslocada é reotimizada ao lado de um controle (a geometria aceita reotimizada, na mesma máquina e versão).
+SENS_TORSIONS = "sens_torsions.txt"
+SENS_DIR = "sens"
+SENS_SHIFT_MAX_DEG = 90.0
+
+
+def sensitivity_shift(prm: dict) -> float:
+    """Deslocamento das torções do teste de sensibilidade, em graus (0 desliga; valor fora de (0, 90] também)."""
+    try:
+        shift = float(prm.get("sensitivity_shift_deg") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return shift if math.isfinite(shift) and 0 < shift <= SENS_SHIFT_MAX_DEG else 0.0
+
+
+# Gira, em torno da ligação b→c de cada torção, os átomos do lado de c (rotação de Rodrigues). A 1ª linha do arquivo
+# declara a base 0 dos índices (pedido 0320, item 8; sem ela, não gira nada); depois, uma torção por linha, na ordem do
+# esqueleto. O lado que gira contém os anéis seguintes inteiros, então as outras torções não mudam. Python puro (sem
+# numpy), porque roda no nó do cluster. Sai com erro se o arquivo de torções não serve para este XYZ.
+SHIFT_TORSIONS_PY = r'''import math, sys
+L = open(sys.argv[1]).read().splitlines(); n = int(L[0].split()[0])
+el = [l.split()[0] for l in L[2:2 + n]]; X = [[float(v) for v in l.split()[1:4]] for l in L[2:2 + n]]
+th = math.radians(float(sys.argv[3])); cs, sn = math.cos(th), math.sin(th); k = 0
+assert len(X) == n and all(len(x) == 3 and all(math.isfinite(v) for v in x) for x in X)
+T = open(sys.argv[2]).read().splitlines()
+assert T and T[0].startswith("# indices base 0 ")
+for line in T[1:]:
+    head, sep, rest = line.partition(":")
+    a, b, c, d = (int(t) for t in head.split()); mv = [int(t) for t in rest.split()]
+    assert sep and mv and b not in mv and c in mv and all(0 <= i < n for i in [a, b, c, d, *mv])
+    ax = [X[c][i] - X[b][i] for i in range(3)]; r = math.sqrt(sum(v * v for v in ax)); u = [v / r for v in ax]
+    for j in mv:
+        v = [X[j][i] - X[b][i] for i in range(3)]; dot = sum(u[i] * v[i] for i in range(3))
+        w = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        X[j] = [X[b][i] + v[i] * cs + w[i] * sn + u[i] * dot * (1 - cs) for i in range(3)]
+    k += 1
+assert k > 0
+print(n); print("partida deslocada: %d torcoes do esqueleto, %s graus (PolyCalc)" % (k, sys.argv[3]))
+for e, x in zip(el, X):
+    print("%-2s %15.8f %15.8f %15.8f" % (e, *x))
+'''
+
+
 def xtb_cycles(prm: dict) -> list[str]:
     """``--cycles N`` só quando o usuário fixa um limite; 0 deixa o xtb decidir (200 a 10000, pelos graus de liberdade)."""
     cycles = int(prm.get("cycles") or 0)
@@ -302,6 +347,26 @@ def xtb_stage_script(prm: dict) -> str:
             '  if [ "$(cat .polycalc_hessian)" = reoptimized ]; then hd=hess2; else hd=hess; fi',
             f'  freq_gate "$hd/g98.out" g98 {_imag_limits(prm, XTB_IMAG_TOL_CM)} || exit 1',  # sai sozinho, sem depender do set -e
             '  if [ "$swap" = reject ]; then exit 1; fi',  # troca recusada: a decisão é do pesquisador (liberação à mão)
+            "fi",
+        ]
+    if shift := sensitivity_shift(prm):
+        lines += [
+            "# Teste de sensibilidade à partida (opção sensitivity_shift_deg): extra, não muda a geometria nem o "
+            "resultado da etapa",
+            f"rm -rf {SENS_DIR}",
+            f"if [ -s {SENS_TORSIONS} ]; then",
+            f"  mkdir -p {SENS_DIR}/control {SENS_DIR}/shifted; cp xtbopt.xyz {SENS_DIR}/control/input.xyz",
+            f"  if python3 -I - xtbopt.xyz {SENS_TORSIONS} {shift:g} > {SENS_DIR}/shifted/input.xyz 2>> xtb.err "
+            "<<'POLYCALC_SHIFT'",
+            SHIFT_TORSIONS_PY.rstrip("\n"),
+            "POLYCALC_SHIFT",
+            "  then",
+            "    for d in control shifted; do",
+            # extra: sem convergir, o teste sai incompleto
+            f'      ( cd {SENS_DIR}/"$d" && "$XTB" input.xyz {xtb_flags(prm, opt=True)} > xtb.out 2> xtb.err ) {BUSY_OR_GO}',
+            "    done",
+            f'  else echo "sensibilidade à partida: python3 indisponível ou torções que não servem para esta geometria; '
+            f'teste não rodou" >> xtb.err; rm -rf {SENS_DIR}; fi',
             "fi",
         ]
     if prm.get("vipea") and prm["method"] not in NO_VIPEA_METHODS:

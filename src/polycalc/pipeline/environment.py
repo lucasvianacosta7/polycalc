@@ -351,9 +351,11 @@ FETCH_PATTERNS = {
                 # Portão de frequências: o caráter de cada modo imaginário é lido da saída da hessiana do xtb.
                 "g98.out",
                 # Reotimização deslocada: a partida que o xtb gravou, para o RMSD partida × fim do portão C.
-                "hess/xtbhess.xyz"),
+                "hess/xtbhess.xyz",
+                # Teste de sensibilidade à partida: a lista de torções; sens/*/xtb.out e xtbopt.xyz já vêm pelo nome.
+                "sens_torsions.txt"),
     "important": (".polycalc_*", ".not_applicable", "NOT_CONVERGED", "*.out", "*.err", "*.log", "*.xyz", "*.inp", "*.dat",
-                  "*.hsd", "*.trj", "*.json"),
+                  "*.hsd", "*.trj", "*.json", "sens_torsions.txt"),
     "full": None,
 }
 # Só depois de uma falha (E17), e não é escolha do usuário: logs de erro do programa e do escalonador.
