@@ -146,7 +146,9 @@ def list_runs(uid: str, module: str | None = None, include_superseded: bool = Fa
         stmt = stmt.where(CalculationRun.module == module)
     if not include_superseded:
         stmt = stmt.where(CalculationRun.superseded.is_(False))
-    return [calc.run_dict(r) for r in s.scalars(stmt)]
+    runs = list(s.scalars(stmt))
+    level = calc.same_level(runs)   # pedido 0320, 4b e 5b: a outra estrutura do mesmo oligômero no mesmo nível
+    return [{**calc.run_dict(r), "same_level": level.get(r.uid)} for r in runs]
 
 
 @router.get("/runs/{uid}")
@@ -154,7 +156,7 @@ def get_run(uid: str, s: Session = Depends(get_session)):
     run = s.scalar(select(CalculationRun).where(CalculationRun.uid == uid))
     if run is None:
         raise NotFound(f"Execução {uid} não encontrada.")
-    return calc.run_dict(run, deep=True)
+    return {**calc.run_dict(run, deep=True), "same_level": calc.same_level_of(s, run)}
 
 
 @router.get("/runs/{uid}/transitions")

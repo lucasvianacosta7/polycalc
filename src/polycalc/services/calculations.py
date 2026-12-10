@@ -637,6 +637,85 @@ def _characterization(info: object) -> dict | None:
             "origin_matches": matches if isinstance(matches, bool) else None}
 
 
+# Pedido 0320, itens 4b e 5b: outra estrutura do mesmo oligômero no mesmo nível (pacote com os dois padrões
+# conformacionais) e a diferença de energia e de gap contra a mais baixa. Só onde a energia total compara estruturas.
+# DFTB+ fica de fora: a assinatura dele (nome e versão) não separa parametrização nem método, e duas estruturas em
+# níveis diferentes sairiam comparadas (Censor #97).
+SAME_LEVEL_KEYS = {"xtb": ("total_energy_Eh", "hl_gap_eV"), "dft": ("final_energy_Eh", "gap_eV")}
+EH_TO_KCAL_MOL = 627.509474
+_PATTERN_SUFFIX = re.compile(r" \| padrão: (anti|syn)\Z")
+# A escada automática do SCF (diagnose: SlowConv, depois VerySlowConv, com o bloco %scf dela) só ajuda a convergir:
+# não muda o nível, então sai da chave que junta as estruturas (Censor #97). A assinatura guardada não muda.
+_SCF_LADDER_WORD = re.compile(r"(?<!\S)(?:Very)?SlowConv(?!\S)", re.I)
+_SCF_LADDER_BLOCK = re.compile(r"%scf(?: (?:MaxIter (?:500|1000)|DIISMaxEq 15|directresetfreq 1))+ end(?!\S)", re.I)
+
+
+def _level_key(module: str, base: str) -> str:
+    if module != "dft":
+        return base
+    parts = [" ".join(_SCF_LADDER_BLOCK.sub(" ", _SCF_LADDER_WORD.sub(" ", part)).split()) for part in base.split(" | ")]
+    return " | ".join(part for part in parts if part)
+
+
+def _pattern_of(run: CalculationRun) -> tuple[str, str] | None:
+    m = _PATTERN_SUFFIX.search(run.protocol_signature or "")
+    return (run.protocol_signature[: m.start()], m.group(1)) if m and run.protocol_signature else None
+
+
+def _ok_value(run: CalculationRun, key: str) -> float | None:
+    for r in run.results:
+        if r.key == key and r.status == "ok" and isinstance(r.value, (int, float)) and not isinstance(r.value, bool) \
+                and math.isfinite(r.value):
+            return float(r.value)
+    return None
+
+
+def _finite(value: float | None) -> float | None:
+    # Diferença de dois valores finitos pode estourar (±1e308 num arquivo forjado): inf não passa no JSON da resposta
+    return value if value is not None and math.isfinite(value) else None
+
+
+def same_level(runs: list[CalculationRun]) -> dict[str, dict]:
+    """``{uid: {"pattern", "lowest", "rows"}}`` dos cálculos que têm outra estrutura do mesmo oligômero no mesmo nível.
+
+    Mesmo nível = mesmo módulo e mesma assinatura do protocolo, tirando o padrão conformacional (e, no DFT, a escada
+    automática do SCF); ficam de fora os
+    cálculos que falharam, os substituídos e os sem energia. ``rows`` em ordem de energia, cada uma com a energia
+    relativa à mais baixa (kcal/mol), o gap e a diferença de gap contra a mais baixa (eV)."""
+    groups: dict[tuple, list[tuple[CalculationRun, str, float, float | None]]] = {}
+    for run in runs:
+        keys = SAME_LEVEL_KEYS.get(run.module)
+        found = _pattern_of(run)
+        if keys is None or found is None or run.superseded or run.status == "failed":
+            continue
+        energy = _ok_value(run, keys[0])
+        if energy is None:
+            continue
+        groups.setdefault((run.oligomer_id, run.module, _level_key(run.module, found[0])), []).append(
+            (run, found[1], energy, _ok_value(run, keys[1])))
+    out: dict[str, dict] = {}
+    for members in groups.values():
+        if len({pattern for _, pattern, _, _ in members}) < 2:
+            continue
+        members.sort(key=lambda m: (m[2], m[1]))  # empate: anti antes de syn, sempre
+        e0, g0 = members[0][2], members[0][3]
+        rows = [{"uid": run.uid, "pattern": pattern, "energy_rel_kcal_mol": _finite((energy - e0) * EH_TO_KCAL_MOL),
+                 "gap_eV": gap, "delta_gap_eV": None if gap is None or g0 is None else _finite(gap - g0)}
+                for run, pattern, energy, gap in members]
+        for i, (run, pattern, _, _) in enumerate(members):
+            out[run.uid] = {"pattern": pattern, "lowest": i == 0, "rows": rows}
+    return out
+
+
+def same_level_of(s: Session, run: CalculationRun) -> dict | None:
+    """``same_level`` de um cálculo, com os do mesmo oligômero e módulo lidos do banco."""
+    if run.module not in SAME_LEVEL_KEYS or _pattern_of(run) is None:
+        return None
+    siblings = list(s.scalars(select(CalculationRun).where(CalculationRun.oligomer_id == run.oligomer_id,
+                                                           CalculationRun.module == run.module)))
+    return same_level(siblings).get(run.uid)
+
+
 def run_dict(run: CalculationRun, deep: bool = False) -> dict:
     o = run.oligomer
     data = {
