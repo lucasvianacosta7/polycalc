@@ -4,7 +4,11 @@ e calibração contra o UV-vis (diretrizes de 30/11/2026).
 - Espectro: soma de gaussianas em energia, A(E) = Σ f·exp[−(E − Eᵢ)²/2σ²], FWHM = 2√(2 ln 2)·σ, uma largura só para
   todos os polímeros e métodos (padrão 0,40 eV).
 - Descritores da banda de menor energia: máximo, início (10% do máximo no lado vermelho), largura a meia altura e
-  área entre 380 e 780 nm do espectro normalizado ao máximo.
+  área entre 380 e 780 nm do espectro normalizado ao máximo. Ao lado, o S₁ (estado de menor energia), a lista dos
+  máximos locais e a bandeira de bandas empatadas: dois máximos de altura parecida (a segunda maior ≥ limiar × a maior),
+  quando o máximo global pode trocar de banda entre tamanhos (o máximo da banda de menor energia segue a regra dos 10%).
+  Uma subida que só termina na borda da grade (estado acima de 7 eV) não é máximo: as alturas são relativas ao maior
+  máximo local interno.
 - LED: Φ(λ) = E_λ(λ)·λ/(hc) (irradiância espectral → fluxo de fótons) e J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com a(λ) o espectro
   normalizado ao máximo. A escala da irradiância cancela; se o arquivo já for fluxo de fótons, use ``photon_flux``.
 - Extrapolação: reta em 1/n para n ≥ n_min e, ao lado, uma forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀). A diferença
@@ -28,6 +32,7 @@ from ..files import spreadsheet_rows, write_spreadsheet_header
 HC_EV_NM = 1239.84198
 VIS = (380.0, 780.0)
 DEFAULT_FWHM_EV = 0.40
+DEFAULT_TIE_RATIO = 0.90   # bandas empatadas: a segunda maior altura chega a 90% da maior
 
 
 # --------------------------------------------------------------------------- #
@@ -66,17 +71,36 @@ def _crossing(x: np.ndarray, y: np.ndarray, level: float, start: int, direction:
     return None
 
 
-def band_descriptors(energy: np.ndarray, spectrum: np.ndarray, min_rel_height: float = 0.10) -> dict:
-    """Banda de menor energia: o primeiro máximo local (do vermelho para o azul) com ao menos 10% do máximo global."""
+def _check_tie_ratio(tie_ratio: float) -> None:
+    if isinstance(tie_ratio, bool) or not (isinstance(tie_ratio, (int, float)) and math.isfinite(tie_ratio)
+                                           and 0 < tie_ratio <= 1):
+        raise ValueError("O limiar de bandas empatadas precisa estar entre 0 (exclusive) e 1.")
+
+
+def band_descriptors(energy: np.ndarray, spectrum: np.ndarray, min_rel_height: float = 0.10,
+                     tie_ratio: float = DEFAULT_TIE_RATIO) -> dict:
+    """Banda de menor energia: o primeiro máximo local (do vermelho para o azul) com ao menos 10% do maior máximo local.
+
+    Só contam máximos internos: se o espectro ainda sobe na borda da grade (um estado acima de ``e_max``), aquele ponto
+    não é um máximo, e alturas e ``global_max_eV`` são relativos ao maior máximo local interno. Também a lista dos
+    máximos locais (energia e altura relativa ao maior, do vermelho para o azul) e ``tied_bands``: a segunda maior altura
+    chega a ``tie_ratio`` × a maior, e o máximo global (``global_max_eV``) pode trocar de banda entre tamanhos; o
+    máximo da banda de menor energia (``band_max_eV``) segue a regra dos 10%."""
+    _check_tie_ratio(tie_ratio)
     out: dict = {k: None for k in ("band_max_eV", "band_max_nm", "band_height", "onset_eV", "onset_nm", "band_fwhm_eV",
-                                   "area_vis_norm")}
+                                   "area_vis_norm", "global_max_eV", "n_local_maxima", "local_maxima", "tied_bands")}
     if spectrum.max() <= 0:
         return out
-    top = spectrum.max()
-    peaks = [i for i in range(1, len(spectrum) - 1) if spectrum[i] >= spectrum[i - 1] and spectrum[i] > spectrum[i + 1]
-             and spectrum[i] >= min_rel_height * top]
+    internal = [i for i in range(1, len(spectrum) - 1) if spectrum[i] >= spectrum[i - 1] and spectrum[i] > spectrum[i + 1]]
+    top = max((float(spectrum[i]) for i in internal), default=0.0)
+    peaks = [i for i in internal if spectrum[i] >= min_rel_height * top]
+    heights = sorted((float(spectrum[i]) for i in peaks), reverse=True)
+    out.update(n_local_maxima=len(peaks),
+               local_maxima="; ".join(f"{float(energy[i]):.3f} eV ({float(spectrum[i]) / top:.2f})" for i in peaks),
+               tied_bands=len(heights) >= 2 and heights[1] >= tie_ratio * heights[0])
     if not peaks:
         return out
+    out["global_max_eV"] = float(energy[max(peaks, key=lambda i: float(spectrum[i]))])
     k = peaks[0]
     e_max, height = float(energy[k]), float(spectrum[k])
     onset = _crossing(energy, spectrum, 0.10 * height, k, -1)
@@ -293,9 +317,22 @@ def write_csv(rows: list[dict], path: str | Path) -> Path:
 # Relatório do projeto (CLI: polycalc estagio7)
 # --------------------------------------------------------------------------- #
 
+def lowest_state(states: list[dict]) -> dict:
+    """S₁: o estado de menor energia (eV, nm e força do oscilador), sejam quais forem as forças dos outros."""
+    valid = [st for st in states if isinstance(st.get("energy_eV"), (int, float)) and math.isfinite(st["energy_eV"])
+             and st["energy_eV"] > 0]
+    if not valid:
+        return {"s1_eV": None, "s1_nm": None, "s1_f": None}
+    s1 = min(valid, key=lambda st: st["energy_eV"])
+    f = s1.get("oscillator_strength")
+    return {"s1_eV": float(s1["energy_eV"]), "s1_nm": HC_EV_NM / float(s1["energy_eV"]),
+            "s1_f": float(f) if isinstance(f, (int, float)) and math.isfinite(f) else None}
+
+
 def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_FWHM_EV, sources: dict | None = None,
-                   n_min_linear: int = 5, source_kind: str = "irradiance") -> dict:
+                   n_min_linear: int = 5, source_kind: str = "irradiance", tie_ratio: float = DEFAULT_TIE_RATIO) -> dict:
     """Três tabelas: espectros (uma linha por cálculo com estados), extrapolação e calibração contra λmax medido."""
+    _check_tie_ratio(tie_ratio)
     from sqlalchemy import select
 
     from ..db import CalculationRun, MonomerUnit, Oligomer, RepeatUnitTemplate
@@ -324,7 +361,8 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
         energy, spec = broaden_energy(states, fwhm_eV)
         row = {"polymer": mon.name, "variant": mon.variant, "n_units": olig.n_units, "label": label, "module": run.module,
                "run_uid": run.uid, "n_states": len(states), "fwhm_eV": fwhm_eV,
-               "highest_state_eV": max(st["energy_eV"] for st in states), **band_descriptors(energy, spec)}
+               "highest_state_eV": max(st["energy_eV"] for st in states), **lowest_state(states),
+               **band_descriptors(energy, spec, tie_ratio=tie_ratio)}
         for name, (lam, val) in loaded.items():
             row[f"J_{name}"] = overlap_J(energy, spec, lam, val, source_kind)
         spectra_rows[(mon.name, mon.variant, olig.n_units, label)] = row  # o mais recente por protocolo
@@ -361,4 +399,5 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
              "extrapolacao": write_csv(extrap, out_dir / "estagio7_extrapolacao.csv"),
              "calibracao": write_csv(calib, out_dir / "estagio7_calibracao.csv")}
     return {"n_spectra": len(spectra), "n_series": len(extrap), "n_calibrations": len(calib),
+            "n_tied": sum(1 for r in spectra if r["tied_bands"]),
             "files": {k: str(v) for k, v in paths.items()}}
