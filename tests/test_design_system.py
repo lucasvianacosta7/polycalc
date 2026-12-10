@@ -887,3 +887,27 @@ def test_screens_say_computador_de_calculo_not_cluster():
                     found.append(f"{js.name}:{n}: {text[:80]}")
     assert not found, found
     assert "enviar ao computador de cálculo" in (WEB / "assets" / "pipeline.js").read_text(encoding="utf-8")
+
+
+def test_etapa_com_aviso_na_janela_e_na_lista(ux2_pipeline):
+    """Pedido 1350: a etapa com aviso diz "Concluído com aviso" com o selo do pacote; um clique abre os avisos."""
+    w = ux2_pipeline["stageWarn"]
+    assert w["head"] == "P3HT: tudo calculado, 1 com aviso"
+    assert w["items"] == [["span", "pp-item done"], ["details", "pp-item warning"]]   # N1 sem aviso: como antes
+    assert w["summary"] == ["! 2 unidades: concluído com aviso"]
+    assert w["list"] == [["xTB: A geometria final do xTB ficou com o centro de massa fora da origem.Afeta só o quadrupolo."]]
+    assert ["Concluído com aviso", "badge warning"] in w["cells"] and w["packageBadge"] == "badge warning"
+    assert [c for c in w["cells"] if c[1] == "badge warning"] == [["Concluído com aviso", "badge warning"]]
+    assert w["noText"] == ["xTB: o cálculo terminou com um aviso; para ler o detalhe, abra o estudo na aba Cálculos e "
+                           "clique no cálculo."]
+    assert w["failedRow"] == [
+        ["pp-item failed", "✕ 1 unidade: orbitais prontos; espectro não terminou",
+         ["sTDA: Espectro não encontrado em …"]],                                       # sem o caminho do pacote
+        ["pp-item warning", "! 2 unidades: concluído com aviso",
+         ["xTB: Ocupação fracionária no HOMO.Refaça com mais iterações."]]]           # o que fazer aparece
+    assert w["keptOpen"] == [False, True]
+    assert w["dots"] and set(w["dots"]) == {"xtb: Concluído com aviso"}
+    css = (WEB / "assets" / "styles.css").read_text(encoding="utf-8")
+    assert ".dot.completed_with_warnings { background: var(--warn); }" in css.replace(".dot.skipped, ", "")
+    assert "details.pp-item.warning > summary { color: var(--warn);" in css           # a linha tem a cor de aviso
+    assert "details.pp-item > summary { cursor: pointer;" in css
