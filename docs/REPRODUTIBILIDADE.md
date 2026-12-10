@@ -112,6 +112,9 @@ polycalc portao esquecer [--perfil NOME]   # o próximo lote nesse perfil roda o
 - A entrada precisa trazer as coordenadas e a base dentro do `.inp` (sem `xyzfile`, `%moinp` ou `GTOName`): ela vai
   sozinha para a pasta `job0/` do pacote.
 - Sem referência instalada, o portão fica desligado e o envio não muda.
+- A referência fica numa pasta comum (`referencia_reprodutibilidade/` em `$POLYCALC_HOME`). Se ela, ou a pasta de
+  troca `referencia_reprodutibilidade.novo/`, for um atalho (symlink) para outra pasta, `polycalc portao referencia`
+  recusa, com ou sem `--substituir`, e não apaga nada: para usar a referência comum do laboratório, copie os arquivos.
 - **O que é comparado:** energia final (|ΔE| em Eh), geometria final (RMSD em Å depois do melhor alinhamento, com os
   mesmos átomos na mesma ordem) e frequências harmônicas não nulas (maior |Δν| em cm⁻¹, mesma quantidade de modos).
   Item que a saída de referência não traz não é conferido e aparece em "não cobre".

@@ -149,6 +149,31 @@ def test_reference_is_created_from_a_checked_run_and_validated(tmp_path, ref_fil
         G.load_reference(home)
 
 
+@pytest.mark.parametrize("which", [G.REF_DIR, G.REF_DIR + ".novo"])
+def test_substituir_nao_apaga_a_pasta_apontada_por_um_atalho(tmp_path, ref_files, which):
+    """Custos r1 B1: com a referência (ou a pasta de troca) apontando para a pasta comum do laboratório, o
+    --substituir recusa antes de apagar qualquer coisa, e os arquivos do destino continuam lá."""
+    home = tmp_path / "home"
+    home.mkdir()
+    shared = tmp_path / "pasta_do_lab"
+    (shared / "sub").mkdir(parents=True)
+    for name in ("dado1.csv", "dado2.out", "sub/x.txt"):
+        (shared / name).write_text("fictício\n")
+    before = sorted(str(p.relative_to(shared)) for p in shared.rglob("*"))
+    try:
+        (home / which).symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("sem permissão para criar atalho neste sistema")
+    for replace in (False, True):
+        with pytest.raises(ServiceError, match="atalho"):
+            G.make_reference(home, *ref_files, replace=replace)
+    assert sorted(str(p.relative_to(shared)) for p in shared.rglob("*")) == before
+    assert (home / which).is_symlink()
+    with pytest.raises(ServiceError, match="atalho"):
+        G._remove_tree(home / which)
+    assert sorted(str(p.relative_to(shared)) for p in shared.rglob("*")) == before
+
+
 def test_reference_refuses_bad_json_and_links(tmp_path, ref_files):
     home = tmp_path / "home"
     G.make_reference(home, *ref_files)

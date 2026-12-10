@@ -174,6 +174,12 @@ def make_reference(home: Path, input_path: Path, output_path: Path, tolerances: 
                    *, replace: bool = False, description: str | None = None) -> Reference:
     """Cria a referência a partir de um cálculo de referência que o laboratório já conferiu (entrada + saída do ORCA)."""
     folder = Path(home) / REF_DIR
+    staging = folder.with_name(REF_DIR + ".novo")
+    for p in (folder, staging):
+        # Um atalho aqui apontaria para uma pasta de fora (ex.: a referência comum do laboratório): nada é apagado.
+        if p.is_symlink() or (p.exists() and not p.is_dir()):
+            raise ServiceError(f"{p.name} em POLYCALC_HOME é um atalho (symlink) ou não é uma pasta; nada foi apagado. "
+                               "Use uma pasta comum (copie a referência para dentro dela).")
     if folder.exists() and not replace:
         raise ServiceError("Já existe uma referência do portão; use --substituir para trocar "
                            "(o registro de perfis aprovados passa a valer só para a nova).")
@@ -201,7 +207,6 @@ def make_reference(home: Path, input_path: Path, output_path: Path, tolerances: 
         data["descricao"] = description[:200]
     data = {k: v for k, v in data.items() if v is not None}
     text = input_path.read_text(encoding="utf-8", errors="replace")
-    staging = folder.with_name(REF_DIR + ".novo")
     if staging.exists():
         _remove_tree(staging)
     staging.mkdir(parents=True)
@@ -217,6 +222,9 @@ def make_reference(home: Path, input_path: Path, output_path: Path, tolerances: 
 
 
 def _remove_tree(folder: Path) -> None:
+    """Apaga a pasta e o que há dentro, sem seguir atalhos: um atalho é removido, o destino dele fica."""
+    if folder.is_symlink():
+        raise ServiceError(f"{folder.name} é um atalho (symlink); nada foi apagado.")
     for child in folder.iterdir():
         if child.is_dir() and not child.is_symlink():
             _remove_tree(child)
