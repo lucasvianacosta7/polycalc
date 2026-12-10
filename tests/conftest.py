@@ -32,6 +32,15 @@ requires_lab_presets = pytest.mark.skipif(not HAS_LAB_PRESETS,
 
 
 @pytest.fixture(autouse=True)
+def _cool_machine(monkeypatch):
+    """A admissão do lançador local (pedido 0830, item 3a) não lê o sensor da máquina de teste: uma máquina de CI
+    quente faria os testes de execução local esperarem. Quem testa a temperatura passa a leitura explicitamente."""
+    from polycalc.pipeline import admission
+    monkeypatch.setattr(admission, "THERMAL_ROOT", Path(__file__).parent / "sem_sensor_termico")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _lab_presets():
     """Cada teste começa com os padrões do laboratório, mesmo que um anterior tenha aberto um app sem eles."""
     if _REPO_PRESETS:
