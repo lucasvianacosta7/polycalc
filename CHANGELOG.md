@@ -15,6 +15,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   confere pastas antigas só lendo (código 1 quando há falha). A importação passa a ler a geometria de cada etapa pelo
   mesmo código: uma pasta importada com geometria por atalho (symlink) ou XYZ acima de 20 MB passa a ter a identidade
   "não conferida" em vez de lida, e do `dft.out` só se lê o começo (onde fica o eco da entrada).
+- **Portão de reprodutibilidade (job 0)** (pedido 0830, item 1): antes do primeiro lote num perfil de computador de
+  cálculo (ou com ORCA, módulos ou variáveis novos), o PolyCalc envia um cálculo de referência e compara energia,
+  geometria (RMSD) e frequências com o resultado conhecido, com tolerâncias configuráveis. O lote depende do job 0 no
+  escalonador (`afterok`; sem fila, o `run.sh` espera o job 0) e só começa se ele passar; reprovado, o lote sai da
+  fila e o cálculo termina com o motivo. A referência fica fora do git (`polycalc portao referencia`); o relatório diz
+  o que o portão cobre e o que não cobre (por exemplo, TD-DFT). O veredito é gravado de uma vez, e um veredito
+  ilegível só reprova depois que o job 0 sai da fila. Veja `docs/REPRODUTIBILIDADE.md`.
 - **Admissão no lançador local** (pedido 0830, item 3a): antes de iniciar o `run.sh` na própria máquina, o PolyCalc
   confere quantos cálculos locais já rodam (`max_locais`, padrão 1), os núcleos pedidos contra os da máquina e a
   carga, e a temperatura (`temperatura_max_C`, padrão 90 °C, onde houver sensor). Com a vaga ocupada, o novo espera o

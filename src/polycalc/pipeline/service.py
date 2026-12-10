@@ -36,7 +36,7 @@ from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_me
                                      version_divergences)
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
-from . import admission, gates, inputs, notify, powershell, scratch, sizing
+from . import admission, gates, inputs, notify, powershell, repro_gate, scratch, sizing
 from . import patterns as CP
 from . import characterization as CH
 from . import identity as ID
@@ -2193,7 +2193,7 @@ def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) 
                                        code="PREFLIGHT", detail=report.lines())
 
 
-def nohup_command(q: str, profile: dict) -> str:
+def nohup_command(q: str, profile: dict, *, gated: bool = False) -> str:
     """Linha que inicia o run.sh sem fila. Os programas e as variáveis do perfil (env_exports, ex.:
     POLYCALC_OMP_STACKSIZE) vão nela; env_exports entre aspas duplas, como no submit_slurm/pbs (pode citar $HOME).
 
@@ -2203,7 +2203,9 @@ def nohup_command(q: str, profile: dict) -> str:
     shell de login do usuário pode ser csh/tcsh, onde ``2>&1`` não existe."""
     exports = " ".join([*(f"{k}={shlex.quote(v)}" for k, v in (profile.get("binaries") or {}).items()),
                         *(f'{k}="{v}"' for k, v in inputs.parse_env_exports(profile.get("env_exports")))])
-    launch = f"cd {q} || exit 1; {exports}{' ' if exports else ''}nohup bash run.sh > run.log 2>&1 < /dev/null & echo $!"
+    # Portão de reprodutibilidade (pedido 0830, item 1): sem fila, o job 0 roda antes e o run.sh só começa se passar.
+    script = f"{repro_gate.JOB0}/gate_then_run.sh" if gated else "run.sh"
+    launch = f"cd {q} || exit 1; {exports}{' ' if exports else ''}nohup bash {script} > run.log 2>&1 < /dev/null & echo $!"
     return f"sh -c {shlex.quote(launch)}"
 
 
@@ -2265,6 +2267,11 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
         raise
     scheduler = profile.get("scheduler") or "slurm"
     _preflight_remote(settings, root, scheduler, profile, conn, log)
+    reference = repro_gate.plan(settings.home, profile)
+    if reference is not None:
+        repro_gate.write_job0(root, reference, scheduler, uid, profile)
+        log("Portão de reprodutibilidade: primeiro lote neste perfil (ou programa/ambiente novo); o job 0 roda o "
+            "cálculo de referência antes, e o lote só começa se ele passar.")
     try:
         conn.put_dir(root, remote_parent)
     except offline as exc:  # máquina sem resposta: mensagem clara, sem host
@@ -2274,16 +2281,25 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     log(f"Pacote enviado para {remote_dir}")
     _set(db, uid, remote_dir=remote_dir)  # R6: o pacote já está lá; o diagnóstico sabe onde olhar mesmo se o início falhar
     q = shlex.quote(remote_dir)
+    depends, gate_job = "", None
+    if reference is not None:  # veredito de um envio anterior na mesma pasta não vale para este
+        conn.run(f"rm -f {q}/{repro_gate.JOB0}/{repro_gate.VERDICT} {q}/{repro_gate.JOB0}/portao.txt")
+    if reference is not None and scheduler in ("slurm", "pbs"):
+        gate_job = _submit_job0(conn, q, scheduler, cast(str, profile_name))
+        depends = repro_gate.dependency_args(scheduler, gate_job) + " "
+        log(f"Job 0 (referência) na fila: {gate_job}; o lote depende dele.")
+    if reference is not None:
+        _merge_config(db, uid, repro_gate=repro_gate.gate_config(reference, profile, gate_job))
     if scheduler == "slurm":
-        code, out, err = _launch(conn, f"{inputs.SCHEDULER_ENV}cd {q} && sbatch submit_slurm.sh", q, queued=True,
-                                 profile_name=cast(str, profile_name), log=log)
+        code, out, err = _launch(conn, f"{inputs.SCHEDULER_ENV}cd {q} && sbatch {depends}submit_slurm.sh", q,
+                                 queued=True, profile_name=cast(str, profile_name), log=log)
         job_id = out.strip().split()[-1] if code == 0 and out.strip() else None
     elif scheduler == "pbs":
-        code, out, err = _launch(conn, f"{inputs.SCHEDULER_ENV}cd {q} && qsub submit_pbs.sh", q, queued=True,
+        code, out, err = _launch(conn, f"{inputs.SCHEDULER_ENV}cd {q} && qsub {depends}submit_pbs.sh", q, queued=True,
                                  profile_name=cast(str, profile_name), log=log)
         job_id = out.strip() if code == 0 else None
     else:
-        code, out, err = _launch(conn, nohup_command(q, profile), q, queued=False,
+        code, out, err = _launch(conn, nohup_command(q, profile, gated=reference is not None), q, queued=False,
                                  profile_name=cast(str, profile_name), log=log)
         # PID lido; se o início só foi confirmado pelo status (sem PID), "iniciado" — a tela continua acompanhando.
         job_id = (out.strip() or "iniciado") if code == 0 else None
@@ -2298,6 +2314,70 @@ def _submit_remote(db, settings, uid, root, profile_name, ctx, conn=None) -> str
     _set(db, uid, status="submitted", remote_dir=remote_dir, remote_job_id=job_id)
     log(f"Submetido ({scheduler}): {job_id}")
     return "completed"
+
+
+def _merge_config(db: Database, uid: str, **fields) -> None:
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.config = {**(pipe.config or {}), **fields}
+
+
+def _submit_job0(conn, q: str, scheduler: str, profile_name: str) -> str:
+    """Envia o job 0 do portão de reprodutibilidade e devolve o número dele na fila (o lote depende dele)."""
+    sub = "sbatch submit_slurm.sh" if scheduler == "slurm" else "qsub submit_pbs.sh"
+    code, out, err = conn.run(f"{inputs.SCHEDULER_ENV}cd {q}/{repro_gate.JOB0} && {sub}")
+    words = out.strip().split()
+    if code != 0 or not words:
+        raise env.RemoteError(f"Falha ao enviar o job 0 (portão de reprodutibilidade) em {profile_name}: "
+                              f"{(err.strip() or out.strip())[:300]}. O lote não foi enviado.")
+    return words[-1]
+
+
+def _check_repro_gate(db: Database, settings: Settings, uid: str, conn, profile: dict, profile_name: str,
+                      remote_dir: str, config: dict) -> dict | None:
+    """Portão de reprodutibilidade pendente: lê o veredito do job 0. Passou: registra o perfil e segue. Não passou
+    (ou o job 0 saiu da fila sem veredito): tira o lote da fila e encerra o pipeline com o motivo. Devolve a resposta
+    do andamento quando o pipeline acabou aqui; ``None`` para seguir com a consulta normal."""
+    gate = config.get("repro_gate")
+    if not isinstance(gate, dict) or gate.get("estado") != repro_gate.STATE_PENDING:
+        return None
+    verdict = repro_gate.read_verdict(conn, remote_dir)
+    unreadable = verdict is not None and bool(verdict.get("ilegivel"))
+    if (verdict is None or unreadable) and gate.get("job"):
+        from . import watcher  # import tardio: o vigia usa este módulo
+
+        state = watcher.scheduler_state(conn, profile, gate.get("job"))
+        if watcher.is_failure(state):
+            verdict = repro_gate.read_verdict(conn, remote_dir) or {  # pode ter gravado entre as duas leituras
+                "passou": False, "motivos": ["o job 0 saiu da fila sem gravar o resultado da comparação"]}
+        elif unreadable:
+            # Lido no meio da escrita? Só é falha depois que o job 0 terminou; até lá, espera a próxima consulta.
+            if not (state or "").startswith("COMPLETED"):
+                return None
+            verdict = repro_gate.read_verdict(conn, remote_dir)
+    if verdict is None:
+        return None
+    if verdict["passou"]:
+        entry = repro_gate.record_pass(settings.home, profile_name, gate, verdict, uid)
+        _merge_config(db, uid, repro_gate={**gate, "estado": repro_gate.STATE_PASSED,
+                                           "versao_programa": entry.get("versao_programa")})
+        logging.getLogger("polycalc.pipeline").info("portão de reprodutibilidade de %s: passou", uid)
+        return None
+    reason = repro_gate.failure_text(verdict)
+    _merge_config(db, uid, repro_gate={**gate, "estado": repro_gate.STATE_FAILED})
+    with db.session() as s:
+        job_id = get_pipeline(s, uid).remote_job_id
+    cancel = repro_gate.cancel_command(profile.get("scheduler") or "slurm", job_id)
+    if cancel:
+        try:
+            conn.run(cancel)
+        except (env.RemoteError, subprocess.TimeoutExpired, OSError) as exc:  # o Slurm/PBS também tira o lote sozinho
+            logging.getLogger("polycalc.pipeline").warning("lote %s não saiu da fila: %s", uid, exc)
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        pipe.status, pipe.errors, pipe.finished_at = "failed", [reason], utcnow()
+    finalize(db, settings, uid, failure=reason)
+    return {"overall": "failed", "status": "failed", "repro_gate": repro_gate.STATE_FAILED}
 
 
 def _remote_status(conn, remote_dir: str, dirs: dict, config: dict) -> tuple[str, dict]:
@@ -2460,6 +2540,9 @@ def _refresh_on(db: Database, settings: Settings, uid: str, conn, profile: dict,
         overall = "missing" if code else _remote_status(conn, remote_dir, dirs, config)[0]
         job_id = _queued_job_id(conn, profile, uid) if overall in ("running", *ENDED) else None
         _recover_send(db, uid, remote_dir, overall, profile, profile_name, job_id)
+    ended = _check_repro_gate(db, settings, uid, conn, profile, profile_name, remote_dir, config)
+    if ended is not None:
+        return ended
     overall, status = _remote_status(conn, remote_dir, dirs, config)
     _set(db, uid, stage_status=status, status="running" if overall == "running" else "submitted")
     if overall != "completed":
