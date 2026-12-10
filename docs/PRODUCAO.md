@@ -366,6 +366,13 @@ Gera três tabelas:
   para tudo). Traz a banda de menor energia (máximo, início a 10% no lado vermelho, largura), a área entre 380 e
   780 nm do espectro normalizado e o J de cada fonte: J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com Φ = E_λ·λ/hc. Use
   `--fluxo-fotons` se o arquivo já estiver em fótons.
+  Ao lado do máximo: o S₁ (`s1_eV`, `s1_nm`, `s1_f`: o estado de menor energia, mesmo escuro), o máximo global
+  (`global_max_eV`) e a lista dos máximos locais com ao menos 10% do maior (`local_maxima`: energia e altura relativa,
+  do vermelho para o azul). Só contam máximos internos: um espectro que ainda sobe na borda da grade (estado acima de
+  7 eV) não tem máximo ali, e as alturas ficam relativas ao maior máximo local interno. `tied_bands` = a segunda maior
+  altura chega a `--limiar-empate` × a maior (padrão 0,90): com duas bandas assim, o máximo global (`global_max_eV`)
+  pode trocar de banda entre tamanhos; o máximo da banda de menor energia (`band_max_eV`) segue a regra dos 10% e não
+  muda por isso. Compare N com N pela mesma banda.
 - **`estagio7_extrapolacao.csv`**: reta em 1/n (n ≥ `--n-min-linear`) e uma forma que satura,
   E∞ + A·exp(−(n − 1)/n₀), lado a lado. A diferença entre as duas é a incerteza. n₀ é buscado numa grade de 0,2
   a 30; quando o melhor n₀ cai no limite da grade, o mínimo do ajuste não foi achado (a série não satura nesse
