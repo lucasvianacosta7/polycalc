@@ -682,3 +682,150 @@ def test_migracao_0008_limpa_selo_falso_em_banco_existente(tmp_path: Path):
     engine.dispose()
     with sqlite3.connect(db_file) as con:
         assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == head_revision()
+
+
+# ------------------------------------------------------------------ PR #105 r1: corte em 200, eco curto, regex e lacunas
+
+_FALSE_WARN = (
+    "WARNING: functional X requested — libXC variant has now been activated — "
+    "Any manually given DFX/HFX/RangeSep scaling parameters are IGNORED!"
+)
+
+
+def test_aviso_real_cortado_em_200_caracteres_mantem_o_selo(tmp_path):
+    long_block = (
+        "WARNING: Analytic gradients for synthetic dispersion model Q need the self-consistent treatment "
+        + "of the density in every iteration of the optimization cycle " * 3
+        + "\n  ===> : Switching to SCNL\n\n"
+    )
+    out = tmp_path / "dft_longo.out"
+    out.write_text(_orca_out(_ECHO_PLAIN + long_block), encoding="utf-8")
+    parsed = parse_orca_dft(out)
+    stored = parsed.metadata["method_warnings"]
+    assert len(stored) == 1 and len(stored[0]) == 200 and "SCNL" not in stored[0]   # o verbo ficou depois do corte
+
+    assert MW.effective_warnings(parsed.metadata) == stored
+    assert MW.info_warnings(parsed.metadata) == []
+    changed, _, warnings, status = MW.reclassify_record(parsed.metadata, parsed.warnings, "completed_with_warnings")
+    assert changed is False and warnings == parsed.warnings and status == "completed_with_warnings"
+
+
+def test_rotina_gravada_por_versao_antiga_vai_para_informativo():
+    routine = "WARNING: synthetic note — this can be ignored"
+    assert MW.reclassify([routine], ["! FunctionalX"]) == ([], [routine])
+    # A mesma frase num texto cortado em 200 não prova nada: fica como efetiva.
+    cut = ("WARNING: synthetic note — this can be ignored " + "x" * 200)[:200]
+    assert MW.reclassify([cut], ["! FunctionalX"]) == ([cut], [])
+
+
+def test_bloco_method_depois_de_geometria_grande_fica_no_eco_e_mantem_o_selo(tmp_path):
+    atoms = "".join(f"| {i + 3:2d}>   C {i * 1.5:.1f} 0.0 0.0\n" for i in range(65))
+    n = 3 + 65
+    echo = (
+        "|  1> ! FunctionalX BasisY TightSCF Opt\n"
+        "|  2> * xyz 0 1\n"
+        + atoms
+        + f"| {n}> *\n| {n + 1}> %method\n| {n + 2}>   ScalHFX 0.25\n| {n + 3}> end\n"
+        f"| {n + 4}>                          ****END OF INPUT****\n\n"
+    )
+    out = tmp_path / "dft_grande.out"
+    out.write_text(_orca_out(echo + _CONDITIONAL_BLOCK), encoding="utf-8")
+    parsed = parse_orca_dft(out)
+    assert len(parsed.metadata["method_warnings"]) == 1
+    echo_meta = parsed.metadata["input_echo"]
+    assert "* xyz 0 1" in echo_meta and "%method" in echo_meta and "  ScalHFX 0.25" in echo_meta
+    assert not any(line.strip().startswith("C ") for line in echo_meta)
+
+    # A recontagem na leitura e no reprocessamento vê o ScalHFX e mantém o selo real.
+    assert MW.effective_warnings(parsed.metadata) == parsed.metadata["method_warnings"]
+    changed, *_ = MW.reclassify_record(parsed.metadata, parsed.warnings, "completed_with_warnings")
+    assert changed is False
+    monomer = SimpleNamespace(name="X", variant="full")
+    oligomer = SimpleNamespace(uid="o1", template=SimpleNamespace(monomer=monomer), n_units=2)
+    run = SimpleNamespace(uid="r1", module="dft", mode="imported", status="completed_with_warnings", superseded=False,
+                          protocol_signature="", parameters={}, software={}, warnings=parsed.warnings, errors=[],
+                          source_dir=None, job_uid=None, created_at=None, finished_at=None, oligomer=oligomer,
+                          results=[], states=[], run_metadata=parsed.metadata)
+    assert run_dict(run)["method_warnings"] == parsed.metadata["method_warnings"]   # type: ignore[arg-type]
+
+
+def test_eco_sem_geometria_mantem_cabecalho_e_fechamento():
+    from polycalc.parsers.orca import without_geometry
+
+    lines = ["! FunctionalX", "* xyz 0 1", "C 0 0 0", "H 1 0 0", "*", "%method", "ScalHFX 0.25", "end",
+             "* xyzfile 0 1 geom.xyz", "%scf MaxIter 50 end"]
+    assert without_geometry(lines) == ["! FunctionalX", "* xyz 0 1", "*", "%method", "ScalHFX 0.25", "end",
+                                       "* xyzfile 0 1 geom.xyz", "%scf MaxIter 50 end"]
+
+
+def test_espacos_longos_e_seta_solta_nao_travam_a_leitura():
+    import time
+
+    t0 = time.perf_counter()
+    assert MW.classify_warning(" " * 50_000 + "x", {"dfx"}) == "ignore"
+    assert MW.classify_warning(" " * 50_000 + ">" + " " * 50_000 + "x", {"dfx"}) == "ignore"
+    assert time.perf_counter() - t0 < 1.0
+
+    block = "WARNING: x" + " " * 380 + ">\n" + ("  " + " " * 380 + "> y\n") * 3 + "\n"
+    hostile = block * 2_000   # ~3 MB de blocos que não chegam ao teto de avisos
+    t0 = time.perf_counter()
+    assert MW.extract_classified(hostile, ["! FunctionalX"]) == ([], [])
+    assert time.perf_counter() - t0 < 2.0
+
+    # A seta do ORCA continua virando " — " com o espaço normalizado.
+    assert MW.extract("WARNING: method Y   ===>   :   option Q switched off\n") == [
+        "WARNING: method Y — option Q switched off"
+    ]
+
+
+def test_palavras_chave_valem_quando_nao_ha_eco_da_entrada():
+    meta = {"keywords": ["! FunctionalX HFX"], "method_warnings": [_FALSE_WARN], "effective_method_differs": True}
+    assert MW.effective_warnings(meta) == [_FALSE_WARN]
+    meta_sem = {"keywords": ["! FunctionalX"], "method_warnings": [_FALSE_WARN], "effective_method_differs": True}
+    assert MW.effective_warnings(meta_sem) == []
+    assert MW.info_warnings(meta_sem) == [_FALSE_WARN]
+
+
+def test_informativos_ja_gravados_sao_preservados_na_leitura_e_na_limpeza():
+    meta = {"input_echo": ["! FunctionalX BasisY"], "method_warnings": [_FALSE_WARN],
+            "method_warnings_info": ["WARNING: aviso informativo antigo"], "effective_method_differs": True}
+    assert MW.info_warnings(meta) == ["WARNING: aviso informativo antigo", _FALSE_WARN]
+    changed, m, _, _ = MW.reclassify_record(meta, [MW.format_warning([_FALSE_WARN])], "completed_with_warnings")
+    assert changed is True
+    assert m["method_warnings_info"] == ["WARNING: aviso informativo antigo", _FALSE_WARN]
+    # Depois da limpeza, a leitura só devolve os informativos gravados (sem repetir).
+    assert MW.info_warnings(m) == ["WARNING: aviso informativo antigo", _FALSE_WARN]
+
+
+def test_reprocessamento_por_projeto_nao_mexe_em_outro_projeto(tmp_path: Path):
+    pytest.importorskip("rdkit")
+    from polycalc.config import load_settings
+    from polycalc.db import Database
+    from polycalc.db.migrate import ensure_schema
+    from polycalc.parsers.common import ParseResult
+    from polycalc.services import calculations as C
+    from polycalc.services import structures as S
+
+    settings = load_settings(tmp_path / "home")
+    db = Database(settings.db_url)
+    ensure_schema(settings, db.engine)
+    with db.session() as s:
+        runs = {}
+        for code in ("PA", "PB"):
+            proj = S.create_project(s, {"name": f"Projeto {code}", "code": code})
+            mon = S.create_monomer(s, proj, name="Unidade", smiles="[*:1]c1ccc([*:2])s1", variant="full")
+            olig = S.generate_oligomers(s, mon.templates[0], [1])[0]
+            p = ParseResult(module="dft")
+            p.add("HOMO_eV", -5.1, "eV")
+            p.metadata = {"input_echo": ["! FunctionalX BasisY"], "method_warnings": [_FALSE_WARN],
+                          "effective_method_differs": True}
+            p.warnings = [MW.format_warning([_FALSE_WARN])]
+            runs[code] = (proj.uid, C.store_parse_result(
+                s, settings, olig, p, file_roles={}, parameters={}, software={"name": "orca", "version": "6"},
+                source_dir=None, copy_files=False, job_uid=None, mode="imported"))
+
+        summary = C.reprocess_method_warnings(s, runs["PA"][0])
+        assert summary == {"checked": 1, "updated": 1, "cleared": 1, "kept": 0}
+        assert runs["PA"][1].status == "completed" and "method_warnings" not in runs["PA"][1].run_metadata
+        assert runs["PB"][1].status == "completed_with_warnings"
+        assert runs["PB"][1].run_metadata["method_warnings"] == [_FALSE_WARN]

@@ -50,6 +50,30 @@ def extract_input_echo(text: str) -> list[str]:
     return lines
 
 
+_GEOMETRY_START = re.compile(r"^\s*\*\s*(?:xyz|int|gzmt|internal)\b", re.IGNORECASE)
+
+
+def without_geometry(input_lines: list[str]) -> list[str]:
+    """Entrada ecoada sem as linhas de átomos de ``* xyz ... *`` (ficam o cabeçalho e o ``*`` que fecha).
+
+    Assim um bloco ``%...`` escrito depois de uma geometria grande continua no eco curto guardado nos metadados.
+    """
+
+    kept: list[str] = []
+    in_coords = False
+    for line in input_lines:
+        stripped = line.strip()
+        if in_coords:
+            if stripped == "*":
+                in_coords = False
+                kept.append(line)
+            continue
+        if _GEOMETRY_START.match(line):
+            in_coords = True
+        kept.append(line)
+    return kept
+
+
 def extract_keywords(input_lines: list[str]) -> list[str]:
     return [line.strip() for line in input_lines if line.strip().startswith("!")]
 
@@ -399,7 +423,7 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
         program="ORCA",
         orca_version=extract_version(text),
         keywords=extract_keywords(input_lines),
-        input_echo=input_lines[:60],
+        input_echo=without_geometry(input_lines)[:60],
         normal_termination=normal_termination(text),
         orbital_table=orbital_table,
     )

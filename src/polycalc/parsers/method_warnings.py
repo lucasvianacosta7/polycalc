@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .common import ParseResult
-from .execution import clean_text
+from .execution import MAX_TEXT, clean_text
 
 BLOCK_LINES = 4
 MAX_WARNINGS = 20
@@ -53,8 +53,10 @@ CONDITIONAL = re.compile(
     r"|\bwhenever[ \t]+(?:given|specified|set|requested)\b",
     re.IGNORECASE,
 )
-ARROW = re.compile(r"[ \t]*={1,16}>[ \t]*:?[ \t]*")   # o "===> :" do ORCA entre a causa e o efeito vira " — "
-_CLAUSE_SPLIT = re.compile(r"[ \t]*—[ \t]*|;[ \t]*|\.[ \t]+")
+# Sem ``[ \t]*`` no começo: espaço antes de um literal obrigatório faz a busca voltar atrás em tempo quadrático numa
+# sequência longa de espaços (saída hostil). O espaço que sobra antes do " — " some no ``clean_text``.
+ARROW = re.compile(r"={1,16}>[ \t]*:?[ \t]*")   # o "===> :" do ORCA entre a causa e o efeito vira " — "
+_CLAUSE_SPLIT = re.compile(r"—|;|\.[ \t]+")
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,40}")
 _QUOTED = re.compile(r'"[^"\n]{0,400}"' + "|" + r"'[^'\n]{0,400}'")
 _COORD_ONE_LINE = re.compile(r"^\*[ \t]*(?:xyzfile|gzmtfile|pdbfile)\b", re.IGNORECASE)
@@ -148,7 +150,7 @@ def _matches_input(cited: set[str], input_tokens: set[str]) -> bool:
 def classify_warning(warning: str, input_tokens: set[str]) -> str:
     """Classifica um bloco de aviso em ``"change"`` (muda o pedido), ``"info"`` (condicional inativo) ou ``"ignore"``."""
 
-    text = ARROW.sub(" — ", warning) if ">" in warning else warning
+    text = ARROW.sub(" — ", warning) if "=>" in warning else warning
     unmet_conditional = False
     for part in _CLAUSE_SPLIT.split(text):
         stripped = ROUTINE.sub(" ", part)
@@ -178,7 +180,7 @@ def extract_classified(
         if not block:
             return
         joined = " ".join(line.strip() for line in block)
-        normalized = ARROW.sub(" — ", joined) if ">" in joined else joined
+        normalized = ARROW.sub(" — ", joined) if "=>" in joined else joined
         kind = classify_warning(normalized, input_tokens)
         if kind == "change" and len(changes) < MAX_WARNINGS:
             clean = clean_text(normalized)
@@ -249,7 +251,13 @@ def reclassify(
     warnings: Sequence[Any] | None,
     input_lines: Sequence[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Reclassifica avisos já gravados em ``(effective, info)`` sem descartar nenhum aviso."""
+    """Reclassifica avisos já gravados em ``(effective, info)`` sem descartar nenhum aviso.
+
+    Só sai de ``effective`` o que se prova inofensivo: o condicional cuja palavra-chave não está na entrada (``info``)
+    ou a frase de rotina gravada por versões antigas (``ROUTINE``, se o texto não foi cortado). O aviso gravado tem no
+    máximo ``MAX_TEXT`` caracteres; se o verbo da mudança ficou depois do corte, a classificação dá ``ignore`` e o
+    aviso fica como efetivo, porque na leitura da saída completa ele já tinha sido contado como mudança.
+    """
 
     input_tokens = _input_tokens(input_lines)
     effective: list[str] = []
@@ -257,12 +265,13 @@ def reclassify(
     for item in warnings or []:
         if not isinstance(item, str) or not item.strip():
             continue
-        if classify_warning(item, input_tokens) == "change":
-            if item not in effective and len(effective) < MAX_WARNINGS:
-                effective.append(item)
-        else:
+        kind = classify_warning(item, input_tokens)
+        harmless = kind == "info" or (kind == "ignore" and len(item) < MAX_TEXT and ROUTINE.search(item) is not None)
+        if harmless:
             if item not in info and len(info) < MAX_WARNINGS:
                 info.append(item)
+        elif item not in effective and len(effective) < MAX_WARNINGS:
+            effective.append(item)
     return effective, info
 
 
