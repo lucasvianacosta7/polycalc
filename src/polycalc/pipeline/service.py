@@ -1767,7 +1767,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         elif (no_result or aborted) and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
             pipe.status, pipe.finished_at = "failed", utcnow()
         else:
-            pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
+            # Os avisos da admissão (núcleos acima dos da máquina) ficam visíveis, mas não mudam o estado final.
+            noted = [w for w in pipe.warnings or [] if not str(w).startswith(admission.PREFIX)]
+            pipe.status = "completed_with_warnings" if problems or noted else "completed"
             pipe.finished_at = utcnow()
         result: dict[str, Any] = {
             "missing": missing, "no_result": no_result, "aborted": aborted, "mode": mode, "package_pending": False,
@@ -2143,7 +2145,7 @@ def _warn_once(db: Database, uid: str, lines: list[str]) -> None:
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         old = list(pipe.warnings or [])
-        new = [f"Admissão: {w}" for w in lines if f"Admissão: {w}" not in old]
+        new = [f"{admission.PREFIX} {w}" for w in lines if f"{admission.PREFIX} {w}" not in old]
         if new:
             pipe.warnings = [*old, *new]
 

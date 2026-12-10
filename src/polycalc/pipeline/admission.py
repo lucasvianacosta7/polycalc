@@ -3,14 +3,16 @@
 Antes de iniciar o ``run.sh`` na própria máquina, o PolyCalc confere três coisas:
 
 - **cargas**: quantos cálculos locais deste PolyCalc já estão rodando. No limite (``max_locais``, padrão 1), o novo
-  espera a vez em vez de disputar a CPU;
+  espera a vez em vez de disputar a CPU, sem teto: começa quando a vaga abre;
 - **threads**: os núcleos pedidos (o maior ``threads``/``nprocs`` das etapas ligadas) contra os da máquina e a carga
-  média do último minuto. Passar do total só vira aviso: o cálculo roda, mais devagar;
+  média do último minuto. Pedir mais núcleos que a máquina tem vira aviso na execução (o cálculo roda, mais devagar,
+  e o estado final não muda por isso); a carga de fundo vai só para o log;
 - **temperatura**: a maior leitura dos sensores térmicos do sistema (Linux, ``/sys/class/thermal``). Acima do
   limite (``temperatura_max_C``, padrão 90 °C), espera esfriar. Onde não há leitura (macOS, Windows), o relatório
   diz que a temperatura não foi conferida.
 
-A espera tem teto (``WAIT_MAX_S``); passado o teto, o cálculo não começa e o motivo vai para a execução. Os limites
+A espera pela temperatura tem teto (``WAIT_MAX_S``); passado o teto, o cálculo não começa e o motivo vai para a
+execução. Os avisos levam o prefixo ``PREFIX`` e não mudam o estado final da execução. Os limites
 ficam em ``checagem_envio.json`` (ver ``sizing.load_local_config``).
 """
 
@@ -33,6 +35,8 @@ DEFAULT_MAX_TEMP_C = 90.0
 WAIT_STEP_S = 10.0
 WAIT_MAX_S = 3600.0
 THERMAL_ROOT = Path("/sys/class/thermal")
+PREFIX = "Admissão:"
+SLOT, HEAT = "cargas", "temperatura"   # motivos de espera (código fixo: a frase pode mudar)
 CORE_KEYS = ("threads", "nprocs")
 
 _lock = threading.Lock()
@@ -41,8 +45,10 @@ _active: Counter[str] = Counter()  # uid → lançamentos locais em curso neste 
 
 @dataclass
 class Admission:
-    """Resultado da conferência: ``wait`` com os motivos para esperar; ``warnings`` não impedem o início."""
+    """Resultado da conferência: ``wait`` com os motivos para esperar (``wait_codes``: ``SLOT``/``HEAT``, na mesma
+    ordem); ``warnings`` não impedem o início."""
     wait: list[str] = field(default_factory=list)
+    wait_codes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     info: list[str] = field(default_factory=list)
 
@@ -50,9 +56,13 @@ class Admission:
     def ok(self) -> bool:
         return not self.wait
 
+    def _wait(self, code: str, text: str) -> None:
+        self.wait_codes.append(code)
+        self.wait.append(text)
+
     def lines(self) -> list[str]:
-        return [*(f"Admissão: espera: {w}" for w in self.wait), *(f"Admissão: aviso: {w}" for w in self.warnings),
-                *(f"Admissão: {i}" for i in self.info)]
+        return [*(f"{PREFIX} espera: {w}" for w in self.wait), *(f"{PREFIX} aviso: {w}" for w in self.warnings),
+                *(f"{PREFIX} {i}" for i in self.info)]
 
 
 def requested_cores(config: dict, stages: tuple[str, ...] | list[str]) -> int:
@@ -100,11 +110,11 @@ def check(*, others_running: int, cores: int, cpu_count: int | None, load1: floa
     """Decide com números já lidos (puro, para testar com valores fictícios)."""
     adm = Admission()
     if others_running >= max_local:
-        adm.wait.append(f"já há {others_running} cálculo(s) local(is) rodando (máximo {max_local}, 'max_locais')")
+        adm._wait(SLOT, f"já há {others_running} cálculo(s) local(is) rodando (máximo {max_local}, 'max_locais')")
     if temp_C is None:
         adm.info.append("temperatura não conferida (sem sensor legível nesta máquina)")
     elif temp_C >= max_temp_C:
-        adm.wait.append(f"temperatura da máquina {temp_C:.0f} °C (limite {max_temp_C:.0f} °C, 'temperatura_max_C')")
+        adm._wait(HEAT, f"temperatura da máquina {temp_C:.0f} °C (limite {max_temp_C:.0f} °C, 'temperatura_max_C')")
     else:
         adm.info.append(f"temperatura {temp_C:.0f} °C (limite {max_temp_C:.0f} °C)")
     if cpu_count is None:
@@ -112,9 +122,9 @@ def check(*, others_running: int, cores: int, cpu_count: int | None, load1: floa
     elif cores > cpu_count:
         adm.warnings.append(f"{cores} núcleos pedidos, a máquina tem {cpu_count}: o cálculo disputa a CPU e fica mais "
                             "lento (ajuste 'Núcleos' nas etapas)")
-    elif load1 is not None and load1 + cores > cpu_count:
-        adm.warnings.append(f"carga atual {load1:.1f} + {cores} núcleo(s) pedidos passa dos {cpu_count} da máquina: "
-                            "outro programa está usando a CPU")
+    elif load1 is not None and load1 + cores > cpu_count:  # carga de fundo é normal: só no log, não vira aviso
+        adm.info.append(f"{cores} de {cpu_count} núcleo(s); carga média do último minuto "
+                        f"{f'{load1:.1f}'.replace('.', ',')}: o cálculo pode dividir a CPU com outros programas")
     else:
         adm.info.append(f"{cores} de {cpu_count} núcleo(s)")
     return adm
@@ -137,11 +147,12 @@ def admitted(uid: str, *, cores: int, max_local: int = DEFAULT_MAX_LOCAL, max_te
              temperature: Callable[[], float | None] | None = None,
              load: Callable[[], float | None] | None = None) -> Iterator[Admission]:
     """Espera a vez (cargas e temperatura) e registra o lançamento até o fim do bloco. A conferência das cargas e o
-    registro acontecem juntos, sob a mesma trava: dois lançamentos ao mesmo tempo não passam os dois."""
+    registro acontecem juntos, sob a mesma trava: dois lançamentos ao mesmo tempo não passam os dois. A espera pela
+    vaga não tem teto (começa quando o outro termina); a pela temperatura tem ``wait_max_s`` (padrão ``WAIT_MAX_S``)."""
     sleep, clock = sleep or time.sleep, clock or time.monotonic
     temperature, load = temperature or cpu_temperature_C, load or load_average
     wait_max_s = WAIT_MAX_S if wait_max_s is None else wait_max_s
-    start = clock()
+    hot_since: float | None = None
     announced: set[str] = set()
     while True:
         temp, load1 = temperature(), load()
@@ -151,14 +162,18 @@ def admitted(uid: str, *, cores: int, max_local: int = DEFAULT_MAX_LOCAL, max_te
             if adm.ok:
                 _active[uid] += 1
                 break
-        for reason in adm.wait:
-            key = reason.split(" ")[0]
-            if key not in announced:
-                announced.add(key)
-                log(f"Admissão: aguardando para começar: {reason}")
-        if clock() - start >= wait_max_s:
-            raise ServiceError(f"Cálculo local não iniciado depois de {wait_max_s / 60:.0f} min de espera: "
-                               + "; ".join(adm.wait) + ".")
+        for code, reason in zip(adm.wait_codes, adm.wait):
+            if code not in announced:
+                announced.add(code)
+                log(f"{PREFIX} aguardando para começar: {reason}")
+        if adm.wait_codes == [HEAT]:  # o teto conta só a espera pela temperatura com a vaga já livre
+            hot_since = clock() if hot_since is None else hot_since
+            if clock() - hot_since >= wait_max_s:
+                heat = adm.wait[adm.wait_codes.index(HEAT)]
+                raise ServiceError(f"Cálculo local não iniciado: a máquina não esfriou em {wait_max_s / 60:.0f} min "
+                                   f"({heat}). Reenvie quando ela esfriar ou suba 'temperatura_max_C'.")
+        else:
+            hot_since = None
         sleep(WAIT_STEP_S)
     for line in adm.lines():
         log(line)

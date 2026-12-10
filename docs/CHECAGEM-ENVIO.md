@@ -54,13 +54,17 @@ Na execução local (o `run.sh` na própria máquina), o PolyCalc confere três 
 resultado no log da tarefa (linhas "Admissão: …"):
 
 - **Cargas:** quantos cálculos locais deste PolyCalc já estão rodando. No limite (`max_locais`, padrão 1), o novo
-  espera a vez em vez de disputar a CPU.
+  espera a vez em vez de disputar a CPU. Essa espera não tem teto: o cálculo começa quando o outro termina (a
+  execução fica em "Preparando" e o log diz "Admissão: aguardando para começar: já há 1 cálculo…").
 - **Núcleos:** o maior "Núcleos" (`threads`/`nprocs`) das etapas ligadas contra os núcleos da máquina e a carga
-  média do último minuto. Passar do total só gera aviso na execução: o cálculo roda, mais devagar.
+  média do último minuto. Pedir mais núcleos que a máquina tem gera um aviso na execução (o cálculo roda, mais
+  devagar); esse aviso não muda o estado final, e um cálculo limpo termina "Concluído". A carga de fundo de outros
+  programas só aparece no log.
 - **Temperatura:** a maior leitura dos sensores térmicos do sistema (Linux). Acima de `temperatura_max_C` (padrão
   90 °C), espera esfriar. Sem sensor legível (macOS, Windows), o log diz "temperatura não conferida".
 
-A espera tem teto de 1 hora; passado o teto, o cálculo não começa e o motivo fica na execução. Os limites vão no
+A espera pela temperatura tem teto de 1 hora (contada com a vaga já livre); passado o teto, o cálculo não começa, e a
+execução diz o motivo e o que fazer (reenviar quando a máquina esfriar ou subir `temperatura_max_C`). Os limites vão no
 mesmo arquivo:
 
 ```json
