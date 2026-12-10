@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import __version__
+from ..parsers import method_warnings as MW
 from ..files import atomic_path, spreadsheet_frame, write_error_message, xlsx_without_formulas
 from ..config import Settings
 from ..db import CalculationRun, Dataset, MonomerUnit, Oligomer, Result
@@ -347,7 +348,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
                     "warnings": " | ".join(run.warnings or []),
                     "geometry_release_reason": release_reason(meta_run),
                     "geometry_provisional": meta_run.get("geometry_provisional"),
-                    "method_warnings": " | ".join(meta_run.get("method_warnings") or []) or None,
+                    "method_warnings": " | ".join(MW.effective_warnings(meta_run)) or None,
                     "geometry_characterization": (meta_run.get("geometry_characterization") or {}).get("label"),
                     "wavefunction": kinds.get(run.uid),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
