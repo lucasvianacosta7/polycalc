@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Portão de reprodutibilidade (job 0)** (pedido 0830, item 1): antes do primeiro lote num perfil de computador de
+  cálculo (ou com ORCA, módulos ou variáveis novos), o PolyCalc envia um cálculo de referência e compara energia,
+  geometria (RMSD) e frequências com o resultado conhecido, com tolerâncias configuráveis. O lote depende do job 0 no
+  escalonador (`afterok`; sem fila, o `run.sh` espera o job 0) e só começa se ele passar; reprovado, o lote sai da
+  fila e o cálculo termina com o motivo. A referência fica fora do git (`polycalc portao referencia`); o relatório diz
+  o que o portão cobre e o que não cobre (por exemplo, TD-DFT). Veja `docs/REPRODUTIBILIDADE.md`.
 - **Extrapolação "não determinada"** (pedido 0320, item 11): no `estagio7_extrapolacao.csv`, a forma que satura com
   n₀ no limite da grade de busca não relata E∞ e diz o motivo (`saturating_note`). Erro do ajuste (erro-padrão
   de E∞ pela pseudo-inversa: `linear_inf_fit_error`, `saturating_inf_fit_error`), rotulado como tal e vazio quando a

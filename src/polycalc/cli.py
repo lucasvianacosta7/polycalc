@@ -6,6 +6,7 @@
     polycalc timing scan PASTA   # lê os tempos de parede das saídas de uma pasta (base da estimativa)
     polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
     polycalc limpar-retornos [--apagar]   # pastas de retorno (.zip extraídos) que nenhum cálculo usa e quanto liberam
+    polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
 
@@ -70,6 +71,22 @@ def main(argv: list[str] | None = None) -> int:
     presets_sub.add_parser("status", help="mostra qual pacote de padrões está ativo")
     p_install = presets_sub.add_parser("install", help="valida e instala o pacote de padrões do laboratório")
     p_install.add_argument("file", help="presets.json levado ao PC (pen drive ou scp)")
+
+    portao = sub.add_parser("portao", help="portão de reprodutibilidade: job 0 antes do primeiro lote num perfil")
+    portao_sub = portao.add_subparsers(dest="portao_command", required=True)
+    pt_status = portao_sub.add_parser("status", help="referência instalada, o que ela cobre e perfis já aprovados")
+    pt_ref = portao_sub.add_parser("referencia", help="instala a referência a partir de uma entrada e saída do ORCA")
+    pt_ref.add_argument("--entrada", required=True, help="entrada do ORCA (.inp, coordenadas dentro do arquivo)")
+    pt_ref.add_argument("--saida", required=True, help="saída do ORCA já conferida do mesmo cálculo")
+    pt_ref.add_argument("--tol-energia", type=float, default=None, help="tolerância de energia (Eh; padrão 1e-5)")
+    pt_ref.add_argument("--tol-rmsd", type=float, default=None, help="tolerância de RMSD (Å; padrão 0,01)")
+    pt_ref.add_argument("--tol-freq", type=float, default=None, help="tolerância de frequência (cm⁻¹; padrão 2)")
+    pt_ref.add_argument("--descricao", default=None, help="texto curto que identifica a referência")
+    pt_ref.add_argument("--substituir", action="store_true", help="troca a referência já instalada")
+    pt_forget = portao_sub.add_parser("esquecer", help="tira perfis do registro: o próximo lote roda o job 0 de novo")
+    pt_forget.add_argument("--perfil", default=None, help="só este perfil (sem isto: todos)")
+    for p in (pt_status, pt_ref, pt_forget):
+        p.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
 
     val = sub.add_parser("validar-smiles", help="estágio 0: confere o CSV de SMILES antes de qualquer cálculo")
     val.add_argument("csv", help="CSV com mol_name, smiles_F* e (opcional) smiles_T*")
@@ -379,6 +396,9 @@ def main(argv: list[str] | None = None) -> int:
         print(st["message"])
         return 0 if st["active"] or args.presets_command == "status" else 1
 
+    if args.command == "portao":
+        return _portao(args)
+
     if args.command == "serve":
         import uvicorn
 
@@ -393,6 +413,50 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     return 1
 
+def _portao(args) -> int:
+    """``polycalc portao``: referência do job 0 e registro dos perfis aprovados (pedido 0830, item 1)."""
+    from pathlib import Path
+
+    from .config import load_settings
+    from .pipeline import repro_gate
+    from .services.errors import ServiceError
+
+    home = load_settings(Path(args.home) if args.home else None).home
+    try:
+        if args.portao_command == "referencia":
+            tol = {k: v for k, v in (("energia_Eh", args.tol_energia), ("rmsd_A", args.tol_rmsd),
+                                      ("frequencia_cm1", args.tol_freq)) if v is not None}
+            repro_gate.make_reference(home, Path(args.entrada), Path(args.saida), tol, replace=args.substituir,
+                                      description=args.descricao)
+            print("Referência instalada. O próximo lote em cada perfil roda o job 0 antes.")
+        elif args.portao_command == "esquecer":
+            n = repro_gate.forget(home, args.perfil)
+            print(f"{n} aprovação(ões) removida(s): o próximo lote nesse(s) perfil(is) roda o job 0 de novo.")
+            return 0
+        ref = repro_gate.load_reference(home)
+    except ServiceError as exc:
+        print(f"Recusado: {exc}", file=sys.stderr)
+        return 1
+    if ref is None:
+        print("Portão de reprodutibilidade desligado: nenhuma referência instalada "
+              "(crie com 'polycalc portao referencia').")
+        return 0
+    tol = ref.tolerances
+    covers, leaves = repro_gate.coverage(ref.expected)
+    print(f"Referência: {ref.input_name} (ORCA {ref.expected.get('versao_referencia') or 'versão não informada'})"
+          + (f" — {ref.expected['descricao']}" if ref.expected.get("descricao") else ""))
+    print(f"Tolerâncias: energia {tol['energia_Eh']:g} Eh; RMSD {tol['rmsd_A']:g} Å; "
+          f"frequências {tol['frequencia_cm1']:g} cm⁻¹")
+    print("Cobre: " + "; ".join(covers) + ".")
+    print("Não cobre: " + "; ".join(leaves) + ".")
+    entries = [e for e in repro_gate.load_registry(home) if e.get("referencia") == ref.sha256]
+    if not entries:
+        print("Nenhum perfil aprovado ainda para esta referência.")
+    for e in entries:
+        print(f"Aprovado: {e.get('perfil')} (ORCA {e.get('versao_programa') or '?'}, {e.get('quando')})")
+    return 0
+
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(main())
+

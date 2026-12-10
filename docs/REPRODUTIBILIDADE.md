@@ -89,3 +89,40 @@ polycalc estudo geometrias estender ME1 Polimero --de-n 3 --xyz N3_opt.xyz --die
 
 Códigos de saída: os de [`CLI.md`](CLI.md), mais o **4**, que indica uma geometria de partida diferente da salva
 (`pacote --regerar-geometrias` ou `geometrias conferir`).
+
+## Portão de reprodutibilidade (job 0) antes do primeiro lote num perfil
+
+Antes do primeiro lote num computador de cálculo, ou depois de mudar o ORCA, os módulos ou as variáveis do perfil, o
+PolyCalc roda um cálculo de referência pequeno (o **job 0**) e compara o resultado com o conhecido. O lote só começa
+se ele passar:
+
+- **Slurm:** o lote vai com `--dependency=afterok:<job 0> --kill-on-invalid-dep=yes` e sai da fila se o job 0 falhar.
+- **PBS/Torque:** o lote vai com `-W depend=afterok:<job 0>`; o escalonador apaga o lote se o job 0 falhar.
+- **Sem fila:** o `run.sh` só começa depois de `job0/gate_then_run.sh` ver o job 0 passar.
+
+A referência é do laboratório e fica **fora do git**, na pasta de dados do PolyCalc (`$POLYCALC_HOME`). Ela é criada
+a partir de um cálculo já conferido (entrada e saída do ORCA):
+
+```bash
+polycalc portao referencia --entrada ref.inp --saida ref.out [--tol-energia 1e-5] [--tol-rmsd 0.01] [--tol-freq 2]
+polycalc portao status            # referência, tolerâncias, o que cobre e o que não cobre, perfis aprovados
+polycalc portao esquecer [--perfil NOME]   # o próximo lote nesse perfil roda o job 0 de novo
+```
+
+- A entrada precisa trazer as coordenadas e a base dentro do `.inp` (sem `xyzfile`, `%moinp` ou `GTOName`): ela vai
+  sozinha para a pasta `job0/` do pacote.
+- Sem referência instalada, o portão fica desligado e o envio não muda.
+- **O que é comparado:** energia final (|ΔE| em Eh), geometria final (RMSD em Å depois do melhor alinhamento, com os
+  mesmos átomos na mesma ordem) e frequências harmônicas não nulas (maior |Δν| em cm⁻¹, mesma quantidade de modos).
+  Item que a saída de referência não traz não é conferido e aparece em "não cobre".
+- **O que não cobre:** estados excitados (TD-DFT, sTDA), xtb, CREST e DFTB+, outros funcionais, bases, solventes e
+  tamanhos de molécula, diferenças entre nós da mesma fila e um ORCA trocado no mesmo caminho sem mudar o perfil (use
+  `polycalc portao esquecer`).
+- **Resultado:** `job0/portao.json` e `job0/portao.txt` no computador de cálculo. Na consulta do andamento, o PolyCalc
+  lê o veredito: passou, registra o perfil em `portao_reprodutibilidade.json` (só o nome do perfil e um hash do que
+  define o programa; sem endereço nem usuário) e os lotes seguintes nesse perfil não rodam o job 0; não passou (ou o
+  job 0 saiu da fila sem veredito), tira o lote da fila e encerra o cálculo com o motivo.
+- A comparação (`job0/comparar.py`) usa só a biblioteca padrão do `python3` do computador de cálculo. Sem `python3`,
+  o job 0 grava um veredito "não passou" com o motivo.
+- O job 0 usa o mesmo cabeçalho de fila do lote (fila, conta, núcleos e tempo máximo do perfil).
+
