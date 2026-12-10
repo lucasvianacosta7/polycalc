@@ -713,6 +713,9 @@ def test_aviso_real_cortado_em_200_caracteres_mantem_o_selo(tmp_path):
 def test_rotina_gravada_por_versao_antiga_vai_para_informativo():
     routine = "WARNING: synthetic note — this can be ignored"
     assert MW.reclassify([routine], ["! FunctionalX"]) == ([], [routine])
+    # Aviso curto sem verbo de mudança e sem frase de rotina não se prova inofensivo: fica como efetivo.
+    plain = "WARNING: synthetic note about option Q"
+    assert MW.reclassify([plain], ["! FunctionalX"]) == ([plain], [])
     # A mesma frase num texto cortado em 200 não prova nada: fica como efetiva.
     cut = ("WARNING: synthetic note — this can be ignored " + "x" * 200)[:200]
     assert MW.reclassify([cut], ["! FunctionalX"]) == ([cut], [])
@@ -754,6 +757,8 @@ def test_eco_sem_geometria_mantem_cabecalho_e_fechamento():
 
     lines = ["! FunctionalX", "* xyz 0 1", "C 0 0 0", "H 1 0 0", "*", "%method", "ScalHFX 0.25", "end",
              "* xyzfile 0 1 geom.xyz", "%scf MaxIter 50 end"]
+    assert without_geometry(["! FunctionalX", "* int 0 1", "C 0 0 0 0 0 0", "*", "%method", "end"]) == [
+        "! FunctionalX", "* int 0 1", "*", "%method", "end"]
     assert without_geometry(lines) == ["! FunctionalX", "* xyz 0 1", "*", "%method", "ScalHFX 0.25", "end",
                                        "* xyzfile 0 1 geom.xyz", "%scf MaxIter 50 end"]
 
@@ -771,6 +776,11 @@ def test_espacos_longos_e_seta_solta_nao_travam_a_leitura():
     t0 = time.perf_counter()
     assert MW.extract_classified(hostile, ["! FunctionalX"]) == ([], [])
     assert time.perf_counter() - t0 < 2.0
+
+    # Com a seta "=>" presente o ARROW roda de fato: espaço longo antes dela não pode voltar atrás em tempo quadrático.
+    t0 = time.perf_counter()
+    assert MW.classify_warning("x" + " " * 40_000 + "y ===> : z", {"dfx"}) == "ignore"
+    assert time.perf_counter() - t0 < 1.0
 
     # A seta do ORCA continua virando " — " com o espaço normalizado.
     assert MW.extract("WARNING: method Y   ===>   :   option Q switched off\n") == [
