@@ -191,8 +191,9 @@ partida. Para xTB, DFT e DFTB+, o PolyCalc compara as duas quando ambas têm ene
 assinatura do protocolo, tirando o padrão; cálculos que falharam ou foram substituídos ficam de fora):
 
 - no detalhe do cálculo, a tabela "Mesmo oligômero no mesmo nível" mostra as estruturas lado a lado, com a energia
-  relativa à mais baixa (kcal/mol), o gap e o Δgap contra a mais baixa (eV);
-- na lista, a estrutura que não é a de energia mais baixa ganha o selo cinza "há estrutura mais baixa" (informação,
+  relativa à mais baixa (kcal/mol; energia total do cálculo, sem correção térmica, então não é ΔG), o gap e o Δgap
+  contra a mais baixa (eV); "—" é valor que aquele cálculo não tem;
+- na lista, a estrutura que não é a de energia mais baixa ganha o selo cinza "há estrutura de menor energia" (informação,
   não alerta), com a diferença na dica;
 - na API, `same_level` em cada cálculo (`pattern`, `lowest` e `rows`).
 

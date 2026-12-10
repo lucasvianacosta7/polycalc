@@ -1109,7 +1109,7 @@ export function sameLevelBadge(r) {
   const me = s.rows.find((x) => x.uid === r.uid);
   return h("span", { class: "badge", style: { marginLeft: "4px" },
     title: `Mesmo oligômero, mesmo nível: a estrutura ${low.pattern} tem energia ${comma(me?.energy_rel_kcal_mol, 2)} `
-      + `kcal/mol mais baixa que esta (${s.pattern}). Veja as duas lado a lado no detalhe.` }, "há estrutura mais baixa");
+      + `kcal/mol mais baixa que esta (${s.pattern}). Veja as duas lado a lado no detalhe.` }, "há estrutura de menor energia");
 }
 export function sameLevelTable(r) {
   const s = r.same_level;
@@ -1118,7 +1118,8 @@ export function sameLevelTable(r) {
   return h("div", { style: { marginTop: "14px" } },
     h("h3", {}, "Mesmo oligômero no mesmo nível"),
     h("p", { class: "small muted" }, "Mesmo método e mesmas opções; muda só o padrão conformacional da partida. "
-      + "Diferenças contra a estrutura de energia mais baixa."),
+      + "Energia total do cálculo, sem correção térmica. Diferenças contra a estrutura de energia mais baixa; "
+      + "— : sem valor para aquele cálculo."),
     table([
       { label: "Padrão", render: (x) => `${x.pattern}${x.uid === r.uid ? " (este cálculo)" : ""}` },
       { label: "Energia relativa (kcal/mol)", class: "num",

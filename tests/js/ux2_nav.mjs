@@ -717,8 +717,8 @@ await route(); await settle(); await settle();
 // Censor (#96 r1, item 4): o selo está ligado à lista e ao detalhe, e o detalhe tem a linha "Geometria"
 const geometryWiring = {
   listBadge: find(appEl, (e) => e.tagName === "span" && e.textContent === "não é mínimo").length,
-  // Pedido 0320, 4b e 5b: o selo "há estrutura mais baixa" também está ligado à lista
-  sameLevelListBadge: find(appEl, (e) => e.tagName === "span" && e.textContent === "há estrutura mais baixa").length,
+  // Pedido 0320, 4b e 5b: o selo "há estrutura de menor energia" também está ligado à lista
+  sameLevelListBadge: find(appEl, (e) => e.tagName === "span" && e.textContent === "há estrutura de menor energia").length,
 };
 find(appEl, (e) => e.tagName === "a" && e.textContent === "RUN-GEO1")[0]
   ?.dispatchEvent({ type: "click", preventDefault() {} });

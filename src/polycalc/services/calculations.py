@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 from collections import Counter
@@ -630,9 +631,15 @@ def _pattern_of(run: CalculationRun) -> tuple[str, str] | None:
 
 def _ok_value(run: CalculationRun, key: str) -> float | None:
     for r in run.results:
-        if r.key == key and r.status == "ok" and isinstance(r.value, (int, float)) and abs(r.value) < float("inf"):
+        if r.key == key and r.status == "ok" and isinstance(r.value, (int, float)) and not isinstance(r.value, bool) \
+                and math.isfinite(r.value):
             return float(r.value)
     return None
+
+
+def _finite(value: float | None) -> float | None:
+    # Diferença de dois valores finitos pode estourar (±1e308 num arquivo forjado): inf não passa no JSON da resposta
+    return value if value is not None and math.isfinite(value) else None
 
 
 def same_level(runs: list[CalculationRun]) -> dict[str, dict]:
@@ -658,8 +665,8 @@ def same_level(runs: list[CalculationRun]) -> dict[str, dict]:
             continue
         members.sort(key=lambda m: m[2])
         e0, g0 = members[0][2], members[0][3]
-        rows = [{"uid": run.uid, "pattern": pattern, "energy_rel_kcal_mol": (energy - e0) * EH_TO_KCAL_MOL,
-                 "gap_eV": gap, "delta_gap_eV": None if gap is None or g0 is None else gap - g0}
+        rows = [{"uid": run.uid, "pattern": pattern, "energy_rel_kcal_mol": _finite((energy - e0) * EH_TO_KCAL_MOL),
+                 "gap_eV": gap, "delta_gap_eV": None if gap is None or g0 is None else _finite(gap - g0)}
                 for run, pattern, energy, gap in members]
         for i, (run, pattern, _, _) in enumerate(members):
             out[run.uid] = {"pattern": pattern, "lowest": i == 0, "rows": rows}

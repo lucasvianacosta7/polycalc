@@ -74,6 +74,19 @@ def test_dft_e_dftb_usam_a_energia_de_cada_programa():
     assert dftb["A"]["lowest"]
 
 
+def test_diferenca_que_estoura_vira_none_e_a_resposta_continua_json():
+    """Custos #97 C1: energias finitas mas absurdas (arquivo forjado) estouravam na subtração, inf derrubava o JSON."""
+    import json
+
+    level = C.same_level([_run("A", "anti", 1e308, 1e308), _run("S", "syn", -1e308, -1e308),
+                          _run("B", "anti", -10.0, True, oligomer=2), _run("T", "syn", -9.0, oligomer=2)])
+    rows = level["A"]["rows"]
+    assert rows[1]["energy_rel_kcal_mol"] is None and rows[1]["delta_gap_eV"] is None
+    json.dumps(level, allow_nan=False)   # como a resposta da API (Starlette: allow_nan=False)
+    # booleano não é número de energia nem de gap
+    assert level["B"]["lowest"] and level["B"]["rows"][0]["gap_eV"] is None
+
+
 @pytest.fixture()
 def lab(tmp_path: Path):
     from polycalc.config import load_settings

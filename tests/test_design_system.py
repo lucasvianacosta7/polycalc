@@ -694,7 +694,7 @@ def test_estruturas_do_mesmo_nivel_selo_e_tabela(ux2_nav):
     """Pedido 0320, 4b e 5b: selo cinza só na estrutura que não é a mais baixa; no detalhe, as duas lado a lado."""
     s = ux2_nav["sameLevel"]
     assert s["none"] is None and s["lowest"] is None and s["tableNone"] is None
-    assert s["text"] == "há estrutura mais baixa" and s["cls"] == "badge"   # informação, não alerta
+    assert s["text"] == "há estrutura de menor energia" and s["cls"] == "badge"   # informação, não alerta
     assert s["title"] == ("Mesmo oligômero, mesmo nível: a estrutura syn tem energia 1,25 kcal/mol mais baixa que esta "
                           "(anti). Veja as duas lado a lado no detalhe.")
     assert s["cells"] == [["syn (este cálculo)", "0 (mais baixa)", "3,900", "—"], ["anti", "+1,25", "—", "—"]]

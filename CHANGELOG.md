@@ -8,7 +8,7 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ### Adicionado
 - **Mesmo oligômero no mesmo nível** (pedido 0320, itens 4b e 5b): num pacote com anti e syn, os cálculos de xTB,
   DFT e DFTB+ das duas estruturas saem lado a lado no detalhe (energia relativa em kcal/mol, gap e Δgap contra a de
-  energia mais baixa); na lista, a que não é a mais baixa ganha o selo "há estrutura mais baixa". Na API, `same_level`.
+  energia mais baixa); na lista, a que não é a mais baixa ganha o selo "há estrutura de menor energia". Na API, `same_level`.
 - **Rótulo da geometria** (pedido 0320, itens 4 a 6): cada cálculo de xTB, DFTB+, DFT, sTDA e TD-DFT diz se a
   geometria em que foi feito é mínimo (frequências sem imaginária além da tolerância), não é mínimo, ponto
   estacionário não caracterizado (otimizada sem frequências) ou não caracterizada, vindo da etapa que a otimizou.
