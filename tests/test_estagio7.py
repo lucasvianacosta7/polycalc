@@ -76,6 +76,15 @@ def test_satura_com_3_pontos_relata_e_infinito_sem_erro():
     assert e["saturating_inf_fit_error"] is None
 
 
+def test_entrada_degenerada_nao_lanca_excecao():
+    """n muito negativo estoura o exp na grade; sai "não determinado", sem exceção nem aviso do numpy."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        e = E7.extrapolate([-200, 1, 2, 3], [1.0, 2.0, 3.0, 4.0])
+    assert e["saturating_inf"] is None and e["saturating_note"].startswith("não determinado")
+
+
 def test_matriz_mal_condicionada_nao_da_erro_padrao():
     """Colunas quase iguais: o erro-padrão sairia minúsculo e sem sentido; sai None."""
     basis = np.column_stack([np.ones(4), 1.0 + np.array([0.0, 1e-12, 2e-12, 3e-12])])

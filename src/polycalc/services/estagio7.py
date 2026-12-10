@@ -209,11 +209,16 @@ def extrapolate(ns: list[int], ys: list[float], n_min_linear: int = 5) -> dict:
         best: tuple[float, float, int, list[float] | None] | None = None
         with np.errstate(over="ignore", invalid="ignore"):                       # entrada degenerada: sai None, sem aviso
             for k, n0 in enumerate(N0_GRID):
-                coef, res, se = _lstsq(np.column_stack([np.ones_like(n), np.exp(-(n - 1) / n0)]), y, extra_dof=1)
+                basis = np.column_stack([np.ones_like(n), np.exp(-(n - 1) / n0)])
+                if not np.all(np.isfinite(basis)):                               # n fora da faixa: exp estoura
+                    continue
+                coef, res, se = _lstsq(basis, y, extra_dof=1)
                 rmse = float(np.sqrt(np.mean(res ** 2)))
-                if best is None or rmse < best[0]:
+                if math.isfinite(rmse) and (best is None or rmse < best[0]):
                     best = (rmse, float(coef[0]), k, se)
-        assert best is not None
+        if best is None:
+            out["saturating_note"] = "não determinado: valores fora da faixa do ajuste"
+            return out
         rmse, inf, k, se = best
         out.update(saturating_n0=float(N0_GRID[k]), saturating_rmse=rmse)
         if k == 0:
