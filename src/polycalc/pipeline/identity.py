@@ -7,7 +7,7 @@ pacote (``manifest.json``, campo ``formula`` de cada oligômero) e a que confere
 - ``audit_folder``: o mesmo portão sobre uma pasta de resultados antigos, **só lendo**. Um relatório por arquivo:
   fórmula esperada × obtida, ok, falha ou não conferida (com o motivo). Nada é gravado, movido ou apagado.
 
-Arquivos com atalho (symlink), maiores que o teto ou fora da pasta não são lidos: viram "não conferida".
+Atalho (symlink), arquivo fora da pasta ou maior que o teto não é lido: viram "não conferida".
 """
 
 from __future__ import annotations
@@ -158,7 +158,10 @@ def audit_folder(folder: str | Path, *, unit: str | None = None, terminals: str 
     n × unidade + terminais, com o n do manifesto ou do nome da pasta (``…_N4…``). Devolve ``rows`` (um por arquivo)
     e a contagem por resultado."""
     root = Path(folder).expanduser()
-    if root.is_symlink() or not root.is_dir():
+    if root.is_symlink():
+        raise IdentityError(f"A pasta é um atalho (symlink): {root}. Aponte para a pasta de verdade; a auditoria não "
+                            "segue atalhos.")
+    if not root.is_dir():
         raise IdentityError(f"Pasta não encontrada: {root}")
     root = root.resolve()
     if unit is not None:
@@ -210,7 +213,7 @@ def write_report(result: dict[str, Any], path: str | Path) -> Path:
     if out.is_symlink():
         raise IdentityError(f"O relatório não pode ser um atalho (symlink): {out}")
     if is_within(result["pasta"], out):
-        raise IdentityError(f"Grave o relatório fora da pasta auditada ({result['pasta']}): ela fica só lida.")
+        raise IdentityError(f"Grave o relatório fora da pasta auditada ({result['pasta']}): a auditoria só lê essa pasta.")
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=list(REPORT_COLUMNS), lineterminator="\n")
     write_spreadsheet_header(writer)

@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
-    e7.add_argument("--saida", required=True, help="pasta onde ficam as três tabelas CSV")
+    e7.add_argument("--saida", required=True, help="pasta onde ficam as quatro tabelas CSV")
     e7.add_argument("--fwhm", type=float, default=0.40, help="largura das gaussianas em eV (padrão 0,40)")
     e7.add_argument("--fonte", action="append", default=[], metavar="NOME=arquivo.csv",
                     help="espectro de uma fonte (λ em nm, irradiância espectral); repita para LED 2700 K, AM1.5G etc.")
@@ -223,10 +223,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             result = ID.audit_folder(args.pasta, unit=args.unidade, terminals=args.terminais)
-            saved = ID.write_report(result, args.saida) if args.saida else None
         except (ID.IdentityError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
+        if not result["rows"]:
+            print("Nenhum resultado para conferir nesta pasta. Aponte para um pacote do PolyCalc (com pastas como "
+                  "01_xtb) ou para a pasta que reúne vários.", file=sys.stderr)
+            return 2
+        if args.unidade and not args.terminais:
+            print("Atenção: sem --terminais, a fórmula esperada é só n × unidade (os terminais não entram).")
         for row in result["rows"]:
             if row["resultado"] != ID.OK:
                 detail = (f"esperada {row['formula_esperada']}, obtida {row['formula_obtida']}"
@@ -234,8 +239,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {row['resultado'].upper():14} {row['pasta']} · {row['arquivo']}: {detail}")
         print(f"{len(result['rows'])} arquivo(s): {result['ok']} ok, {result['falha']} com falha, "
               f"{result['nao_conferida']} não conferido(s). Nada foi alterado na pasta.")
-        if saved:
-            print(f"Relatório: {saved}")
+        if args.saida:
+            try:
+                print(f"Relatório: {ID.write_report(result, args.saida)}")
+            except ID.IdentityError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except OSError:
+                print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
+                      file=sys.stderr)
+                return 2
         return 1 if result["falha"] else 0
 
     if args.command == "check":

@@ -13,7 +13,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   `falha` ou `não conferida`. Falhas viram aviso na exportação e um resumo na aba `sobre`. As colunas do CSV do
   dataset não mudam. O estágio 7 grava também `estagio7_proveniencia.csv` (um cálculo por linha). Novo comando `polycalc auditar-identidade PASTA [--unidade U --terminais T] [--saida rel.csv]`
   confere pastas antigas só lendo (código 1 quando há falha). A importação passa a ler a geometria de cada etapa pelo
-  mesmo código (arquivo com atalho ou grande demais não é lido; do `dft.out` só o começo).
+  mesmo código: uma pasta importada com geometria por atalho (symlink) ou XYZ acima de 20 MB passa a ter a identidade
+  "não conferida" em vez de lida, e do `dft.out` só se lê o começo (onde fica o eco da entrada).
 - **S₁ e bandas empatadas no estágio 7** (pedido 0830, item 2): `estagio7_espectros.csv` traz o S₁ (energia,
   comprimento de onda e força), o máximo global, a lista dos máximos locais e a bandeira `tied_bands` quando a segunda
   maior altura chega a `--limiar-empate` × a maior (padrão 0,90); a CLI avisa quantos espectros têm a bandeira.

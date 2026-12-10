@@ -131,6 +131,52 @@ def test_atalho_nao_e_lido_e_vira_nao_conferida(tmp_path: Path):
     assert row["resultado"] == ID.UNCHECKED and "atalho" in row["motivo"]
 
 
+def test_pasta_de_etapa_que_e_atalho_para_fora_nao_e_lida(tmp_path: Path):
+    root = _package(tmp_path / "pacote")
+    outside = tmp_path / "fora_dftb"
+    _xyz(outside / "geo_end.xyz", _thiophene(2))
+    stage = root / "A_N2" / STAGE_DIRS["dftb"]
+    for f in stage.iterdir():
+        f.unlink()
+    stage.rmdir()
+    try:
+        stage.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("sem permissão para criar atalho neste sistema")
+    rows = ID.audit_folder(root)["rows"]
+    assert not any(r["pasta"] == "A_N2" and r["etapa"] == "dftb" for r in rows)
+    counts, used, why = ID.stage_elements("dftb", stage, root.resolve())  # mesmo chamada direto, não sai da pasta
+    assert counts is None and used is None and "fora da pasta" in why
+
+
+def test_etapa_dft_vale_o_eco_do_orca_antes_do_geom_xyz(tmp_path: Path):
+    root = _package(tmp_path / "pacote")
+    dft = root / "A_N2" / STAGE_DIRS["dft"]
+    atoms = "\n".join(f"|  {i + 3}> {s} 0.0 0.0 {i:.1f}" for i, s in enumerate(_thiophene(2)))
+    dft.mkdir(parents=True)
+    (dft / "dft.out").write_text(f"|  1> ! B3LYP\n|  2> * xyz 0 1\n{atoms}\n|  99> *\n")
+    _xyz(dft / "geom.xyz", _thiophene(2, missing_h=2))  # diverge do eco: o eco é o que o ORCA calculou
+    row = next(r for r in ID.audit_folder(root)["rows"] if r["pasta"] == "A_N2" and r["etapa"] == "dft")
+    assert row["resultado"] == ID.OK and row["arquivo"].endswith("dft.out")
+
+
+def test_teto_de_moleculas_por_pacote(tmp_path: Path, monkeypatch):
+    root = _package(tmp_path / "pacote")
+    monkeypatch.setattr(ID, "MAX_MOLECULES", 1)
+    assert {r["pasta"] for r in ID.audit_folder(root)["rows"]} == {"A_N2"}
+
+
+def test_pasta_raiz_que_e_atalho_diz_que_e_atalho(tmp_path: Path):
+    root = _package(tmp_path / "pacote")
+    link = tmp_path / "atalho"
+    try:
+        link.symlink_to(root, target_is_directory=True)
+    except OSError:
+        pytest.skip("sem permissão para criar atalho neste sistema")
+    with pytest.raises(ID.IdentityError, match="atalho"):
+        ID.audit_folder(link)
+
+
 def test_arquivo_grande_demais_nao_e_lido(tmp_path: Path, monkeypatch):
     root = _package(tmp_path / "pacote")
     monkeypatch.setattr(ID, "MAX_XYZ_BYTES", 10)
@@ -145,6 +191,16 @@ def test_relatorio_nao_pode_ficar_dentro_da_pasta_auditada(tmp_path: Path):
     out = ID.write_report(result, tmp_path / "rel.csv")
     rows = list(csv.DictReader(out.open(encoding="utf-8")))
     assert tuple(rows[0]) == ID.REPORT_COLUMNS and len(rows) == 3
+    victim = tmp_path / "outro.txt"
+    victim.write_text("não mexer")
+    link = tmp_path / "rel_atalho.csv"
+    try:
+        link.symlink_to(victim)
+    except OSError:
+        pytest.skip("sem permissão para criar atalho neste sistema")
+    with pytest.raises(ID.IdentityError, match="atalho"):
+        ID.write_report(result, link)
+    assert victim.read_text() == "não mexer"
 
 
 def test_cli_sai_com_1_quando_ha_falha_e_grava_o_relatorio_fora(tmp_path: Path, capsys):
@@ -161,6 +217,24 @@ def test_cli_sai_com_1_quando_ha_falha_e_grava_o_relatorio_fora(tmp_path: Path, 
     assert main(["auditar-identidade", str(root)]) == 0
 
 
+def test_cli_explica_pasta_vazia_terminais_ausentes_e_saida_que_e_pasta(tmp_path: Path, capsys):
+    empty = tmp_path / "vazia"
+    empty.mkdir()
+    assert main(["auditar-identidade", str(empty)]) == 2
+    assert "Nenhum resultado para conferir nesta pasta" in capsys.readouterr().err
+
+    root = _package(tmp_path / "pacote", manifest=False)
+    assert main(["auditar-identidade", str(root), "--unidade", "C4H2S"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("Atenção: sem --terminais") and "esperada C8H4S2" in out
+
+    assert main(["auditar-identidade", str(root), "--unidade", "C4H2S", "--terminais", "H2",
+                 "--saida", str(empty)]) == 2
+    got = capsys.readouterr()
+    assert "esperada C8H6S2, obtida C8H4S2" in got.out  # o resultado sai mesmo sem relatório
+    assert f"Não consegui gravar o relatório em {empty}" in got.err and "Errno" not in got.err
+
+
 # --------------------------------------------------------------------------- proveniência
 
 
@@ -169,6 +243,15 @@ def test_nivel_de_convergencia_pelos_parametros_ou_pelas_palavras_do_orca():
     meta = {"keywords": ["! B3LYP def2-SVP TightSCF VeryTightOpt DefGrid3", "! TightSCF"]}
     assert PROV.convergence_level({}, meta) == "TightSCF VeryTightOpt DefGrid3"
     assert PROV.convergence_level(None, {"keywords": ["! B3LYP"]}) == PROV.NOT_RECORDED
+    assert PROV.convergence_level({}, {"keywords": ["! B3LYP ExtremeSCF"]}) == "ExtremeSCF"
+    assert PROV.convergence_level({}, {"keywords": ["! NormalSCF Grid5 FinalGrid6"]}) == "NormalSCF Grid5 FinalGrid6"
+    assert PROV.convergence_level({}, {"keywords": ["! B3LYP Grid OptTS SCF"]}) == PROV.NOT_RECORDED
+
+
+def test_verificacao_nao_feita_e_nao_conferida_e_nao_falha():
+    assert PROV.identity({"structure_check": {"checked": False, "match": False}})["identity"] == "não conferida"
+    assert PROV.identity({"structure_check": {"checked": True, "match": False}})["identity"] == "falha"
+    assert PROV.identity({})["identity"] == "não conferida"
 
 
 def test_campos_de_proveniencia_de_um_calculo():

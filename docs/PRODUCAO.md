@@ -372,9 +372,10 @@ polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
 - A fórmula esperada vem do `manifest.json` de cada pacote. Sem manifesto, informe `--unidade` e `--terminais`
   (soma dos dois terminais); o n vem do manifesto ou do nome da pasta (`…_N4…`).
 - Uma linha por arquivo: pasta, etapa, arquivo, n, fórmula esperada, fórmula obtida, resultado e, quando não deu para
-  conferir, o motivo. Arquivo com atalho (symlink), fora da pasta ou grande demais não é lido e fica "não conferida".
+  conferir, o motivo. Atalho (symlink), arquivo fora da pasta ou grande demais não é lido e fica "não conferida".
 - Nada é gravado, movido ou apagado na pasta auditada; o relatório (`--saida`) tem de ficar fora dela.
-- Código de saída: 0 sem falha, 1 com alguma falha, 2 para erro de uso.
+- Sem `--terminais`, a fórmula esperada é só n × unidade (o comando avisa).
+- Código de saída: 0 sem falha, 1 com alguma falha, 2 para erro de uso ou pasta sem nada para conferir.
 
 ## Estágio 7: `polycalc estagio7`
 
@@ -382,7 +383,7 @@ polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
 polycalc estagio7 PRJ-XXXX --saida resultados/ --fonte LED2700K=led_2700k.csv --fonte AM15G=am15g.csv
 ```
 
-Gera três tabelas:
+Gera quatro tabelas:
 
 - **`estagio7_espectros.csv`**: espectro alargado em energia (gaussianas, FWHM padrão de 0,40 eV, uma largura só
   para tudo). Traz a banda de menor energia (máximo, início a 10% no lado vermelho, largura), a área entre 380 e

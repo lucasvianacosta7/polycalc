@@ -6,7 +6,7 @@ Todo resultado exportado leva junto, por cálculo:
 - o programa e a versão dele (``program``, ``program_version``);
 - o nível de convergência usado (``convergence``): os parâmetros de convergência da etapa (``opt_level``, ``acc``,
   ``scf``, ``grid``, ``scc_tolerance``) ou, num cálculo importado de fora, as palavras-chave do ORCA
-  (``TightSCF``, ``VeryTightOpt``, ``DefGrid3``…). Sem nada disso: "não registrado";
+  (``TightSCF``, ``ExtremeSCF``, ``VeryTightOpt``, ``DefGrid3``, ``Grid5``…). Sem nada disso: "não registrado";
 - a identidade da estrutura (``formula_expected``, ``formula_observed``, ``identity``): a fórmula esperada
   (n × unidade + terminais) conferida contra a do arquivo de saída na importação; ``identity`` = ok, falha ou
   não conferida.
@@ -23,7 +23,9 @@ from .. import __version__
 
 NOT_RECORDED = "não registrado"
 CONVERGENCE_KEYS = ("opt_level", "acc", "scf", "grid", "scc_tolerance")
-_ORCA_CONVERGENCE = re.compile(r"^(?:(?:very|extreme)?(?:tight|loose|normal|sloppy|strong)(?:scf|opt)|defgrid\d)$", re.I)
+# TightSCF, VeryTightOpt, ExtremeSCF…; grades do ORCA 5/6 (DefGrid3) e do ORCA 4 (Grid5, FinalGrid6).
+_ORCA_CONVERGENCE = re.compile(
+    r"^(?:(?:very|extreme)?(?:tight|loose|normal|sloppy|strong)(?:scf|opt)|extremescf|(?:def|final)?grid\d)$", re.I)
 FIELDS = ("polycalc_version", "program", "program_version", "convergence", "formula_expected", "formula_observed",
           "identity")
 

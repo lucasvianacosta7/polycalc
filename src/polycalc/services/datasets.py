@@ -391,7 +391,7 @@ def build_dataset(s: Session, project_uid: str, config: dict) -> dict:
     if failed:
         report["warnings"].append(
             f"{len(failed)} cálculo(s) com fórmula diferente da esperada (estrutura com átomos a mais ou a menos?): "
-            + "; ".join(failed[:10]) + (" …" if len(failed) > 10 else "") + ". Veja a aba/arquivo de proveniência.")
+            + "; ".join(failed[:10]) + (" …" if len(failed) > 10 else "") + ". Depois de exportar, veja a aba/arquivo de proveniência.")
     report["identity"] = {k: sum(1 for p in provenance.values() if p.get("identity") == k)
                           for k in ("ok", "falha", "não conferida")}
     return {"data": df, "columns": pd.DataFrame(columns), "provenance": pd.DataFrame(list(provenance.values())),
