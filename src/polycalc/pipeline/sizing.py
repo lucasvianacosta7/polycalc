@@ -434,6 +434,8 @@ class LocalConfig:
     overhead_mb_per_proc: float = 0.0
     excluded: tuple[str, ...] = ()
     scratch_factor: float = scratch_mod.DEFAULT_FACTOR
+    max_local: int = 1                 # admissão do lançador local (pedido 0830, item 3a)
+    max_temp_C: float = 90.0
 
 
 def validate_limit(value: Any) -> float:
@@ -506,7 +508,8 @@ def load_local_config(home: Path) -> LocalConfig:
         raise ServiceError(f"{CONFIG_NAME} ilegível: {exc}") from exc
     if not isinstance(data, dict):
         raise ServiceError(f"{CONFIG_NAME} precisa ser um objeto JSON.")
-    unknown = set(data) - {"limite_ram", "folga_mb_por_processo", "nos_excluidos", "fator_scratch"}
+    unknown = set(data) - {"limite_ram", "folga_mb_por_processo", "nos_excluidos", "fator_scratch", "max_locais",
+                           "temperatura_max_C"}
     if unknown:
         raise ServiceError(f"{CONFIG_NAME}: chave(s) desconhecida(s): {', '.join(sorted(unknown))}.")
     excluded = data.get("nos_excluidos", [])
@@ -517,7 +520,24 @@ def load_local_config(home: Path) -> LocalConfig:
     return LocalConfig(limit=validate_limit(data.get("limite_ram", DEFAULT_LIMIT)),
                        overhead_mb_per_proc=validate_overhead(data.get("folga_mb_por_processo", 0)),
                        excluded=tuple(x.strip() for x in excluded),
-                       scratch_factor=validate_scratch_factor(data.get("fator_scratch", scratch_mod.DEFAULT_FACTOR)))
+                       scratch_factor=validate_scratch_factor(data.get("fator_scratch", scratch_mod.DEFAULT_FACTOR)),
+                       max_local=validate_max_local(data.get("max_locais", 1)),
+                       max_temp_C=validate_max_temp(data.get("temperatura_max_C", 90.0)))
+
+
+def validate_max_local(value: Any) -> int:
+    """Cálculos locais ao mesmo tempo: inteiro de 1 a 64."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 64:
+        raise ServiceError(f"{CONFIG_NAME}: 'max_locais' inválido: {value!r} (inteiro de 1 a 64).")
+    return value
+
+
+def validate_max_temp(value: Any) -> float:
+    """Temperatura máxima para começar um cálculo local, em °C: de 40 a 120."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or not 40 <= value <= 120:
+        raise ServiceError(f"{CONFIG_NAME}: 'temperatura_max_C' inválida: {value!r} (°C, de 40 a 120).")
+    return float(value)
 
 
 def is_excluded(name: str, patterns: tuple[str, ...] | list[str]) -> bool:
