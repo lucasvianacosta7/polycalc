@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,34 @@ def test_main_writes_verdict_and_exit_code(tmp_path):
     assert RC.main(args) == 1
     assert "não existe" in json.loads((tmp_path / "portao.json").read_text())["motivos"][0]
     assert RC.main(args[:2]) == 2
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["esperado.json", "portao.json", "portao.txt"]  # sem .tmp
+
+
+def test_main_swaps_the_verdict_in_one_step(tmp_path, monkeypatch):
+    """O portao.json final só aparece pelo os.replace: nunca é aberto para escrita no lugar."""
+    (tmp_path / "esperado.json").write_text(json.dumps(expected()))
+    (tmp_path / "ref.out").write_text(orca_out())
+    opened, real_open = [], open
+
+    def spy(path, mode="r", *a, **k):
+        if "w" in mode:
+            opened.append(os.path.basename(str(path)))
+        return real_open(path, mode, *a, **k)
+
+    monkeypatch.setattr("builtins.open", spy)
+    assert RC.main([str(tmp_path / n) for n in ("ref.out", "esperado.json", "portao.json")]) == 0
+    assert opened == ["portao.txt.tmp", "portao.json.tmp"]
+    assert json.loads((tmp_path / "portao.json").read_text())["passou"] is True
+
+
+@pytest.mark.parametrize("raw,passed", [('{"passou": true}', True), ('{"passou": "true"}', False),
+                                        ('{"passou": 1}', False), ('{"passou": false}', False)])
+def test_read_verdict_only_accepts_a_real_true(raw, passed):
+    class Conn:
+        def run(self, command, timeout=120):
+            return 0, raw, ""
+
+    assert G.read_verdict(Conn(), "/scratch/x")["passou"] is passed
 
 
 # --------------------------------------------------------------------------- #
@@ -139,9 +168,12 @@ def test_reference_is_created_from_a_checked_run_and_validated(tmp_path, ref_fil
         G.make_reference(home, *ref_files, {"energia_Eh": 1.0}, replace=True)
     assert G.load_reference(home).sha256 == ref.sha256  # recusa não estraga a instalada
 
-    ref_files[0].write_text("! HF\n* xyzfile 0 1 geom.xyz\n", encoding="utf-8")
-    with pytest.raises(ServiceError, match="lê outro arquivo"):
-        G.make_reference(home, *ref_files, replace=True)
+    for external in ("* xyzfile 0 1 geom.xyz", "* gzmtfile 0 1 geom.gzmt", "* pdbfile 0 1 geom.pdb",
+                     '%moinp "antes.gbw"', '%basis GTOName "base.bas" end', '%geom InHessName "x.hess" end',
+                     '%pointcharges "x.pc"'):
+        ref_files[0].write_text(f"! HF\n{external}\n* xyz 0 1\nO 0 0 0\n*\n", encoding="utf-8")
+        with pytest.raises(ServiceError, match="lê outro arquivo"):
+            G.make_reference(home, *ref_files, replace=True)
     assert G.load_reference(home).sha256 == ref.sha256
 
     (home / G.REF_DIR / G.REF_FILE).unlink()
@@ -288,14 +320,40 @@ def test_run_ref_script_runs_standalone(tmp_path, ref_files, energy, code):
 
 
 @pytest.mark.skipif(not shutil.which("bash"), reason="precisa de bash")
+def test_run_ref_drops_an_old_pass_before_running_again(tmp_path, ref_files):
+    """Reenvio na mesma pasta sem o PolyCalc: um portao.json velho com passou=true não vale para o novo job 0."""
+    home = tmp_path / "home"
+    root = tmp_path / "pc"
+    root.mkdir()
+    job0 = G.write_job0(root, G.make_reference(home, *ref_files), "slurm", "PIPE-X", PROFILE)
+    (job0 / "portao.json").write_text(json.dumps({"formato": 1, "passou": True}))
+    (job0 / "portao.json.tmp").write_text('{"passou": tr')
+    fake = tmp_path / "orca_que_falha"
+    fake.write_text("#!/bin/bash\nexit 3\n")
+    fake.chmod(0o755)
+    shim = tmp_path / "bin"  # python3 que quebra antes de gravar: sobra só o que já estava na pasta
+    shim.mkdir()
+    (shim / "python3").write_text("#!/bin/bash\nexit 2\n")
+    (shim / "python3").chmod(0o755)
+    run = subprocess.run(["bash", str(job0 / "run_ref.sh")], capture_output=True, text=True,
+                         env={"PATH": f"{shim}:/usr/bin:/bin", "ORCA": str(fake), "HOME": str(tmp_path)},
+                         cwd=tmp_path)
+    assert run.returncode == 1, run.stderr
+    verdict = json.loads((job0 / "portao.json").read_text())
+    assert verdict["passou"] is False and "a comparação não rodou" in verdict["motivos"][0]
+    assert not (job0 / "portao.json.tmp").exists()
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="precisa de bash")
 def test_run_ref_without_python_still_writes_a_failed_verdict(tmp_path, ref_files):
     home = tmp_path / "home"
     root = tmp_path / "pc"
     root.mkdir()
     job0 = G.write_job0(root, G.make_reference(home, *ref_files), "slurm", "PIPE-X", PROFILE)
-    tools = tmp_path / "so_rm"  # PATH sem python3: só o rm que o script usa
+    tools = tmp_path / "so_rm_mv"  # PATH sem python3: só o rm e o mv que o script usa
     tools.mkdir()
-    (tools / "rm").symlink_to(shutil.which("rm"))
+    for tool in ("rm", "mv"):
+        (tools / tool).symlink_to(shutil.which(tool))
     bash = shutil.which("bash")
     run = subprocess.run([bash, str(job0 / "run_ref.sh")], capture_output=True, text=True,
                          env={"PATH": str(tools), "ORCA": "/nao/existe"})
@@ -438,6 +496,8 @@ class GateCluster:
 
     def __init__(self):
         self.verdict: dict | None = None
+        self.raw: str | None = None  # portao.json como texto (lido no meio da escrita, por exemplo)
+        self.squeue = ""
         self.sacct = ""
         self.commands: list[str] = []
 
@@ -454,7 +514,11 @@ class GateCluster:
         if "sbatch" in command:
             return 0, "Submitted batch job 222\n", ""
         if G.VERDICT in command:
+            if self.raw is not None:
+                return 0, self.raw, ""
             return (0, json.dumps(self.verdict), "") if self.verdict is not None else (1, "", "")
+        if "squeue" in command:
+            return 0, self.squeue, ""
         if "sacct" in command:
             return 0, self.sacct, ""
         if ".polycalc_status" in command:
@@ -541,3 +605,25 @@ def test_job0_that_left_the_queue_without_verdict_fails_the_gate(cluster):
     P.refresh_remote(cluster["db"], cluster["settings"], uid)
     row = _row(cluster, uid)
     assert row["status"] == "failed" and "saiu da fila sem gravar" in row["errors"][0]
+
+
+def test_verdict_read_mid_write_waits_while_job0_runs(cluster):
+    conn, uid = cluster["conn"], cluster["send"]()
+    conn.raw, conn.squeue = '{"formato": 1, "passou": tr', "RUNNING\n"
+    assert P.refresh_remote(cluster["db"], cluster["settings"], uid)["status"] == "submitted"
+    row = _row(cluster, uid)
+    assert row["gate"]["estado"] == G.STATE_PENDING and not row["errors"]
+    assert not any("scancel" in c for c in conn.commands)
+
+    conn.raw, conn.squeue, conn.sacct = None, "", "COMPLETED\n"  # a escrita terminou: vale o veredito inteiro
+    conn.verdict = {"passou": True, "versao_programa": "9.9.9"}
+    P.refresh_remote(cluster["db"], cluster["settings"], uid)
+    assert _row(cluster, uid)["gate"]["estado"] == G.STATE_PASSED
+
+
+def test_unreadable_verdict_after_job0_ended_fails_the_gate(cluster):
+    conn, uid = cluster["conn"], cluster["send"]()
+    conn.raw, conn.sacct = "nada de json", "COMPLETED\n"
+    P.refresh_remote(cluster["db"], cluster["settings"], uid)
+    row = _row(cluster, uid)
+    assert row["status"] == "failed" and "ilegível" in row["errors"][0]

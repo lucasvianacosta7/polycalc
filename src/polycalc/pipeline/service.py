@@ -2312,12 +2312,19 @@ def _check_repro_gate(db: Database, settings: Settings, uid: str, conn, profile:
     if not isinstance(gate, dict) or gate.get("estado") != repro_gate.STATE_PENDING:
         return None
     verdict = repro_gate.read_verdict(conn, remote_dir)
-    if verdict is None and gate.get("job"):
+    unreadable = verdict is not None and bool(verdict.get("ilegivel"))
+    if (verdict is None or unreadable) and gate.get("job"):
         from . import watcher  # import tardio: o vigia usa este módulo
 
-        if watcher.is_failure(watcher.scheduler_state(conn, profile, gate.get("job"))):
+        state = watcher.scheduler_state(conn, profile, gate.get("job"))
+        if watcher.is_failure(state):
             verdict = repro_gate.read_verdict(conn, remote_dir) or {  # pode ter gravado entre as duas leituras
                 "passou": False, "motivos": ["o job 0 saiu da fila sem gravar o resultado da comparação"]}
+        elif unreadable:
+            # Lido no meio da escrita? Só é falha depois que o job 0 terminou; até lá, espera a próxima consulta.
+            if not (state or "").startswith("COMPLETED"):
+                return None
+            verdict = repro_gate.read_verdict(conn, remote_dir)
     if verdict is None:
         return None
     if verdict["passou"]:

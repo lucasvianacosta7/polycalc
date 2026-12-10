@@ -47,7 +47,7 @@ MAX_VERDICT_BYTES = 1024 * 1024
 TOLERANCE_LIMITS = {"energia_Eh": (1e-10, 1e-2), "rmsd_A": (1e-6, 1.0), "frequencia_cm1": (1e-3, 100.0)}
 _INPUT_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.inp$")
 # A entrada vai sozinha para o job 0: nada que leia outro arquivo (geometria, orbitais, base externa).
-_EXTERNAL = re.compile(r"(?im)^\s*\*\s*(xyzfile|gzmtfile|pdbfile)\b|%moinp|GTOName")
+_EXTERNAL = re.compile(r"(?im)^\s*\*\s*(xyzfile|gzmtfile|pdbfile)\b|%moinp|%pointcharges|GTOName|InHessName")
 _SLURM_JOB = re.compile(r"^\d+$")
 _PBS_JOB = re.compile(r"^[A-Za-z0-9_.\-\[\]]{1,128}$")
 _LOCK = threading.Lock()
@@ -141,7 +141,8 @@ def _check_input(name: Any, folder: Path) -> tuple[str, str]:
         raise ServiceError(f"Referência do portão: a entrada {name} passa de 1 MB.")
     text = path.read_text(encoding="utf-8", errors="replace")
     if _EXTERNAL.search(text):
-        raise ServiceError("Referência do portão: a entrada lê outro arquivo (xyzfile, %moinp, base externa). "
+        raise ServiceError("Referência do portão: a entrada lê outro arquivo (xyzfile, %moinp, Hessiana, "
+                           "cargas pontuais ou base externa). "
                            "Ponha as coordenadas e a base dentro do .inp: ele vai sozinho para o job 0.")
     if not re.search(r"(?m)^\s*\*\s*xyz\b", text, re.IGNORECASE):
         raise ServiceError("Referência do portão: a entrada não traz as coordenadas ('* xyz carga multiplicidade').")
@@ -306,7 +307,7 @@ RUN_REF = """#!/bin/bash
 # Job 0 do PolyCalc: cálculo de referência e comparação com o resultado conhecido (portão de reprodutibilidade).
 # Sai com 0 só se a comparação passar; o lote depende disto no escalonador.
 case "$0" in */*) cd "${{0%/*}}" || exit 1 ;; esac
-rm -f portao.json portao.txt
+rm -f portao.json portao.txt portao.json.tmp portao.txt.tmp
 "${{ORCA:-orca}}" {inp} > ref.out 2> ref.err
 if command -v python3 >/dev/null 2>&1; then
   python3 comparar.py ref.out esperado.json portao.json
@@ -315,7 +316,8 @@ else
   rc=1
 fi
 if [ ! -s portao.json ]; then
-  echo '{{"formato": 1, "passou": false, "motivos": ["a comparação não rodou: python3 ausente ou com erro neste computador"]}}' > portao.json
+  echo '{{"formato": 1, "passou": false, "motivos": ["a comparação não rodou: python3 ausente ou com erro neste computador"]}}' > portao.json.tmp \
+    && mv -f portao.json.tmp portao.json
   rc=1
 fi
 exit $rc
@@ -398,8 +400,8 @@ def read_verdict(conn, remote_dir: str) -> dict | None:
         data = json.loads(out)
     except ValueError:
         data = None
-    if not isinstance(data, dict):
-        return {"passou": False, "motivos": ["o resultado do job 0 (portao.json) está ilegível"]}
+    if not isinstance(data, dict):  # quem decide se é falha é o andamento, pelo estado do job 0 na fila
+        return {"passou": False, "ilegivel": True, "motivos": ["o resultado do job 0 (portao.json) está ilegível"]}
     data["passou"] = data.get("passou") is True
     return data
 

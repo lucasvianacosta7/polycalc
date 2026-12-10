@@ -23,6 +23,7 @@ Item ausente do ``esperado.json`` não é conferido e vai para "não cobre" no r
 
 import json
 import math
+import os
 import re
 import sys
 from typing import Any, Dict, List, Optional
@@ -228,12 +229,19 @@ def main(argv: List[str]) -> int:
         verdict["motivos"] = ["a saída do cálculo de referência não existe (o ORCA rodou?)"] + list(
             verdict["motivos"])
         verdict["passou"] = False
-    with open(verdict_path, "w", encoding="utf-8") as fh:
-        json.dump(verdict, fh, ensure_ascii=False, indent=2)
     txt = verdict_path[:-5] + ".txt" if verdict_path.endswith(".json") else verdict_path + ".txt"
-    with open(txt, "w", encoding="utf-8") as fh:
-        fh.write(report_text(verdict))
+    _write_atomic(txt, report_text(verdict))
+    _write_atomic(verdict_path, json.dumps(verdict, ensure_ascii=False, indent=2))
     return 0 if verdict["passou"] else 1
+
+
+def _write_atomic(path: str, text: str) -> None:
+    """Grava num ``.tmp`` ao lado e troca de uma vez: quem lê (o nó de entrada, por um sistema de arquivos de rede)
+    vê o arquivo antigo ou o novo inteiro, nunca a metade."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
 
 
 if __name__ == "__main__":

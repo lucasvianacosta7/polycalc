@@ -11,7 +11,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   geometria (RMSD) e frequências com o resultado conhecido, com tolerâncias configuráveis. O lote depende do job 0 no
   escalonador (`afterok`; sem fila, o `run.sh` espera o job 0) e só começa se ele passar; reprovado, o lote sai da
   fila e o cálculo termina com o motivo. A referência fica fora do git (`polycalc portao referencia`); o relatório diz
-  o que o portão cobre e o que não cobre (por exemplo, TD-DFT). Veja `docs/REPRODUTIBILIDADE.md`.
+  o que o portão cobre e o que não cobre (por exemplo, TD-DFT). O veredito é gravado de uma vez, e um veredito
+  ilegível só reprova depois que o job 0 sai da fila. Veja `docs/REPRODUTIBILIDADE.md`.
 - **S₁ e bandas empatadas no estágio 7** (pedido 0830, item 2): `estagio7_espectros.csv` traz o S₁ (energia,
   comprimento de onda e força), o máximo global, a lista dos máximos locais e a bandeira `tied_bands` quando a segunda
   maior altura chega a `--limiar-empate` × a maior (padrão 0,90); a CLI avisa quantos espectros têm a bandeira.

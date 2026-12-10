@@ -109,7 +109,8 @@ polycalc portao status            # referência, tolerâncias, o que cobre e o q
 polycalc portao esquecer [--perfil NOME]   # o próximo lote nesse perfil roda o job 0 de novo
 ```
 
-- A entrada precisa trazer as coordenadas e a base dentro do `.inp` (sem `xyzfile`, `%moinp` ou `GTOName`): ela vai
+- A entrada precisa trazer as coordenadas e a base dentro do `.inp` (sem `xyzfile`, `gzmtfile`, `pdbfile`, `%moinp`,
+  `GTOName`, `InHessName` ou `%pointcharges`): ela vai
   sozinha para a pasta `job0/` do pacote.
 - Sem referência instalada, o portão fica desligado e o envio não muda.
 - A referência fica numa pasta comum (`referencia_reprodutibilidade/` em `$POLYCALC_HOME`). Se ela, ou a pasta de
@@ -125,6 +126,8 @@ polycalc portao esquecer [--perfil NOME]   # o próximo lote nesse perfil roda o
   lê o veredito: passou, registra o perfil em `portao_reprodutibilidade.json` (só o nome do perfil e um hash do que
   define o programa; sem endereço nem usuário) e os lotes seguintes nesse perfil não rodam o job 0; não passou (ou o
   job 0 saiu da fila sem veredito), tira o lote da fila e encerra o cálculo com o motivo.
+- O veredito é gravado num arquivo temporário e trocado de uma vez, para a consulta nunca ler a metade. Se mesmo assim
+  ele vier ilegível, o PolyCalc espera enquanto o job 0 está na fila e só conta como "não passou" depois que ele sai.
 - A comparação (`job0/comparar.py`) usa só a biblioteca padrão do `python3` do computador de cálculo. Sem `python3`,
   o job 0 grava um veredito "não passou" com o motivo.
 - O job 0 usa o mesmo cabeçalho de fila do lote (fila, conta, núcleos e tempo máximo do perfil).
