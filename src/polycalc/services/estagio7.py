@@ -6,7 +6,9 @@ e calibração contra o UV-vis (diretrizes de 30/11/2026).
 - Descritores da banda de menor energia: máximo, início (10% do máximo no lado vermelho), largura a meia altura e
   área entre 380 e 780 nm do espectro normalizado ao máximo. Ao lado, o S₁ (estado de menor energia), a lista dos
   máximos locais e a bandeira de bandas empatadas: dois máximos de altura parecida (a segunda maior ≥ limiar × a maior),
-  quando o descritor pode trocar de banda entre tamanhos.
+  quando o máximo global pode trocar de banda entre tamanhos (o máximo da banda de menor energia segue a regra dos 10%).
+  Uma subida que só termina na borda da grade (estado acima de 7 eV) não é máximo: as alturas são relativas ao maior
+  máximo local interno.
 - LED: Φ(λ) = E_λ(λ)·λ/(hc) (irradiância espectral → fluxo de fótons) e J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com a(λ) o espectro
   normalizado ao máximo. A escala da irradiância cancela; se o arquivo já for fluxo de fótons, use ``photon_flux``.
 - Extrapolação: reta em 1/n para n ≥ n_min e, ao lado, uma forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀). A diferença
@@ -70,30 +72,35 @@ def _crossing(x: np.ndarray, y: np.ndarray, level: float, start: int, direction:
 
 
 def _check_tie_ratio(tie_ratio: float) -> None:
-    if not (isinstance(tie_ratio, (int, float)) and math.isfinite(tie_ratio) and 0 < tie_ratio <= 1):
+    if isinstance(tie_ratio, bool) or not (isinstance(tie_ratio, (int, float)) and math.isfinite(tie_ratio)
+                                           and 0 < tie_ratio <= 1):
         raise ValueError("O limiar de bandas empatadas precisa estar entre 0 (exclusive) e 1.")
 
 
 def band_descriptors(energy: np.ndarray, spectrum: np.ndarray, min_rel_height: float = 0.10,
                      tie_ratio: float = DEFAULT_TIE_RATIO) -> dict:
-    """Banda de menor energia: o primeiro máximo local (do vermelho para o azul) com ao menos 10% do máximo global.
+    """Banda de menor energia: o primeiro máximo local (do vermelho para o azul) com ao menos 10% do maior máximo local.
 
-    Também a lista dos máximos locais (energia e altura relativa ao maior, do vermelho para o azul) e ``tied_bands``:
-    a segunda maior altura chega a ``tie_ratio`` × a maior, e o máximo relatado pode trocar de banda entre tamanhos."""
+    Só contam máximos internos: se o espectro ainda sobe na borda da grade (um estado acima de ``e_max``), aquele ponto
+    não é um máximo, e alturas e ``global_max_eV`` são relativos ao maior máximo local interno. Também a lista dos
+    máximos locais (energia e altura relativa ao maior, do vermelho para o azul) e ``tied_bands``: a segunda maior altura
+    chega a ``tie_ratio`` × a maior, e o máximo global (``global_max_eV``) pode trocar de banda entre tamanhos; o
+    máximo da banda de menor energia (``band_max_eV``) segue a regra dos 10%."""
     _check_tie_ratio(tie_ratio)
     out: dict = {k: None for k in ("band_max_eV", "band_max_nm", "band_height", "onset_eV", "onset_nm", "band_fwhm_eV",
                                    "area_vis_norm", "global_max_eV", "n_local_maxima", "local_maxima", "tied_bands")}
     if spectrum.max() <= 0:
         return out
-    top = spectrum.max()
-    peaks = [i for i in range(1, len(spectrum) - 1) if spectrum[i] >= spectrum[i - 1] and spectrum[i] > spectrum[i + 1]
-             and spectrum[i] >= min_rel_height * top]
+    internal = [i for i in range(1, len(spectrum) - 1) if spectrum[i] >= spectrum[i - 1] and spectrum[i] > spectrum[i + 1]]
+    top = max((float(spectrum[i]) for i in internal), default=0.0)
+    peaks = [i for i in internal if spectrum[i] >= min_rel_height * top]
     heights = sorted((float(spectrum[i]) for i in peaks), reverse=True)
-    out.update(global_max_eV=float(energy[int(np.argmax(spectrum))]), n_local_maxima=len(peaks),
+    out.update(n_local_maxima=len(peaks),
                local_maxima="; ".join(f"{float(energy[i]):.3f} eV ({float(spectrum[i]) / top:.2f})" for i in peaks),
                tied_bands=len(heights) >= 2 and heights[1] >= tie_ratio * heights[0])
     if not peaks:
         return out
+    out["global_max_eV"] = float(energy[max(peaks, key=lambda i: float(spectrum[i]))])
     k = peaks[0]
     e_max, height = float(energy[k]), float(spectrum[k])
     onset = _crossing(energy, spectrum, 0.10 * height, k, -1)

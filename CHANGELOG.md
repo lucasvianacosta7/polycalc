@@ -9,6 +9,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 - **S₁ e bandas empatadas no estágio 7** (pedido 0830, item 2): `estagio7_espectros.csv` traz o S₁ (energia,
   comprimento de onda e força), o máximo global, a lista dos máximos locais e a bandeira `tied_bands` quando a segunda
   maior altura chega a `--limiar-empate` × a maior (padrão 0,90); a CLI avisa quantos espectros têm a bandeira.
+  Só contam máximos internos: um espectro que ainda sobe na borda da grade (estado acima de 7 eV) não ganha máximo
+  ali, e as alturas ficam relativas ao maior máximo local interno.
 - **Extrapolação "não determinada"** (pedido 0320, item 11): no `estagio7_extrapolacao.csv`, a forma que satura com
   n₀ no limite da grade de busca não relata E∞ e diz o motivo (`saturating_note`). Erro do ajuste (erro-padrão
   de E∞ pela pseudo-inversa: `linear_inf_fit_error`, `saturating_inf_fit_error`), rotulado como tal e vazio quando a

@@ -163,6 +163,26 @@ def test_ombro_abaixo_de_10_por_cento_nao_entra_na_lista():
     assert d["n_local_maxima"] == 1 and d["local_maxima"] == "3.500 eV (1.00)" and d["tied_bands"] is False
 
 
+def test_estado_acima_da_grade_nao_vira_maximo_global():
+    """Um estado em 7,1 eV deixa o espectro subindo na borda da grade (7,0 eV): ali não há máximo."""
+    d = _bands((2.0, 0.5), (7.1, 3.0))
+    assert d["global_max_eV"] == pytest.approx(2.0, abs=0.003) and d["band_max_eV"] == pytest.approx(2.0, abs=0.003)
+    assert d["n_local_maxima"] == 1 and d["local_maxima"] == "2.000 eV (1.00)" and d["tied_bands"] is False
+    only_edge = _bands((7.1, 1.0))
+    assert only_edge["n_local_maxima"] == 0 and only_edge["global_max_eV"] is None and only_edge["band_max_eV"] is None
+    assert only_edge["tied_bands"] is False
+
+
+def test_altura_relativa_com_forca_acima_de_1_e_limiar_1():
+    d = _bands((2.0, 1.0), (3.5, 2.0))
+    assert d["local_maxima"] == "2.000 eV (0.50); 3.500 eV (1.00)" and d["global_max_eV"] == pytest.approx(3.5, abs=0.003)
+    e, a = E7.broaden_energy([{"energy_eV": 2.0, "oscillator_strength": 0.95}, {"energy_eV": 3.5, "oscillator_strength": 1.0}])
+    assert E7.band_descriptors(e, a, tie_ratio=1.0)["tied_bands"] is False       # 1,0 é aceito: só empate exato
+    for bad in (True, False):
+        with pytest.raises(ValueError, match="limiar de bandas empatadas"):
+            E7.band_descriptors(e, a, tie_ratio=bad)
+
+
 def test_s1_e_o_estado_de_menor_energia_mesmo_escuro():
     states = [{"energy_eV": 2.6, "oscillator_strength": 1.2}, {"energy_eV": 2.1, "oscillator_strength": 0.0},
               {"energy_eV": None, "oscillator_strength": 0.4}, {"energy_eV": float("nan"), "oscillator_strength": 0.4},
@@ -205,6 +225,7 @@ def test_tabela_de_espectros_traz_s1_maximos_e_bandeira(client, settings, tmp_pa
                              mode="imported", status="completed", protocol_signature="stda teste")
         s.add(run)
         s.flush()
+        run_id = run.id
         for i, (en, f) in enumerate(((2.0, 1.0), (1.8, 0.0), (3.5, 1.0)), start=1):
             s.add(ExcitedState(run_id=run.id, state=i, energy_eV=en, wavelength_nm=1239.84198 / en, oscillator_strength=f))
     home = str(settings.home)
@@ -215,5 +236,12 @@ def test_tabela_de_espectros_traz_s1_maximos_e_bandeira(client, settings, tmp_pa
     row = next(r for r in csv.DictReader(line for line in text.splitlines() if not line.startswith("#")))
     assert (row["s1_eV"], row["s1_f"], row["n_local_maxima"], row["tied_bands"]) == ("1.8", "0.0", "2", "True")
     assert row["local_maxima"].startswith("2.000 eV (1.00); 3.500 eV")
+    with client.app.state.db.session() as s:
+        s.query(ExcitedState).filter_by(run_id=run_id, state=3).update({"oscillator_strength": 0.95})   # par 1,0 / 0,95
+    assert cli_main(["estagio7", uid, "--saida", str(out), "--home", home, "--limiar-empate", "1.0"]) == 0
+    assert "bandas empatadas" not in capsys.readouterr().out
+    row = next(r for r in csv.DictReader(line for line in (out / "estagio7_espectros.csv").read_text(
+        encoding="utf-8-sig").splitlines() if not line.startswith("#")))
+    assert row["tied_bands"] == "False"
     assert cli_main(["estagio7", uid, "--saida", str(out), "--home", home, "--limiar-empate", "0"]) == 1
     assert "limiar de bandas empatadas" in capsys.readouterr().err
