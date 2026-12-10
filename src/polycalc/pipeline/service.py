@@ -36,7 +36,7 @@ from ..services.calculations import (VERSION_DIVERGENCE_PREFIX, software_from_me
                                      version_divergences)
 from ..services.errors import NotFound, ServiceError
 from . import environment as env
-from . import gates, inputs, notify, powershell, repro_gate, scratch, sizing
+from . import admission, gates, inputs, notify, powershell, repro_gate, scratch, sizing
 from . import patterns as CP
 from . import characterization as CH
 from . import sensitivity as SENS
@@ -1767,7 +1767,9 @@ def import_results(db: Database, settings: Settings, uid: str, root: Path | None
         elif (no_result or aborted) and not new_runs:  # nada voltou: o job não é sucesso nem "com avisos"
             pipe.status, pipe.finished_at = "failed", utcnow()
         else:
-            pipe.status = "completed_with_warnings" if problems or pipe.warnings else "completed"
+            # Os avisos da admissão (núcleos acima dos da máquina) ficam visíveis, mas não mudam o estado final.
+            noted = [w for w in pipe.warnings or [] if not str(w).startswith(admission.PREFIX)]
+            pipe.status = "completed_with_warnings" if problems or noted else "completed"
             pipe.finished_at = utcnow()
         result: dict[str, Any] = {
             "missing": missing, "no_result": no_result, "aborted": aborted, "mode": mode, "package_pending": False,
@@ -2053,26 +2055,42 @@ def run_descriptors(db: Database, settings: Settings, uid: str, ctx: JobContext)
             pipe.warnings = [*(pipe.warnings or []), f"Descritores não calculados: {exc}"]
 
 
+_PREP_SLOTS: dict[int, threading.BoundedSemaphore] = {}
+_PREP_LOCK = threading.Lock()
+
+
+def prep_slots(workers: int) -> threading.BoundedSemaphore:
+    """Vagas para a parte do pipeline antes do cálculo (montar o pacote, descritores, envio por SSH). Os pipelines
+    rodam em threads próprias (até 64, para a espera pela vaga não prender as tarefas curtas); esta parte continua
+    limitada a ``workers`` de cada vez, como antes: sem dezenas de montagens 3D na máquina nem de logins SSH no
+    computador de cálculo ao mesmo tempo (Custos #102 r3 C2)."""
+    with _PREP_LOCK:
+        return _PREP_SLOTS.setdefault(max(1, int(workers)), threading.BoundedSemaphore(max(1, int(workers))))
+
+
 def task_pipeline(db: Database, settings: Settings):
     def run(ctx: JobContext, payload: dict) -> str:
         uid = payload["pipeline_uid"]
         try:
-            root = build_package(db, settings, uid, ctx)
-            run_descriptors(db, settings, uid, ctx)
-            with db.session() as s:
-                pipe = get_pipeline(s, uid)
-                mode, dirs, config, profile_name = pipe.mode, dict(pipe.molecule_dirs), pipe.config, pipe.profile_name
-            if mode == "package":
-                zip_base = settings.home / "pipelines" / f"polycalc_{uid}"
-                zip_path = shutil.make_archive(str(zip_base), "zip", root.parent, root.name)
-                _set(db, uid, zip_path=zip_path, status="ready")
-                ctx.log(f"Pacote pronto: {Path(zip_path).name}")
-                return "completed"
-            if mode == "local":
-                return _run_local(db, settings, uid, root, dirs, config, ctx)
-            if mode == "remote":
-                return _submit_remote(db, settings, uid, root, profile_name, ctx)
-            raise ServiceError(f"Modo desconhecido: {mode}")
+            with prep_slots(settings.workers):
+                root = build_package(db, settings, uid, ctx)
+                run_descriptors(db, settings, uid, ctx)
+                with db.session() as s:
+                    pipe = get_pipeline(s, uid)
+                    mode, dirs, config, profile_name = (pipe.mode, dict(pipe.molecule_dirs), pipe.config,
+                                                        pipe.profile_name)
+                if mode == "package":
+                    zip_base = settings.home / "pipelines" / f"polycalc_{uid}"
+                    zip_path = shutil.make_archive(str(zip_base), "zip", root.parent, root.name)
+                    _set(db, uid, zip_path=zip_path, status="ready")
+                    ctx.log(f"Pacote pronto: {Path(zip_path).name}")
+                    return "completed"
+                if mode == "remote":
+                    return _submit_remote(db, settings, uid, root, profile_name, ctx)
+                if mode != "local":
+                    raise ServiceError(f"Modo desconhecido: {mode}")
+            # Fora das vagas de preparo: a espera pela admissão e o cálculo local podem levar dias.
+            return _run_local(db, settings, uid, root, dirs, config, ctx)
         except Exception as exc:
             # Mensagens já escritas para a pessoa (serviço, envio) vão sem o nome da classe; erro inesperado mantém.
             text = str(exc) if isinstance(exc, (ServiceError, env.RemoteError)) else f"{type(exc).__name__}: {exc}"
@@ -2099,20 +2117,28 @@ def _notify_start_failure(db: Database, settings: Settings, uid: str, text: str)
 
 
 def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
-    _set(db, uid, status="running")
-    script = platform.local_script_name()
-    ctx.log(f"Executando {script} localmente…")
-    log = (root / "run.log").open("w")
-    proc = subprocess.Popen(platform.script_command(root / script), cwd=root, stdout=log, stderr=subprocess.STDOUT, env=env.tool_env(settings))
-    total = sum(1 for _ in dirs) * sum(1 for s in EXEC_STAGES if config["stages"][s]["enabled"])
-    ctx.set_total(total)
-    while proc.poll() is None:
-        time.sleep(2)
-        status = read_stage_status(root, dirs, config)
-        done = sum(1 for m in status.values() for sid, v in m.items() if sid != "ff" and v in ("completed", "failed", "skipped"))
-        _set(db, uid, stage_status=status)
-        ctx.progress(done)
-    log.close()
+    limits = sizing.load_local_config(settings.home)
+    # Admissão (pedido 0830, item 3a): espera a vez se já há cálculo local rodando ou a máquina está quente.
+    with admission.admitted(uid, cores=admission.requested_cores(config, EXEC_STAGES), max_local=limits.max_local,
+                            max_temp_C=limits.max_temp_C, log=ctx.log) as adm:
+        if adm.warnings:
+            _warn_once(db, uid, adm.warnings)
+        _set(db, uid, status="running")
+        script = platform.local_script_name()
+        ctx.log(f"Executando {script} localmente…")
+        log = (root / "run.log").open("w")
+        proc = subprocess.Popen(platform.script_command(root / script), cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                                env=env.tool_env(settings))
+        total = sum(1 for _ in dirs) * sum(1 for s in EXEC_STAGES if config["stages"][s]["enabled"])
+        ctx.set_total(total)
+        while proc.poll() is None:
+            time.sleep(2)
+            status = read_stage_status(root, dirs, config)
+            done = sum(1 for m in status.values() for sid, v in m.items()
+                       if sid != "ff" and v in ("completed", "failed", "skipped"))
+            _set(db, uid, stage_status=status)
+            ctx.progress(done)
+        log.close()
     stopped = package_signal(root, proc.returncode)
     if stopped:
         ctx.log(stopped)
@@ -2128,6 +2154,16 @@ def _run_local(db, settings, uid, root, dirs, config, ctx) -> str:
             return "completed" if get_pipeline(s, uid).status == "completed" else "completed_with_warnings"
     _finish(db, settings, uid, result)
     return {"completed": "completed", "failed": "failed"}.get(result["status"], "completed_with_warnings")
+
+
+def _warn_once(db: Database, uid: str, lines: list[str]) -> None:
+    """Avisos da admissão na execução, sem repetir os que já estão lá (o reenvio automático passa de novo aqui)."""
+    with db.session() as s:
+        pipe = get_pipeline(s, uid)
+        old = list(pipe.warnings or [])
+        new = [f"{admission.PREFIX} {w}" for w in lines if f"{admission.PREFIX} {w}" not in old]
+        if new:
+            pipe.warnings = [*old, *new]
 
 
 def _preflight_remote(settings, root, scheduler: str, profile: dict, conn, log) -> None:

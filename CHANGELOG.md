@@ -13,6 +13,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   fila e o cálculo termina com o motivo. A referência fica fora do git (`polycalc portao referencia`); o relatório diz
   o que o portão cobre e o que não cobre (por exemplo, TD-DFT). O veredito é gravado de uma vez, e um veredito
   ilegível só reprova depois que o job 0 sai da fila. Veja `docs/REPRODUTIBILIDADE.md`.
+- **Admissão no lançador local** (pedido 0830, item 3a): antes de iniciar o `run.sh` na própria máquina, o PolyCalc
+  confere quantos cálculos locais já rodam (`max_locais`, padrão 1), os núcleos pedidos contra os da máquina e a
+  carga, e a temperatura (`temperatura_max_C`, padrão 90 °C, onde houver sensor). Com a vaga ocupada, o novo espera o
+  outro terminar (sem teto); com a máquina quente, espera esfriar até 1 h. Pipelines rodam em threads próprias:
+  quem calcula ou espera a vaga não segura importações, descritores e outras tarefas curtas; montar o pacote e enviar
+  por SSH seguem limitados a `workers` de cada vez. Núcleos demais viram aviso na execução, sem
+  mudar o estado final; a carga de fundo vai só para o log. Limites no `checagem_envio.json`; ver
+  `docs/CHECAGEM-ENVIO.md`.
 - **S₁ e bandas empatadas no estágio 7** (pedido 0830, item 2): `estagio7_espectros.csv` traz o S₁ (energia,
   comprimento de onda e força), o máximo global, a lista dos máximos locais e a bandeira `tied_bands` quando a segunda
   maior altura chega a `--limiar-empate` × a maior (padrão 0,90); a CLI avisa quantos espectros têm a bandeira.
