@@ -502,7 +502,8 @@ def export_dataset(s: Session, settings: Settings, project_uid: str, name: str, 
         {"campo": "polycalc_version", "valor": __version__},
         {"campo": "proveniencia_por_calculo",
          "valor": f"{prov_path.name} e aba 'proveniencia': versão do PolyCalc que importou, programa e versão, "
-                  "nível de convergência e identidade (fórmula esperada × obtida) de cada cálculo"},
+                  "nível de convergência, identidade (fórmula esperada × obtida) e, nas otimizações do ORCA, classe "
+                  "de fechamento e resíduos do último ciclo de cada cálculo"},
         {"campo": "identidade", "valor": _identity_text(built["report"].get("identity") or {})},
         {"campo": "configuracao", "valor": json.dumps(config, ensure_ascii=False)},
         {"campo": "avisos", "valor": " | ".join(built["report"]["warnings"]) or "nenhum"},

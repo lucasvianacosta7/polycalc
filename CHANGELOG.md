@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Classe de fechamento da otimização do ORCA** (pedido 1616, item 1): além de "convergiu sim/não", a importação
+  grava como a otimização fechou, lido da mensagem literal do ORCA (todos os critérios / `overachieved` de gradiente
+  ou de passo / tudo menos a energia), e os resíduos do último ciclo de cada critério, em valor e em múltiplo da
+  tolerância. Aparece numa tabela no detalhe do cálculo, na proveniência da exportação (`opt_closure`,
+  `opt_residuals`) e no `manifesto_calculos.csv` (`fechamento_otimizacao`, `residuos_ultimo_ciclo`). Só informa: o
+  portão e o estado do cálculo não mudam.
 - **Descritor de janela e transição dominante no estágio 7** (pedido 1616, item 2): `polycalc estagio7 --janela-eV
   MIN MAX` acrescenta à tabela de espectros o máximo do espectro alargado dentro da janela, a bandeira de máximo na
   borda, a transição dominante procurada na mesma janela (maior força do oscilador ali) e a diferença ao S₁;

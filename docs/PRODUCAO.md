@@ -366,6 +366,15 @@ contra a do arquivo de saída de cada etapa (xTB: `xtbopt.xyz`; DFTB+: `geo_end.
 cálculo (`formula_expected`, `formula_observed`, `identity` = `ok`, `falha` ou `não conferida`). Uma estrutura com
 átomos a mais ou a menos (um H perdido no terminal, por exemplo) sai como `falha` e vira aviso na exportação.
 
+Nas otimizações do ORCA, a proveniência traz também **como a otimização fechou** (`opt_closure`), lido da própria
+saída, sem regra de convergência do PolyCalc: `todos os critérios` (todas as linhas da última tabela "Geometry
+convergence" em YES), `overachieved (gradiente)` ou `overachieved (passo)` (mensagem "The gradient/step convergence is
+overachieved…" do ORCA), `tudo menos a energia` ("Everything but the energy has converged…"), `convergiu, classe não
+identificada` ou `não convergiu`; e os resíduos do último ciclo (`opt_residuals`): cada critério com valor, tolerância,
+múltiplo da tolerância (|valor| / tolerância) e YES/NO. As mesmas duas colunas saem no `manifesto_calculos.csv`
+(`fechamento_otimizacao`, `residuos_ultimo_ciclo`), e o detalhe do cálculo mostra a tabela com o texto literal do
+ORCA. A classe só informa: o portão e o estado do cálculo não mudam.
+
 Para resultados antigos, a mesma conferência sobre uma pasta, **só lendo**:
 
 ```bash

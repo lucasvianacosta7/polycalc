@@ -690,6 +690,18 @@ def test_rotulo_da_geometria_selo_so_quando_nao_e_minimo(ux2_nav):
                                   "recebida: não é a saída de xTB (recomeço da última geometria ou pré-otimização)")
 
 
+def test_fechamento_da_otimizacao_no_detalhe(ux2_nav):
+    """Pedido 1616, item 1: classe lida da saída, texto literal do ORCA e resíduos em valor e múltiplo da tolerância."""
+    c = ux2_nav["closure"]
+    assert c["none"] is None and c["noMeta"] is None and c["nullLabel"] is None
+    assert c["label"] == "overachieved (passo)" and c["plain"] == "tudo menos a energia"
+    assert c["title"] == ["Fechamento da otimização"] and c["text"] is True and c["emptyText"] is True
+    assert c["strong"] == ["overachieved (passo)"] and c["meaning"] is True and c["meaningAll"] is True
+    assert c["units"] is True
+    assert c["cells"] == [["Energy change", "−2,00e-6", "5,00e-6", "0,40", "sim"],
+                          ["MAX step", "6,00e-3", "4,00e-3", "1,50", "não"]]
+
+
 def test_estruturas_do_mesmo_nivel_selo_e_tabela(ux2_nav):
     """Pedido 0320, 4b e 5b: selo cinza só na estrutura que não é a mais baixa; no detalhe, as duas lado a lado."""
     s = ux2_nav["sameLevel"]

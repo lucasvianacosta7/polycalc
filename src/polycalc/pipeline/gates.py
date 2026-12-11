@@ -25,7 +25,8 @@ import math
 import re
 from pathlib import Path
 
-from ..parsers.orca import extract_orbital_sets, extract_stability, final_wavefunction, frontier_from_sets
+from ..parsers.orca import (closure_label, closure_residuals, extract_orbital_sets, extract_stability, final_wavefunction,
+                            frontier_from_sets, optimization_closure)
 from .inputs import SENS_DIR
 from .swap_guard import DISPLACED_FILE, DISPLACED_RMSD_MAX_A, DISPLACED_RMSD_MIN_A, OLD_DIR, REJECTED_DIR, SWAP_FILE
 
@@ -469,6 +470,9 @@ def gate_dft(folder: Path, want_charge: int = 0, want_mult: int = 1) -> dict:
         checks["opt_converged"] = "THE OPTIMIZATION HAS CONVERGED" in text
         if not checks["opt_converged"]:
             failures.append("otimização DFT sem 'THE OPTIMIZATION HAS CONVERGED'")
+        closure = optimization_closure(text)   # pedido 1616: só registra como fechou; o portão segue o mesmo
+        checks["opt_closure"] = closure_label(closure)
+        checks["opt_residuals"] = closure_residuals(closure)
         ref, opt = folder / "geom.xyz", folder / "dft.xyz"
         if ref.is_file() and opt.is_file():
             same = same_connectivity_xyz(_read(ref), _read(opt))
