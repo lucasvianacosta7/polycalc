@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Classe de fechamento da otimização do ORCA** (pedido 1616, item 1): além de "convergiu sim/não", a importação
+  grava como a otimização fechou, lido da mensagem literal do ORCA (todos os critérios / `overachieved` de gradiente
+  ou de passo / tudo menos a energia), e os resíduos do último ciclo de cada critério, em valor e em múltiplo da
+  tolerância. Aparece numa tabela no detalhe do cálculo, na proveniência da exportação (`opt_closure`,
+  `opt_residuals`) e no `manifesto_calculos.csv` (`fechamento_otimizacao`, `residuos_ultimo_ciclo`). Só informa: o
+  portão e o estado do cálculo não mudam.
 - **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
   irmão `<nome>.proveniencia.csv` (também na tela, ao lado de "Sobre (JSON)") trazem, por cálculo, a versão do
   PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a

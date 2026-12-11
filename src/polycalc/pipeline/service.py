@@ -1918,6 +1918,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "portao_passou": all(g.get("passed") for g in gate_info) if gate_info else None,
                 "falhas_portao": " | ".join(f for g in gate_info for f in g.get("failures", [])) or None,
                 "gradiente_final": checks.get("final_gradient_Eh_bohr"), "ciclos": checks.get("cycles"),
+                "fechamento_otimizacao": checks.get("opt_closure"), "residuos_ultimo_ciclo": checks.get("opt_residuals"),
                 "tentativas": checks.get("attempts"), "hessiana": checks.get("hessian"),
                 "imaginarias_alem_da_tolerancia": checks.get("imaginary_count"),
                 "carater_modos_imaginarios": checks.get("imaginary_character"),
