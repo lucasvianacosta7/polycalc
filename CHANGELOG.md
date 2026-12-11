@@ -6,6 +6,20 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Classe de fechamento da otimização do ORCA** (pedido 1616, item 1): além de "convergiu sim/não", a importação
+  grava como a otimização fechou, lido da mensagem literal do ORCA (todos os critérios / `overachieved` de gradiente
+  ou de passo / tudo menos a energia), e os resíduos do último ciclo de cada critério, em valor e em múltiplo da
+  tolerância. Aparece numa tabela no detalhe do cálculo, na proveniência da exportação (`opt_closure`,
+  `opt_residuals`) e no `manifesto_calculos.csv` (`fechamento_otimizacao`, `residuos_ultimo_ciclo`). Só informa: o
+  portão e o estado do cálculo não mudam.
+- **Descritor de janela e transição dominante no estágio 7** (pedido 1616, item 2): `polycalc estagio7 --janela-eV
+  MIN MAX` acrescenta à tabela de espectros o máximo do espectro alargado dentro da janela, a bandeira de máximo na
+  borda, a transição dominante procurada na mesma janela (maior força do oscilador ali) e a diferença ao S₁;
+  `--limite-s1-eV` liga a bandeira `far_from_s1`. Nenhum dos dois tem padrão; sem eles, a tabela não muda.
+  Itens 3–5: a razão entre o 2º e o 1º máximo do espectro alargado na janela (`window_peak_ratio`, quase empate), a
+  variação de (máximo da janela − S₁) entre tamanhos vizinhos da mesma série (`switch_delta_eV`) com a bandeira
+  `band_switch` acima de `--limiar-troca-eV` (sem padrão), e uma regra única de janela (`in_window`) para o espectro e
+  para a transição dominante (antes, um estado em cima da borda podia entrar e o ponto da grade na mesma energia não).
 - **Casar pelo conteúdo, constantes únicas e par marcado** (pedido 1616, adendo 2): a origem de uma geometria
   (importação ou otimização) passa a ser conferida pelo conteúdo: mesmos átomos na mesma ordem e desvio máximo dentro
   da tolerância, nunca abaixo da precisão impressa, com o desvio registrado. Novo comando

@@ -263,7 +263,7 @@ def test_campos_de_proveniencia_de_um_calculo():
     assert tuple(prov) == PROV.FIELDS
     assert prov == {"polycalc_version": "9.9.9", "program": "xtb", "program_version": "6.6.1",
                     "convergence": "opt_level=vtight", "formula_expected": "C8H6S2", "formula_observed": "C8H4S2",
-                    "identity": "falha"}
+                    "identity": "falha", "opt_closure": None, "opt_residuals": None}
     empty = PROV.run_provenance(SimpleNamespace(polycalc_version=None, software=None, parameters=None,
                                                 run_metadata=None))
     assert empty["identity"] == "não conferida" and empty["convergence"] == PROV.NOT_RECORDED

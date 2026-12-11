@@ -366,6 +366,15 @@ contra a do arquivo de saída de cada etapa (xTB: `xtbopt.xyz`; DFTB+: `geo_end.
 cálculo (`formula_expected`, `formula_observed`, `identity` = `ok`, `falha` ou `não conferida`). Uma estrutura com
 átomos a mais ou a menos (um H perdido no terminal, por exemplo) sai como `falha` e vira aviso na exportação.
 
+Nas otimizações do ORCA, a proveniência traz também **como a otimização fechou** (`opt_closure`), lido da própria
+saída, sem regra de convergência do PolyCalc: `todos os critérios` (todas as linhas da última tabela "Geometry
+convergence" em YES), `overachieved (gradiente)` ou `overachieved (passo)` (mensagem "The gradient/step convergence is
+overachieved…" do ORCA), `tudo menos a energia` ("Everything but the energy has converged…"), `convergiu, classe não
+identificada` ou `não convergiu`; e os resíduos do último ciclo (`opt_residuals`): cada critério com valor, tolerância,
+múltiplo da tolerância (|valor| / tolerância) e YES/NO. As mesmas duas colunas saem no `manifesto_calculos.csv`
+(`fechamento_otimizacao`, `residuos_ultimo_ciclo`), e o detalhe do cálculo mostra a tabela com o texto literal do
+ORCA. A classe só informa: o portão e o estado do cálculo não mudam.
+
 Para resultados antigos, a mesma conferência sobre uma pasta, **só lendo**:
 
 ```bash
@@ -400,6 +409,18 @@ Gera quatro tabelas:
   altura chega a `--limiar-empate` × a maior (padrão 0,90): com duas bandas assim, o máximo global (`global_max_eV`)
   pode trocar de banda entre tamanhos; o máximo da banda de menor energia (`band_max_eV`) segue a regra dos 10% e não
   muda por isso. Compare N com N pela mesma banda.
+  Descritor de janela (opcional, sem padrão): `--janela-eV MIN MAX` acrescenta o máximo do espectro alargado dentro
+  dessa faixa (`window_max_eV`, `window_max_nm`; empate fica com a menor energia), `window_max_at_edge` quando o
+  máximo cai na borda da janela (a banda continua fora dela), a transição dominante na mesma faixa (`dominant_state`,
+  `dominant_eV`, `dominant_nm`, `dominant_f`: o estado de maior força do oscilador dentro da janela, não entre todas
+  as raízes) e `window_max_minus_s1_eV` (máximo da janela − S₁). Com `--limite-s1-eV X`, `far_from_s1` marca
+  |máximo da janela − S₁| > X; sem o limite, a coluna fica vazia. A janela e o limite são escolha de quem usa.
+  A janela é uma só para o espectro e para os estados: bordas incluídas, com a mesma folga de arredondamento (1e-9 eV)
+  nos dois. Quase empate: `window_n_maxima` (máximos locais do espectro dentro da janela) e `window_peak_ratio`
+  (altura do 2º ÷ altura do 1º; 1,0 = empate; vazio com pico único). Troca de banda entre tamanhos: em cada série
+  (polímero, variante, protocolo), `switch_delta_eV` é a variação de (máximo da janela − S₁) em relação ao tamanho
+  anterior presente (`switch_prev_n_units`); com `--limiar-troca-eV X`, `band_switch` marca |variação| > X. Sem o
+  limiar, a coluna fica vazia; o limiar só vale com a janela.
 - **`estagio7_extrapolacao.csv`**: reta em 1/n (n ≥ `--n-min-linear`) e uma forma que satura,
   E∞ + A·exp(−(n − 1)/n₀), lado a lado. A diferença entre as duas é a incerteza. n₀ é buscado numa grade de 0,2
   a 30; quando o melhor n₀ cai no limite da grade, o mínimo do ajuste não foi achado (a série não satura nesse

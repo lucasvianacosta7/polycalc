@@ -9,7 +9,10 @@ Todo resultado exportado leva junto, por cálculo:
   (``TightSCF``, ``ExtremeSCF``, ``VeryTightOpt``, ``DefGrid3``, ``Grid5``…). Sem nada disso: "não registrado";
 - a identidade da estrutura (``formula_expected``, ``formula_observed``, ``identity``): a fórmula esperada
   (n × unidade + terminais) conferida contra a do arquivo de saída na importação; ``identity`` = ok, falha ou
-  não conferida.
+  não conferida;
+- como a otimização do ORCA fechou (``opt_closure``, pedido 1616): todos os critérios, ``overachieved`` (gradiente ou
+  passo), tudo menos a energia, convergiu sem classe identificada ou não convergiu, lido da saída; e os resíduos do
+  último ciclo (``opt_residuals``), cada critério em valor, tolerância e múltiplo da tolerância. Vazio fora de otimização.
 
 Uma rodada de teste e uma de produção não se misturam num texto: cada linha diz de onde veio.
 """
@@ -20,6 +23,7 @@ import re
 from typing import Any
 
 from .. import __version__
+from ..parsers.orca import closure_label, closure_residuals
 
 NOT_RECORDED = "não registrado"
 CONVERGENCE_KEYS = ("opt_level", "acc", "scf", "grid", "scc_tolerance")
@@ -27,7 +31,7 @@ CONVERGENCE_KEYS = ("opt_level", "acc", "scf", "grid", "scc_tolerance")
 _ORCA_CONVERGENCE = re.compile(
     r"^(?:(?:very|extreme)?(?:tight|loose|normal|sloppy|strong)(?:scf|opt)|extremescf|(?:def|final)?grid\d)$", re.I)
 FIELDS = ("polycalc_version", "program", "program_version", "convergence", "formula_expected", "formula_observed",
-          "identity")
+          "identity", "opt_closure", "opt_residuals")
 
 
 def _text(value: Any, limit: int = 120) -> str | None:
@@ -59,12 +63,19 @@ def identity(metadata: dict | None) -> dict[str, str | None]:
             "identity": result}
 
 
+def closure(metadata: dict | None) -> dict[str, str | None]:
+    """Classe de fechamento e resíduos do último ciclo gravados na importação (``optimization_closure``)."""
+    record = metadata.get("optimization_closure") if isinstance(metadata, dict) else None
+    return {"opt_closure": closure_label(record), "opt_residuals": _text(closure_residuals(record), 600)}
+
+
 def run_provenance(run: Any) -> dict[str, str | None]:
     """Os campos de ``FIELDS`` de um ``CalculationRun``."""
     software = run.software if isinstance(run.software, dict) else {}
     return {"polycalc_version": _text(run.polycalc_version, 20), "program": _text(software.get("name"), 40),
             "program_version": _text(software.get("version"), 60),
-            "convergence": convergence_level(run.parameters, run.run_metadata), **identity(run.run_metadata)}
+            "convergence": convergence_level(run.parameters, run.run_metadata), **identity(run.run_metadata),
+            **closure(run.run_metadata)}
 
 
 def export_header() -> dict[str, str]:
