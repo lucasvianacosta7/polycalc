@@ -9,6 +9,9 @@ e calibração contra o UV-vis (diretrizes de 30/11/2026).
   quando o máximo global pode trocar de banda entre tamanhos (o máximo da banda de menor energia segue a regra dos 10%).
   Uma subida que só termina na borda da grade (estado acima de 7 eV) não é máximo: as alturas são relativas ao maior
   máximo local interno.
+- Janela (opcional, sem padrão): o máximo do espectro alargado dentro de uma faixa de energia escolhida por quem usa,
+  a transição dominante na mesma faixa (maior força do oscilador ali, não entre todas as raízes), a diferença entre o
+  máximo e o S₁ e, se for dado um limite, a bandeira de máximo longe do S₁.
 - LED: Φ(λ) = E_λ(λ)·λ/(hc) (irradiância espectral → fluxo de fótons) e J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com a(λ) o espectro
   normalizado ao máximo. A escala da irradiância cancela; se o arquivo já for fluxo de fótons, use ``photon_flux``.
 - Extrapolação: reta em 1/n para n ≥ n_min e, ao lado, uma forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀). A diferença
@@ -330,10 +333,64 @@ def lowest_state(states: list[dict]) -> dict:
             "s1_f": float(f) if isinstance(f, (int, float)) and math.isfinite(f) else None}
 
 
+def _finite(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def check_window(window_eV: tuple[float, float] | None, s1_limit_eV: float | None = None) -> None:
+    """Janela em eV (mínimo < máximo, ambos positivos) e limite da distância ao S₁ (≥ 0). Os dois são opcionais e não
+    têm padrão: quem usa escolhe. Limite sem janela é recusado (não há o que comparar)."""
+    if window_eV is not None:
+        if len(window_eV) != 2 or not all(_finite(v) for v in window_eV) or not 0 < window_eV[0] < window_eV[1]:
+            raise ValueError("A janela precisa de dois valores em eV, positivos, o primeiro menor que o segundo.")
+    if s1_limit_eV is not None:
+        if window_eV is None:
+            raise ValueError("O limite de distância ao S₁ só vale com uma janela (--janela-eV).")
+        if not _finite(s1_limit_eV) or s1_limit_eV < 0:
+            raise ValueError("O limite de distância ao S₁ precisa ser um número em eV, zero ou maior.")
+
+
+WINDOW_KEYS = ("window_lo_eV", "window_hi_eV", "window_max_eV", "window_max_nm", "window_max_at_edge", "dominant_state",
+               "dominant_eV", "dominant_nm", "dominant_f", "window_max_minus_s1_eV", "far_from_s1")
+
+
+def window_descriptors(energy: np.ndarray, spectrum: np.ndarray, states: list[dict], window_eV: tuple[float, float],
+                       s1_eV: float | None, s1_limit_eV: float | None = None) -> dict:
+    """Descritor de janela: o máximo do espectro alargado entre ``window_eV[0]`` e ``window_eV[1]`` (empate: a menor
+    energia) e, na mesma janela, a transição dominante (o estado de maior força do oscilador; empate: o de menor
+    energia). ``window_max_at_edge``: o máximo caiu na borda da janela (a banda continua fora dela). Ao lado, a
+    diferença ao S₁ e, só com ``s1_limit_eV``, a bandeira ``far_from_s1`` (|diferença| acima do limite)."""
+    check_window(window_eV, s1_limit_eV)
+    lo, hi = float(window_eV[0]), float(window_eV[1])
+    out: dict = {k: None for k in WINDOW_KEYS}
+    out.update(window_lo_eV=lo, window_hi_eV=hi)
+    inside = np.flatnonzero((energy >= lo) & (energy <= hi))
+    if inside.size and spectrum[inside].max() > 0:
+        k = int(inside[int(np.argmax(spectrum[inside]))])          # argmax devolve o primeiro: a menor energia
+        out.update(window_max_eV=float(energy[k]), window_max_nm=HC_EV_NM / float(energy[k]),
+                   window_max_at_edge=k in (int(inside[0]), int(inside[-1])))
+    in_window = [st for st in states if _finite(st.get("energy_eV")) and lo <= st["energy_eV"] <= hi
+                 and _finite(st.get("oscillator_strength")) and st["oscillator_strength"] > 0]
+    if in_window:
+        dom = min(in_window, key=lambda st: (-st["oscillator_strength"], st["energy_eV"]))
+        out.update(dominant_state=dom.get("state"), dominant_eV=float(dom["energy_eV"]),
+                   dominant_nm=HC_EV_NM / float(dom["energy_eV"]), dominant_f=float(dom["oscillator_strength"]))
+    if out["window_max_eV"] is not None and s1_eV is not None and math.isfinite(s1_eV):
+        diff = out["window_max_eV"] - float(s1_eV)
+        out["window_max_minus_s1_eV"] = diff
+        if s1_limit_eV is not None:
+            out["far_from_s1"] = abs(diff) > s1_limit_eV
+    return out
+
+
 def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_FWHM_EV, sources: dict | None = None,
-                   n_min_linear: int = 5, source_kind: str = "irradiance", tie_ratio: float = DEFAULT_TIE_RATIO) -> dict:
-    """Três tabelas: espectros (uma linha por cálculo com estados), extrapolação e calibração contra λmax medido."""
+                   n_min_linear: int = 5, source_kind: str = "irradiance", tie_ratio: float = DEFAULT_TIE_RATIO,
+                   window_eV: tuple[float, float] | None = None, s1_limit_eV: float | None = None) -> dict:
+    """Três tabelas: espectros (uma linha por cálculo com estados), extrapolação e calibração contra λmax medido.
+
+    Com ``window_eV``, a tabela de espectros ganha o descritor de janela (``window_descriptors``); sem ela, nada muda."""
     _check_tie_ratio(tie_ratio)
+    check_window(window_eV, s1_limit_eV)
     from sqlalchemy import select
 
     from ..db import CalculationRun, MonomerUnit, Oligomer, RepeatUnitTemplate
@@ -352,7 +409,8 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
             .order_by(CalculationRun.created_at))
     spectra_rows: dict[tuple, dict] = {}
     for run, olig, mon in s.execute(stmt):
-        states = [{"energy_eV": st.energy_eV, "oscillator_strength": st.oscillator_strength} for st in run.states]
+        states = [{"state": st.state, "energy_eV": st.energy_eV, "oscillator_strength": st.oscillator_strength}
+                  for st in run.states]
         if not states:
             continue
         params = run.parameters or {}
@@ -364,6 +422,8 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
                "run_uid": run.uid, "n_states": len(states), "fwhm_eV": fwhm_eV,
                "highest_state_eV": max(st["energy_eV"] for st in states), **lowest_state(states),
                **band_descriptors(energy, spec, tie_ratio=tie_ratio)}
+        if window_eV is not None:
+            row.update(window_descriptors(energy, spec, states, window_eV, row["s1_eV"], s1_limit_eV))
         for name, (lam, val) in loaded.items():
             row[f"J_{name}"] = overlap_J(energy, spec, lam, val, source_kind)
         spectra_rows[(mon.name, mon.variant, olig.n_units, label)] = row  # o mais recente por protocolo
@@ -413,5 +473,7 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
              "proveniencia": write_csv(prov, out_dir / "estagio7_proveniencia.csv")}
     return {"n_spectra": len(spectra), "n_series": len(extrap), "n_calibrations": len(calib),
             "n_tied": sum(1 for r in spectra if r["tied_bands"]),
+            "n_far_from_s1": sum(1 for r in spectra if r.get("far_from_s1")),
+            "n_window_edge": sum(1 for r in spectra if r.get("window_max_at_edge")),
             "n_identity_failed": sum(1 for r in prov if r["identity"] == "falha"),
             "files": {k: str(v) for k, v in paths.items()}}

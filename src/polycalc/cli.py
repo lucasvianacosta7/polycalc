@@ -111,6 +111,12 @@ def main(argv: list[str] | None = None) -> int:
     e7.add_argument("--n-min-linear", type=int, default=5, help="menor n da reta em 1/n (padrão 5)")
     e7.add_argument("--limiar-empate", type=float, default=0.90,
                     help="bandas empatadas: a segunda maior altura chega a esta fração da maior (padrão 0,90)")
+    e7.add_argument("--janela-eV", type=float, nargs=2, default=None, metavar=("MIN", "MAX"),
+                    help="descritor de janela: máximo do espectro alargado entre MIN e MAX eV e a transição dominante "
+                    "na mesma faixa (sem padrão; sem a opção, não sai)")
+    e7.add_argument("--limite-s1-eV", type=float, default=None, metavar="EV",
+                    help="com --janela-eV: marca far_from_s1 quando o máximo da janela fica a mais que EV do S₁ "
+                    "(sem padrão)")
     e7.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
 
     man = sub.add_parser("manuais", help="biblioteca de manuais dos programas (baixar, importar, buscar)")
@@ -199,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
                 project = structures.get_project(s, args.projeto)
                 res = estagio7.project_report(s, project, out_dir=args.saida, fwhm_eV=args.fwhm, sources=sources,
                                               n_min_linear=args.n_min_linear, tie_ratio=args.limiar_empate,
+                                              window_eV=tuple(args.janela_eV) if args.janela_eV else None,
+                                              s1_limit_eV=args.limite_s1_eV,
                                               source_kind="photon_flux" if args.fluxo_fotons else "irradiance")
         except (ServiceError, ValueError, OSError) as exc:
             print(f"Recusado: {exc}", file=sys.stderr)
@@ -207,6 +215,12 @@ def main(argv: list[str] | None = None) -> int:
         if res["n_tied"]:
             print(f"  {res['n_tied']} espectro(s) com bandas empatadas (tied_bands): o máximo pode trocar de banda entre "
                   "tamanhos; veja local_maxima e s1_eV.")
+        if res["n_window_edge"]:
+            print(f"  {res['n_window_edge']} espectro(s) com o máximo na borda da janela (window_max_at_edge): a banda "
+                  "continua fora da janela.")
+        if res["n_far_from_s1"]:
+            print(f"  {res['n_far_from_s1']} espectro(s) com o máximo da janela longe do S₁ (far_from_s1); veja "
+                  "window_max_minus_s1_eV e dominant_state.")
         if res["n_identity_failed"]:
             print(f"  {res['n_identity_failed']} cálculo(s) com fórmula diferente da esperada (identity = falha); veja "
                   "estagio7_proveniencia.csv.")

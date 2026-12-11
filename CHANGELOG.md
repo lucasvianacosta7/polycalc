@@ -6,6 +6,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Descritor de janela e transição dominante no estágio 7** (pedido 1616, item 2): `polycalc estagio7 --janela-eV
+  MIN MAX` acrescenta à tabela de espectros o máximo do espectro alargado dentro da janela, a bandeira de máximo na
+  borda, a transição dominante procurada na mesma janela (maior força do oscilador ali) e a diferença ao S₁;
+  `--limite-s1-eV` liga a bandeira `far_from_s1`. Nenhum dos dois tem padrão; sem eles, a tabela não muda.
 - **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
   irmão `<nome>.proveniencia.csv` (também na tela, ao lado de "Sobre (JSON)") trazem, por cálculo, a versão do
   PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a
