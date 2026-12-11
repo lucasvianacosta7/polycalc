@@ -10,6 +10,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   MIN MAX` acrescenta à tabela de espectros o máximo do espectro alargado dentro da janela, a bandeira de máximo na
   borda, a transição dominante procurada na mesma janela (maior força do oscilador ali) e a diferença ao S₁;
   `--limite-s1-eV` liga a bandeira `far_from_s1`. Nenhum dos dois tem padrão; sem eles, a tabela não muda.
+  Itens 3–5: a razão entre o 2º e o 1º máximo do espectro alargado na janela (`window_peak_ratio`, quase empate), a
+  variação de (máximo da janela − S₁) entre tamanhos vizinhos da mesma série (`switch_delta_eV`) com a bandeira
+  `band_switch` acima de `--limiar-troca-eV` (sem padrão), e uma regra única de janela (`in_window`) para o espectro e
+  para a transição dominante (antes, um estado em cima da borda podia entrar e o ponto da grade na mesma energia não).
 - **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
   irmão `<nome>.proveniencia.csv` (também na tela, ao lado de "Sobre (JSON)") trazem, por cálculo, a versão do
   PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a

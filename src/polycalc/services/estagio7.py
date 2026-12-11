@@ -11,7 +11,10 @@ e calibração contra o UV-vis (diretrizes de 30/11/2026).
   máximo local interno.
 - Janela (opcional, sem padrão): o máximo do espectro alargado dentro de uma faixa de energia escolhida por quem usa,
   a transição dominante na mesma faixa (maior força do oscilador ali, não entre todas as raízes), a diferença entre o
-  máximo e o S₁ e, se for dado um limite, a bandeira de máximo longe do S₁.
+  máximo e o S₁ e, se for dado um limite, a bandeira de máximo longe do S₁. A janela é uma só para o espectro e para os
+  estados (``in_window``). Também a razão entre o 2º e o 1º máximo local dentro da janela (quase empate) e, entre
+  tamanhos vizinhos da mesma série, a variação de (máximo da janela − S₁), com bandeira de troca de banda acima de um
+  limiar escolhido por quem usa.
 - LED: Φ(λ) = E_λ(λ)·λ/(hc) (irradiância espectral → fluxo de fótons) e J = ∫a(λ)Φ(λ)dλ / ∫Φ(λ)dλ, com a(λ) o espectro
   normalizado ao máximo. A escala da irradiância cancela; se o arquivo já for fluxo de fótons, use ``photon_flux``.
 - Extrapolação: reta em 1/n para n ≥ n_min e, ao lado, uma forma que satura, E(n) = E∞ + A·exp(−(n − 1)/n₀). A diferença
@@ -337,42 +340,73 @@ def _finite(v: object) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def check_window(window_eV: tuple[float, float] | None, s1_limit_eV: float | None = None) -> None:
-    """Janela em eV (mínimo < máximo, ambos positivos) e limite da distância ao S₁ (≥ 0). Os dois são opcionais e não
-    têm padrão: quem usa escolhe. Limite sem janela é recusado (não há o que comparar)."""
+def check_window(window_eV: tuple[float, float] | None, s1_limit_eV: float | None = None,
+                 switch_limit_eV: float | None = None) -> None:
+    """Janela em eV (mínimo < máximo, ambos positivos), limite da distância ao S₁ (≥ 0) e limiar de troca de banda entre
+    tamanhos vizinhos (≥ 0). Todos são opcionais e não têm padrão: quem usa escolhe. Limite ou limiar sem janela é
+    recusado (não há o que comparar)."""
     if window_eV is not None:
         if len(window_eV) != 2 or not all(_finite(v) for v in window_eV) or not 0 < window_eV[0] < window_eV[1]:
             raise ValueError("A janela precisa de dois valores em eV, positivos, o primeiro menor que o segundo.")
-    if s1_limit_eV is not None:
+    for value, what, opt in ((s1_limit_eV, "O limite de distância ao S₁", "--limite-s1-eV"),
+                             (switch_limit_eV, "O limiar de troca de banda", "--limiar-troca-eV")):
+        if value is None:
+            continue
         if window_eV is None:
-            raise ValueError("O limite de distância ao S₁ só vale com uma janela (--janela-eV).")
-        if not _finite(s1_limit_eV) or s1_limit_eV < 0:
-            raise ValueError("O limite de distância ao S₁ precisa ser um número em eV, zero ou maior.")
+            raise ValueError(f"{what} ({opt}) só vale com uma janela (--janela-eV).")
+        if not _finite(value) or value < 0:
+            raise ValueError(f"{what} precisa ser um número em eV, zero ou maior.")
+
+
+# Folga de arredondamento da borda: a grade (0,5 + k·0,002 eV) não cai exatamente em 2,4 etc.; sem ela, um estado em
+# cima da borda entraria e o ponto da grade na mesma energia ficaria de fora. Muito menor que o passo da grade.
+WINDOW_EDGE_TOL_EV = 1e-9
+
+
+def in_window(values: np.ndarray, window_eV: tuple[float, float]) -> np.ndarray:
+    """Única regra de pertencer à janela, usada no espectro alargado e nos estados: lo ≤ E ≤ hi, bordas incluídas, com a
+    mesma folga de arredondamento (``WINDOW_EDGE_TOL_EV``) nos dois."""
+    lo, hi = float(window_eV[0]), float(window_eV[1])
+    values = np.asarray(values, dtype=float)
+    return (values >= lo - WINDOW_EDGE_TOL_EV) & (values <= hi + WINDOW_EDGE_TOL_EV)
 
 
 WINDOW_KEYS = ("window_lo_eV", "window_hi_eV", "window_max_eV", "window_max_nm", "window_max_at_edge", "dominant_state",
-               "dominant_eV", "dominant_nm", "dominant_f", "window_max_minus_s1_eV", "far_from_s1")
+               "dominant_eV", "dominant_nm", "dominant_f", "window_max_minus_s1_eV", "far_from_s1", "window_n_maxima",
+               "window_peak_ratio")
 
 
 def window_descriptors(energy: np.ndarray, spectrum: np.ndarray, states: list[dict], window_eV: tuple[float, float],
                        s1_eV: float | None, s1_limit_eV: float | None = None) -> dict:
     """Descritor de janela: o máximo do espectro alargado entre ``window_eV[0]`` e ``window_eV[1]`` (empate: a menor
-    energia) e, na mesma janela, a transição dominante (o estado de maior força do oscilador; empate: o de menor
-    energia). ``window_max_at_edge``: o máximo caiu na borda da janela (a banda continua fora dela). Ao lado, a
-    diferença ao S₁ e, só com ``s1_limit_eV``, a bandeira ``far_from_s1`` (|diferença| acima do limite)."""
+    energia) e, na mesma janela (``in_window``), a transição dominante (o estado de maior força do oscilador; empate: o
+    de menor energia). ``window_max_at_edge``: o máximo caiu na borda da janela (a banda continua fora dela). Ao lado, a
+    diferença ao S₁ e, só com ``s1_limit_eV``, a bandeira ``far_from_s1`` (|diferença| acima do limite).
+
+    Quase empate: ``window_n_maxima`` conta os máximos locais internos do espectro (mesma regra de ``band_descriptors``)
+    que caem na janela, e ``window_peak_ratio`` = altura do 2º maior ÷ altura do 1º (1,0 = empate; vazio com um só
+    máximo, pico único). Um ponto na borda da janela que só desce para dentro não é máximo local."""
     check_window(window_eV, s1_limit_eV)
     lo, hi = float(window_eV[0]), float(window_eV[1])
     out: dict = {k: None for k in WINDOW_KEYS}
     out.update(window_lo_eV=lo, window_hi_eV=hi)
-    inside = np.flatnonzero((energy >= lo) & (energy <= hi))
+    inside = np.flatnonzero(in_window(energy, window_eV))
     if inside.size and spectrum[inside].max() > 0:
         k = int(inside[int(np.argmax(spectrum[inside]))])          # argmax devolve o primeiro: a menor energia
         out.update(window_max_eV=float(energy[k]), window_max_nm=HC_EV_NM / float(energy[k]),
                    window_max_at_edge=k in (int(inside[0]), int(inside[-1])))
-    in_window = [st for st in states if _finite(st.get("energy_eV")) and lo <= st["energy_eV"] <= hi
-                 and _finite(st.get("oscillator_strength")) and st["oscillator_strength"] > 0]
-    if in_window:
-        dom = min(in_window, key=lambda st: (-st["oscillator_strength"], st["energy_eV"]))
+        peaks = [int(i) for i in inside if 0 < i < len(spectrum) - 1 and spectrum[i] > 0
+                 and spectrum[i] >= spectrum[i - 1] and spectrum[i] > spectrum[i + 1]]
+        heights = sorted((float(spectrum[i]) for i in peaks), reverse=True)
+        out["window_n_maxima"] = len(heights)
+        if len(heights) >= 2:
+            out["window_peak_ratio"] = heights[1] / heights[0]
+    candidates = [st for st in states if _finite(st.get("energy_eV")) and _finite(st.get("oscillator_strength"))
+                  and st["oscillator_strength"] > 0]
+    mask = in_window(np.array([st["energy_eV"] for st in candidates], dtype=float), window_eV)
+    in_win = [st for st, ok in zip(candidates, mask.tolist(), strict=True) if ok]
+    if in_win:
+        dom = min(in_win, key=lambda st: (-st["oscillator_strength"], st["energy_eV"]))
         out.update(dominant_state=dom.get("state"), dominant_eV=float(dom["energy_eV"]),
                    dominant_nm=HC_EV_NM / float(dom["energy_eV"]), dominant_f=float(dom["oscillator_strength"]))
     if out["window_max_eV"] is not None and s1_eV is not None and math.isfinite(s1_eV):
@@ -383,14 +417,40 @@ def window_descriptors(energy: np.ndarray, spectrum: np.ndarray, states: list[di
     return out
 
 
+SWITCH_KEYS = ("switch_prev_n_units", "switch_delta_eV", "band_switch")
+
+
+def band_switches(rows: list[dict], switch_limit_eV: float | None = None) -> None:
+    """Troca de banda entre tamanhos vizinhos: em cada série (polímero, variante, protocolo), do menor para o maior n,
+    compara (máximo da janela − S₁) de um tamanho com o do tamanho anterior presente na série. Grava, na linha do maior,
+    ``switch_prev_n_units``, ``switch_delta_eV`` (variação) e, só com ``switch_limit_eV``, ``band_switch`` (|variação|
+    acima do limiar). Tamanho sem o valor não entra na comparação (o vizinho passa a ser o seguinte com valor)."""
+    if switch_limit_eV is not None and (not _finite(switch_limit_eV) or switch_limit_eV < 0):
+        raise ValueError("O limiar de troca de banda precisa ser um número em eV, zero ou maior.")
+    series: dict[tuple, list[dict]] = {}
+    for r in rows:
+        r.update({k: None for k in SWITCH_KEYS})
+        if _finite(r.get("window_max_minus_s1_eV")) and _finite(r.get("n_units")):
+            series.setdefault((r.get("polymer"), r.get("variant"), r.get("label")), []).append(r)
+    for members in series.values():
+        members.sort(key=lambda r: r["n_units"])
+        for prev, cur in zip(members, members[1:], strict=False):
+            delta = float(cur["window_max_minus_s1_eV"]) - float(prev["window_max_minus_s1_eV"])
+            cur.update(switch_prev_n_units=prev["n_units"], switch_delta_eV=delta)
+            if switch_limit_eV is not None:
+                cur["band_switch"] = abs(delta) > switch_limit_eV
+
+
 def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_FWHM_EV, sources: dict | None = None,
                    n_min_linear: int = 5, source_kind: str = "irradiance", tie_ratio: float = DEFAULT_TIE_RATIO,
-                   window_eV: tuple[float, float] | None = None, s1_limit_eV: float | None = None) -> dict:
+                   window_eV: tuple[float, float] | None = None, s1_limit_eV: float | None = None,
+                   switch_limit_eV: float | None = None) -> dict:
     """Três tabelas: espectros (uma linha por cálculo com estados), extrapolação e calibração contra λmax medido.
 
-    Com ``window_eV``, a tabela de espectros ganha o descritor de janela (``window_descriptors``); sem ela, nada muda."""
+    Com ``window_eV``, a tabela de espectros ganha o descritor de janela (``window_descriptors``) e a comparação entre
+    tamanhos vizinhos (``band_switches``, bandeira só com ``switch_limit_eV``); sem ela, nada muda."""
     _check_tie_ratio(tie_ratio)
-    check_window(window_eV, s1_limit_eV)
+    check_window(window_eV, s1_limit_eV, switch_limit_eV)
     from sqlalchemy import select
 
     from ..db import CalculationRun, MonomerUnit, Oligomer, RepeatUnitTemplate
@@ -428,6 +488,8 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
             row[f"J_{name}"] = overlap_J(energy, spec, lam, val, source_kind)
         spectra_rows[(mon.name, mon.variant, olig.n_units, label)] = row  # o mais recente por protocolo
     spectra = sorted(spectra_rows.values(), key=lambda r: (r["polymer"], r["variant"], r["label"], r["n_units"]))
+    if window_eV is not None:
+        band_switches(spectra, switch_limit_eV)
 
     # Extrapolação: IP, EA e gaps do xTB e o máximo da banda de cada método
     series: dict[tuple, list[tuple[int, float]]] = {}
@@ -475,5 +537,6 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
             "n_tied": sum(1 for r in spectra if r["tied_bands"]),
             "n_far_from_s1": sum(1 for r in spectra if r.get("far_from_s1")),
             "n_window_edge": sum(1 for r in spectra if r.get("window_max_at_edge")),
+            "n_band_switch": sum(1 for r in spectra if r.get("band_switch")),
             "n_identity_failed": sum(1 for r in prov if r["identity"] == "falha"),
             "files": {k: str(v) for k, v in paths.items()}}

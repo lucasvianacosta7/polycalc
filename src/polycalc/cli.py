@@ -117,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     e7.add_argument("--limite-s1-eV", type=float, default=None, metavar="EV",
                     help="com --janela-eV: marca far_from_s1 quando o máximo da janela fica a mais que EV do S₁ "
                     "(sem padrão)")
+    e7.add_argument("--limiar-troca-eV", type=float, default=None, metavar="EV",
+                    help="com --janela-eV: marca band_switch quando (máximo da janela − S₁) varia mais que EV entre "
+                    "tamanhos vizinhos da mesma série (sem padrão)")
     e7.add_argument("--home", default=None, help="diretório de dados do PolyCalc")
 
     man = sub.add_parser("manuais", help="biblioteca de manuais dos programas (baixar, importar, buscar)")
@@ -206,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
                 res = estagio7.project_report(s, project, out_dir=args.saida, fwhm_eV=args.fwhm, sources=sources,
                                               n_min_linear=args.n_min_linear, tie_ratio=args.limiar_empate,
                                               window_eV=tuple(args.janela_eV) if args.janela_eV else None,
-                                              s1_limit_eV=args.limite_s1_eV,
+                                              s1_limit_eV=args.limite_s1_eV, switch_limit_eV=args.limiar_troca_eV,
                                               source_kind="photon_flux" if args.fluxo_fotons else "irradiance")
         except (ServiceError, ValueError, OSError) as exc:
             print(f"Recusado: {exc}", file=sys.stderr)
@@ -221,6 +224,9 @@ def main(argv: list[str] | None = None) -> int:
         if res["n_far_from_s1"]:
             print(f"  {res['n_far_from_s1']} espectro(s) com o máximo da janela longe do S₁ (far_from_s1); veja "
                   "window_max_minus_s1_eV e dominant_state.")
+        if res["n_band_switch"]:
+            print(f"  {res['n_band_switch']} espectro(s) com troca de banda em relação ao tamanho anterior (band_switch); "
+                  "veja switch_delta_eV e switch_prev_n_units.")
         if res["n_identity_failed"]:
             print(f"  {res['n_identity_failed']} cálculo(s) com fórmula diferente da esperada (identity = falha); veja "
                   "estagio7_proveniencia.csv.")
