@@ -250,7 +250,7 @@ globalThis.fetch = async (url, opts = {}) => {
 const settle = () => new Promise((r) => setImmediate(r));
 const initialAdvancedOpen = navAdv.open;
 
-const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText, sensitivityText, sensitivityCell, SENS_READING, sameLevelBadge, sameLevelTable } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
+const { route, resolveTab, nextStepFor, resultNote, watchSend, methodBadge, geometryBadge, geometryText, sensitivityText, sensitivityCell, SENS_READING, sameLevelBadge, sameLevelTable, closureLabel, closureTable } = await import(pathToFileURL(path.join(webDir, "assets", "app.js")).href);
 await settle(); await settle(); await settle();
 
 const testHashes = [
@@ -790,6 +790,21 @@ console.log(JSON.stringify({
         .map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent)).filter((c) => c.length),
       cells: find(table, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
         .filter((c) => c.length) };
+  })(),
+  // Pedido 1616, item 1: tabela "Fechamento da otimização" no detalhe (números sintéticos).
+  closure: (() => {
+    const c = { converged: true, closure: "overachieved", overachieved: "step", message: "Synthetic step convergence is overachieved.",
+      criteria: [{ item: "Energy change", value: -0.000002, tolerance: 0.000005, ratio: 0.4, converged: true },
+        { item: "MAX step", value: 0.006, tolerance: 0.004, ratio: 1.5, converged: false }] };
+    const t = closureTable({ metadata: { optimization_closure: c } });
+    const empty = closureTable({ metadata: { optimization_closure: { ...c, closure: "todos os critérios", message: null, criteria: [] } } });
+    return { none: closureTable({}), noMeta: closureTable({ metadata: null }),
+      label: closureLabel(c), plain: closureLabel({ closure: "tudo menos a energia" }), nullLabel: closureLabel(null),
+      title: find(t, (e) => e.tagName === "h3").map((e) => e.textContent),
+      text: t.textContent.includes("Classe: overachieved (passo).") && t.textContent.includes("Synthetic step convergence is overachieved."),
+      cells: find(t, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
+        .filter((x) => x.length),
+      emptyText: empty.textContent.includes("Tabela de critérios não encontrada na saída.") };
   })(),
   // Pedido 0320, item 7: teste de sensibilidade à partida no detalhe (números sintéticos).
   sensitivity: (() => {

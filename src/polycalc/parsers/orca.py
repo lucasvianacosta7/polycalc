@@ -404,6 +404,139 @@ def add_stability(result: ParseResult, text: str, sets: list[dict[str, list[Orbi
         f"{record['final_wavefunction'] or 'não lida'}. Não compare com resultado de camada fechada sem conferir esses números.")
 
 
+# --------------------------------------------------------------------------- #
+# Classe de fechamento da otimização (pedido 1616, item 1)
+# --------------------------------------------------------------------------- #
+
+OPT_CONVERGED_MARKERS = ("HURRAY", "THE OPTIMIZATION HAS CONVERGED")
+_CONV_TABLE = "|Geometry convergence|"
+# Linha da tabela: rótulo, valor, tolerância, YES/NO. Só espaços e tabulações entre os campos; números com teto de dígitos.
+_CONV_ROW = re.compile(r"^[ \t]*([A-Za-z][A-Za-z()]{0,20}(?:[ ][A-Za-z()]{1,20}){0,3})[ \t]+"
+                       r"([-+]?\d{1,6}\.\d{1,16}(?:[eEdD][-+]?\d{1,3})?)[ \t]+"
+                       r"(\d{1,6}\.\d{1,16}(?:[eEdD][-+]?\d{1,3})?)[ \t]+(YES|NO)[ \t]*$")
+_CONV_TABLE_LINES = 20      # a tabela tem 5 linhas de critério; o resto da busca para aí
+_CLOSURE_MESSAGE_CHARS = 400
+CLOSURE_ALL, CLOSURE_OVERACHIEVED, CLOSURE_ENERGY = "todos os critérios", "overachieved", "tudo menos a energia"
+CLOSURE_UNIDENTIFIED, CLOSURE_NOT_CONVERGED = "convergiu, classe não identificada", "não convergiu"
+CLOSURE_CLASSES = (CLOSURE_ALL, CLOSURE_OVERACHIEVED, CLOSURE_ENERGY, CLOSURE_UNIDENTIFIED, CLOSURE_NOT_CONVERGED)
+
+
+def _number(text: str) -> float | None:
+    value = float(text.replace("D", "E").replace("d", "e"))
+    return value if math.isfinite(value) else None
+
+
+def _convergence_rows(lines: list[str]) -> tuple[list[dict], int]:
+    """Critérios de uma tabela "Geometry convergence" (linhas logo depois do título) e o índice da última linha lida."""
+    rows: list[dict] = []
+    last = 0
+    for i, line in enumerate(lines[:_CONV_TABLE_LINES]):
+        m = _CONV_ROW.match(line)
+        if not m:
+            if rows and not line.strip(" \t-."):   # traço ou pontilhado depois das linhas: a tabela acabou
+                break
+            continue
+        value, tolerance = _number(m.group(2)), _number(m.group(3))
+        ratio = abs(value) / tolerance if value is not None and tolerance else None
+        rows.append({"item": m.group(1), "value": value, "tolerance": tolerance,
+                     "ratio": ratio if ratio is None or math.isfinite(ratio) else None,
+                     "converged": m.group(4) == "YES"})
+        last = i
+    return rows, last
+
+
+def _paragraph(lines: list[str], i: int) -> str:
+    """O parágrafo (linhas seguidas não vazias) que contém a linha ``i``, numa linha só e com teto de tamanho."""
+    lo = i
+    while lo > 0 and lines[lo - 1].strip():
+        lo -= 1
+    hi = i
+    while hi + 1 < len(lines) and lines[hi + 1].strip():
+        hi += 1
+    return " ".join(" ".join(lines[lo:hi + 1]).split())[:_CLOSURE_MESSAGE_CHARS]
+
+
+def optimization_closure(text: str) -> dict | None:
+    """Como a otimização do ORCA fechou, lido da saída, sem regra própria de convergência.
+
+    Usa a **última** tabela "Geometry convergence" antes do aviso de convergência (``HURRAY`` / ``THE OPTIMIZATION HAS
+    CONVERGED``) ou, sem aviso, a última do arquivo, e a mensagem que o ORCA imprime entre as duas:
+
+    - ``overachieved``: a mensagem diz que um critério foi superado ("The gradient convergence is overachieved…" ou
+      "The step convergence is overachieved…"); ``overachieved`` guarda qual (``gradient`` ou ``step``);
+    - ``tudo menos a energia``: "Everything but the energy has converged…";
+    - ``todos os critérios``: sem uma dessas mensagens e todas as linhas da tabela em YES;
+    - ``convergiu, classe não identificada``: aviso de convergência sem mensagem conhecida e com alguma linha em NO;
+    - ``não convergiu``: sem aviso de convergência.
+
+    ``criteria``: cada linha da tabela, com valor, tolerância, ``ratio`` = |valor| / tolerância e YES/NO.
+    ``message``: o texto literal da mensagem (inglês, como na saída). None quando não há tabela nem aviso.
+    """
+    lines = text.splitlines()
+    converged_at = next((i for i in range(len(lines) - 1, -1, -1)
+                         if any(m in lines[i] for m in OPT_CONVERGED_MARKERS)), None)
+    if converged_at is not None:   # o bloco do HURRAY tem 3 linhas: a mensagem fica antes da primeira delas
+        while converged_at > 0 and any(m in lines[converged_at - 1] for m in OPT_CONVERGED_MARKERS):
+            converged_at -= 1
+    end = len(lines) if converged_at is None else converged_at
+    starts = [i for i in range(end) if _CONV_TABLE in lines[i]]
+    if not starts and converged_at is None:
+        return None
+    rows: list[dict] = []
+    after = end
+    if starts:
+        rows, last = _convergence_rows(lines[starts[-1] + 1:end])
+        after = starts[-1] + 1 + last + 1
+    message, overachieved, closure = None, None, None
+    if converged_at is not None:
+        for i in range(after, end):
+            low = lines[i].lower()
+            if "overachieved" in low or "everything but the energy" in low:
+                message = _paragraph(lines, i)
+                break
+        low_msg = (message or "").lower()
+        if "everything but the energy" in low_msg:
+            closure = CLOSURE_ENERGY
+        elif "overachieved" in low_msg:
+            closure = CLOSURE_OVERACHIEVED
+            overachieved = ("gradient" if "gradient convergence is overachieved" in low_msg
+                            else "step" if "step convergence is overachieved" in low_msg else None)
+        elif rows and all(r["converged"] for r in rows):
+            closure = CLOSURE_ALL
+        else:
+            closure = CLOSURE_UNIDENTIFIED
+    return {"converged": converged_at is not None, "closure": closure or CLOSURE_NOT_CONVERGED,
+            "overachieved": overachieved, "message": message, "criteria": rows, "n_convergence_tables": len(starts)}
+
+
+def _fmt_residual(value: object) -> str:
+    return f"{value:.3g}" if isinstance(value, (int, float)) and math.isfinite(value) else "—"
+
+
+def closure_label(record: dict | None) -> str | None:
+    """Classe numa frase curta: "overachieved (gradiente)" diz qual critério o ORCA declarou superado."""
+    if not isinstance(record, dict) or record.get("closure") not in CLOSURE_CLASSES:
+        return None
+    which = {"gradient": "gradiente", "step": "passo"}.get(record.get("overachieved") or "")
+    return f"{record['closure']} ({which})" if record["closure"] == CLOSURE_OVERACHIEVED and which else record["closure"]
+
+
+def closure_residuals(record: dict | None) -> str | None:
+    """Resíduos do último ciclo numa linha: ``Energy change -1.2e-06 / 5e-06 = 0.24× YES; …``."""
+    rows = record.get("criteria") if isinstance(record, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return None
+    parts = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        ratio = r.get("ratio")
+        times = "—" if not isinstance(ratio, (int, float)) else f"{ratio:.2f}×"
+        parts.append(f"{r.get('item')} {_fmt_residual(r.get('value'))} / {_fmt_residual(r.get('tolerance'))} = "
+                     f"{times} {'YES' if r.get('converged') else 'NO'}")
+    return "; ".join(parts) or None
+
+
 def parse_orca_dft(path: str | Path, orbital_table: str = "last",
                    geometry_xyz: str | Path | None = None) -> ParseResult:
     """Cálculo DFT (single point ou otimização): energia, HOMO/LUMO/gap, custo e terminação.
@@ -442,7 +575,11 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
     if not result.metadata["normal_termination"]:
         result.warnings.append("Marcador de terminação normal do ORCA não encontrado.")
     if "geometry optimization" in text.lower() or any(" OPT" in k.upper() for k in result.metadata["keywords"]):
-        result.metadata["optimization_converged"] = "HURRAY" in text or "THE OPTIMIZATION HAS CONVERGED" in text
+        # A classe só é registrada e mostrada (pedido 1616): não vira aviso nem muda o estado do cálculo.
+        closure = optimization_closure(text)
+        result.metadata["optimization_converged"] = bool(closure and closure["converged"])
+        if closure is not None:
+            result.metadata["optimization_closure"] = closure
         if not result.metadata["optimization_converged"]:
             result.warnings.append("Não foi encontrada a indicação de convergência da otimização.")
     if complete and result.get("HOMO_eV") is None:

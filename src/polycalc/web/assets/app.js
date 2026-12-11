@@ -1135,6 +1135,37 @@ export function sameLevelTable(r) {
     ], s.rows));
 }
 
+// Pedido 1616, item 1: como a otimização do ORCA fechou, lido da saída (a classe só informa; o estado não muda).
+const CLOSURE_WHICH = { gradient: "gradiente", step: "passo" };
+export function closureLabel(c) {
+  if (!c || !c.closure) return null;
+  const which = CLOSURE_WHICH[c.overachieved];
+  return c.closure === "overachieved" && which ? `overachieved (${which})` : c.closure;
+}
+
+// Resíduos pequenos (1e-6) pedem expoente; vírgula decimal e "−" como o resto do painel.
+const sci = (v) => (typeof v === "number" && Number.isFinite(v)
+  ? v.toExponential(2).replace(".", ",").replace(/^-/, "−") : "—");
+
+export function closureTable(r) {
+  const c = r.metadata?.optimization_closure;
+  if (!c || typeof c !== "object" || !c.closure) return null;
+  const rows = Array.isArray(c.criteria) ? c.criteria : [];
+  return h("div", { style: { marginTop: "14px" } },
+    h("h3", {}, "Fechamento da otimização"),
+    h("p", { class: "small muted" }, `Classe: ${closureLabel(c)}. Lida da saída do ORCA: última tabela "Geometry `
+      + "convergence\" e a mensagem antes do aviso de convergência. Só informa; o estado do cálculo não muda."),
+    c.message ? h("p", { class: "small" }, "Texto do ORCA: ", h("span", { class: "mono small" }, c.message)) : null,
+    rows.length ? table([
+      { label: "Critério", render: (x) => h("span", { class: "mono small" }, x.item) },
+      { label: "Valor", class: "num", render: (x) => sci(x.value) },
+      { label: "Tolerância", class: "num", render: (x) => sci(x.tolerance) },
+      { label: "Múltiplo da tolerância", class: "num", title: "|valor| ÷ tolerância; acima de 1 = fora da tolerância",
+        render: (x) => comma(x.ratio, 2) },
+      { label: "Atendido", render: (x) => (x.converged ? "sim" : h("span", { class: "badge warn" }, "não")) },
+    ], rows) : h("p", { class: "small muted" }, "Tabela de critérios não encontrada na saída."));
+}
+
 // Venustas (#98 r1, sugestão 2): a leitura rápida fica na tela, sem abrir o PRODUCAO.md.
 export const SENS_READING = "Diferença dos diedros perto de zero e energia perto de zero: as duas partidas caíram na mesma "
   + "forma. Diferença grande com energia negativa: a partida deslocada achou uma forma de menor energia, e a geometria "
@@ -1196,6 +1227,7 @@ async function showRun(uid) {
     r.metadata && Object.keys(r.metadata).length ? h("details", { class: "advanced" }, h("summary", {}, "Metadados extraídos das saídas"),
       h("pre", { class: "log" }, hideJson(r.metadata, 2))) : null,
     sameLevelTable(r),
+    closureTable(r),
     spectrumHost,
     h("h3", { style: { marginTop: "14px" } }, `Resultados (${r.results.length})`), resultsTable,
   );
