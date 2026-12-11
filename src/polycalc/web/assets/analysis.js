@@ -55,10 +55,19 @@ export function parityStats(data) {
   if (!data.n_flagged) return [block(data.stats, data.reason)];
   const n = data.n_flagged;
   return [
-    h("p", { class: "origin-note" }, `${n} ${n === 1 ? "par marcado" : "pares marcados"}: um dos dois lados tem bandeira (veja a coluna "Par marcado" na tabela). O resumo sai com e sem ${n === 1 ? "ele" : "eles"}.`),
-    h("h4", {}, "Todos os pares"), block(data.stats, data.reason),
-    h("h4", {}, "Sem os pares marcados"), block(data.stats_unflagged, data.reason_unflagged),
+    h("p", { class: "origin-note" }, `${n} ${n === 1 ? "par marcado" : "pares marcados"}: em um dos dois protocolos o cálculo terminou com aviso ou a fórmula da saída não confere com a esperada. ${n === 1 ? "Ele continua" : "Eles continuam"} no gráfico (anel vazio) e na tabela; o resumo sai com e sem ${n === 1 ? "ele" : "eles"}.`),
+    h("h3", {}, "Todos os pares"), block(data.stats, data.reason),
+    h("h3", {}, "Sem os pares marcados"), block(data.stats_unflagged, data.reason_unflagged),
   ];
+}
+
+// Pontos da paridade. Com par marcado, ele vira uma série à parte, de anel vazio: a forma (e não só a cor) o distingue.
+export function paritySeries(data, label) {
+  const point = (p) => ({ x: p.x, y: p.y, text: data.points.length <= 12 ? p.polymer : null,
+    title: `${p.polymer}: ${fmtNumber(p.x, 3)} × ${fmtNumber(p.y, 3)} eV${p.flagged ? ` · par marcado (${p.flags.join("; ")})` : ""}` });
+  if (!data.n_flagged) return [{ label, cls: seriesClass(0), points: data.points.map(point) }];
+  return [{ label: `${label} (sem marca)`, cls: seriesClass(0), points: data.points.filter((p) => !p.flagged).map(point) },
+    { label: `${label} (par marcado)`, cls: seriesClass(0), hollow: true, points: data.points.filter((p) => p.flagged).map(point) }];
 }
 
 function dataTable(columns, rows, summary = "Tabela dos dados do gráfico") {
@@ -610,11 +619,12 @@ export async function tabAnalysis(project, body) {
       ...parityStats(data),
       xyChart({ diagonal: true, xLabel: `${q.label} — ${st.x} (eV)`, yLabel: `${q.label} — ${st.y} (eV)`,
         ariaLabel: `Paridade de ${q.label}: ${st.y} contra ${st.x}, ${data.points.length} polímeros`,
-        series: [{ label: `${st.y} × ${st.x}`, cls: seriesClass(0), points: data.points.map((p) => ({ x: p.x, y: p.y, text: data.points.length <= 12 ? p.polymer : null, title: `${p.polymer}: ${fmtNumber(p.x, 3)} × ${fmtNumber(p.y, 3)} eV${p.flagged ? ` · par marcado (${p.flags.join("; ")})` : ""}` })) }] }),
+        series: paritySeries(data, `${st.y} × ${st.x}`) }),
+      data.n_flagged ? legend([{ label: "Par sem marca", cls: seriesClass(0) }, { label: "Par marcado (anel vazio)", cls: seriesClass(0), hollow: true }]) : null,
       h("p", { class: "origin-note" }, "A reta tracejada é y = x. Só entram polímeros que têm o valor nos dois protocolos. Viés médio = média de (y − x)."),
       dataTable([{ label: "Polímero", key: "polymer" }, { label: `${st.x} (eV)`, class: "num", render: (r) => eV(r.x) }, { label: `${st.y} (eV)`, class: "num", render: (r) => eV(r.y) },
         { label: "y − x (eV)", class: "num", render: (r) => eV(r.y - r.x) },
-        { label: "Par marcado", render: (r) => (r.flagged ? `sim: ${r.flags.join("; ")}` : "não") }], data.points),
+        ...(data.n_flagged ? [{ label: "Par marcado", render: (r) => (r.flagged ? `sim (${r.flags.join("; ")})` : "não") }] : [])], data.points),
     ];
   }
 

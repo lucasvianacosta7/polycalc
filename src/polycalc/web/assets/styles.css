@@ -592,6 +592,8 @@ fieldset.visibility .check input { margin-top: 3px; }
 .chart .series-5 { stroke: var(--series-5); } .chart .mark.series-5 { fill: var(--series-5); }
 .chart .series-6 { stroke: var(--series-6); } .chart .mark.series-6 { fill: var(--series-6); }
 .chart .experimental { stroke: var(--text); } .chart .mark.experimental { fill: var(--text); }
+/* Par marcado na paridade: anel vazio (forma, não só cor). */
+.chart .mark.hollow { fill: var(--surface); stroke-width: 2; }
 .chart-scroll { overflow-x: auto; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-size: 12px; color: var(--text); margin: var(--space-2) 0; }
 .chart-legend-item { display: inline-flex; align-items: center; gap: var(--space-1); }
@@ -601,6 +603,7 @@ fieldset.visibility .check input { margin-top: 3px; }
 .swatch.series-3 { border-color: var(--series-3); } .swatch.series-4 { border-color: var(--series-4); }
 .swatch.series-5 { border-color: var(--series-5); } .swatch.series-6 { border-color: var(--series-6); }
 .swatch.experimental { border-color: var(--text); }
+.swatch.hollow { width: 8px; height: 8px; border-width: 2px; border-style: solid; border-radius: 50%; background: var(--surface); }
 /* UX v2: a cor da série vai no próprio botão do protocolo (a legenda repetia os botões) */
 .chip .swatch { width: 10px; border-top-width: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 0 2px var(--surface); }
 .chip.on.with-swatch, .chip.on.with-swatch:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
