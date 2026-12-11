@@ -48,6 +48,19 @@ function statCards(stats, unit = "eV") {
     card("Viés médio", fmtNumber(stats.bias, 3), unit), card("RMSE", fmtNumber(stats.rmse, 3), unit), card("Pontos", stats.n));
 }
 
+// Pedido 1616 (adendo 2): o par fica marcado quando qualquer um dos dois lados tem bandeira (concluído com aviso,
+// fórmula que não confere). Com par marcado, o resumo sai em duas versões: com todos e sem os marcados.
+export function parityStats(data) {
+  const block = (stats, reason) => (stats ? statCards(stats) : h("div", { class: "callout warn" }, reason));
+  if (!data.n_flagged) return [block(data.stats, data.reason)];
+  const n = data.n_flagged;
+  return [
+    h("p", { class: "origin-note" }, `${n} ${n === 1 ? "par marcado" : "pares marcados"}: um dos dois lados tem bandeira (veja a coluna "Par marcado" na tabela). O resumo sai com e sem ${n === 1 ? "ele" : "eles"}.`),
+    h("h4", {}, "Todos os pares"), block(data.stats, data.reason),
+    h("h4", {}, "Sem os pares marcados"), block(data.stats_unflagged, data.reason_unflagged),
+  ];
+}
+
 function dataTable(columns, rows, summary = "Tabela dos dados do gráfico") {
   return h("details", { class: "data-table" }, h("summary", {}, `${summary} (${rows.length} linha${rows.length === 1 ? "" : "s"})`),
     table(columns, rows, { empty: "Sem dados." }));
@@ -101,8 +114,9 @@ const units = (n) => `${n} unidade${n > 1 ? "s" : ""}`;
 export const ANSWER = { show: true };  // o teste da aba desliga para ler só os gráficos de baixo
 
 // Sprint leigo R4, item 1: gap óptico = energia da 1ª excitação permitida (f ≥ limiar), não a do pico: o pico pode ser
-// uma transição mais alta (Venustas, #45 r1). E = hc/λ quando só há λ (hc = 1239,84193 eV·nm).
-export const HC_EV_NM = 1239.84193;
+// uma transição mais alta (Venustas, #45 r1). E = hc/λ quando só há λ. hc em eV·nm: o mesmo valor de
+// polycalc/constants.py (SI de 2019, exato); o teste test_constantes_unicas confere que os dois são iguais.
+export const HC_EV_NM = 1239.8419843320025;
 // R7 (L6): mesma leitura da nota do gráfico de níveis (−EA acima de zero no xTB).
 export const POSITIVE_LUMO_NOTE = "−EA (LUMO) acima de zero = EA negativa: neste nível de cálculo o elétron a mais não fica preso à molécula (ânion não ligado).";
 const energyOf = (st) => (Number.isFinite(st?.energy_eV) ? st.energy_eV : st?.wavelength_nm > 0 ? HC_EV_NM / st.wavelength_nm : null);
@@ -593,13 +607,14 @@ export async function tabAnalysis(project, body) {
         picker("Eixo x", labels.map((l) => [l, l]), st.x, (v) => { st.x = v; draw(); }),
         picker("Eixo y", labels.map((l) => [l, l]), st.y, (v) => { st.y = v; draw(); }), nPicker(), variantPicker()),
       wavefunctionNote(data),
-      data.stats ? statCards(data.stats) : h("div", { class: "callout warn" }, data.reason),
+      ...parityStats(data),
       xyChart({ diagonal: true, xLabel: `${q.label} — ${st.x} (eV)`, yLabel: `${q.label} — ${st.y} (eV)`,
         ariaLabel: `Paridade de ${q.label}: ${st.y} contra ${st.x}, ${data.points.length} polímeros`,
-        series: [{ label: `${st.y} × ${st.x}`, cls: seriesClass(0), points: data.points.map((p) => ({ x: p.x, y: p.y, text: data.points.length <= 12 ? p.polymer : null, title: `${p.polymer}: ${fmtNumber(p.x, 3)} × ${fmtNumber(p.y, 3)} eV` })) }] }),
+        series: [{ label: `${st.y} × ${st.x}`, cls: seriesClass(0), points: data.points.map((p) => ({ x: p.x, y: p.y, text: data.points.length <= 12 ? p.polymer : null, title: `${p.polymer}: ${fmtNumber(p.x, 3)} × ${fmtNumber(p.y, 3)} eV${p.flagged ? ` · par marcado (${p.flags.join("; ")})` : ""}` })) }] }),
       h("p", { class: "origin-note" }, "A reta tracejada é y = x. Só entram polímeros que têm o valor nos dois protocolos. Viés médio = média de (y − x)."),
       dataTable([{ label: "Polímero", key: "polymer" }, { label: `${st.x} (eV)`, class: "num", render: (r) => eV(r.x) }, { label: `${st.y} (eV)`, class: "num", render: (r) => eV(r.y) },
-        { label: "y − x (eV)", class: "num", render: (r) => eV(r.y - r.x) }], data.points),
+        { label: "y − x (eV)", class: "num", render: (r) => eV(r.y - r.x) },
+        { label: "Par marcado", render: (r) => (r.flagged ? `sim: ${r.flags.join("; ")}` : "não") }], data.points),
     ];
   }
 

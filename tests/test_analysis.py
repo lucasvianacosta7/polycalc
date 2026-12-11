@@ -535,3 +535,24 @@ def test_study_files_match_by_uid_and_unique_code_only(client, settings):
     assert client.get(f"/api/projects/{second}/analysis/overview").json()["renames_refused"] == []
     assert [r["quantity"] for r in client.get(f"/api/projects/{alone}/analysis/external").json()["rows"]] == ["IP"]
     assert len(client.get(f"/api/projects/{alone}/analysis/overview").json()["renames_refused"]) == 1   # código único vale
+
+
+def test_parity_flags_pair_when_either_side_has_a_flag_and_reports_both_summaries():
+    """Pedido 1616 (adendo 2), item 3: par marcado quando qualquer lado tem bandeira; resumo com e sem eles."""
+    rows = [rec(p, 4, lab, homo=v) for p, lab, v in (("A", "X", -6.0), ("A", "Y", -5.8), ("B", "X", -5.0),
+                                                     ("B", "Y", -5.1), ("C", "X", -5.5), ("C", "Y", -5.6),
+                                                     ("E", "X", -6.2), ("E", "Y", -5.2))]
+    by = {(r["polymer"], r["label"]): r for r in rows}
+    by[("E", "Y")]["status"] = "completed_with_warnings"          # só o lado y
+    by[("C", "X")]["structure_match"] = False                     # só o lado x
+    out = analysis.parity(rows, "homo", "X", "Y", n_units=4)
+    flagged = {p["polymer"]: p["flags"] for p in out["points"] if p["flagged"]}
+    assert flagged == {"C": ["X: fórmula da saída não confere com a esperada"], "E": ["Y: concluído com aviso"]}
+    assert len(out["points"]) == 4 and out["n_flagged"] == 2           # nenhum par some do gráfico
+    assert out["stats"]["n"] == 4 and out["stats"]["mae"] == pytest.approx((0.2 + 0.1 + 0.1 + 1.0) / 4)
+    assert out["stats_unflagged"] is None and "2" in out["reason_unflagged"]   # sobram A e B
+    by[("C", "X")]["structure_match"] = True
+    out = analysis.parity(rows, "homo", "X", "Y", n_units=4)
+    assert out["n_flagged"] == 1 and out["stats_unflagged"]["n"] == 3
+    assert out["stats_unflagged"]["mae"] == pytest.approx((0.2 + 0.1 + 0.1) / 3)
+    assert analysis.record_flags({"status": "completed", "structure_match": None}) == []

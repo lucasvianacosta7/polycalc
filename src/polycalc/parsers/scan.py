@@ -17,9 +17,9 @@ import numpy as np
 
 from ..chem import scan_branch as SB
 from ..chem import torsions as T
+from ..constants import HARTREE_TO_KCAL_MOL as HARTREE_TO_KCAL
 from .common import ParseResult
 
-HARTREE_TO_KCAL = 627.509474
 
 
 def _frames(text: str) -> list[tuple[float | None, list[tuple[float, float, float]]]]:

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from .. import __version__
 from ..config import Settings
+from ..constants import HARTREE_TO_KCAL_MOL as EH_TO_KCAL_MOL
 from ..db import CalculationRun, Database, ExcitedState, MonomerUnit, Oligomer, Result, RunFile
 from ..db.models import RepeatUnitTemplate, utcnow
 from ..modules import get_module
@@ -643,7 +644,6 @@ def _characterization(info: object) -> dict | None:
 # DFTB+ fica de fora: a assinatura dele (nome e versão) não separa parametrização nem método, e duas estruturas em
 # níveis diferentes sairiam comparadas (Censor #97).
 SAME_LEVEL_KEYS = {"xtb": ("total_energy_Eh", "hl_gap_eV"), "dft": ("final_energy_Eh", "gap_eV")}
-EH_TO_KCAL_MOL = 627.509474
 _PATTERN_SUFFIX = re.compile(r" \| padrão: (anti|syn)\Z")
 # A escada automática do SCF (diagnose: SlowConv, depois VerySlowConv, com o bloco %scf dela) só ajuda a convergir:
 # não muda o nível, então sai da chave que junta as estruturas (Censor #97). A assinatura guardada não muda.

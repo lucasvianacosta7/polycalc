@@ -19,10 +19,10 @@ import re
 from pathlib import Path
 
 from ..chem import torsions as T
+from ..constants import HARTREE_TO_KCAL_MOL as EH_TO_KCAL_MOL
 from ..files import is_within
 from . import inputs
 
-EH_TO_KCAL_MOL = 627.509474
 MAX_READ_BYTES = 20 * 1024 * 1024
 _ENERGY = re.compile(r"TOTAL ENERGY\s+([-+]?\d*\.\d+)\s+Eh")
 _GAP = re.compile(r"HOMO-LUMO GAP\s+([-+]?\d*\.\d+)\s+eV")

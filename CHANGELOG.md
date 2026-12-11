@@ -6,6 +6,15 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Casar pelo conteúdo, constantes únicas e par marcado** (pedido 1616, adendo 2): a origem de uma geometria
+  (importação ou otimização) passa a ser conferida pelo conteúdo: mesmos átomos na mesma ordem e desvio máximo dentro
+  da tolerância, nunca abaixo da precisão impressa, com o desvio registrado. Novo comando
+  `polycalc casar-geometria ALVO PASTA [--tol-A] [--saida rel.csv]` acha, só lendo, a saída que produziu uma geometria
+  sem depender de nome de arquivo ou pasta. As constantes físicas (bohr→Å, hartree→eV e kcal/mol, eV→kcal/mol, hc,
+  R) moram num lugar só, `polycalc.constants`, com os valores do CODATA 2018 citados; as 13 cópias espalhadas saíram,
+  e um teste recusa cópia nova. Na comparação método × método, o par fica marcado quando qualquer um dos dois lados
+  tem bandeira (concluído com aviso, fórmula da saída que não confere), e o resumo estatístico sai com e sem os pares
+  marcados.
 - **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
   irmão `<nome>.proveniencia.csv` (também na tela, ao lado de "Sobre (JSON)") trazem, por cálculo, a versão do
   PolyCalc que o importou, o programa e a versão, o nível de convergência ("não registrado" quando não há) e a

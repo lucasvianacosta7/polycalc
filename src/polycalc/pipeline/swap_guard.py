@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import math
 
+from ..constants import HARTREE_TO_KCAL_MOL
+
 SWAP_FILE = ".polycalc_swap"
 SWAP_LOG = "polycalc_swap.log"
 OLD_DIR = "geometria_anterior"      # a geometria de antes da reotimização, com as saídas dela
@@ -68,7 +70,7 @@ R = {"H": 0.31, "Li": 1.28, "Be": 0.96, "B": 0.84, "C": 0.76, "N": 0.71, "O": 0.
      "Mg": 1.41, "Al": 1.21, "Si": 1.11, "P": 1.07, "S": 1.05, "Cl": 1.02, "K": 2.03, "Ca": 1.76, "Zn": 1.22,
      "Ga": 1.22, "Ge": 1.20, "As": 1.19, "Se": 1.20, "Br": 1.20, "Sn": 1.39, "Sb": 1.39, "Te": 1.38, "I": 1.39}
 BOND_FACTOR = 1.3
-EH_KCAL = 627.509474
+EH_KCAL = @EH_KCAL@  # polycalc.constants.HARTREE_TO_KCAL_MOL, escrito aqui ao gerar o script
 
 
 def emit(line):
@@ -260,3 +262,4 @@ except Exception as exc:  # qualquer surpresa recusa a troca, com o motivo
     code = 1
 sys.exit(code)
 '''
+SWAP_GUARD_PY = SWAP_GUARD_PY.replace("@EH_KCAL@", repr(HARTREE_TO_KCAL_MOL), 1)

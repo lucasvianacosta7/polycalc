@@ -97,10 +97,10 @@ def test_origem_da_partida_com_sha(tmp_path):
     assert info is not None
     assert info["origin"] == {"stage": "dft", "file": "geom.xyz",
                               "sha256": hashlib.sha256(b"1\nsintetico\nH 0 0 0\n").hexdigest(),
-                              "matches_source": None}   # sem o dft.xyz no pacote, não dá para comparar
+                              "matches_source": None, "max_deviation_A": None}   # sem o dft.xyz no pacote, não dá para comparar
     xtb = CH.characterize(tmp_path, MOL, "xtb", _cfg())
     assert xtb is not None and xtb["origin"] == {"stage": "ff", "file": "input.xyz", "sha256": None,
-                                                 "matches_source": None}
+                                                 "matches_source": None, "max_deviation_A": None}
     # Censor (#96 r2): o geom.gen do DFTB+ é convertido e nunca bate com o xtbopt.xyz; não vira "não é a saída"
     for sid, name in (("xtb", "xtbopt.xyz"), ("dftb", "geom.gen")):
         (tmp_path / MOL / inputs.STAGE_DIRS[sid]).mkdir(parents=True, exist_ok=True)
@@ -246,7 +246,7 @@ def test_importacao_leva_o_rotulo_ao_calculo_a_tela_e_ao_dataset(tmp_path):
             assert (info["state"], info["label"], info["stage"]) == ("not_minimum", want, "xtb"), module
         assert runs["stda"].run_metadata["geometry_characterization"]["origin"] == {
             "stage": "xtb", "file": "geom.xyz", "sha256": hashlib.sha256(geom.encode("utf-8")).hexdigest(),
-            "matches_source": True}
+            "matches_source": True, "max_deviation_A": 0.0}
         assert any(w.startswith("Geometria que não é mínimo (otimizada por xTB") for w in runs["stda"].warnings or [])
         assert not any(w.startswith("Geometria que não é mínimo") for w in runs["xtb"].warnings or [])
         shown = run_dict(runs["stda"])["geometry_characterization"]

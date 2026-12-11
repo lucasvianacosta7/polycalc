@@ -10,7 +10,6 @@ from pathlib import Path
 FLOAT_PATTERN = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
 FLOAT_RE = re.compile(FLOAT_PATTERN)
 
-HC_EV_NM = 1239.841984  # E(eV) * lambda(nm), mesmo valor do notebook parsing_tddft
 
 
 def to_float(value: str) -> float:

@@ -27,10 +27,10 @@ from pathlib import Path
 
 import numpy as np
 
+from ..constants import HC_EV_NM
 from ..files import spreadsheet_rows, write_spreadsheet_header
 from . import provenance as PROV
 
-HC_EV_NM = 1239.84198
 VIS = (380.0, 780.0)
 DEFAULT_FWHM_EV = 0.40
 DEFAULT_TIE_RATIO = 0.90   # bandas empatadas: a segunda maior altura chega a 90% da maior
