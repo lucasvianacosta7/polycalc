@@ -804,7 +804,12 @@ console.log(JSON.stringify({
       text: t.textContent.includes("Classe: overachieved (passo).") && t.textContent.includes("Synthetic step convergence is overachieved."),
       cells: find(t, (e) => e.tagName === "tr").map((tr) => find(tr, (e) => e.tagName === "td").map((td) => td.textContent))
         .filter((x) => x.length),
-      emptyText: empty.textContent.includes("Tabela de critérios não encontrada na saída.") };
+      emptyText: empty.textContent.includes("Tabela de critérios não encontrada na saída."),
+      // significado da classe em frase simples, classe em destaque (strong) e unidades do ORCA
+      meaning: t.textContent.includes("algum outro critério pode passar dela"),
+      meaningAll: empty.textContent.includes("Todos os critérios da última tabela ficaram dentro da tolerância."),
+      strong: find(t, (e) => e.tagName === "strong").map((e) => e.textContent),
+      units: t.textContent.includes("energia em Eh, gradiente em Eh/bohr, passo em bohr") };
   })(),
   // Pedido 0320, item 7: teste de sensibilidade à partida no detalhe (números sintéticos).
   sensitivity: (() => {

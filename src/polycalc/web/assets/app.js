@@ -1143,6 +1143,16 @@ export function closureLabel(c) {
   return c.closure === "overachieved" && which ? `overachieved (${which})` : c.closure;
 }
 
+// O que cada classe quer dizer, em frase simples (o termo "overachieved" é do ORCA e fica no rótulo).
+const CLOSURE_MEANING = {
+  "todos os critérios": "Todos os critérios da última tabela ficaram dentro da tolerância.",
+  overachieved: "O ORCA deu a otimização por convergida porque um critério ficou bem abaixo da tolerância; "
+    + "algum outro critério pode passar dela, e isso é esperado nessa classe.",
+  "tudo menos a energia": "O ORCA deu a otimização por convergida com tudo dentro da tolerância, menos a variação de energia.",
+  "convergiu, classe não identificada": "O ORCA avisou que convergiu, mas sem uma mensagem de classe conhecida; confira a tabela.",
+  "não convergiu": "O ORCA não imprimiu o aviso de convergência; a tabela mostra o último ciclo lido.",
+};
+
 // Resíduos pequenos (1e-6) pedem expoente; vírgula decimal e "−" como o resto do painel.
 const sci = (v) => (typeof v === "number" && Number.isFinite(v)
   ? v.toExponential(2).replace(".", ",").replace(/^-/, "−") : "—");
@@ -1153,8 +1163,10 @@ export function closureTable(r) {
   const rows = Array.isArray(c.criteria) ? c.criteria : [];
   return h("div", { style: { marginTop: "14px" } },
     h("h3", {}, "Fechamento da otimização"),
-    h("p", { class: "small muted" }, `Classe: ${closureLabel(c)}. Lida da saída do ORCA: última tabela "Geometry `
-      + "convergence\" e a mensagem antes do aviso de convergência. Só informa; o estado do cálculo não muda."),
+    h("p", {}, "Classe: ", h("strong", {}, closureLabel(c)), ". ", CLOSURE_MEANING[c.closure] || ""),
+    h("p", { class: "small muted" }, "Lida da saída do ORCA: última tabela \"Geometry convergence\" e a mensagem antes do "
+      + "aviso de convergência. Só informa; o estado do cálculo não muda. Unidades do ORCA: energia em Eh, gradiente em "
+      + "Eh/bohr, passo em bohr."),
     c.message ? h("p", { class: "small" }, "Texto do ORCA: ", h("span", { class: "mono small" }, c.message)) : null,
     rows.length ? table([
       { label: "Critério", render: (x) => h("span", { class: "mono small" }, x.item) },

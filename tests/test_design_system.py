@@ -696,6 +696,8 @@ def test_fechamento_da_otimizacao_no_detalhe(ux2_nav):
     assert c["none"] is None and c["noMeta"] is None and c["nullLabel"] is None
     assert c["label"] == "overachieved (passo)" and c["plain"] == "tudo menos a energia"
     assert c["title"] == ["Fechamento da otimização"] and c["text"] is True and c["emptyText"] is True
+    assert c["strong"] == ["overachieved (passo)"] and c["meaning"] is True and c["meaningAll"] is True
+    assert c["units"] is True
     assert c["cells"] == [["Energy change", "−2,00e-6", "5,00e-6", "0,40", "sim"],
                           ["MAX step", "6,00e-3", "4,00e-3", "1,50", "não"]]
 
