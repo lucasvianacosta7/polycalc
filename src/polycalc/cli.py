@@ -7,6 +7,7 @@
     polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
     polycalc limpar-retornos [--apagar]   # pastas de retorno (.zip extraídos) que nenhum cálculo usa e quanto liberam
     polycalc auditar-identidade PASTA [--unidade C4H2S --terminais H2] [--saida rel.csv]   # fórmula esperada × obtida
+    polycalc casar-geometria ALVO PASTA [--tol-A 1e-5] [--saida rel.csv]   # que saída tem esta geometria (conteúdo)
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -100,6 +101,16 @@ def main(argv: list[str] | None = None) -> int:
                        "manifest.json")
     ident.add_argument("--terminais", default=None, help="soma dos dois terminais (ex.: H2), junto com --unidade")
     ident.add_argument("--saida", default=None, help="relatório CSV, fora da pasta auditada (padrão: só na tela)")
+
+    casar = sub.add_parser("casar-geometria",
+                           help="procura, só lendo, as saídas de uma pasta com a mesma geometria do alvo (pelo "
+                                "conteúdo: mesmos átomos na mesma ordem e desvio máximo, não pelo nome)")
+    casar.add_argument("alvo", help="geometria a procurar: .xyz ou saída do ORCA (.out, usa a última geometria)")
+    casar.add_argument("pasta", help="pasta onde procurar (.xyz e .out, em todas as subpastas)")
+    casar.add_argument("--tol-A", type=float, default=None, dest="tol_A",
+                       help="desvio máximo por coordenada, em Å (padrão 1e-5; nunca abaixo do arredondamento das "
+                            "casas impressas)")
+    casar.add_argument("--saida", default=None, help="relatório CSV, fora da pasta procurada (padrão: só na tela)")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
@@ -287,6 +298,37 @@ def main(argv: list[str] | None = None) -> int:
                       file=sys.stderr)
                 return 2
         return 1 if result["falha"] else 0
+
+    if args.command == "casar-geometria":
+        from .pipeline import geometry_match as GM
+
+        try:
+            result = GM.scan_folder(args.alvo, args.pasta,
+                                    GM.DEFAULT_TOLERANCE_A if args.tol_A is None else args.tol_A)
+        except (GM.GeometryMatchError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(f"Alvo: {result['alvo_tipo']}, hash {result['alvo_sha256'][:16]}…; tolerância pedida "
+              f"{result['tolerancia_pedida_A']:g} Å.")
+        for row in result["rows"]:
+            if row["resultado"] == GM.MATCH:
+                print(f"  CASA           {row['arquivo']} ({row['tipo']}): desvio máximo {row['desvio_max_A']:.2e} Å "
+                      f"≤ {row['tolerancia_A']:.2e} Å{'; mesmo hash' if row['mesmo_hash'] else ''}")
+        print(f"{len(result['rows'])} arquivo(s): {result[GM.MATCH]} casa(m), {result[GM.NO_MATCH]} não casa(m), "
+              f"{result[GM.OTHER_MOLECULE]} de outra molécula ou ordem, {result[GM.COARSE]} com precisão "
+              f"insuficiente, {result[GM.UNREAD]} não lido(s). "
+              "Nada foi alterado na pasta.")
+        if args.saida:
+            try:
+                print(f"Relatório: {GM.write_report(result, args.saida)}")
+            except GM.GeometryMatchError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except OSError:
+                print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
+                      file=sys.stderr)
+                return 2
+        return 0 if result[GM.MATCH] else 1
 
     if args.command == "check":
         import platform as py_platform

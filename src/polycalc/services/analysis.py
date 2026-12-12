@@ -423,17 +423,41 @@ def levels(records: list[dict], exp_summary: dict, *, n_units: int, variant: str
             "missing": _missing(records, present, expected, status, n_units=n_units, variant=variant)}
 
 
+def record_flags(record: dict) -> list[str]:
+    """Bandeiras de uma execução que pesam numa comparação: concluída com aviso, ou fórmula do arquivo de saída que
+    não confere com a esperada. Sem bandeira: lista vazia."""
+    flags = []
+    if record.get("status") == "completed_with_warnings":
+        flags.append("concluído com aviso")
+    if record.get("structure_match") is False:
+        flags.append("fórmula da saída não confere com a esperada")
+    return flags
+
+
 def parity(records: list[dict], quantity: str, x_label: str, y_label: str, *, n_units: int, variant: str | None = None) -> dict:
+    """Método × método no mesmo sistema. O par fica marcado (``flagged``) quando qualquer um dos dois lados tem
+    bandeira (``record_flags``), e o resumo sai em duas versões: com todos os pares (``stats``) e sem os marcados
+    (``stats_unflagged``). Nenhum par é descartado calado: o marcado continua no gráfico e na tabela."""
     x_rows = {(r["polymer"], r["variant"]): r for r in _select(records, n_units=n_units, variant=variant, label=x_label)}
     y_rows = {(r["polymer"], r["variant"]): r for r in _select(records, n_units=n_units, variant=variant, label=y_label)}
     xs = {k: _value(r, quantity) for k, r in x_rows.items()}
     ys = {k: _value(r, quantity) for k, r in y_rows.items()}
-    points = [{"polymer": k[0], "variant": k[1], "x": xs[k], "y": ys[k]} for k in sorted(xs)
-              if k in ys and xs[k] is not None and ys[k] is not None]
+    points = []
+    for k in sorted(xs):
+        if k not in ys or xs[k] is None or ys[k] is None:
+            continue
+        flags = [f"{label}: {flag}" for label, row in ((x_label, x_rows[k]), (y_label, y_rows[k]))
+                 for flag in record_flags(row)]
+        points.append({"polymer": k[0], "variant": k[1], "x": xs[k], "y": ys[k], "flagged": bool(flags),
+                       "flags": flags})
     result = stats([p["x"] for p in points], [p["y"] for p in points])
+    clean = [p for p in points if not p["flagged"]]
+    result_clean = stats([p["x"] for p in clean], [p["y"] for p in clean])
     used = [r["run_uid"] for p in points for r in (x_rows[(p["polymer"], p["variant"])], y_rows[(p["polymer"], p["variant"])])]
     return {"quantity": quantity, "x_label": x_label, "y_label": y_label, "n_units": n_units, "points": points,
             "stats": result, "reason": None if result else _too_few(len(points)),
+            "n_flagged": len(points) - len(clean), "stats_unflagged": result_clean,
+            "reason_unflagged": None if result_clean else _too_few(len(clean)),
             "wavefunction_note": _wavefunction_note(records, used)}
 
 

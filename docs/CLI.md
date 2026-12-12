@@ -29,6 +29,7 @@ escolher o diretório de dados. Sem ele, vale `POLYCALC_HOME` ou `./polycalc_dat
 | `polycalc estudo mapa-fragmentos O.xyz --unidade SMILES --base 0\|1 --saida MAPA.json [--por-aneis --conferencia CONF.json]` | Mapa de fragmentos de um oligômero: os átomos de cada unidade repetitiva, pela regra oficial (elo-ponte) ou, se a unidade não casa, pelos sistemas de anéis com uma conferência que concordou (veja [Mapa de fragmentos de um oligômero](#mapa-de-fragmentos-de-um-oligômero)). |
 | `polycalc estudo conferir-mapa-aneis O.xyz --unidade SMILES --base 0\|1 --saida CONF.json` | Confere o caminho por sistemas de anéis contra o mapa oficial num XYZ em que os dois saem e grava o resultado (`concorda` ou `discorda`, código 4). |
 | `polycalc estudo partida-da-referencia PASTA_DA_VARREDURA --saida PASTA [--pontos N …] [--limite-ramo GRAUS] [--faixa-plana GRAUS] [--constante-forca K]` | Segunda partida de pontos da varredura a partir da geometria de referência, contra a histerese da partida encadeada; sem `--pontos`, os que trocaram de ramo (veja [Segunda partida da varredura](#segunda-partida-da-varredura)). |
+| `polycalc casar-geometria ALVO PASTA [--tol-A Å] [--saida rel.csv]` | Acha, pelo conteúdo e não pelo nome, a saída que produziu uma geometria: compara a geometria do `ALVO` (`.xyz` ou última geometria de um `.out` do ORCA) com a de cada `.xyz`/`.out` da `PASTA`, só lendo (veja [Casar geometria pelo conteúdo](#casar-geometria-pelo-conteúdo)). Código 0 = achou, 1 = nenhum casa, 2 = entrada inválida. |
 
 `ESTUDO` pode ser o código `PRJ-…`, o código curto (`--codigo`) ou o nome exato. Se dois estudos tiverem o mesmo
 nome, o comando recusa e pede o `PRJ-…`.
@@ -73,6 +74,19 @@ g-xTB, o SCC sai como tabela sem frase de convergência: o número de ciclos é 
 tela só o mostra quando o outro lado tem estado). Ciclos lidos numa saída e não na outra dão "não lido" na nota e
 `dentro dos limites`, não `iguais`. Contador com mais de 9 algarismos (job, ciclo, ciclos do SCF) não é lido. O
 comando só lê os arquivos: não cria a pasta `--home` nem o banco.
+
+### Casar geometria pelo conteúdo
+
+`casar-geometria ALVO PASTA` procura em `PASTA` (todas as subpastas, sem entrar em atalhos) os `.xyz` e as saídas do
+ORCA (`.out`) cuja geometria é a do `ALVO`. Nome de arquivo e de pasta não contam. Da saída do ORCA vale a última
+geometria (`CARTESIAN COORDINATES (ANGSTROEM)` ou, sem ela, a tabela em bohr, convertida com a constante única de
+`polycalc.constants`). Casa quando os átomos são os mesmos e na mesma ordem e o maior desvio de uma coordenada, sem
+alinhar, fica dentro da tolerância: `--tol-A` (padrão 1e-5 Å), nunca abaixo da precisão com que os dois arquivos
+foram impressos (a média do passo da última casa de cada um). Se essa média passar de 1e-3 Å (arquivo impresso
+com poucas casas) e o desvio couber nela, o arquivo sai como `precisão insuficiente`, nunca como `casa`. O hash da geometria (`coords_sha256`, 4 casas) sai no
+relatório para rastreio; quem decide é o desvio. Cada arquivo sai como `casa`, `não casa`, `outra molécula`
+(elementos ou ordem diferentes), `precisão insuficiente` ou `não lida` (com o motivo; número fora da faixa conta como
+ilegível). `--saida` grava o CSV fora da pasta procurada.
 
 ### Torções de um XYZ pronto
 

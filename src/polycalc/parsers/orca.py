@@ -29,11 +29,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..chem.valence import valence_report_for_file, valence_warnings
+from ..constants import HARTREE_TO_KCAL_MOL
 from . import execution, method_warnings
 from .common import ParseResult, read_text
 from .spectra import DEFAULT_SETTINGS, SUMMARY_UNITS, SpectrumSettings, summarize_states
 
-HARTREE_TO_EV = 27.211386  # mesmo valor usado nos notebooks
 
 
 def normal_termination(text: str) -> bool:
@@ -396,7 +396,7 @@ def add_stability(result: ParseResult, text: str, sets: list[dict[str, list[Orbi
     delta = ""
     if before is not None and after is not None:
         side = ": o reinício achou uma solução mais baixa" if after < before else ""
-        delta = f" (Δ {_fmt_eh((after - before) * 627.5094740631, 2)} kcal/mol{side})"
+        delta = f" (Δ {_fmt_eh((after - before) * HARTREE_TO_KCAL_MOL, 2)} kcal/mol{side})"
     result.warnings.append(
         "A análise de estabilidade achou o SCF instável e o ORCA reiniciou o SCF: menor autovalor da 1ª análise "
         f"{_fmt_eh(record['first_lowest_eigenvalue_Eh'])} Eh; energia antes {_fmt_eh(before)} Eh, depois "

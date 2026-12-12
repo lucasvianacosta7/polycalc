@@ -15,8 +15,9 @@ uma que otimiza ou à geometria de partida do construtor. O estado vem do regist
 - ``uncharacterized``: sem o registro do portão (otimização sem frequências, ou só a geometria de partida), ou com
   as frequências pedidas e não lidas.
 
-A origem da geometria de partida da etapa vai junto: de que etapa veio, o SHA-256 do arquivo de entrada e se ele é
-igual à saída daquela etapa (``matches_source``). Não é igual quando a etapa recomeçou da última geometria de uma
+A origem da geometria de partida da etapa vai junto: de que etapa veio, o SHA-256 do arquivo de entrada e se a
+geometria dele é a da saída daquela etapa (``matches_source``), conferido pelo conteúdo (mesmos átomos na mesma
+ordem, desvio máximo ``max_deviation_A`` dentro da tolerância de ``geometry_match``), não pelos bytes do arquivo. Não é igual quando a etapa recomeçou da última geometria de uma
 tentativa anterior (``restart_from_last``) ou quando o xTB pré-otimizou com GFN-FF; aí a tela não diz que a geometria
 veio da etapa de origem. No DFTB+ a entrada é convertida (``geom.gen``) e a comparação não se aplica (None).
 
@@ -31,6 +32,7 @@ from pathlib import Path
 
 from ..files import is_within
 from . import gates, inputs
+from . import geometry_match as GM
 
 # Etapas cujo resultado é uma propriedade de uma geometria (dinâmica e varredura têm muitas geometrias)
 APPLIES = ("xtb", "dftb", "dft", "stda", "tddft")
@@ -87,6 +89,23 @@ def _sha(root: Path, path: Path) -> str | None:
         return None
 
 
+def _same_geometry(root: Path, a: Path, b: Path, *, same_bytes: bool) -> tuple[bool | None, float | None]:
+    """A entrada da etapa é a geometria que a etapa de origem produziu? Decide pelo conteúdo (``geometry_match``:
+    mesmos átomos na mesma ordem e desvio máximo dentro da tolerância), não pelo nome nem pelos bytes: a mesma
+    geometria reescrita com outro número de casas ou outro comentário continua sendo a mesma. Arquivos idênticos
+    casam sem ler; XYZ ilegível ou impresso com casas de menos para decidir fica sem resposta (None)."""
+    if same_bytes:
+        return True, 0.0
+    ga, _, _ = GM.read_geometry(a, root)
+    gb, _, _ = GM.read_geometry(b, root)
+    if ga is None or gb is None:
+        return None, None
+    cmp = GM.compare(ga, gb)
+    if cmp["coarse"]:
+        return None, cmp["max_deviation_A"]
+    return cmp["match"], cmp["max_deviation_A"]
+
+
 def _imaginary(count: int, tol: float | None) -> str:
     plural = "" if count == 1 else "s"
     return f"{count} modo{plural} imaginário{plural} além de {_num(tol)} cm⁻¹"
@@ -132,10 +151,15 @@ def characterize(root: Path, mol_dir: str, sid: str, config: dict) -> dict | Non
     origin_stage = by_dir.get(origin_dir or "", origin_dir)
     sha = _sha(root, folder / INPUT_FILES[sid])
     matches = None
+    deviation = None
     if sha is not None and sid != "dftb" and origin_stage in inputs.GEOMETRY_OUTPUT:
-        source_sha = _sha(root, root / mol_dir / inputs.STAGE_DIRS[origin_stage] / inputs.GEOMETRY_OUTPUT[origin_stage])
-        matches = None if source_sha is None else source_sha == sha
-    origin = {"stage": origin_stage, "file": INPUT_FILES[sid], "sha256": sha, "matches_source": matches}
+        produced = root / mol_dir / inputs.STAGE_DIRS[origin_stage] / inputs.GEOMETRY_OUTPUT[origin_stage]
+        source_sha = _sha(root, produced)
+        if source_sha is not None:
+            matches, deviation = _same_geometry(root, folder / INPUT_FILES[sid], produced,
+                                                same_bytes=source_sha == sha)
+    origin = {"stage": origin_stage, "file": INPUT_FILES[sid], "sha256": sha, "matches_source": matches,
+              "max_deviation_A": deviation}
     return {"state": state, "label": label, "stage": source, "count": count, "tol_cm": tol, "origin": origin}
 
 

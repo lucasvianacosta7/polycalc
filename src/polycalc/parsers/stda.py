@@ -2,7 +2,7 @@
 
 Na seção ``DATXY`` as três primeiras colunas são interpretadas como índice do
 estado, energia (eV) e força de oscilador; o comprimento de onda é calculado
-como ``1239.841984 / energia``. Linhas com índice não inteiro, energia <= 0 ou
+como ``HC_EV_NM / energia`` (``polycalc.constants``). Linhas com índice não inteiro, energia <= 0 ou
 força negativa são descartadas, e estados duplicados mantêm a primeira ocorrência.
 """
 
@@ -13,7 +13,8 @@ import re
 from pathlib import Path
 
 from . import execution
-from .common import FLOAT_PATTERN, HC_EV_NM, ParseResult, read_text
+from ..constants import HC_EV_NM
+from .common import FLOAT_PATTERN, ParseResult, read_text
 from .spectra import DEFAULT_SETTINGS, SUMMARY_UNITS, SpectrumSettings, summarize_states
 
 
