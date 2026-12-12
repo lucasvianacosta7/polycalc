@@ -11,7 +11,10 @@ A tolerância é configurável (``tol_A``; padrão ``DEFAULT_TOLERANCE_A``) e nu
 impressa permite distinguir: um valor impresso com ``d`` casas está arredondado em até meia unidade da última casa,
 então duas impressões do mesmo número podem diferir em até ``(passo_a + passo_b) / 2``. Esse piso
 (``rounding_A``) entra sozinho: o ORCA imprime a geometria com 6 casas (passo 10⁻⁶ Å) e um ``.xyz`` pode ter 8 ou
-10; a mesma geometria casa nas duas formas. Coordenadas em bohr (``CARTESIAN COORDINATES (A.U.)``) viram Å com a
+10; a mesma geometria casa nas duas formas. O piso tem teto (``MAX_ROUNDING_A``): com um arquivo impresso com tão poucas
+casas que o piso passaria do teto (``1.e+00`` tem passo de 1 Å), um desvio dentro do arredondamento não prova nada e
+sai como ``precisão insuficiente``, nunca como ``casa``; um desvio maior que o próprio arredondamento ainda é
+``não casa``. Coordenadas em bohr (``CARTESIAN COORDINATES (A.U.)``) viram Å com a
 constante única ``constants.BOHR_TO_ANGSTROM`` (CODATA 2018), e o passo vai junto (passo em bohr × a₀).
 
 O hash (``sha256``) é o mesmo das geometrias de partida (``geometry_store.coords_sha256``: coordenadas em Å com 4
@@ -40,6 +43,7 @@ from .geometry_store import coords_sha256
 
 DEFAULT_TOLERANCE_A = 1.0e-5      # 10 × o passo com que o ORCA imprime a geometria (10⁻⁶ Å)
 MAX_TOLERANCE_A = 1.0
+MAX_ROUNDING_A = 1.0e-3        # piso maior que isto: impressão grosseira demais para decidir
 MAX_ATOMS = 20000
 MAX_XYZ_BYTES = 20 * 1024 * 1024
 MAX_OUT_BYTES = 200 * 1024 * 1024
@@ -47,9 +51,10 @@ MAX_FILES = 20000
 SUFFIXES = (".xyz", ".out")
 
 MATCH, NO_MATCH, OTHER_MOLECULE, UNREAD = "casa", "não casa", "outra molécula", "não lida"
+COARSE = "precisão insuficiente"
 REPORT_COLUMNS = ("arquivo", "tipo", "resultado", "desvio_max_A", "tolerancia_A", "mesmo_hash", "motivo")
 
-_NUMBER = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+_NUMBER = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d{1,3})?$")
 _ORCA_ANGSTROM = "CARTESIAN COORDINATES (ANGSTROEM)"
 _ORCA_BOHR = "CARTESIAN COORDINATES (A.U.)"
 _ORCA_OPT = re.compile(r"GEOMETRY OPTIMIZATION CYCLE|THE OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE")
@@ -80,14 +85,17 @@ class Geometry:
 def _step(token: str) -> float | None:
     """Passo da última casa de ``token`` (``1.234500`` → 1e-6); None se não for número. Número sem ponto decimal
     (``0``, ``2``) é tomado como exato (passo 0): é como um XYZ escrito à mão marca o zero, e um passo de 1 Å
-    afrouxaria a tolerância de toda a comparação."""
+    afrouxaria a tolerância de toda a comparação. Expoente fora da faixa do ``float`` também não é número."""
     if not _NUMBER.match(token):
         return None
     if "." not in token:
         return 0.0
     mantissa, _, exponent = token.lower().partition("e")
     decimals = len(mantissa.partition(".")[2])
-    return 10.0 ** (int(exponent or 0) - decimals)
+    try:
+        return 10.0 ** (int(exponent or 0) - decimals)
+    except OverflowError:
+        return None
 
 
 def _atoms(rows: Iterable[list[str]], scale: float, source: str) -> Geometry | None:
@@ -205,15 +213,21 @@ def check_tolerance(tol_A: Any) -> float:
 
 
 def compare(a: Geometry, b: Geometry, tol_A: float = DEFAULT_TOLERANCE_A) -> dict[str, Any]:
-    """``match``, ``same_atoms``, ``same_hash``, ``max_deviation_A``, ``rounding_A`` e ``tolerance_A`` usada."""
+    """``match``, ``coarse``, ``same_atoms``, ``same_hash``, ``max_deviation_A``, ``rounding_A`` e ``tolerance_A`` usada.
+
+    ``coarse``: sem decisão. O piso de arredondamento passa de ``MAX_ROUNDING_A`` e o desvio cabe nele; aí
+    ``match`` é False. Desvio maior que o arredondamento é ``não casa`` mesmo com impressão grosseira."""
     tol = check_tolerance(tol_A)
     rounding = (a.step_A + b.step_A) / 2.0
-    tolerance = max(tol, rounding)
+    too_coarse = not rounding <= MAX_ROUNDING_A
+    tolerance = tol if too_coarse else max(tol, rounding)
     same_atoms = a.symbols == b.symbols
     deviation = None
     if same_atoms:
         deviation = max(abs(u - v) for pa, pb in zip(a.coords, b.coords) for u, v in zip(pa, pb))
-    return {"match": deviation is not None and deviation <= tolerance, "same_atoms": same_atoms,
+    within = deviation is not None and deviation <= max(tol, rounding)
+    return {"match": within and not too_coarse, "coarse": within and too_coarse,
+            "same_atoms": same_atoms,
             "same_hash": same_atoms and a.sha256 == b.sha256, "max_deviation_A": deviation,
             "rounding_A": rounding, "tolerance_A": tolerance}
 
@@ -273,10 +287,14 @@ def scan_folder(target: str | Path, folder: str | Path, tol_A: float = DEFAULT_T
                        mesmo_hash=cmp["same_hash"] if cmp["same_atoms"] else None,
                        resultado=MATCH if cmp["match"] else NO_MATCH if cmp["same_atoms"] else OTHER_MOLECULE,
                        motivo=None if cmp["same_atoms"] else "elementos ou ordem dos átomos diferentes")
+            if cmp["same_atoms"] and cmp["coarse"]:
+                row.update(resultado=COARSE, motivo=f"impresso com poucas casas: o arredondamento chega a "
+                                                    f"{cmp['rounding_A']:.1e} Å, acima de {MAX_ROUNDING_A:g} Å")
         rows.append(row)
     rows.sort(key=lambda r: (r["resultado"] != MATCH, r["desvio_max_A"] is None, r["desvio_max_A"] or 0.0,
                              r["arquivo"]))
-    counts = {k: sum(1 for r in rows if r["resultado"] == k) for k in (MATCH, NO_MATCH, OTHER_MOLECULE, UNREAD)}
+    counts = {k: sum(1 for r in rows if r["resultado"] == k)
+              for k in (MATCH, NO_MATCH, OTHER_MOLECULE, COARSE, UNREAD)}
     return {"alvo": str(target_path), "alvo_tipo": kind, "alvo_sha256": geo.sha256, "pasta": str(root),
             "tolerancia_pedida_A": tol, "rows": rows, **counts}
 

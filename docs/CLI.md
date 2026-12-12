@@ -82,9 +82,11 @@ ORCA (`.out`) cuja geometria é a do `ALVO`. Nome de arquivo e de pasta não con
 geometria (`CARTESIAN COORDINATES (ANGSTROEM)` ou, sem ela, a tabela em bohr, convertida com a constante única de
 `polycalc.constants`). Casa quando os átomos são os mesmos e na mesma ordem e o maior desvio de uma coordenada, sem
 alinhar, fica dentro da tolerância: `--tol-A` (padrão 1e-5 Å), nunca abaixo da precisão com que os dois arquivos
-foram impressos (a média do passo da última casa de cada um). O hash da geometria (`coords_sha256`, 4 casas) sai no
+foram impressos (a média do passo da última casa de cada um). Se essa média passar de 1e-3 Å (arquivo impresso
+com poucas casas) e o desvio couber nela, o arquivo sai como `precisão insuficiente`, nunca como `casa`. O hash da geometria (`coords_sha256`, 4 casas) sai no
 relatório para rastreio; quem decide é o desvio. Cada arquivo sai como `casa`, `não casa`, `outra molécula`
-(elementos ou ordem diferentes) ou `não lida` (com o motivo). `--saida` grava o CSV fora da pasta procurada.
+(elementos ou ordem diferentes), `precisão insuficiente` ou `não lida` (com o motivo; número fora da faixa conta como
+ilegível). `--saida` grava o CSV fora da pasta procurada.
 
 ### Torções de um XYZ pronto
 

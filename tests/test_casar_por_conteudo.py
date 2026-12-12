@@ -184,3 +184,77 @@ def test_cli_exit_codes(folder, tmp_path, capsys):
     assert cli.main(["casar-geometria", str(target), str(root), "--tol-A", "5"]) == 2
     assert cli.main(["casar-geometria", str(target), str(root), "--saida", str(root / "r.csv")]) == 2
     assert not (root / "r.csv").exists()
+
+
+# ---------------------------------------------------------------- entradas grosseiras ou fora da faixa (Custos r1)
+
+
+@pytest.mark.parametrize("coarse_text", ["2\n\nC 0.e+00 0.e+00 0.e+00\nH 1.e+00 0.e+00 0.e+00\n",
+                                         "2\n\nC 0.0e+2 0.0e+2 0.0e+2\nH 0.1e+2 0.0e+2 0.0e+2\n",
+                                         "2\n\nC 0.0 0.0 0.0\nH 1.0 0.0 0.0\n"])
+def test_coarse_printing_never_matches(coarse_text):
+    fine = GM.parse_xyz("2\n\nC 0.00000000 0.00000000 0.00000000\nH 1.40000000 0.00000000 0.00000000\n")
+    coarse = GM.parse_xyz(coarse_text)
+    assert fine is not None and coarse is not None
+    out = GM.compare(fine, coarse, tol_A=1e-5)
+    assert not out["match"] and GM.find_sources(fine, [("grosseiro", coarse)]) == []
+
+
+def test_coarse_within_rounding_is_undecided_and_beyond_rounding_is_no_match():
+    fine = GM.parse_xyz("2\n\nC 0.00000000 0.00000000 0.00000000\nH 1.40000000 0.00000000 0.00000000\n")
+    near = GM.parse_xyz("2\n\nC 0.e+00 0.e+00 0.e+00\nH 1.e+00 0.e+00 0.e+00\n")      # desvio 0,4 ≤ arred. 0,5
+    far = GM.parse_xyz("2\n\nC 0.e+00 0.e+00 0.e+00\nH 3.e+00 0.e+00 0.e+00\n")       # desvio 1,6 > arred. 0,5
+    out = GM.compare(fine, near, tol_A=1e-5)
+    assert out["coarse"] and not out["match"] and out["tolerance_A"] == pytest.approx(1e-5)
+    out = GM.compare(fine, far, tol_A=1e-5)
+    assert not out["coarse"] and not out["match"]
+
+
+def test_rounding_floor_up_to_the_cap_still_decides():
+    a = GM.parse_xyz(xyz(decimals=3))
+    out = GM.compare(a, a, tol_A=0.0)
+    assert not out["coarse"] and out["match"] and out["rounding_A"] <= GM.MAX_ROUNDING_A
+
+
+@pytest.mark.parametrize("token", ["1.0e400", "1.0e9999", "1e400", "-2.5e309"])
+def test_exponent_out_of_range_is_not_a_number(token):
+    assert GM.parse_xyz(f"1\n\nO {token} 0.0 0.0\n") is None
+
+
+def test_scan_survives_odd_files_and_flags_coarse(folder):
+    target, root = folder
+    (root / "lote_a" / "expoente.xyz").write_text("1\n\nO 1.0e400 0.0 0.0\n")
+    coarse = [(s, round(x), round(y), round(z)) for s, x, y, z in ATOMS]
+    (root / "lote_a" / "grosseiro.xyz").write_text(
+        "\n".join(["3", "", *(f"{s} {x}.e+00 {y}.e+00 {z}.e+00" for s, x, y, z in coarse)]) + "\n")
+    out = GM.scan_folder(target, root)
+    by = {r["arquivo"]: r for r in out["rows"]}
+    assert by["lote_a/expoente.xyz"]["resultado"] == GM.UNREAD
+    assert by["lote_a/grosseiro.xyz"]["resultado"] == GM.COARSE
+    assert "poucas casas" in by["lote_a/grosseiro.xyz"]["motivo"]
+    assert out[GM.COARSE] == 1 and out[GM.MATCH] == 1
+
+
+def test_scan_does_not_enter_symlinked_subfolder(tmp_path):
+    outside = tmp_path / "fora"
+    outside.mkdir()
+    (outside / "copia.xyz").write_text(xyz())
+    root = tmp_path / "saidas"
+    root.mkdir()
+    (root / "sub_atalho").symlink_to(outside, target_is_directory=True)
+    target = tmp_path / "alvo.xyz"
+    target.write_text(xyz())
+    out = GM.scan_folder(target, root)
+    assert out["rows"] == [] and out[GM.MATCH] == 0
+
+
+def test_characterization_gives_no_answer_for_coarse_input(tmp_path):
+    from polycalc.pipeline.characterization import _same_geometry
+
+    fine = tmp_path / "a.xyz"
+    fine.write_text(xyz())
+    coarse = tmp_path / "b.xyz"
+    coarse.write_text("3\n\n" + "".join(f"{s} {round(x)}.e+00 {round(y)}.e+00 {round(z)}.e+00\n"
+                                         for s, x, y, z in ATOMS))
+    matches, _ = _same_geometry(tmp_path, fine, coarse, same_bytes=False)
+    assert matches is None

@@ -315,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  CASA           {row['arquivo']} ({row['tipo']}): desvio máximo {row['desvio_max_A']:.2e} Å "
                       f"≤ {row['tolerancia_A']:.2e} Å{'; mesmo hash' if row['mesmo_hash'] else ''}")
         print(f"{len(result['rows'])} arquivo(s): {result[GM.MATCH]} casa(m), {result[GM.NO_MATCH]} não casa(m), "
-              f"{result[GM.OTHER_MOLECULE]} de outra molécula ou ordem, {result[GM.UNREAD]} não lido(s). "
+              f"{result[GM.OTHER_MOLECULE]} de outra molécula ou ordem, {result[GM.COARSE]} com precisão "
+              f"insuficiente, {result[GM.UNREAD]} não lido(s). "
               "Nada foi alterado na pasta.")
         if args.saida:
             try:

@@ -18,7 +18,7 @@ Desde a redefinição do SI de 2019, h, c, e, N_A e k_B são exatos; o raio de B
 Os fatores derivados (E_h em eV e em kcal/mol, eV em kcal/mol, hc em eV·nm, R em kcal/(mol·K)) são calculados abaixo a partir desses
 valores, não digitados. A troca para o CODATA 2022 muda o raio de Bohr no 10º algarismo (0,529177210544 Å): menos de
 10⁻⁸ Å numa coordenada de 50 Å, muito abaixo das 6 casas (10⁻⁶ Å) com que o ORCA imprime a geometria. Por isso uma
-saída escrita com outra edição do CODATA casa com a mesma geometria (ver ``chem.geometry_match``).
+saída escrita com outra edição do CODATA casa com a mesma geometria (ver ``pipeline.geometry_match``).
 """
 
 from __future__ import annotations

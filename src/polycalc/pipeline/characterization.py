@@ -93,7 +93,7 @@ def _same_geometry(root: Path, a: Path, b: Path, *, same_bytes: bool) -> tuple[b
     """A entrada da etapa é a geometria que a etapa de origem produziu? Decide pelo conteúdo (``geometry_match``:
     mesmos átomos na mesma ordem e desvio máximo dentro da tolerância), não pelo nome nem pelos bytes: a mesma
     geometria reescrita com outro número de casas ou outro comentário continua sendo a mesma. Arquivos idênticos
-    casam sem ler; XYZ ilegível fica sem resposta (None)."""
+    casam sem ler; XYZ ilegível ou impresso com casas de menos para decidir fica sem resposta (None)."""
     if same_bytes:
         return True, 0.0
     ga, _, _ = GM.read_geometry(a, root)
@@ -101,6 +101,8 @@ def _same_geometry(root: Path, a: Path, b: Path, *, same_bytes: bool) -> tuple[b
     if ga is None or gb is None:
         return None, None
     cmp = GM.compare(ga, gb)
+    if cmp["coarse"]:
+        return None, cmp["max_deviation_A"]
     return cmp["match"], cmp["max_deviation_A"]
 
 
