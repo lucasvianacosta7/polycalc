@@ -24,6 +24,7 @@ import re
 import shlex
 from typing import cast
 
+from ..constants import ELEMENTARY_CHARGE_C, PLANCK_J_S
 from .swap_guard import (DISPLACED_FILE, OLD_DIR, REJECTED_DIR, SWAP_FILE, SWAP_GUARD_PY, SWAP_LOG, displaced_rmsd_min,
                          swap_dihedral_band, swap_energy_tol)
 
@@ -1191,7 +1192,7 @@ def lumerical_script(device: dict, lum: dict, uid: str) -> str:
         "f = getdata(\"T_topo_ativa\", \"f\");",
         "lam = c / f;",
         "A = abs(transmission(\"T_topo_ativa\")) - abs(transmission(\"T_base_ativa\"));",
-        "q = 1.602176634e-19; h = 6.62607015e-34;",
+        f"q = {ELEMENTARY_CHARGE_C!r}; h = {PLANCK_J_S!r};",   # polycalc.constants (SI de 2019, exatos)
         f'spectra = {{{", ".join(chr(34) + s + chr(34) for s in lum["sources"])}}};',
         f'folder = "{(lum.get("spectrum_dir") or "").rstrip("/")}/";',
     ]

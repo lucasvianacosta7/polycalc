@@ -57,7 +57,7 @@ export const TIME_TICKS = [0.1, 1, 10, 60, 600, 3600, 36000, 86400, 864000];
 
 export function legend(items) {
   return h("div", { class: "chart-legend" }, items.map((item) => h("span", { class: "chart-legend-item" },
-    h("i", { class: `swatch ${item.cls}${item.dashed ? " dashed" : ""}`, "aria-hidden": "true" }), item.label)));
+    h("i", { class: `swatch ${item.cls}${item.dashed ? " dashed" : ""}${item.hollow ? " hollow" : ""}`, "aria-hidden": "true" }), item.label)));
 }
 
 let clipSeq = 0;
@@ -127,7 +127,7 @@ export function xyChart({ series, lines = [], xLabel, yLabel, logX = false, logY
     }
     if (sr.markers !== false) {
       for (const p of pts) {
-        svg.append(s("circle", { class: `mark ${sr.cls}`, cx: X(p.x), cy: Y(p.y), r: 4 }, s("title", {}, p.title || `${sr.label}: ${fx(p.x)}, ${fy(p.y)}`)));
+        svg.append(s("circle", { class: `mark ${sr.cls}${sr.hollow ? " hollow" : ""}`, cx: X(p.x), cy: Y(p.y), r: 4 }, s("title", {}, p.title || `${sr.label}: ${fx(p.x)}, ${fy(p.y)}`)));
         if (p.yErr) {
           svg.append(s("line", { class: `errbar ${sr.cls}`, x1: X(p.x), y1: Y(p.y - p.yErr), x2: X(p.x), y2: Y(p.y + p.yErr) }));
         }

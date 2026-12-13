@@ -97,10 +97,10 @@ def test_origem_da_partida_com_sha(tmp_path):
     assert info is not None
     assert info["origin"] == {"stage": "dft", "file": "geom.xyz",
                               "sha256": hashlib.sha256(b"1\nsintetico\nH 0 0 0\n").hexdigest(),
-                              "matches_source": None}   # sem o dft.xyz no pacote, não dá para comparar
+                              "matches_source": None, "max_deviation_A": None}   # sem o dft.xyz no pacote, não dá para comparar
     xtb = CH.characterize(tmp_path, MOL, "xtb", _cfg())
     assert xtb is not None and xtb["origin"] == {"stage": "ff", "file": "input.xyz", "sha256": None,
-                                                 "matches_source": None}
+                                                 "matches_source": None, "max_deviation_A": None}
     # Censor (#96 r2): o geom.gen do DFTB+ é convertido e nunca bate com o xtbopt.xyz; não vira "não é a saída"
     for sid, name in (("xtb", "xtbopt.xyz"), ("dftb", "geom.gen")):
         (tmp_path / MOL / inputs.STAGE_DIRS[sid]).mkdir(parents=True, exist_ok=True)
@@ -123,6 +123,32 @@ def test_recomeco_da_ultima_geometria_nao_e_a_saida_da_etapa_de_origem(tmp_path)
     (dft / "geom.xyz").write_text("1\nsintetico\nH 0 0 0\n")   # sem recomeço: é a cópia da saída do xTB
     info = CH.characterize(tmp_path, MOL, "dft", cfg)
     assert info is not None and info["origin"]["matches_source"] is True
+
+
+def test_mesma_geometria_com_outros_bytes_casa_pelo_conteudo(tmp_path):
+    """Censor (#108 r1, C1): outras casas e outro comentário, a mesma geometria → é a saída da etapa de origem."""
+    atoms = [("O", 0.1234567, -0.2345678, 0.3456789), ("H", 1.0123456, 0.4567891, -0.5678912)]
+
+    def xyz(decimals: int, comment: str, dx: float = 0.0) -> str:
+        rows = [f"{s} {x + (dx if i == 1 else 0.0):.{decimals}f} {y:.{decimals}f} {z:.{decimals}f}"
+                for i, (s, x, y, z) in enumerate(atoms)]
+        return "\n".join(["2", comment, *rows]) + "\n"
+
+    xtb = tmp_path / MOL / inputs.STAGE_DIRS["xtb"]
+    dft = tmp_path / MOL / inputs.STAGE_DIRS["dft"]
+    for folder in (xtb, dft):
+        folder.mkdir(parents=True)
+    (xtb / "xtbopt.xyz").write_text(xyz(6, "energia inventada"))
+    (dft / "geom.xyz").write_text(xyz(8, "outro comentario"))
+    assert (xtb / "xtbopt.xyz").read_bytes() != (dft / "geom.xyz").read_bytes()
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg())
+    assert info is not None and info["origin"]["stage"] == "xtb"
+    assert info["origin"]["matches_source"] is True
+    assert 0.0 < info["origin"]["max_deviation_A"] <= 5e-7 + 1e-12
+    (dft / "geom.xyz").write_text(xyz(8, "outro comentario", dx=1e-3))   # acima da tolerância padrão
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg())
+    assert info is not None and info["origin"]["matches_source"] is False
+    assert info["origin"]["max_deviation_A"] == pytest.approx(1e-3, abs=1e-6)
 
 
 def test_dft_so_de_frequencias_nao_diz_sem_frequencias(tmp_path):
@@ -246,7 +272,7 @@ def test_importacao_leva_o_rotulo_ao_calculo_a_tela_e_ao_dataset(tmp_path):
             assert (info["state"], info["label"], info["stage"]) == ("not_minimum", want, "xtb"), module
         assert runs["stda"].run_metadata["geometry_characterization"]["origin"] == {
             "stage": "xtb", "file": "geom.xyz", "sha256": hashlib.sha256(geom.encode("utf-8")).hexdigest(),
-            "matches_source": True}
+            "matches_source": True, "max_deviation_A": 0.0}
         assert any(w.startswith("Geometria que não é mínimo (otimizada por xTB") for w in runs["stda"].warnings or [])
         assert not any(w.startswith("Geometria que não é mínimo") for w in runs["xtb"].warnings or [])
         shown = run_dict(runs["stda"])["geometry_characterization"]

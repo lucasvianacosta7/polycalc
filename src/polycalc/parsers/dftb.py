@@ -9,10 +9,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..constants import HARTREE_TO_EV
 from . import execution
 from .common import ParseResult, read_text
 
-HARTREE_EV = 27.211386
 
 
 def parse_band_out(text: str) -> dict:
@@ -46,7 +46,7 @@ def parse_dftb_run(folder: str | Path) -> ParseResult:
     m = re.findall(r"Total energy:\s+(-?\d+\.\d+)\s+H", text)
     result.add("total_energy_Eh", float(m[-1]) if m else None, "Eh", source_file="detailed.out")
     m = re.findall(r"Fermi level:\s+(-?\d+\.\d+)\s+H", text)
-    result.add("fermi_level_eV", float(m[-1]) * HARTREE_EV if m else None, "eV", source_file="detailed.out")
+    result.add("fermi_level_eV", float(m[-1]) * HARTREE_TO_EV if m else None, "eV", source_file="detailed.out")
     band = folder / "band.out"
     edges = parse_band_out(read_text(band)) if band.is_file() else {}
     if band.is_file():
