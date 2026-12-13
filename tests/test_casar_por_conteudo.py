@@ -258,3 +258,64 @@ def test_characterization_gives_no_answer_for_coarse_input(tmp_path):
                                          for s, x, y, z in ATOMS))
     matches, _ = _same_geometry(tmp_path, fine, coarse, same_bytes=False)
     assert matches is None
+
+
+# ---------------------------------------------------------------- Censor r1 (C2, C3, O1)
+
+
+def test_scan_cut_at_file_cap_says_so_and_cli_exits_2(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "saidas"
+    root.mkdir()
+    for i in range(1, 5):
+        (root / f"a{i}.xyz").write_text(xyz(moved(0.1 * i)))
+    (root / "a5.xyz").write_text(xyz())                       # o produtor fica depois do teto
+    target = tmp_path / "alvo.xyz"
+    target.write_text(xyz())
+    monkeypatch.setattr(GM, "MAX_FILES", 3)
+    out = GM.scan_folder(target, root)
+    assert out["truncado"] is True and len(out["rows"]) == 3 and out[GM.MATCH] == 0
+    assert cli.main(["casar-geometria", str(target), str(root)]) == 2
+    assert "não é completo" in capsys.readouterr().err
+    monkeypatch.setattr(GM, "MAX_FILES", 5)                   # exatamente no teto: a busca é completa
+    out = GM.scan_folder(target, root)
+    assert out["truncado"] is False and out[GM.MATCH] == 1
+
+
+def test_coarse_uses_the_effective_tolerance():
+    fine = GM.parse_xyz("2\n\nC 0.00000000 0.00000000 0.00000000\nH 1.40000000 0.00000000 0.00000000\n")
+    two = GM.parse_xyz("2\n\nC 0.00 0.00 0.00\nH 1.43 0.00 0.00\n")          # passo 0,01 Å; desvio 0,03 Å
+    assert fine is not None and two is not None
+    out = GM.compare(fine, two, tol_A=0.05)                    # cabe em max(0,05; 0,005): sem decisão
+    assert out["coarse"] and not out["match"]
+    out = GM.compare(fine, two, tol_A=0.02)                    # acima de max(0,02; 0,005): não casa
+    assert not out["coarse"] and not out["match"]
+
+
+def test_scan_skips_the_target_inside_the_folder(tmp_path):
+    root = tmp_path / "saidas"
+    root.mkdir()
+    target = root / "alvo.xyz"
+    target.write_text(xyz())
+    (root / "copia.xyz").write_text(xyz(decimals=6))
+    out = GM.scan_folder(target, root)
+    assert [r["arquivo"] for r in out["rows"]] == ["copia.xyz"] and out[GM.MATCH] == 1
+
+
+def test_report_that_is_a_symlink_is_refused(folder, tmp_path):
+    target, root = folder
+    out = GM.scan_folder(target, root)
+    real = tmp_path / "real.csv"
+    real.write_text("intacto\n")
+    link = tmp_path / "rel.csv"
+    link.symlink_to(real)
+    with pytest.raises(GM.GeometryMatchError):
+        GM.write_report(out, link)
+    assert real.read_text() == "intacto\n"
+
+
+def test_file_above_size_cap_is_not_read(folder, monkeypatch):
+    target, root = folder
+    monkeypatch.setattr(GM, "MAX_OUT_BYTES", 10)
+    by = {r["arquivo"]: r for r in GM.scan_folder(target, root)["rows"]}
+    row = by["lote_b/sub/zz_qualquer.out"]
+    assert row["resultado"] == GM.UNREAD and "maior que" in row["motivo"]

@@ -125,6 +125,32 @@ def test_recomeco_da_ultima_geometria_nao_e_a_saida_da_etapa_de_origem(tmp_path)
     assert info is not None and info["origin"]["matches_source"] is True
 
 
+def test_mesma_geometria_com_outros_bytes_casa_pelo_conteudo(tmp_path):
+    """Censor (#108 r1, C1): outras casas e outro comentário, a mesma geometria → é a saída da etapa de origem."""
+    atoms = [("O", 0.1234567, -0.2345678, 0.3456789), ("H", 1.0123456, 0.4567891, -0.5678912)]
+
+    def xyz(decimals: int, comment: str, dx: float = 0.0) -> str:
+        rows = [f"{s} {x + (dx if i == 1 else 0.0):.{decimals}f} {y:.{decimals}f} {z:.{decimals}f}"
+                for i, (s, x, y, z) in enumerate(atoms)]
+        return "\n".join(["2", comment, *rows]) + "\n"
+
+    xtb = tmp_path / MOL / inputs.STAGE_DIRS["xtb"]
+    dft = tmp_path / MOL / inputs.STAGE_DIRS["dft"]
+    for folder in (xtb, dft):
+        folder.mkdir(parents=True)
+    (xtb / "xtbopt.xyz").write_text(xyz(6, "energia inventada"))
+    (dft / "geom.xyz").write_text(xyz(8, "outro comentario"))
+    assert (xtb / "xtbopt.xyz").read_bytes() != (dft / "geom.xyz").read_bytes()
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg())
+    assert info is not None and info["origin"]["stage"] == "xtb"
+    assert info["origin"]["matches_source"] is True
+    assert 0.0 < info["origin"]["max_deviation_A"] <= 5e-7 + 1e-12
+    (dft / "geom.xyz").write_text(xyz(8, "outro comentario", dx=1e-3))   # acima da tolerância padrão
+    info = CH.characterize(tmp_path, MOL, "dft", _cfg())
+    assert info is not None and info["origin"]["matches_source"] is False
+    assert info["origin"]["max_deviation_A"] == pytest.approx(1e-3, abs=1e-6)
+
+
 def test_dft_so_de_frequencias_nao_diz_sem_frequencias(tmp_path):
     _gate(tmp_path, "dft", 2, tol=0.0)
     info = CH.characterize(tmp_path, MOL, "dft", _cfg(dft={"task": "Freq"}))

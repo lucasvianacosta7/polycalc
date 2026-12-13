@@ -318,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
               f"{result[GM.OTHER_MOLECULE]} de outra molécula ou ordem, {result[GM.COARSE]} com precisão "
               f"insuficiente, {result[GM.UNREAD]} não lido(s). "
               "Nada foi alterado na pasta.")
+        if result["truncado"]:
+            print(f"Parei em {GM.MAX_FILES} arquivos .xyz/.out: o resultado não é completo. Aponte para uma "
+                  "subpasta menor.", file=sys.stderr)
         if args.saida:
             try:
                 print(f"Relatório: {GM.write_report(result, args.saida)}")
@@ -328,7 +331,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
                       file=sys.stderr)
                 return 2
-        return 0 if result[GM.MATCH] else 1
+        if result[GM.MATCH]:
+            return 0
+        return 2 if result["truncado"] else 1
 
     if args.command == "check":
         import platform as py_platform

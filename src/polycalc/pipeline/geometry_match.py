@@ -13,8 +13,8 @@ então duas impressões do mesmo número podem diferir em até ``(passo_a + pass
 (``rounding_A``) entra sozinho: o ORCA imprime a geometria com 6 casas (passo 10⁻⁶ Å) e um ``.xyz`` pode ter 8 ou
 10; a mesma geometria casa nas duas formas. O piso tem teto (``MAX_ROUNDING_A``): com um arquivo impresso com tão poucas
 casas que o piso passaria do teto (``1.e+00`` tem passo de 1 Å), um desvio dentro do arredondamento não prova nada e
-sai como ``precisão insuficiente``, nunca como ``casa``; um desvio maior que o próprio arredondamento ainda é
-``não casa``. Coordenadas em bohr (``CARTESIAN COORDINATES (A.U.)``) viram Å com a
+sai como ``precisão insuficiente``, nunca como ``casa``; um desvio maior que a tolerância efetiva,
+``max(tol_A, rounding_A)``, ainda é ``não casa``. Coordenadas em bohr (``CARTESIAN COORDINATES (A.U.)``) viram Å com a
 constante única ``constants.BOHR_TO_ANGSTROM`` (CODATA 2018), e o passo vai junto (passo em bohr × a₀).
 
 O hash (``sha256``) é o mesmo das geometrias de partida (``geometry_store.coords_sha256``: coordenadas em Å com 4
@@ -215,8 +215,10 @@ def check_tolerance(tol_A: Any) -> float:
 def compare(a: Geometry, b: Geometry, tol_A: float = DEFAULT_TOLERANCE_A) -> dict[str, Any]:
     """``match``, ``coarse``, ``same_atoms``, ``same_hash``, ``max_deviation_A``, ``rounding_A`` e ``tolerance_A`` usada.
 
-    ``coarse``: sem decisão. O piso de arredondamento passa de ``MAX_ROUNDING_A`` e o desvio cabe nele; aí
-    ``match`` é False. Desvio maior que o arredondamento é ``não casa`` mesmo com impressão grosseira."""
+    O desvio é comparado com a tolerância efetiva, ``max(tol_A, rounding_A)``. ``coarse``: sem decisão. O piso de
+    arredondamento passa de ``MAX_ROUNDING_A`` e o desvio cabe na tolerância efetiva; aí ``match`` é False. Desvio
+    maior que a tolerância efetiva é ``não casa`` mesmo com impressão grosseira. Com ``tol_A`` acima do piso, a
+    impressão grosseira também fica sem decisão: o piso passou do teto, e o resultado não é ``casa``."""
     tol = check_tolerance(tol_A)
     rounding = (a.step_A + b.step_A) / 2.0
     too_coarse = not rounding <= MAX_ROUNDING_A
@@ -243,8 +245,9 @@ def find_sources(target: Geometry, candidates: Iterable[tuple[str, Geometry]],
 # --------------------------------------------------------------------------- busca numa pasta
 
 
-def _files(root: Path) -> Iterator[Path]:
-    """``.xyz`` e ``.out`` dentro de ``root``, em ordem; não entra em pasta que é atalho (``followlinks=False``)."""
+def _files(root: Path, cut: list[bool]) -> Iterator[Path]:
+    """``.xyz`` e ``.out`` dentro de ``root``, em ordem; não entra em pasta que é atalho (``followlinks=False``).
+    Para no arquivo ``MAX_FILES`` e marca ``cut[0] = True`` se havia mais (a busca não foi completa)."""
     count = 0
     for base, dirs, names in os.walk(root, followlinks=False):
         dirs.sort()
@@ -253,6 +256,7 @@ def _files(root: Path) -> Iterator[Path]:
                 continue
             count += 1
             if count > MAX_FILES:
+                cut[0] = True
                 return
             yield Path(base) / name
 
@@ -273,7 +277,8 @@ def scan_folder(target: str | Path, folder: str | Path, tol_A: float = DEFAULT_T
     if geo is None:
         raise GeometryMatchError(f"Não consegui ler a geometria de {target_path.name}: {why}.")
     rows: list[dict[str, Any]] = []
-    for path in _files(root):
+    cut = [False]
+    for path in _files(root, cut):
         if path.resolve() == target_path.resolve():
             continue
         cand, cand_kind, cand_why = read_geometry(path, root)
@@ -296,7 +301,7 @@ def scan_folder(target: str | Path, folder: str | Path, tol_A: float = DEFAULT_T
     counts = {k: sum(1 for r in rows if r["resultado"] == k)
               for k in (MATCH, NO_MATCH, OTHER_MOLECULE, COARSE, UNREAD)}
     return {"alvo": str(target_path), "alvo_tipo": kind, "alvo_sha256": geo.sha256, "pasta": str(root),
-            "tolerancia_pedida_A": tol, "rows": rows, **counts}
+            "tolerancia_pedida_A": tol, "rows": rows, "truncado": cut[0], **counts}
 
 
 def write_report(result: dict[str, Any], path: str | Path) -> Path:

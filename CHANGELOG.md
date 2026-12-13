@@ -26,7 +26,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   `polycalc casar-geometria ALVO PASTA [--tol-A] [--saida rel.csv]` acha, só lendo, a saída que produziu uma geometria
   sem depender de nome de arquivo ou pasta. As constantes físicas (bohr→Å, hartree→eV e kcal/mol, eV→kcal/mol, hc,
   R) moram num lugar só, `polycalc.constants`, com os valores do CODATA 2018 citados; as 13 cópias espalhadas saíram,
-  e um teste recusa cópia nova. Na comparação método × método, o par fica marcado quando qualquer um dos dois lados
+  e um teste recusa cópia nova. Alguns valores mudaram nas últimas casas, todos abaixo de 5 × 10⁻⁸ relativo:
+  hartree→eV era 27,211386 no DFTB+ (≈ 9 × 10⁻⁹ relativo; muda o nível de Fermi, a única energia absoluta afetada);
+  hartree→kcal/mol era 627,509474 na varredura, na sensibilidade, na troca de geometria e nos cálculos (≈ 10⁻¹⁰);
+  hc era 1239,84198 eV·nm no estágio 7 (≈ 3 × 10⁻⁹) e 1239,84193 na tela (≈ 4 × 10⁻⁸, conversão λ ↔ E). O
+  `HARTREE_TO_EV` de `parsers/orca.py` e o `EH_TO_EV` de `pipeline/gates.py` eram definidos e não eram usados: nenhum
+  número em eV do ORCA nem dos portões muda. A busca de `casar-geometria` lê no máximo 20 000 arquivos e avisa
+  quando parou (código 2 sem nenhum `casa`). Na comparação método × método, o par fica marcado quando qualquer um dos dois lados
   tem bandeira (concluído com aviso, fórmula da saída que não confere), e o resumo estatístico sai com e sem os pares
   marcados.
 - **Proveniência por cálculo e portão de identidade** (pedido 0812): a aba `proveniencia` do XLSX e o novo arquivo
