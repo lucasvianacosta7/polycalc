@@ -16,7 +16,7 @@ Todo resultado exportado leva junto, por cálculo:
 - como o SCF começou (``scf_start``, pedido 1616, adendo 3): ``do zero`` (com o chute do programa) ou ``orbitais
   lidos`` (MORead pedido na entrada ou AutoStart), lido da saída do ORCA. Vazio quando a saída não diz;
 - o solvente implícito usado de fato (``solvation``, pedido 2026-12-13 18:45): modelo, solvente, constante dielétrica,
-  índice de refração, Rsolv e, no TD-DFT, o regime (equilíbrio ou não), copiados da saída com ``arquivo:linha``. Vazio
+  índice de refração, Rsolv e, no TD-DFT, o regime (equilíbrio ou não), copiados da saída com a linha. Vazio
   em fase gasosa.
 
 Uma rodada de teste e uma de produção não se misturam num texto: cada linha diz de onde veio.
@@ -28,7 +28,7 @@ import re
 from typing import Any
 
 from .. import __version__
-from ..parsers.orca import closure_label, closure_residuals, scf_start_label, solvation_label
+from ..parsers.orca import SOLVATION_LABEL_MAX, closure_label, closure_residuals, scf_start_label, solvation_label
 
 NOT_RECORDED = "não registrado"
 CONVERGENCE_KEYS = ("opt_level", "acc", "scf", "grid", "scc_tolerance")
@@ -81,9 +81,9 @@ def start_of_scf(metadata: dict | None) -> str | None:
 
 
 def solvation(metadata: dict | None) -> str | None:
-    """Solvente implícito gravado na importação (``implicit_solvation``), numa linha com ``arquivo:linha``."""
+    """Solvente implícito gravado na importação (``implicit_solvation``), numa linha: o arquivo uma vez e ``(l. N)`` em cada campo."""
     record = metadata.get("implicit_solvation") if isinstance(metadata, dict) else None
-    return _text(solvation_label(record), 600)
+    return _text(solvation_label(record), SOLVATION_LABEL_MAX)   # o rótulo já tem teto: nada some aqui
 
 
 def run_provenance(run: Any) -> dict[str, str | None]:

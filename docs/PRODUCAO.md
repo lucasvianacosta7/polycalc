@@ -448,6 +448,25 @@ polycalc mesma-funcao-de-onda excitados/saida.out cadeia/ --tol-E-iter-Eh Z --to
   alvo ilegível, nada para comparar, sem saída compatível com o alvo ou busca cortada no teto sem uma referência que
   partiu do zero.
 
+## Solvente implícito usado de fato
+
+Cada cálculo do ORCA importado (DFT e TD-DFT/CIS) com solvente implícito registra os parâmetros que o programa
+**usou**, copiados da saída com a linha como o editor conta (`solvation` na proveniência, `solvente_implicito` no
+`manifesto_calculos.csv` e nos portões D e E/F), o nome do arquivo citado uma vez:
+`dft.out: CPCM (l. 13) · solvente SOLVENTE-X (l. 21) · TD-DFT não equilíbrio (l. 30) · ε 7.1234 (l. 16) · …`
+(valores fictícios).
+
+- Vem do **último** bloco `CPCM SOLVATION MODEL` (numa otimização ele se repete), do título até a linha
+  `Overall time for CPCM initialization` ou, sem ela, no máximo 80 linhas: `Epsilon` (constante dielétrica ε),
+  `Refrac` (índice de refração n), `Rsolv`, `Epsilon function type` e `Solvent:`. O modelo é `SMD` quando o bloco
+  traz `SMD-CDS solvent descriptors`, senão `CPCM`.
+- O regime do TD-DFT/CIS vem do último cabeçalho `LR-CPCM (equilibrium)` ou `LR-CPCM (non-equilibrium)`.
+- `não lido (motivo)` = o valor não está na saída, nunca um padrão do programa: a linha falta no bloco (o ORCA 5 só
+  imprime `Solvent:` com SMD), o valor não é número, o texto tem caractere de controle ou passa de 60 caracteres, a
+  saída não traz o bloco embora a entrada peça solvente (`CPCM`, `CPCMC`, `SMD`, `COSMO` ou `%cpcm`; depois de `#`
+  não conta) ou o TD-DFT não traz o cabeçalho `LR-CPCM`.
+- Cálculo em fase gasosa (sem bloco, sem cabeçalho e sem pedido na entrada): campo vazio.
+
 ## Ligar o veredito da estabilidade ao alvo: `polycalc ligar-estabilidade`
 
 O nome da pasta não prova que um teste de estabilidade (`STABPerform`) rodou para o mesmo cálculo que o alvo: uma

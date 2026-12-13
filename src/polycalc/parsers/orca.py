@@ -707,21 +707,26 @@ def closure_residuals(record: dict | None) -> str | None:
 _SOLV_TITLE = re.compile(r"^[ \t]*CPCM SOLVATION MODEL[ \t]*$", re.MULTILINE)
 _SOLV_END = re.compile(r"^[ \t]*Overall time for CPCM initialization\b", re.MULTILINE)
 _SOLV_BLOCK_LINES = 80          # o bloco tem umas 25 linhas; sem a linha que o fecha, a busca para aí
-_SOLV_NUMBER = r"(-?\d{1,6}\.\d{1,12})[ \t]*$"
-_SOLV_NUMBERS = (("epsilon", re.compile(r"^[ \t]*Epsilon[ \t]+\.{3}[ \t]*" + _SOLV_NUMBER, re.MULTILINE), "Epsilon"),
-                 ("refractive_index", re.compile(r"^[ \t]*Refrac[ \t]+\.{3}[ \t]*" + _SOLV_NUMBER, re.MULTILINE),
-                  "Refrac"),
-                 ("rsolv", re.compile(r"^[ \t]*Rsolv[ \t]+\.{3}[ \t]*" + _SOLV_NUMBER, re.MULTILINE), "Rsolv"))
-_SOLV_WORDS = (("epsilon_function", re.compile(r"^[ \t]*Epsilon function type[ \t]+\.{3}[ \t]*(\S[^\n]{0,39}?)[ \t]*$",
+# Linha "rótulo ... valor": o valor é o 1º campo depois dos três pontos (sem âncora no fim: a busca é linear numa linha
+# longa); o número é conferido à parte, para "linha com valor não numérico" não virar "linha ausente".
+_SOLV_NUMBERS = (("epsilon", re.compile(r"^[ \t]*Epsilon[ \t]+\.{3}[ \t]*(\S{1,40})", re.MULTILINE), "Epsilon"),
+                 ("refractive_index", re.compile(r"^[ \t]*Refrac[ \t]+\.{3}[ \t]*(\S{1,40})", re.MULTILINE), "Refrac"),
+                 ("rsolv", re.compile(r"^[ \t]*Rsolv[ \t]+\.{3}[ \t]*(\S{1,40})", re.MULTILINE), "Rsolv"))
+_SOLV_FLOAT = re.compile(r"[-+]?\d{1,9}(?:\.\d{1,12})?(?:[eEdD][-+]?\d{1,3})?")
+_SOLV_WORDS = (("epsilon_function", re.compile(r"^[ \t]*Epsilon function type[ \t]+\.{3}[ \t]*(\S[^\n]{0,200})",
                                                re.MULTILINE), "Epsilon function type"),
-               ("solvent", re.compile(r"^[ \t]*Solvent:[ \t]+\.{3}[ \t]*(\S[^\n]{0,59}?)[ \t]*$", re.MULTILINE),
-                "Solvent:"))
+               ("solvent", re.compile(r"^[ \t]*Solvent:[ \t]+\.{3}[ \t]*(\S[^\n]{0,200})", re.MULTILINE), "Solvent:"))
+_SOLV_WORD_CHARS = 60
 _SOLV_SMD = re.compile(r"^[ \t]*SMD-CDS solvent descriptors\b", re.MULTILINE)
 _LR_CPCM = re.compile(r"^[ \t]*LR-CPCM[ \t]*\((equilibrium|non-equilibrium)\)[ \t]*$", re.MULTILINE)
 _EXCITED_INIT = re.compile(r"\*\*\*[ \t]*(?:TD-DFT|CIS)[ \t]+CALCULATION INITIALIZED")
 _INPUT_SOLVATION = re.compile(r"(?i)(?:^|[\s!])(?:cpcmc?|smd|cosmo)\b|%cpcm\b")
 SOLV_EQUILIBRIUM, SOLV_NONEQUILIBRIUM = "equilíbrio", "não equilíbrio"
 SOLVATION_FIELDS = ("model", "solvent", "epsilon", "refractive_index", "rsolv", "epsilon_function", "tddft_regime")
+WHY_NO_BLOCK = "a saída não traz o bloco CPCM SOLVATION MODEL"
+WHY_NO_EXCITED = "a saída não tem TD-DFT/CIS"
+WHY_NO_LR_HEADER = "TD-DFT/CIS sem o cabeçalho LR-CPCM (equilibrium/non-equilibrium) na saída"
+SOLVATION_LABEL_MAX = 1200      # teto do rótulo: arquivo (80) + 7 campos de até ~145 caracteres cada
 
 
 def _found(value: object, raw: str, line: int) -> dict:
@@ -735,15 +740,16 @@ def _missing(why: str) -> dict:
 def implicit_solvation(text: str, file: str = "", lines: EditorLines | None = None) -> dict | None:
     """Parâmetros do solvente implícito que o ORCA usou, copiados da saída, cada um com a linha de onde saiu.
 
-    Lê o **último** bloco ``CPCM SOLVATION MODEL`` (numa otimização ele se repete a cada ciclo): modelo (``SMD`` com
+    Lê o **último** bloco ``CPCM SOLVATION MODEL`` (numa otimização ele se repete a cada ciclo), do título até a linha
+    ``Overall time for CPCM initialization`` (ou, sem ela, no máximo ``_SOLV_BLOCK_LINES`` linhas): modelo (``SMD`` com
     a linha ``SMD-CDS solvent descriptors``, senão ``CPCM``), ``Solvent:`` (o ORCA 5 só imprime com SMD), ``Epsilon``
     (constante dielétrica), ``Refrac`` (índice de refração), ``Rsolv`` e ``Epsilon function type``; e o regime do
     TD-DFT/CIS no último cabeçalho ``LR-CPCM (equilibrium)`` ou ``LR-CPCM (non-equilibrium)``.
 
     Cada campo de ``SOLVATION_FIELDS`` é ``{"value", "raw", "line", "why"}``: ``raw`` é o texto literal da saída,
     ``line`` a linha como o editor conta (``lines``, de ``read_text_with_lines``; sem ela, conta ``\\n`` em ``text``).
-    Ausente: ``value`` None e ``why`` com o motivo; nunca um valor padrão do programa. Sem bloco, sem cabeçalho e sem
-    pedido de solvente na entrada ecoada: None (cálculo em fase gasosa)."""
+    Ausente ou ilegível: ``value`` None e ``why`` com o motivo; nunca um valor padrão do programa. Sem bloco, sem
+    cabeçalho e sem pedido de solvente na entrada ecoada: None (cálculo em fase gasosa)."""
 
     def line(pos: int) -> int:
         return lines.line(text, pos) if lines is not None else text.count("\n", 0, pos) + 1
@@ -770,25 +776,32 @@ def implicit_solvation(text: str, file: str = "", lines: EditorLines | None = No
         fields["model"] = _found("SMD" if smd else "CPCM", mark.group(0).strip(), line(mark.start()))
         for key, pattern, label in _SOLV_NUMBERS:
             m = pattern.search(text, title.end(), stop)
-            value = float(m.group(1)) if m else None
-            fields[key] = (_found(value, m.group(1), line(m.start(1))) if m and value is not None and math.isfinite(value)
-                           else _missing(f"o bloco CPCM SOLVATION MODEL não traz a linha {label}"))
+            if not m:
+                fields[key] = _missing(f"o bloco CPCM SOLVATION MODEL não traz a linha {label}")
+                continue
+            value = _number(m.group(1)) if _SOLV_FLOAT.fullmatch(m.group(1)) else None
+            fields[key] = (_found(value, m.group(1), line(m.start(1))) if value is not None
+                           else _missing(f"a linha {label} traz um valor não numérico"))
         for key, pattern, label in _SOLV_WORDS:
             m = pattern.search(text, title.end(), stop)
-            why = f"o bloco CPCM SOLVATION MODEL não traz a linha {label}" + (
-                " (o ORCA 5 só a imprime com SMD)" if key == "solvent" else "")
-            fields[key] = _found(m.group(1), m.group(1), line(m.start(1))) if m else _missing(why)
+            if not m:
+                fields[key] = _missing(f"o bloco CPCM SOLVATION MODEL não traz a linha {label}"
+                                       + (" (o ORCA 5 só a imprime com SMD)" if key == "solvent" else ""))
+                continue
+            raw = m.group(1).strip()
+            fields[key] = (_found(raw, raw, line(m.start(1))) if len(raw) <= _SOLV_WORD_CHARS and raw.isprintable()
+                           else _missing(f"a linha {label} traz texto com caractere de controle ou longo demais"))
     else:
         for key in SOLVATION_FIELDS[:-1]:
-            fields[key] = _missing("a saída não traz o bloco CPCM SOLVATION MODEL")
+            fields[key] = _missing(WHY_NO_BLOCK)
     if regimes:
         m = regimes[-1]
         regime = SOLV_EQUILIBRIUM if m.group(1) == "equilibrium" else SOLV_NONEQUILIBRIUM
         fields["tddft_regime"] = _found(regime, m.group(0).strip(), line(m.start()))
     elif _EXCITED_INIT.search(text) or excited_states(text):
-        fields["tddft_regime"] = _missing("TD-DFT/CIS sem o cabeçalho LR-CPCM (equilibrium/non-equilibrium) na saída")
+        fields["tddft_regime"] = _missing(WHY_NO_LR_HEADER)
     else:
-        fields["tddft_regime"] = _missing("a saída não tem TD-DFT/CIS")
+        fields["tddft_regime"] = _missing(WHY_NO_EXCITED)
     return {"file": file, "n_blocks": len(titles), **fields}
 
 
@@ -796,33 +809,31 @@ _SOLV_LABELS = (("epsilon", "ε"), ("refractive_index", "n"), ("rsolv", "Rsolv")
 
 
 def solvation_label(record: dict | None) -> str | None:
-    """Uma linha: ``CPCM (WATER, saida.out:806) · ε 80.1510 (saida.out:798) · … · TD-DFT não equilíbrio (…)``; campo
-    ausente vira ``ε não lido (motivo)``. None sem registro."""
+    """Uma linha, o arquivo citado uma vez e o regime do TD-DFT logo depois do modelo:
+    ``saida.out: CPCM (l. 13) · solvente SOLVENTE-X (l. 21) · TD-DFT não equilíbrio (l. 30) · ε 7.1234 (l. 16) · …``.
+    Campo ausente vira ``ε não lido (motivo)``; o regime só some quando a saída não tem TD-DFT/CIS. No máximo
+    ``SOLVATION_LABEL_MAX`` caracteres. None sem registro."""
     if not isinstance(record, dict) or not isinstance(record.get("model"), dict):
         return None
-    name = str(record.get("file") or "")[:80]
+    name = " ".join(str(record.get("file") or "").split())[:80]
 
-    def at(field: dict) -> str:
-        return f"{name}:{field['line']}" if name else f"linha {field['line']}"
-
-    def part(label: str, field: object) -> str:
+    def part(label: str, field: object, shown: str | None = None) -> str:
         if not isinstance(field, dict) or field.get("value") is None or not isinstance(field.get("line"), int):
             why = field.get("why") if isinstance(field, dict) else None
             return f"{label} não lido ({str(why)[:120]})" if why else f"{label} não lido"
-        return f"{label} {str(field.get('raw') or field['value'])[:60]} ({at(field)})"
+        text = shown if shown is not None else str(field.get("raw") or field["value"])
+        return f"{label} {text[:_SOLV_WORD_CHARS]} (l. {field['line']})".lstrip()
 
     model, solvent = record["model"], record.get("solvent")
-    if model.get("value") is None or not isinstance(model.get("line"), int):
-        head = part("modelo", model)
-    else:
-        head = f"{str(model['value'])[:10]} ({at(model)})"
-        head += f" · {part('solvente', solvent)}" if isinstance(solvent, dict) else ""
-    parts = [head] + [part(label, record.get(key)) for key, label in _SOLV_LABELS]
+    parts = [part("", model, str(model.get("value"))[:10]) if model.get("value") is not None
+             and isinstance(model.get("line"), int) else part("modelo", model)]
+    if isinstance(solvent, dict) and parts[0][:6] != "modelo":
+        parts.append(part("solvente", solvent))
     regime = record.get("tddft_regime")
-    if isinstance(regime, dict) and (regime.get("value") is not None or "sem o cabeçalho" in str(regime.get("why"))):
-        parts.append(part("TD-DFT", regime if regime.get("value") is None else
-                          {**regime, "raw": regime["value"]}))
-    return " · ".join(parts)
+    if isinstance(regime, dict) and (regime.get("value") is not None or regime.get("why") != WHY_NO_EXCITED):
+        parts.append(part("TD-DFT", regime, str(regime.get("value"))))
+    parts += [part(label, record.get(key)) for key, label in _SOLV_LABELS]
+    return ((f"{name}: " if name else "") + " · ".join(parts))[:SOLVATION_LABEL_MAX]
 
 
 def parse_orca_dft(path: str | Path, orbital_table: str = "last",

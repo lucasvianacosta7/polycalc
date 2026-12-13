@@ -7,8 +7,11 @@ números e nome de solvente inventados.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from polycalc.parsers import orca as O
 from polycalc.pipeline import gates
@@ -83,9 +86,8 @@ def test_orca6_copia_os_parametros_com_a_linha():
     assert rec["solvent"]["value"] == "SOLVENTE-X" and rec["solvent"]["line"] == line_of(text, "Solvent:")
     assert rec["tddft_regime"]["value"] is None and rec["tddft_regime"]["why"] == "a saída não tem TD-DFT/CIS"
     assert set(rec) == {"file", "n_blocks", *O.SOLVATION_FIELDS}
-    assert O.solvation_label(rec) == ("CPCM (saida.out:13) · solvente SOLVENTE-X (saida.out:21) · ε 7.1234 "
-                                      "(saida.out:16) · n 1.4321 (saida.out:17) · Rsolv 1.2500 (saida.out:18) · "
-                                      "função ε CPCM (saida.out:20)")
+    assert O.solvation_label(rec) == ("saida.out: CPCM (l. 13) · solvente SOLVENTE-X (l. 21) · ε 7.1234 (l. 16) · "
+                                      "n 1.4321 (l. 17) · Rsolv 1.2500 (l. 18) · função ε CPCM (l. 20)")
 
 
 def test_orca5_sem_linha_do_solvente_fica_none_com_motivo():
@@ -131,6 +133,70 @@ def test_fase_gasosa_nao_tem_registro():
     assert O.solvation_label(None) is None and O.solvation_label({"model": "x"}) is None
 
 
+@pytest.mark.parametrize("asked", [("%cpcm", "  epsilon 7.0", "end"), ("! SMD(SOLVENTE-X)",), ("! CPCMC(SOLVENTE-X)",)])
+def test_outras_formas_de_pedir_solvente_sem_bloco(asked: tuple[str, ...]):
+    echo = "".join(f"|  {9 + i}> {row}\n" for i, row in enumerate(asked))
+    rec = O.implicit_solvation(GAS_HEAD.replace("|  2> * xyz", echo + "|  2> * xyz") + TAIL)
+    assert rec is not None and rec["epsilon"]["why"] == O.WHY_NO_BLOCK
+
+
+def test_cpcm_so_em_comentario_da_entrada_e_fase_gasosa():
+    assert O.implicit_solvation(GAS_HEAD.replace("SYNTHETIC-BASIS", "SYNTHETIC-BASIS # CPCM(SOLVENTE-X)") + TAIL) is None
+
+
+# ---------------------------------------------------------------- limites do bloco
+
+
+def test_linha_depois_do_fim_do_bloco_nao_conta():
+    after = "  Refrac                                          ...       9.9999\n"
+    text = HEAD + block().replace("  Refrac      ", "  Outra       ") + after + TAIL
+    assert O.implicit_solvation(text)["refractive_index"]["why"] == "o bloco CPCM SOLVATION MODEL não traz a linha Refrac"
+
+
+def test_bloco_sem_linha_de_fechamento_para_em_80_linhas():
+    cut = block().replace("  Refrac      ", "  Outra       ").split("Overall time")[0]
+    far = "".join(f"linha de enchimento {i}\n" for i in range(O._SOLV_BLOCK_LINES))
+    text = HEAD + cut + far + "  Refrac                                          ...       9.9999\n" + TAIL
+    rec = O.implicit_solvation(text)
+    assert rec["refractive_index"]["value"] is None and rec["epsilon"]["value"] == 7.1234
+
+
+def test_smd_cds_fora_do_bloco_nao_muda_o_modelo():
+    text = HEAD + block() + "SMD-CDS solvent descriptors:\n" + TAIL
+    assert O.implicit_solvation(text)["model"]["value"] == "CPCM"
+
+
+def test_campo_ausente_no_ultimo_bloco_nao_vem_do_anterior():
+    text = HEAD + block() + "GEOMETRY OPTIMIZATION CYCLE   2\n" + block().replace("  Rsolv  ", "  Outra  ") + TAIL
+    rec = O.implicit_solvation(text)
+    assert rec["n_blocks"] == 2 and rec["rsolv"]["value"] is None and rec["epsilon"]["value"] == 7.1234
+
+
+def test_valor_nao_numerico_tem_motivo_proprio():
+    rec = O.implicit_solvation(HEAD + block(eps="infinito", rsolv="1.2.3") + TAIL)
+    assert rec["epsilon"]["value"] is None and rec["epsilon"]["why"] == "a linha Epsilon traz um valor não numérico"
+    assert rec["rsolv"]["why"] == "a linha Rsolv traz um valor não numérico"
+    assert rec["refractive_index"]["value"] == 1.4321
+
+
+def test_texto_com_caractere_de_controle_ou_longo_nao_e_copiado():
+    text = HEAD + block().replace("... SOLVENTE-X", "... SOLV\x1b[31mX\x07").replace(
+        "...         CPCM", "...         " + "A" * 61) + TAIL
+    rec = O.implicit_solvation(text)
+    for key, label in (("solvent", "Solvent:"), ("epsilon_function", "Epsilon function type")):
+        assert rec[key]["value"] is None and rec[key]["raw"] is None
+        assert rec[key]["why"] == f"a linha {label} traz texto com caractere de controle ou longo demais"
+    assert "\x1b" not in O.solvation_label(rec) and "\x07" not in O.solvation_label(rec)
+
+
+def test_linha_enorme_de_espacos_e_lida_rapido():
+    text = HEAD + block().replace("... SOLVENTE-X", "... SOLVENTE-X" + " " * 5_000_000) + TAIL
+    start = time.perf_counter()
+    rec = O.implicit_solvation(text)
+    assert time.perf_counter() - start < 1.0
+    assert rec["solvent"]["value"] == "SOLVENTE-X"
+
+
 # ---------------------------------------------------------------- regime do TD-DFT
 
 
@@ -139,7 +205,8 @@ def test_td_dft_nao_equilibrio_e_equilibrio():
     rec = O.implicit_solvation(text, "td.out")
     assert rec["tddft_regime"] == {"value": O.SOLV_NONEQUILIBRIUM, "raw": "LR-CPCM (non-equilibrium)",
                                    "line": line_of(text, "LR-CPCM ("), "why": None}
-    assert O.solvation_label(rec).endswith(f"· TD-DFT não equilíbrio (td.out:{line_of(text, 'LR-CPCM (')})")
+    assert O.solvation_label(rec).startswith("td.out: CPCM (l. 13) · solvente SOLVENTE-X (l. 21) · "
+                                             f"TD-DFT não equilíbrio (l. {line_of(text, 'LR-CPCM (')}) · ε 7.1234")
     # gradiente do estado excitado: o ORCA troca para equilíbrio; vale o último cabeçalho
     text = HEAD + block() + lr_header("non-equilibrium") + block() + lr_header("equilibrium") + TAIL
     rec = O.implicit_solvation(text)
@@ -151,9 +218,9 @@ def test_td_dft_sem_cabecalho_lr_cpcm_fica_none_com_motivo():
     text = HEAD + block() + "                    *** TD-DFT CALCULATION INITIALIZED ***\n\n" + ABSORPTION + TAIL
     rec = O.implicit_solvation(text)
     assert rec["tddft_regime"]["value"] is None
-    assert rec["tddft_regime"]["why"] == "TD-DFT/CIS sem o cabeçalho LR-CPCM (equilibrium/non-equilibrium) na saída"
-    assert O.solvation_label(rec).endswith("· TD-DFT não lido (TD-DFT/CIS sem o cabeçalho LR-CPCM "
-                                           "(equilibrium/non-equilibrium) na saída)")
+    assert rec["tddft_regime"]["why"] == O.WHY_NO_LR_HEADER
+    assert ("· TD-DFT não lido (TD-DFT/CIS sem o cabeçalho LR-CPCM (equilibrium/non-equilibrium) na saída) · ε"
+            in O.solvation_label(rec))
 
 
 # ---------------------------------------------------------------- linhas como o editor conta
@@ -191,13 +258,14 @@ def test_importacao_grava_o_registro(tmp_path: Path):
 def test_portoes_registram_sem_mudar_o_veredito(tmp_path: Path):
     (tmp_path / "dft.out").write_text(HEAD + block() + TAIL, encoding="utf-8")
     gate = gates.gate_dft(tmp_path)
-    assert gate["checks"]["solvation"].startswith("CPCM (dft.out:13) · solvente SOLVENTE-X")
+    assert gate["checks"]["solvation"].startswith("dft.out: CPCM (l. 13) · solvente SOLVENTE-X")
     assert not any("solv" in f.lower() for f in gate["failures"])
     (tmp_path / "tddft.out").write_text(HEAD + block() + lr_header("equilibrium") + ABSORPTION + TAIL,
                                         encoding="utf-8")
     gate = gates.gate_tddft(tmp_path, [{"energy_eV": 4.0}])
-    assert gate["checks"]["solvation"].endswith("· TD-DFT equilíbrio (tddft.out:" +
-                                                f"{line_of(HEAD + block() + lr_header('equilibrium'), 'LR-CPCM')})")
+    assert gate["checks"]["solvation"].startswith("tddft.out: CPCM (l. 13) · solvente SOLVENTE-X (l. 21) · "
+                                                  "TD-DFT equilíbrio (l. "
+                                                  f"{line_of(HEAD + block() + lr_header('equilibrium'), 'LR-CPCM')})")
     (tmp_path / "dft.out").write_text(GAS_HEAD + TAIL, encoding="utf-8")
     assert "solvation" not in gates.gate_dft(tmp_path)["checks"]
 
@@ -218,8 +286,8 @@ def test_manifesto_tem_a_coluna_do_solvente(tmp_path: Path):
     (stage / "gate_D.json").write_text(json.dumps(gates.gate_dft(stage)), encoding="utf-8")
     rows = {r["etapa"]: r for r in csv.DictReader(
         service.write_calc_manifest(tmp_path, cfg, {"A_N1": "x"}).open(encoding="utf-8"))}
-    assert rows["dft"]["solvente_implicito"].startswith("CPCM (dft.out:13) · ")
-    assert "ε 7.1234 (dft.out:16)" in rows["dft"]["solvente_implicito"]
+    assert rows["dft"]["solvente_implicito"].startswith("dft.out: CPCM (l. 13) · ")
+    assert "ε 7.1234 (l. 16)" in rows["dft"]["solvente_implicito"]
     assert rows["ff"]["solvente_implicito"] == ""
 
 
@@ -229,7 +297,19 @@ def test_proveniencia_da_exportacao_leva_o_solvente():
                           run_metadata={"implicit_solvation": rec})
     prov = PROV.run_provenance(run)
     assert tuple(prov) == PROV.FIELDS and PROV.FIELDS[-1] == "solvation"
-    assert prov["solvation"].startswith("CPCM (td.out:13)") and "TD-DFT não equilíbrio (td.out:" in prov["solvation"]
+    assert prov["solvation"].startswith("td.out: CPCM (l. 13)") and "TD-DFT não equilíbrio (l. " in prov["solvation"]
     junk = {"implicit_solvation": {"model": {"value": "<b>", "line": "x"}, "epsilon": "não é dict"}}
     assert PROV.solvation(junk) == "modelo não lido · ε não lido · n não lido · Rsolv não lido · função ε não lido"
     assert PROV.solvation({}) is None and PROV.solvation(None) is None
+
+
+def test_nome_longo_orca5_e_td_dft_chegam_inteiros_na_proveniencia():
+    name = "n" * 76 + ".out"
+    text = HEAD + block(solvent=False) + lr_header("non-equilibrium") + ABSORPTION + TAIL
+    rec = O.implicit_solvation(text, name)
+    run = SimpleNamespace(polycalc_version="9.9.9", software={"name": "ORCA", "version": "5.0.4"}, parameters={},
+                          run_metadata={"implicit_solvation": rec})
+    label = PROV.run_provenance(run)["solvation"]
+    assert label == O.solvation_label(rec) and label.count(name) == 1 and len(label) <= O.SOLVATION_LABEL_MAX
+    assert f"TD-DFT não equilíbrio (l. {line_of(text, 'LR-CPCM (')})" in label
+    assert label.endswith("função ε CPCM (l. 20)")
