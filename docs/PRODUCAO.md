@@ -395,7 +395,8 @@ polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
 Cada cálculo do ORCA importado registra **de onde o SCF partiu** (`scf_start` na proveniência, `scf_partida` no
 `manifesto_calculos.csv`): `do zero (…)`, com o chute inicial literal da saída (`INITIAL GUESS: …`), ou
 `orbitais lidos (…)`, quando o SCF leu orbitais de um `.gbw` (`MORead`, `%moinp` ou o AutoStart do ORCA, marcado
-como `AutoStart`). Vale o primeiro SCF da saída. Sem o bloco do chute, o eco da entrada decide (palavras depois de `#`
+como `AutoStart`). Vale o primeiro SCF da saída (o primeiro título `SCF ITERATIONS` ou, no ORCA 6, o primeiro
+cabeçalho `Iteration    Energy (Eh)`). Sem o bloco do chute, o eco da entrada decide (palavras depois de `#`
 não contam); sem nada disso, fica vazio.
 
 Um cálculo de estados excitados que leu orbitais pode ter herdado outra solução do SCF que a do teste de
@@ -404,27 +405,48 @@ de uma pasta (a cadeia do cálculo):
 
 ```bash
 polycalc mesma-funcao-de-onda excitados/saida.out cadeia/ --tol-E-Eh X --tol-orb-eV Y --saida relatorio.csv
+polycalc mesma-funcao-de-onda excitados/saida.out cadeia/ --tol-E-iter-Eh Z --tol-orb-eV Y   # só a última iteração
 ```
 
-- **Referência**: antes, as saídas com o mesmo número de orbitais por spin que o alvo (outra molécula ou outra base na
-  pasta aparece no relatório, mas não decide; se só houver dessas, o resultado é `sem decisão`). Entre elas, primeiro uma execução
-  que partiu do zero, mesmo interrompida depois do SCF (sem terminação normal), com preferência pela que tem teste de
-  estabilidade; depois as de partida não registrada e só então as que leram orbitais (o comando avisa que nenhuma
-  execução compatível partiu do zero).
+- **Referência**: antes, as saídas compatíveis com o alvo: o mesmo número de orbitais por spin e os mesmos átomos na
+  mesma ordem (quando as duas saídas trazem a geometria). Outra molécula ou outra base na pasta aparece no relatório
+  como `sem decisão`, mas não decide; se só houver dessas, não há referência (nenhuma linha `REFERÊNCIA`) e o
+  resultado é `sem decisão`. Entre as compatíveis, primeiro uma execução que partiu do zero, mesmo interrompida
+  depois do SCF (sem terminação normal), com preferência pela que tem teste de estabilidade; depois as de partida não
+  registrada e só então as que leram orbitais (o comando avisa que nenhuma execução compatível partiu do zero).
 - **Mesma função de onda** quando: o tipo é o mesmo (camada fechada, restrita aberta, irrestrita, simetria quebrada),
-  as duas são restritas ou as duas irrestritas, o número de orbitais e as ocupações batem (cada spin em separado), a
-  energia SCF difere no máximo `--tol-E-Eh` e cada energia orbital difere no máximo `--tol-orb-eV`.
-- As duas tolerâncias são **obrigatórias e sem padrão**. A de energia precisa acomodar reinícios: a energia
-  reavaliada na grade final não é variacional na densidade convergida, então duas execuções da mesma solução podem
-  diferir um pouco mais que o critério do SCF. As energias orbitais separam duas soluções de energia total parecida.
-- Uma linha por saída: arquivo, se é a referência, partida do SCF, teste de estabilidade, terminação normal,
-  resultado (`mesma`, `diferente`, `sem decisão` quando o SCF não convergiu ou não há energia, `não lida`), ΔE, maior
-  Δ orbital e motivo. Atalho (symlink), arquivo fora da pasta ou grande demais não é lido.
+  as duas são restritas ou as duas irrestritas, as ocupações batem (cada spin em separado), cada energia pedida
+  difere no máximo a sua tolerância e cada energia orbital difere no máximo `--tol-orb-eV`.
+- **Energias e tolerâncias, sem padrão**: `--tol-orb-eV` sempre; das de energia, `--tol-E-Eh` (energia SCF total),
+  `--tol-E-iter-Eh` (energia da última iteração do SCF) ou as duas. A energia total inclui a reintegração da troca
+  numa grade final depois da convergência (`Exchange energy change after final integration`), que não é variacional
+  na densidade convergida: duas execuções da mesma solução (do zero e lendo orbitais) podem diferir nela mais que o
+  critério do SCF. A última iteração é a última linha da tabela de iterações do SCF que deu a energia final (o último
+  SCF antes do último bloco `TOTAL SCF ENERGY`), sem essa parcela. A tabela é reconhecida pelo título
+  `SCF ITERATIONS` (ORCA 5) ou pelo cabeçalho `Iteration    Energy (Eh)` dos blocos DIIS/SOSCF (ORCA 6, sem título);
+  sem tabela, vale o último `Total Energy :` das caixas `ITERATION` (impressão detalhada). Saída sem nada disso fica
+  `sem decisão` quando `--tol-E-iter-Eh` é usada. As energias orbitais separam duas soluções de energia total parecida.
+- **Reintegração à parte**: a tela e o CSV mostram, para o alvo e cada saída, a parcela da reintegração (ou "não
+  impressa") e onde estão ela e a última iteração, como `arquivo:linha`. As linhas contam só `\n` (o arquivo é lido
+  em binário): um `\r` solto não desloca a citação em relação ao editor.
+- **Marca de estabilidade**: quando a referência tem teste de estabilidade e o alvo tem a mesma função de onda, a
+  marca fecha, e o comando lista as saídas da pasta com a mesma geometria (pelo conteúdo, como `casar-geometria`;
+  `--tol-A`, padrão o mesmo) e o mesmo funcional (o bloco `Density Functional Method ....` da saída, literal, sem as
+  linhas da aproximação RI: outra base auxiliar não separa o funcional), com o
+  tipo de cálculo (estados excitados singletos/tripletos, teste de estabilidade, SCF), a carga e a multiplicidade:
+  excitações, tripletos, íons de IP/EA. A lista não decide nada; confira cada uma com o próprio comando. Saída sem
+  geometria ou sem o bloco do funcional fica de fora.
+- Uma linha por saída (a 1ª do CSV é o alvo): arquivo, se é a referência, partida do SCF, teste de estabilidade,
+  terminação normal, resultado (`mesma`, `diferente`, `sem decisão` quando o SCF não convergiu, falta energia ou o
+  sistema é outro, `não lida`), ΔE total, ΔE da última iteração, maior Δ orbital, motivo, as citações, a
+  reintegração, o tipo de cálculo, carga, multiplicidade e se tem a mesma geometria e funcional da marca. Atalho
+  (symlink), arquivo fora da pasta ou grande demais não é lido.
 - Nada é gravado, movido ou apagado na pasta; o relatório (`--saida`) tem de ficar fora dela. A busca para em 20 000
   arquivos e avisa.
 - Teste de estabilidade = o título da análise na saída (`STABPerform` só na entrada não conta).
-- Código de saída: 0 mesma função de onda, 1 diferente, 2 para erro de uso, alvo ilegível, nada para comparar, sem
-  saída compatível com o alvo ou busca cortada no teto sem uma referência que partiu do zero.
+- Código de saída: 0 mesma função de onda, 1 diferente, 2 para erro de uso (inclusive sem tolerância de energia),
+  alvo ilegível, nada para comparar, sem saída compatível com o alvo ou busca cortada no teto sem uma referência que
+  partiu do zero.
 
 ## Estágio 7: `polycalc estagio7`
 

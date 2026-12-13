@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,37 @@ def extract_numbers(text: str) -> list[float]:
 
 def read_text(path: str | Path) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+_LONE_CR = re.compile(rb"\r(?!\n)")
+
+
+class EditorLines:
+    """Número da linha de uma posição como o editor e o ``grep -n`` contam: só ``\\n`` quebra linha.
+
+    O texto que os parsers leem passa pelas quebras universais do Python (``\\r\\n`` e ``\\r`` solto viram ``\\n``),
+    então contar ``\\n`` nele erra a linha de uma saída com ``\\r`` solto. Aqui o arquivo é lido em binário uma vez, e
+    cada ``\\r`` solto vira uma quebra que não conta. ``line(text, pos)``: linha (a partir de 1) da posição ``pos`` do
+    texto traduzido."""
+
+    def __init__(self, data: bytes):
+        self._fake: list[int] = []   # índice, entre as quebras do texto traduzido, de cada ``\r`` solto
+        newlines, last = 0, 0
+        for j, m in enumerate(_LONE_CR.finditer(data)):
+            newlines += data.count(b"\n", last, m.start())
+            last = m.start()
+            self._fake.append(newlines + j)
+
+    def line(self, text: str, pos: int) -> int:
+        breaks = text.count("\n", 0, pos)
+        return breaks - bisect_left(self._fake, breaks) + 1
+
+
+def read_text_with_lines(path: str | Path) -> tuple[str, EditorLines]:
+    """O mesmo texto de ``read_text`` e a contagem de linhas do editor para citar ``arquivo:linha``."""
+    data = Path(path).read_bytes()
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return text, EditorLines(data)
 
 
 def sha256_file(path: str | Path) -> str:

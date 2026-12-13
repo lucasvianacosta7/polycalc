@@ -49,9 +49,12 @@ class Rule:
 # Arquivos lidos em cada etapa quebrada; hess*/ é o --ohess do xTB (um SCC que não converge ali também tem correção)
 STAGE_LOGS = ("*.out", "*.err", "*.log", "hess*/hess.out", "hess*/hess.err")
 
+# Frases do ORCA para "o SCF não convergiu" (aplicadas sem diferenciar maiúsculas); a conferência "mesma função de
+# onda" usa a mesma constante, sem depender do nome da regra.
+ORCA_SCF_FAILED = r"SCF NOT CONVERGED|wavefunction IS NOT (FULLY )?CONVERGED|The SCF did not converge"
+
 RULES: tuple[Rule, ...] = (
-    Rule("orca_scf", "SCF do ORCA não convergiu", "scf",
-         r"SCF NOT CONVERGED|wavefunction IS NOT (FULLY )?CONVERGED|The SCF did not converge",
+    Rule("orca_scf", "SCF do ORCA não convergiu", "scf", ORCA_SCF_FAILED,
          "O ciclo autoconsistente não chegou ao critério de convergência. Comum em sistemas conjugados "
          "doador–aceitador com gap pequeno.",
          "Liga SlowConv e MaxIter 500; se falhar de novo, VerySlowConv, MaxIter 1000 e DIIS maior. "
@@ -234,7 +237,7 @@ def _match(rule: Rule, text: str) -> tuple[str, dict] | None:
     m = re.search(rule.pattern, text, re.I)
     if not m:
         return None
-    lines = text.splitlines()
+    lines = text.split("\n")   # só "\n" quebra linha, como na contagem abaixo (um "\r" solto não desloca a evidência)
     start = text.count("\n", 0, m.start())
     evidence = " / ".join(l.strip() for l in lines[start:start + 1 + rule.context] if l.strip())[:300]
     data = {}

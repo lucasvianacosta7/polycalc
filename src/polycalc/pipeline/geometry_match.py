@@ -222,12 +222,12 @@ def compare(a: Geometry, b: Geometry, tol_A: float = DEFAULT_TOLERANCE_A) -> dic
     tol = check_tolerance(tol_A)
     rounding = (a.step_A + b.step_A) / 2.0
     too_coarse = not rounding <= MAX_ROUNDING_A
-    tolerance = tol if too_coarse else max(tol, rounding)
+    tolerance = max(tol, rounding)   # a que decide, também na impressão grosseira (``tolerance_A`` informa esta)
     same_atoms = a.symbols == b.symbols
     deviation = None
     if same_atoms:
         deviation = max(abs(u - v) for pa, pb in zip(a.coords, b.coords) for u, v in zip(pa, pb))
-    within = deviation is not None and deviation <= max(tol, rounding)
+    within = deviation is not None and deviation <= tolerance
     return {"match": within and not too_coarse, "coarse": within and too_coarse,
             "same_atoms": same_atoms,
             "same_hash": same_atoms and a.sha256 == b.sha256, "max_deviation_A": deviation,

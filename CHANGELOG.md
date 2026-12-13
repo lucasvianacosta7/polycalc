@@ -6,6 +6,20 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Última iteração do SCF, reintegração à parte e lista da marca de estabilidade** (pedido 2026-12-13):
+  `polycalc mesma-funcao-de-onda` lê também a energia da última iteração do SCF (a última linha da tabela de
+  iterações do SCF que deu a energia final) e compara com a tolerância própria `--tol-E-iter-Eh`, sem padrão. As
+  tolerâncias de energia ficam assim: `--tol-E-Eh` (total, como antes), `--tol-E-iter-Eh` ou as duas, pelo menos uma.
+  Saída sem a tabela de iterações fica "sem decisão" quando a última iteração é pedida. A parcela da reintegração da
+  troca depois do SCF (`Exchange energy change after final integration`) de cada saída aparece à parte, na tela e no
+  CSV, com `arquivo:linha`. Quando a referência tem teste de estabilidade e o alvo tem a mesma função de onda (a marca
+  fecha), o comando lista todas as saídas da pasta com a mesma geometria (pelo conteúdo, como `casar-geometria`;
+  `--tol-A`) e o mesmo bloco do funcional, com o tipo de cálculo (estados excitados singletos/tripletos, teste de
+  estabilidade, SCF), a carga e a multiplicidade. As citações `arquivo:linha` contam só `\n` (arquivo lido em binário):
+  um `\r` solto não desloca a linha em relação ao editor. A tabela de iterações vale nos dois formatos: com o título
+  `SCF ITERATIONS` (ORCA 5) e só com o cabeçalho `Iteration    Energy (Eh)` dos blocos DIIS/SOSCF (ORCA 6, energias
+  com até 20 casas); sem tabela, vale o último `Total Energy :` das caixas `ITERATION` (impressão detalhada do ORCA 5).
+  "Mesmo funcional" compara só o bloco do funcional: as linhas da aproximação RI (base auxiliar) ficam de fora.
 - **Partida do SCF e conferência "mesma função de onda"** (pedido 1616, adendo 3): cada cálculo do ORCA registra se o
   SCF partiu do zero (com o chute inicial literal) ou de orbitais lidos (`MORead`, `%moinp`, AutoStart), na
   proveniência (`scf_start`) e no `manifesto_calculos.csv` (`scf_partida`). O novo
@@ -36,7 +50,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   e um teste recusa cópia nova. Alguns valores mudaram nas últimas casas, todos abaixo de 5 × 10⁻⁸ relativo:
   hartree→eV era 27,211386 no DFTB+ (≈ 9 × 10⁻⁹ relativo; muda o nível de Fermi, a única energia absoluta afetada);
   hartree→kcal/mol era 627,509474 na varredura, na sensibilidade, na troca de geometria e nos cálculos (≈ 10⁻¹⁰);
-  hc era 1239,84198 eV·nm no estágio 7 (≈ 3 × 10⁻⁹) e 1239,84193 na tela (≈ 4 × 10⁻⁸, conversão λ ↔ E). O
+  hc era 1239,84198 eV·nm no estágio 7 (≈ 3 × 10⁻⁹) e 1239,84193 na tela (≈ 4 × 10⁻⁸, conversão λ ↔ E). Abaixo de
+  10⁻⁹ relativo, também mudaram: hc 1239,841984 eV·nm em `parsers/common.py` (≈ 3 × 10⁻¹⁰); hartree→kcal/mol
+  627,5094740631 em `services/series_consistency.py` e no Δ da análise de estabilidade em `parsers/orca.py`
+  (≈ 7 × 10⁻¹⁴); eV→kcal/mol 23,0605478306 em `services/series_consistency.py` (≈ 8 × 10⁻¹³); R
+  1,98720425864083 × 10⁻³ kcal/(mol·K) em `chem/scan_branch.py` (≈ 9 × 10⁻¹⁶). O
   `HARTREE_TO_EV` de `parsers/orca.py` e o `EH_TO_EV` de `pipeline/gates.py` eram definidos e não eram usados: nenhum
   número em eV do ORCA nem dos portões muda. A busca de `casar-geometria` lê no máximo 20 000 arquivos e avisa
   quando parou (código 2 sem nenhum `casa`). Na comparação método × método, o par fica marcado quando qualquer um dos dois lados
@@ -371,6 +389,18 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- **`mesma-funcao-de-onda` sem "diferente" entre sistemas diferentes** (pareceres do #109): saída com outro número de
+  orbitais por spin (outra base) ou átomos diferentes ou em outra ordem (outra molécula, quando as duas trazem a geometria)
+  fica "sem decisão" e não serve de referência; sem nenhuma compatível, não há linha `REFERÊNCIA` na tela nem
+  `referencia` verdadeira no CSV. O teste de estabilidade conta só com a análise impressa na saída, agora com teste
+  (`STABPerform` só no eco da entrada não conta). As frases de SCF não convergido vêm de uma constante do `diagnose`
+  (`ORCA_SCF_FAILED`), lidas sem diferenciar maiúsculas, e não do nome de uma regra. A evidência do diagnóstico quebra
+  linhas só em `\n`, como a contagem que a localiza.
+- **Partida do SCF em otimizações do ORCA 6** (parecer do #110): o ORCA 6 não imprime o título `SCF ITERATIONS`, e a
+  partida de uma otimização vinha do chute de um ciclo seguinte (`MODEL POTENTIAL`, depois `orbitais lidos`). Agora
+  o cabeçalho da tabela de iterações também marca o primeiro SCF, e vale o chute dele.
+- **`casar-geometria`: tolerância efetiva em "precisão insuficiente"** (pareceres do #108): `tolerance_A` traz sempre
+  a tolerância usada (o maior entre a pedida e o arredondamento da impressão), também quando a impressão é grosseira.
 - **Selo "método efetivo ≠ pedido" sem falso positivo em avisos condicionais** (pedido 1654): avisos condicionais do ORCA (como parâmetros dados à mão ignorados ou frases com `if given`) só geram o selo e entram na proveniência do dataset quando a entrada ecoada traz de fato uma das palavras-chave citadas no aviso; sem ela, o aviso fica registrado como informativo em `method_warnings_info`, sem selo. `AutoTRAH` desligado continua fora como rotina de convergência (com teste de controle). Em corridas já importadas, a atualização do banco (`0008`) e a recontagem limpam selos falsos movendo o aviso para `method_warnings_info` sem apagá-lo. O eco curto da entrada guardado no cálculo DFT (`input_echo`) deixa de fora as linhas de átomos: numa entrada escrita à mão com bloco `%...` depois de uma geometria longa, a assinatura do protocolo passa a incluir esse bloco, e reimportar um cálculo assim, já importado antes, cria um registro novo em vez de substituir o antigo (o dataset avisa que há mais de um protocolo). Entradas geradas pelo PolyCalc (`* xyzfile`) não mudam.
 - **Etapa morta por sinal não passa por concluída.** Etapa encerrada por sinal (código de saída 129 a 192: falta de
   memória, proteção contra superaquecimento, tempo esgotado, `kill`) fica `failed` com o marcador próprio
