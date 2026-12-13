@@ -27,21 +27,26 @@ ECHO = ["! OpcaoX OpcaoY PAL4", "%maxcore 1000", "%scf", "  STABPerform true", "
         "X 0.0 0.0 0.0", "Y 1.2 0.0 0.0", "*"]
 
 
-def out(*, echo=None, atoms=None, version="9.9.9", stability=True, verdict="stable"):
+def out(*, echo=None, atoms=None, version="9.9.9", stability=True, verdict="stable", analyses=None, decimals=6):
     """Saída sintética do ORCA: cabeçalho com a versão, eco da entrada, geometria e (opcional) a análise."""
     lines = ["                                 * O   R   C   A *", ""]
     if version is not None:
         lines += [f"                 Program Version {version} -  RELEASE  -", ""]
-    lines += ["INPUT FILE", "=" * 40, *(f"|  {n:>2}> {t}" for n, t in enumerate(ECHO if echo is None else echo, 1)),
-              "****END OF INPUT****", ""]
+    echo = ECHO if echo is None else echo
+    # o ORCA ecoa a última linha com o mesmo prefixo das linhas da entrada
+    lines += ["INPUT FILE", "=" * 40, *(f"|  {n:>2}> {t}" for n, t in enumerate(echo, 1)),
+              f"|  {len(echo) + 1:>2}>                          ****END OF INPUT****", ""]
     if atoms is not False:
         lines += ["---------------------------------", "CARTESIAN COORDINATES (ANGSTROEM)",
                   "---------------------------------",
-                  *(f"  {s:<2} {x:12.6f} {y:12.6f} {z:12.6f}" for s, x, y, z in (atoms or ATOMS)), ""]
-    if stability:
+                  *(f"  {s:<2} {x:12.{decimals}f} {y:12.{decimals}f} {z:12.{decimals}f}"
+                    for s, x, y, z in (atoms or ATOMS)), ""]
+    for k, word in enumerate(analyses or ([verdict] if stability else [])):
+        if k:
+            lines += ["Restart requested: following the lowest eigenvector", ""]
         lines += ["WAVEFUNCTION STABILITY ANALYSIS", "  E(  0) =   0.0123 Eh"]
-        if verdict:
-            lines.append(f"Wavefunction is {verdict}")
+        if word:
+            lines.append(f"Wavefunction is {word}")
         lines.append("")
     lines.append("                             ****ORCA TERMINATED NORMALLY****")
     return "\n".join(lines) + "\n"
@@ -107,6 +112,52 @@ def test_bloco_coords_ignora_as_coordenadas_mas_nao_a_carga():
     assert [w for w, _ in a.words] == ["%coords", "charge", "0", "mult", "1", "%scf", "maxiter", "5", "end"]
 
 
+def test_fim_do_eco_com_prefixo_nao_entra_na_entrada():
+    """O ORCA ecoa ``|  nn>  ****END OF INPUT****``; ela não é da entrada e não pode virar diferença."""
+    echo = SL.echo_lines(out())
+    assert [t for t, _ in echo] == ECHO
+    words = [w for w, _ in SL.parse_input(echo).words]
+    assert not any("end of input" in w or "****" in w for w in words)
+
+
+def test_linha_so_com_igual_nao_derruba(files):
+    recipe = RECIPE.replace("  MaxIter 77\n", "  MaxIter 77\n  =\n")
+    echo = [*ECHO[:5], "  = =", *ECHO[5:]]
+    assert SL.link(*files(stab=out(echo=echo), recipe=recipe))["ligado"]
+    assert SL.parse_input([("=", 1), ("! OpcaoX", 2)]).keywords == {"OPCAOX": 2}
+
+
+def test_entrada_grande_compara_em_tempo_linear(files):
+    """Palavras repetidas não deixam a comparação quadrática (o eco e a receita diferem só no fim)."""
+    import time
+    many = ["%extra"] + ["  Valor 1"] * 60000 + ["end"]
+    recipe = RECIPE + "\n".join(many) + "\n"
+    echo = [*ECHO, *many[:-2], "  Valor 2", "end"]
+    start = time.perf_counter()
+    key = keys(SL.link(*files(stab=out(echo=echo), recipe=recipe)))[SL.KEY_INPUT]
+    assert time.perf_counter() - start < 5.0
+    assert key["resultado"] == SL.MISMATCH and "«2» na saída, «1» na receita" in key["motivo"]
+    out_cite, recipe_cite = key["em"].split(", ")
+    assert out_cite.endswith("estab.out:60017") and recipe_cite.endswith("receita.inp:60012")
+
+
+# ---------------------------------------------------------------- reinício do SCF e análise interrompida
+
+
+def test_reinicio_vale_o_veredito_da_ultima_analise(files):
+    result = SL.link(*files(stab=out(analyses=["unstable", "stable"])))
+    assert result["ligado"] and result["reiniciou"] is True
+    assert [a["veredito"] for a in result["analises"]] == ["instável", "estável"]
+    assert result["analises"][0]["em"].endswith("estab.out:26") and result["analises"][1]["em"].endswith("estab.out:32")
+    assert result["veredito"] == result["veredito_ligado"] == "estável"
+
+
+def test_segunda_analise_interrompida_nao_liga(files):
+    result = SL.link(*files(stab=out(analyses=["unstable", None])))
+    assert not result["ligado"] and result["veredito_ligado"] is None and "não traz o veredito" in result["motivo"]
+    assert [a["veredito"] for a in result["analises"]] == ["instável", None]   # um registro por título
+
+
 # ---------------------------------------------------------------- eco diferente
 
 
@@ -163,6 +214,12 @@ def test_outros_atomos_e_geometria_ausente(files):
     assert key["resultado"] == SL.MISMATCH and "outra molécula" in key["motivo"]
     key = keys(SL.link(*files(stab=out(atoms=False))))[SL.KEY_GEOMETRY]
     assert key["resultado"] == SL.MISSING and "estab.out" in key["motivo"]
+
+
+def test_geometria_com_poucas_casas_falta(files):
+    result = SL.link(*files(target=out(stability=False, decimals=1)))
+    key = keys(result)[SL.KEY_GEOMETRY]
+    assert key["resultado"] == SL.MISSING and "poucas casas" in key["motivo"] and not result["nao_bate"]
 
 
 # ---------------------------------------------------------------- versão diferente

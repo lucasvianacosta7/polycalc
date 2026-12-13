@@ -25,7 +25,6 @@ Só lê: nada é gravado, movido ou apagado.
 
 from __future__ import annotations
 
-import difflib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,6 +52,7 @@ _ECHO = re.compile(r"^\|[ \t]*\d+>[ \t]?(.*)$", re.MULTILINE)   # a mesma linha 
 _GEOMETRY_HEADER = re.compile(r"^\*\s*(xyz|int|gzmt|internal|xyzfile|gzmtfile|pdbfile)\s+(-?\d{1,4})\s+(\d{1,4})\b",
                               re.IGNORECASE)
 _INLINE_GEOMETRY = ("xyz", "int", "gzmt", "internal")
+_END_OF_INPUT = re.compile(r"\*{2,}[ \t]*END OF INPUT[ \t]*\*{2,}", re.IGNORECASE)
 _ORCA_GEOMETRY_TITLE = re.compile(r"^[ \t]*CARTESIAN COORDINATES \((?:ANGSTROEM|A\.U\.)\)[ \t]*$", re.MULTILINE)
 
 
@@ -95,6 +95,8 @@ def parse_input(lines: list[tuple[str, int]], ignore: tuple[str, ...] = ()) -> R
         if not text:
             continue
         tokens = text.replace("=", " ").split()
+        if not tokens:          # linha só com ``=``
+            continue
         low = [t.lower() for t in tokens]
         if skip == "coords":
             if text == "*":
@@ -143,21 +145,31 @@ def parse_input(lines: list[tuple[str, int]], ignore: tuple[str, ...] = ()) -> R
 
 
 def echo_lines(text: str, lines: EditorLines | None = None) -> list[tuple[str, int]]:
-    """(linha da entrada, linha do editor na saída) de cada linha do eco da entrada."""
-    def where(pos: int) -> int:
-        return lines.line(text, pos) if lines is not None else text.count("\n", 0, pos) + 1
-
-    return [(m.group(1), where(m.start())) for m in _ECHO.finditer(text)]
+    """(linha da entrada, linha do editor na saída) de cada linha do eco da entrada, até a ``****END OF INPUT****``
+    que o ORCA ecoa com o mesmo prefixo ``| nn>`` (ela não é da entrada)."""
+    found: list[tuple[str, int]] = []
+    breaks, last = 0, 0
+    for m in _ECHO.finditer(text):
+        if _END_OF_INPUT.fullmatch(m.group(1).strip()):
+            break
+        breaks += text.count("\n", last, m.start())   # conta aos poucos: o eco pode ser longo
+        last = m.start()
+        found.append((m.group(1), lines.line_after(breaks) if lines is not None else breaks + 1))
+    return found
 
 
 def file_lines(text: str, lines: EditorLines | None = None) -> list[tuple[str, int]]:
     """(texto, linha do editor) de cada linha de ``text`` (a receita)."""
-    out: list[tuple[str, int]] = []
-    pos = 0
-    for raw in text.split("\n"):
-        out.append((raw, lines.line(text, pos) if lines is not None else len(out) + 1))
-        pos += len(raw) + 1
-    return out
+    return [(raw, lines.line_after(n) if lines is not None else n + 1) for n, raw in enumerate(text.split("\n"))]
+
+
+def _rest_of_line(words: tuple[tuple[str, int], ...], k: int) -> tuple[str, int | None]:
+    """As palavras de ``words`` a partir da ``k``-ésima que ficam na mesma linha, e a linha; ("nada", última linha)
+    quando a lista acabou antes."""
+    if k >= len(words):
+        return "nada", words[-1][1] if words else None
+    line = words[k][1]
+    return " ".join(w for w, n in words[k:k + MAX_SHOWN * 4] if n == line), line
 
 
 def _listed(items: list[str]) -> str:
@@ -182,17 +194,13 @@ def compare_input(out: Recipe, out_file: str, expected: Recipe, expected_file: s
         reasons.append(f"palavras-chave só na receita: {_listed(only_exp)}")
         where.append(f"{expected_file}:{expected.keywords[only_exp[0]]}")
     a, b = [w for w, _ in out.words], [w for w, _ in expected.words]
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
-        if op == "equal":
-            continue
-        saida = " ".join(a[i1:i2]) or "nada"
-        receita = " ".join(b[j1:j2]) or "nada"
+    if a != b:   # a 1ª diferença basta (as seguintes costumam ser consequência dela); busca linear, sem teto
+        k = next((n for n, (u, v) in enumerate(zip(a, b)) if u != v), min(len(a), len(b)))
+        saida, out_line = _rest_of_line(out.words, k)
+        receita, exp_line = _rest_of_line(expected.words, k)
         reasons.append(f"blocos diferentes: «{saida[:80]}» na saída, «{receita[:80]}» na receita")
-        out_line = out.words[min(i1, len(a) - 1)][1] if a else None
-        exp_line = expected.words[min(j1, len(b) - 1)][1] if b else None
         where += [f"{out_file}:{out_line}" if out_line else out_file,
                   f"{expected_file}:{exp_line}" if exp_line else expected_file]
-        break   # a 1ª diferença basta: as seguintes costumam ser consequência dela
     if reasons:
         return {**row, "resultado": MISMATCH, "motivo": "; ".join(reasons), "em": ", ".join(where)}
     return row
