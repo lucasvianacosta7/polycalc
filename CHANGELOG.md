@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Geometria de cada célula contra a referência do nível** (pedido 2026-12-13_1650): `polycalc conferir-celulas
+  MANIFESTO.json [--tol-A Å] [--saida rel.csv]` compara, só lendo, a geometria das saídas de cada célula (sistema ×
+  nível × método) com a referência declarada do nível e entre as cópias, pelo conteúdo (`geometry_match`, bohr → Å
+  pela constante única). Tolerância sem padrão (geral, do nível ou `--tol-A`). Falha fechada: sem referência,
+  referência discordante, cópias discordantes ou marcas diferentes deixam a célula sinalizada, sem marca. Relatório
+  por célula com a referência usada e o hash dela, o desvio máximo e o motivo.
 - **Veredito da estabilidade ligado ao alvo pelo conteúdo** (sugestão do Nexus de 13/12, item 2): `polycalc
   ligar-estabilidade ESTAB ALVO --receita estab.inp` liga o veredito da análise de estabilidade do SCF ao cálculo-alvo
   por três chaves, nunca pelo nome da pasta: eco da entrada × receita (palavras-chave como conjunto, blocos como

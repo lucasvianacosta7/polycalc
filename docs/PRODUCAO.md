@@ -476,6 +476,51 @@ polycalc ligar-estabilidade estab/saida.out excitados/saida.out --receita r.inp 
 - Código de saída: 0 ligado, 1 alguma chave não bate, 2 chave ou análise faltando ou entrada inválida. Nada é
   gravado, movido ou apagado.
 
+## Geometria de cada célula contra a referência do nível: `polycalc conferir-celulas`
+
+Ao consolidar uma marca ou um valor por célula (sistema × nível × método), a saída que o produziu precisa estar na
+geometria combinada para aquele nível. O comando, **só lendo**, compara a geometria de cada saída com a referência
+declarada do nível e com as outras cópias da mesma célula, pelo conteúdo (como `casar-geometria`):
+
+```bash
+polycalc conferir-celulas manifesto.json
+polycalc conferir-celulas manifesto.json --tol-A 1e-4 --saida celulas.csv
+```
+
+O manifesto (JSON, guardado com você, fora do repositório) declara a tolerância, a referência de cada nível e as
+células. Exemplo com nomes fictícios:
+
+```json
+{
+  "tol_A": 1e-4,
+  "niveis": {"N1": {"referencia": "referencias/N1.xyz"},
+             "N2": {"referencia": "referencias/N2_opt.out", "tol_A": 1e-3}},
+  "celulas": [
+    {"sistema": "S1", "nivel": "N1", "metodo": "M1", "saidas": ["S1/N1/M1/saida.out"], "marca": "estável"},
+    {"sistema": "S1", "nivel": "N1", "metodo": "M2", "saidas": ["copia_a/saida.out", "copia_b/saida.out"]}
+  ]
+}
+```
+
+- **Tolerância**: desvio máximo por coordenada, em Å, **sem padrão**. `tol_A` geral no manifesto ou `--tol-A` (que
+  troca o geral); o `tol_A` de um nível vale mais que os dois. Nunca fica abaixo do arredondamento das casas
+  impressas. Sem tolerância para algum nível, nada é conferido (código 2).
+- **Referência**: `.xyz` ou saída do ORCA (vale a última geometria; em bohr, convertida com a constante única).
+  Caminhos relativos partem da pasta do manifesto.
+- **Cópias**: `saidas` com mais de um arquivo, ou duas entradas com o mesmo sistema, nível e método, são cópias da
+  mesma célula. Elas precisam bater com a referência **e entre si**. As marcas declaradas precisam ser iguais.
+- **Falha fechada**: a célula só sai **aceita**, e só então leva a marca, quando tudo bate. Ela sai **sinalizada,
+  sem marca**, com todos os motivos, quando:
+  - o nível não tem referência declarada, ou a referência não se lê;
+  - a célula não tem saída, ou uma saída não se lê (também atalho);
+  - uma saída discorda da referência (outros átomos ou outra ordem, desvio acima da tolerância ou impressão grosseira
+    demais para decidir);
+  - duas cópias discordam entre si ou trazem marcas diferentes.
+- A tela e o relatório (`--saida`, CSV, uma linha por célula) mostram a referência usada e o hash dela, o desvio
+  máximo contra a referência, o desvio máximo entre as cópias, a tolerância e o motivo. O relatório não sobrescreve
+  o manifesto nem um arquivo lido.
+- Código de saída: 0 todas aceitas, 1 alguma sinalizada, 2 manifesto inválido. Nada é gravado nas pastas das saídas.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash

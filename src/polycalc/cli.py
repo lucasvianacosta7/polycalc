@@ -10,6 +10,7 @@
     polycalc casar-geometria ALVO PASTA [--tol-A 1e-5] [--saida rel.csv]   # que saída tem esta geometria (conteúdo)
     polycalc mesma-funcao-de-onda ALVO PASTA [--tol-E-Eh X] [--tol-E-iter-Eh Z] --tol-orb-eV Y [--saida rel.csv]   # SCF de referência × alvo
     polycalc ligar-estabilidade ESTAB ALVO --receita estab.inp [--tol-A 1e-5] [--ignorar PALAVRA]   # veredito × alvo (conteúdo)
+    polycalc conferir-celulas MANIFESTO.json [--tol-A X] [--saida rel.csv]   # geometria de cada célula × referência do nível
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -145,6 +146,17 @@ def main(argv: list[str] | None = None) -> int:
     lig.add_argument("--ignorar", action="append", default=[], metavar="PALAVRA",
                      help="palavra-chave (ou %%bloco) que pode diferir entre o eco e a receita; repita para várias "
                           "(PALn, %%pal e %%maxcore já são ignorados)")
+
+    cel = sub.add_parser("conferir-celulas",
+                         help="confere, só lendo, a geometria das saídas de cada célula (sistema × nível × método) "
+                              "contra a referência declarada para o nível e entre as cópias; célula que não bate sai "
+                              "sinalizada, sem marca")
+    cel.add_argument("manifesto", help="JSON com tol_A, niveis {nível: {referencia}} e celulas [{sistema, nivel, "
+                     "metodo, saidas, marca}]")
+    cel.add_argument("--tol-A", type=float, default=None, dest="tol_A",
+                     help="desvio máximo por coordenada, em Å; troca o tol_A geral do manifesto (o de um nível vale "
+                          "mais). Sem padrão: sem tolerância declarada, nada é conferido")
+    cel.add_argument("--saida", default=None, help="relatório CSV por célula (padrão: só na tela)")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
@@ -391,6 +403,44 @@ def main(argv: list[str] | None = None) -> int:
             print(f"NÃO LIGADO (sem decisão): {result['motivo']}.")
         print("Nada foi alterado.")
         return 0 if result["ligado"] else 1 if result["nao_bate"] else 2
+
+    if args.command == "conferir-celulas":
+        from .pipeline import cell_reference as CR
+
+        try:
+            result = CR.check_cells(args.manifesto, args.tol_A)
+        except (CR.CellReferenceError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+        def angstrom(value: float | None) -> str:
+            return "—" if value is None else f"{value:.2e} Å"
+
+        for row in result["rows"]:
+            cell = f"{row['sistema']} × {row['nivel']} × {row['metodo']}"
+            ref = f"«{row['referencia']}»" if row["referencia"] else "nenhuma"
+            if row["referencia_sha256"]:
+                ref += f" (hash {row['referencia_sha256'][:16]}…)"
+            numbers = (f"referência {ref}; desvio máximo {angstrom(row['desvio_max_A'])}, entre cópias "
+                       f"{angstrom(row['desvio_entre_copias_A'])}; tolerância {row['tolerancia_A']:g} Å")
+            if row["estado"] == CR.ACCEPTED:
+                mark = "" if row["marca"] is None else f"; marca {row['marca']}"
+                print(f"  ACEITA      {cell}: {numbers}{mark}")
+            else:
+                print(f"  SINALIZADA  {cell} (sem marca): {row['motivo']}. {numbers}")
+        print(f"{len(result['rows'])} célula(s): {result[CR.ACCEPTED]} aceita(s), {result[CR.FLAGGED]} "
+              "sinalizada(s). Nada foi alterado nas pastas das saídas.")
+        if args.saida:
+            try:
+                print(f"Relatório: {CR.write_report(result, args.saida)}")
+            except CR.CellReferenceError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except OSError:
+                print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
+                      file=sys.stderr)
+                return 2
+        return 1 if result[CR.FLAGGED] else 0
 
     if args.command == "mesma-funcao-de-onda":
         from .pipeline import wavefunction_match as WM
