@@ -617,3 +617,137 @@ def test_diagnosis_evidence_is_the_matched_line_with_a_lone_carriage_return():
     rule = next(r for r in diagnose.RULES if r.id == "orca_scf")
     got = diagnose._match(rule, "antes\rainda antes\nSCF NOT CONVERGED AFTER 9 CYCLES\ndepois\n")
     assert got is not None and got[0].startswith("SCF NOT CONVERGED")
+
+
+# ---------------------------------------------------------------- PR #110, Censor r1: layout do ORCA 6 e lacunas
+
+
+_OLD_TABLE = "--------------\nSCF ITERATIONS\n--------------\nITER       Energy         Delta-E\n\n"
+
+
+def orca6(text, energies, exchange_change=None):
+    """Troca a tabela de iterações de ``out()`` pela do ORCA 6: sem o título ``SCF ITERATIONS``, blocos D-I-I-S e
+    S-O-S-C-F com o cabeçalho ``Iteration    Energy (Eh)`` e energias com 16 casas (números arbitrários)."""
+    assert _OLD_TABLE in text
+
+    def row(k, e, prev):
+        return f"{k:>5}    {e:.16f}    {e - prev:9.2e}  1.00e-04  1.00e-03  1.00e-03     0.5"
+
+    lines = ["-" * 40 + "D-I-I-S" + "-" * 44,
+             "Iteration    Energy (Eh)           Delta-E    RMSDP     MaxDP     DIISErr   Damp  Time(sec)",
+             "-" * 91, "               ***  Starting incremental Fock matrix formation  ***",
+             row(1, energies[0], energies[0]), "                      ***Turning on AO-DIIS***",
+             "                              *** Initializing SOSCF ***",
+             "-" * 39 + "S-O-S-C-F" + "-" * 38,
+             "Iteration    Energy (Eh)           Delta-E    RMSDP     MaxDP     MaxGrad    Time(sec)", "-" * 86]
+    for k, e in enumerate(energies[1:], start=2):
+        lines.append(row(k, e, energies[k - 2]))
+        if k == 2:
+            lines.append("               *** Restarting incremental Fock matrix formation ***")
+    lines += ["                 **** Energy Check signals convergence ****", "",
+              "               " + "*" * 53, "               *                     SUCCESS                       *",
+              f"               *           SCF CONVERGED AFTER   {len(energies)} CYCLES          *",
+              "               " + "*" * 53, ""]
+    if exchange_change is not None:
+        lines += ["Old exchange energy                            :     -1.000000000 Eh",
+                  f"Exchange energy change after final integration : {exchange_change:16.9f} Eh", ""]
+    return text.replace(_OLD_TABLE, "\n".join(lines) + "\n")
+
+
+def test_orca6_table_without_title_and_with_16_decimals():
+    text = orca6(out(), [-99.9, -100.1, -100.12345678901234], exchange_change=6.5e-5)
+    assert "SCF ITERATIONS" not in text
+    r = WM.parse_run(text, "seis.out")
+    assert r.last_iter_Eh == pytest.approx(-100.12345678901234, abs=1e-12)
+    assert r.last_iter_line == _line_of(text, "    3    -100.1234567890")
+    assert r.exchange_change_Eh == pytest.approx(6.5e-5, abs=1e-15)
+    assert r.exchange_change_line == _line_of(text, "Exchange energy change")
+
+
+def test_orca6_last_iteration_compares_and_cli_exits_0(tmp_path, capsys):
+    root = tmp_path / "c"
+    root.mkdir()
+    (root / "zero.out").write_text(orca6(out(energy=-100.1235), [-100.0, -100.1234], exchange_change=-1e-4))
+    target = tmp_path / "alvo.out"
+    target.write_text(orca6(out(guess="MOREAD", read_line=True, energy=-100.1237), [-100.1234 + 1e-9],
+                            exchange_change=-3e-4))
+    base = ["mesma-funcao-de-onda", str(target), str(root), "--tol-orb-eV", "1e-3"]
+    assert cli.main([*base, "--tol-E-iter-Eh", "1e-6"]) == 0
+    assert cli.main([*base, "--tol-E-Eh", "1e-5"]) == 1
+    assert "zero.out: -1.000e-04 Eh" in capsys.readouterr().out
+
+
+def test_orca6_optimization_start_is_the_first_scf():
+    """Sem o título ``SCF ITERATIONS``, o 1º SCF termina no 1º cabeçalho ``Iteration    Energy (Eh)``."""
+    text = orca6(out(guess="MODEL POTENTIAL"), [-100.0, -100.1]) + orca6(out(guess="MOREAD", read_line=True),
+                                                                          [-100.1, -100.2])
+    rec = orca.scf_start(text)
+    assert rec == {"origin": orca.SCF_FROM_SCRATCH, "guess": "MODEL POTENTIAL", "autostart": False}
+    assert orca.last_scf_iteration(text).value == pytest.approx(-100.2)        # type: ignore[union-attr]
+    retried = orca6(out(scf_failed=True, scf_done=False), [-1.0, -2.0, -3.0]) + orca6(out(), [-100.0, -100.5])
+    assert orca.last_scf_iteration(retried).value == pytest.approx(-100.5)     # type: ignore[union-attr]
+
+
+def test_orca5_verbose_iterations_use_the_last_total_energy():
+    boxes = []
+    for k, e in enumerate([-100.0, -100.1, -100.1234]):
+        boxes += ["               " + "-" * 30, f"                         !        ITERATION    {k:>2}   !",
+                  "               " + "-" * 30, f"   Total Energy        :    {e:.12f} Eh",
+                  f"   Energy Change       :    {0.0:.12f} Eh", ""]
+    text = out().replace("ITER       Energy         Delta-E\n", "\n".join(boxes) + "\n")
+    text = text.replace("----------------\nTOTAL SCF ENERGY", "SCF CONVERGED AFTER 3 CYCLES\n\n----------------\n"
+                                                              "TOTAL SCF ENERGY")
+    got = orca.last_scf_iteration(text)
+    assert got is not None and got.value == pytest.approx(-100.1234, abs=1e-12)
+    assert text[:got.pos].count("\n") + 1 == _line_of(text, "   Total Energy        :    -100.123400")
+
+
+def test_reference_skips_another_molecule_with_the_same_orbital_count(tmp_path):
+    """Outra molécula com o mesmo número de orbitais, do zero e com estabilidade (melhor posição): não é referência."""
+    root = tmp_path / "c"
+    root.mkdir()
+    (root / "0_outra_molecula.out").write_text(out(atoms=[("Z", *ATOMS[0][1:]), *ATOMS[1:]], stability=True))
+    (root / "1_mesma.out").write_text(out(atoms=ATOMS, guess="MOREAD", read_line=True))
+    target = tmp_path / "alvo.out"
+    target.write_text(out(atoms=ATOMS))
+    res = WM.scan_chain(target, root, 1e-5, 1e-3)
+    assert res["referencia"] == "1_mesma.out" and res["mesma"] is True
+    by = {r["arquivo"]: r for r in res["rows"]}
+    assert by["0_outra_molecula.out"]["resultado"] == WM.UNDECIDED and not by["0_outra_molecula.out"]["referencia"]
+
+
+def test_scf_charge_and_multiplicity_come_before_the_input():
+    text = ("|  2> * xyz 0 1\n" "Total Charge           Charge          ....    1\n"
+            "Multiplicity           Mult            ....    2\n")
+    assert orca.charge_multiplicity(text, ["* xyz 0 1"]) == (1, 2)
+
+
+def test_functional_block_stops_at_the_ri_lines():
+    ri = [*FUNC, " RI-approximation to the Coulomb term is turned on",
+          "   Number of AuxJ basis functions       .... 600", "   RIJ-COSX (HFX calculated with COS-X)).... on"]
+    other_aux = [*ri[:-2], "   Number of AuxJ basis functions       .... 700", ri[-1]]
+    assert orca.dft_functional(out(functional=ri)) == orca.dft_functional(out(functional=FUNC))
+    assert orca.dft_functional(out(functional=other_aux)) == orca.dft_functional(out(functional=FUNC))
+
+
+def test_cli_tol_a_widens_the_stability_mark_list(family, capsys):
+    target, root = family
+    base = ["mesma-funcao-de-onda", str(target), str(root), "--tol-E-Eh", "1e-5", "--tol-orb-eV", "1e-3"]
+    assert cli.main(base) == 0
+    assert "f_outra_geometria.out: SCF" not in capsys.readouterr().out
+    assert cli.main([*base, "--tol-A", "0.05"]) == 0
+    assert "f_outra_geometria.out: SCF" in capsys.readouterr().out
+    assert cli.main([*base, "--tol-A", "-1"]) == 2
+
+
+def test_coarse_geometry_is_left_out_of_the_stability_mark_list(family):
+    target, root = family
+    coarse = out(atoms=ATOMS, functional=FUNC)
+    for s, x, y, z in ATOMS:
+        coarse = coarse.replace(f"  {s:<2} {x:12.6f} {y:12.6f} {z:12.6f}", f"  {s:<2} {x:6.2f} {y:6.2f} {z:6.2f}")
+    assert f"{ATOMS[1][1]:12.6f}" not in coarse
+    (root / "h_grosseira.out").write_text(coarse)
+    res = WM.scan_chain(target, root, 1e-5, 1e-3)
+    by = {r["arquivo"]: r for r in res["rows"]}
+    assert by["h_grosseira.out"]["mesma_geometria_e_funcional"] is None
+    assert "h_grosseira.out" not in res["mesma_geometria_e_funcional"]

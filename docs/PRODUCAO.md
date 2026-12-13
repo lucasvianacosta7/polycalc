@@ -395,7 +395,8 @@ polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
 Cada cálculo do ORCA importado registra **de onde o SCF partiu** (`scf_start` na proveniência, `scf_partida` no
 `manifesto_calculos.csv`): `do zero (…)`, com o chute inicial literal da saída (`INITIAL GUESS: …`), ou
 `orbitais lidos (…)`, quando o SCF leu orbitais de um `.gbw` (`MORead`, `%moinp` ou o AutoStart do ORCA, marcado
-como `AutoStart`). Vale o primeiro SCF da saída. Sem o bloco do chute, o eco da entrada decide (palavras depois de `#`
+como `AutoStart`). Vale o primeiro SCF da saída (o primeiro título `SCF ITERATIONS` ou, no ORCA 6, o primeiro
+cabeçalho `Iteration    Energy (Eh)`). Sem o bloco do chute, o eco da entrada decide (palavras depois de `#`
 não contam); sem nada disso, fica vazio.
 
 Um cálculo de estados excitados que leu orbitais pode ter herdado outra solução do SCF que a do teste de
@@ -421,14 +422,17 @@ polycalc mesma-funcao-de-onda excitados/saida.out cadeia/ --tol-E-iter-Eh Z --to
   numa grade final depois da convergência (`Exchange energy change after final integration`), que não é variacional
   na densidade convergida: duas execuções da mesma solução (do zero e lendo orbitais) podem diferir nela mais que o
   critério do SCF. A última iteração é a última linha da tabela de iterações do SCF que deu a energia final (o último
-  SCF antes do último bloco `TOTAL SCF ENERGY`), sem essa parcela. Saída sem a tabela fica `sem decisão` quando
-  `--tol-E-iter-Eh` é usada. As energias orbitais separam duas soluções de energia total parecida.
+  SCF antes do último bloco `TOTAL SCF ENERGY`), sem essa parcela. A tabela é reconhecida pelo título
+  `SCF ITERATIONS` (ORCA 5) ou pelo cabeçalho `Iteration    Energy (Eh)` dos blocos DIIS/SOSCF (ORCA 6, sem título);
+  sem tabela, vale o último `Total Energy :` das caixas `ITERATION` (impressão detalhada). Saída sem nada disso fica
+  `sem decisão` quando `--tol-E-iter-Eh` é usada. As energias orbitais separam duas soluções de energia total parecida.
 - **Reintegração à parte**: a tela e o CSV mostram, para o alvo e cada saída, a parcela da reintegração (ou "não
   impressa") e onde estão ela e a última iteração, como `arquivo:linha`. As linhas contam só `\n` (o arquivo é lido
   em binário): um `\r` solto não desloca a citação em relação ao editor.
 - **Marca de estabilidade**: quando a referência tem teste de estabilidade e o alvo tem a mesma função de onda, a
   marca fecha, e o comando lista as saídas da pasta com a mesma geometria (pelo conteúdo, como `casar-geometria`;
-  `--tol-A`, padrão o mesmo) e o mesmo funcional (o bloco `Density Functional Method ....` da saída, literal), com o
+  `--tol-A`, padrão o mesmo) e o mesmo funcional (o bloco `Density Functional Method ....` da saída, literal, sem as
+  linhas da aproximação RI: outra base auxiliar não separa o funcional), com o
   tipo de cálculo (estados excitados singletos/tripletos, teste de estabilidade, SCF), a carga e a multiplicidade:
   excitações, tripletos, íons de IP/EA. A lista não decide nada; confira cada uma com o próprio comando. Saída sem
   geometria ou sem o bloco do funcional fica de fora.

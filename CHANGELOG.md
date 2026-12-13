@@ -16,7 +16,10 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   fecha), o comando lista todas as saídas da pasta com a mesma geometria (pelo conteúdo, como `casar-geometria`;
   `--tol-A`) e o mesmo bloco do funcional, com o tipo de cálculo (estados excitados singletos/tripletos, teste de
   estabilidade, SCF), a carga e a multiplicidade. As citações `arquivo:linha` contam só `\n` (arquivo lido em binário):
-  um `\r` solto não desloca a linha em relação ao editor.
+  um `\r` solto não desloca a linha em relação ao editor. A tabela de iterações vale nos dois formatos: com o título
+  `SCF ITERATIONS` (ORCA 5) e só com o cabeçalho `Iteration    Energy (Eh)` dos blocos DIIS/SOSCF (ORCA 6, energias
+  com até 20 casas); sem tabela, vale o último `Total Energy :` das caixas `ITERATION` (impressão detalhada do ORCA 5).
+  "Mesmo funcional" compara só o bloco do funcional: as linhas da aproximação RI (base auxiliar) ficam de fora.
 - **Partida do SCF e conferência "mesma função de onda"** (pedido 1616, adendo 3): cada cálculo do ORCA registra se o
   SCF partiu do zero (com o chute inicial literal) ou de orbitais lidos (`MORead`, `%moinp`, AutoStart), na
   proveniência (`scf_start`) e no `manifesto_calculos.csv` (`scf_partida`). O novo
@@ -393,6 +396,9 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (`STABPerform` só no eco da entrada não conta). As frases de SCF não convergido vêm de uma constante do `diagnose`
   (`ORCA_SCF_FAILED`), lidas sem diferenciar maiúsculas, e não do nome de uma regra. A evidência do diagnóstico quebra
   linhas só em `\n`, como a contagem que a localiza.
+- **Partida do SCF em otimizações do ORCA 6** (parecer do #110): o ORCA 6 não imprime o título `SCF ITERATIONS`, e a
+  partida de uma otimização vinha do chute de um ciclo seguinte (`MODEL POTENTIAL`, depois `orbitais lidos`). Agora
+  o cabeçalho da tabela de iterações também marca o primeiro SCF, e vale o chute dele.
 - **`casar-geometria`: tolerância efetiva em "precisão insuficiente"** (pareceres do #108): `tolerance_A` traz sempre
   a tolerância usada (o maior entre a pedida e o arredondamento da impressão), também quando a impressão é grosseira.
 - **Selo "método efetivo ≠ pedido" sem falso positivo em avisos condicionais** (pedido 1654): avisos condicionais do ORCA (como parâmetros dados à mão ignorados ou frases com `if given`) só geram o selo e entram na proveniência do dataset quando a entrada ecoada traz de fato uma das palavras-chave citadas no aviso; sem ela, o aviso fica registrado como informativo em `method_warnings_info`, sem selo. `AutoTRAH` desligado continua fora como rotina de convergência (com teste de controle). Em corridas já importadas, a atualização do banco (`0008`) e a recontagem limpam selos falsos movendo o aviso para `method_warnings_info` sem apagá-lo. O eco curto da entrada guardado no cálculo DFT (`input_echo`) deixa de fora as linhas de átomos: numa entrada escrita à mão com bloco `%...` depois de uma geometria longa, a assinatura do protocolo passa a incluir esse bloco, e reimportar um cálculo assim, já importado antes, cria um registro novo em vez de substituir o antigo (o dataset avisa que há mais de um protocolo). Entradas geradas pelo PolyCalc (`* xyzfile`) não mudam.
