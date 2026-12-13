@@ -25,8 +25,10 @@ import math
 import re
 from pathlib import Path
 
+from ..parsers.common import read_text_with_lines
 from ..parsers.orca import (closure_label, closure_residuals, extract_input_echo, extract_orbital_sets, extract_stability,
-                            final_wavefunction, frontier_from_sets, optimization_closure, scf_start, scf_start_label)
+                            final_wavefunction, frontier_from_sets, implicit_solvation, optimization_closure, scf_start,
+                            scf_start_label, solvation_label)
 from .inputs import SENS_DIR
 from .swap_guard import DISPLACED_FILE, DISPLACED_RMSD_MAX_A, DISPLACED_RMSD_MIN_A, OLD_DIR, REJECTED_DIR, SWAP_FILE
 
@@ -457,6 +459,15 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
     return failures, checks
 
 
+def _solvation(path: Path) -> str | None:
+    """Solvente implícito usado de fato, numa linha com ``arquivo:linha`` (pedido 2026-12-13 18:45); só registra."""
+    try:
+        text, lines = read_text_with_lines(path)
+    except OSError:
+        return None
+    return solvation_label(implicit_solvation(text, path.name, lines))
+
+
 def gate_dft(folder: Path, want_charge: int = 0, want_mult: int = 1) -> dict:
     from ..chem.connectivity import same_connectivity_xyz
 
@@ -486,6 +497,8 @@ def gate_dft(folder: Path, want_charge: int = 0, want_mult: int = 1) -> dict:
     if not freq_gate(folder, checks, failures, warnings) and imag:
         failures.append(f"{imag} frequência(s) imaginária(s)")
     checks["walltime_s"] = orca_walltime_s(text)
+    if solvation := _solvation(folder / "dft.out"):
+        checks["solvation"] = solvation
     return {"gate": "D", "passed": not failures, "failures": failures, "warnings": warnings, "checks": checks}
 
 
@@ -501,4 +514,6 @@ def gate_tddft(folder: Path, states: list[dict], want_charge: int = 0, want_mult
     if top is not None and top < HIGHEST_ROOT_MIN_EV:
         failures.append(f"raiz mais alta em {top:.2f} eV, abaixo de {HIGHEST_ROOT_MIN_EV} eV: repetir com mais raízes")
     checks["walltime_s"] = orca_walltime_s(text)
+    if solvation := _solvation(folder / "tddft.out"):
+        checks["solvation"] = solvation
     return {"gate": "E/F", "passed": not failures, "failures": failures, "checks": checks}

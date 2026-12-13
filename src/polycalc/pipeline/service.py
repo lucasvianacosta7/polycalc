@@ -1928,7 +1928,7 @@ def write_calc_manifest(root: Path, config: dict, dirs: dict, oligomers: dict | 
                 "n_raizes": checks.get("n_roots"), "raiz_mais_alta_eV": checks.get("highest_root_eV"),
                 "gap_ks_Eh": checks.get("ks_gap_Eh"), "orbitais_spin": checks.get("orbitais"), "scf_estavel": checks.get("scf_stable"),
                 "funcao_de_onda": checks.get("wavefunction"),
-                "scf_partida": checks.get("scf_start"), **stability_columns(checks.get("scf_stability")),
+                "scf_partida": checks.get("scf_start"), "solvente_implicito": checks.get("solvation"), **stability_columns(checks.get("scf_stability")),
                 "conectividade_ok": checks.get("connectivity_preserved"),
                 "padrao_conformacional": CP.pattern_label(mol_dir, config), "diedros_partida": start_torsions,
                 "diedros_finais": _final_torsions(root, folder, sid, ref, start_torsions),
