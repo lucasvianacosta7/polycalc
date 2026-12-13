@@ -25,8 +25,8 @@ import math
 import re
 from pathlib import Path
 
-from ..parsers.orca import (closure_label, closure_residuals, extract_orbital_sets, extract_stability, final_wavefunction,
-                            frontier_from_sets, optimization_closure)
+from ..parsers.orca import (closure_label, closure_residuals, extract_input_echo, extract_orbital_sets, extract_stability,
+                            final_wavefunction, frontier_from_sets, optimization_closure, scf_start, scf_start_label)
 from .inputs import SENS_DIR
 from .swap_guard import DISPLACED_FILE, DISPLACED_RMSD_MAX_A, DISPLACED_RMSD_MIN_A, OLD_DIR, REJECTED_DIR, SWAP_FILE
 
@@ -431,6 +431,7 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
     kind = final_wavefunction(text, sets)
     if kind is not None:
         checks["wavefunction"] = kind
+    checks["scf_start"] = scf_start_label(scf_start(text, extract_input_echo(text)))   # do zero ou orbitais lidos
     gaps = _orca_ks_gaps_eh(sets) or {}
     gap = gaps.get("gap")
     unrestricted = gaps.get("spin") == "irrestrito"

@@ -390,6 +390,40 @@ polycalc auditar-identidade pacote_sem_manifesto/ --unidade C4H2S --terminais H2
 - Sem `--terminais`, a fórmula esperada é só n × unidade (o comando avisa).
 - Código de saída: 0 sem falha, 1 com alguma falha, 2 para erro de uso ou pasta sem nada para conferir.
 
+## Mesma função de onda: `polycalc mesma-funcao-de-onda`
+
+Cada cálculo do ORCA importado registra **de onde o SCF partiu** (`scf_start` na proveniência, `scf_partida` no
+`manifesto_calculos.csv`): `do zero (…)`, com o chute inicial literal da saída (`INITIAL GUESS: …`), ou
+`orbitais lidos (…)`, quando o SCF leu orbitais de um `.gbw` (`MORead`, `%moinp` ou o AutoStart do ORCA, marcado
+como `AutoStart`). Vale o primeiro SCF da saída. Sem o bloco do chute, o eco da entrada decide (palavras depois de `#`
+não contam); sem nada disso, fica vazio.
+
+Um cálculo de estados excitados que leu orbitais pode ter herdado outra solução do SCF que a do teste de
+estabilidade. A conferência, **só lendo**, compara o estado fundamental de um cálculo (o alvo) com as saídas `.out`
+de uma pasta (a cadeia do cálculo):
+
+```bash
+polycalc mesma-funcao-de-onda excitados/saida.out cadeia/ --tol-E-Eh X --tol-orb-eV Y --saida relatorio.csv
+```
+
+- **Referência**: antes, as saídas com o mesmo número de orbitais por spin que o alvo (outra molécula ou outra base na
+  pasta aparece no relatório, mas não decide; se só houver dessas, o comando avisa). Entre elas, primeiro uma execução
+  que partiu do zero, mesmo interrompida depois do SCF (sem terminação normal), com preferência pela que tem teste de
+  estabilidade; depois as de partida não registrada e só então as que leram orbitais (o comando avisa que nenhuma
+  execução compatível partiu do zero).
+- **Mesma função de onda** quando: o tipo é o mesmo (camada fechada, restrita aberta, irrestrita, simetria quebrada),
+  as duas são restritas ou as duas irrestritas, o número de orbitais e as ocupações batem (cada spin em separado), a
+  energia SCF difere no máximo `--tol-E-Eh` e cada energia orbital difere no máximo `--tol-orb-eV`.
+- As duas tolerâncias são **obrigatórias e sem padrão**. A de energia precisa acomodar reinícios: a energia
+  reavaliada na grade final não é variacional na densidade convergida, então duas execuções da mesma solução podem
+  diferir um pouco mais que o critério do SCF. As energias orbitais separam duas soluções de energia total parecida.
+- Uma linha por saída: arquivo, se é a referência, partida do SCF, teste de estabilidade, terminação normal,
+  resultado (`mesma`, `diferente`, `sem decisão` quando o SCF não convergiu ou não há energia, `não lida`), ΔE, maior
+  Δ orbital e motivo. Atalho (symlink), arquivo fora da pasta ou grande demais não é lido.
+- Nada é gravado, movido ou apagado na pasta; o relatório (`--saida`) tem de ficar fora dela. A busca para em 20 000
+  arquivos e avisa.
+- Código de saída: 0 mesma função de onda, 1 diferente, 2 para erro de uso, alvo ilegível ou nada para comparar.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash

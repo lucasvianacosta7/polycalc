@@ -7,6 +7,7 @@
     polycalc user reset-password NOME   # redefine a senha de um pesquisador (pede a nova duas vezes)
     polycalc limpar-retornos [--apagar]   # pastas de retorno (.zip extraídos) que nenhum cálculo usa e quanto liberam
     polycalc auditar-identidade PASTA [--unidade C4H2S --terminais H2] [--saida rel.csv]   # fórmula esperada × obtida
+    polycalc mesma-funcao-de-onda ALVO PASTA --tol-E-Eh X --tol-orb-eV Y [--saida rel.csv]   # SCF de referência × alvo
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -100,6 +101,18 @@ def main(argv: list[str] | None = None) -> int:
                        "manifest.json")
     ident.add_argument("--terminais", default=None, help="soma dos dois terminais (ex.: H2), junto com --unidade")
     ident.add_argument("--saida", default=None, help="relatório CSV, fora da pasta auditada (padrão: só na tela)")
+
+    wfn = sub.add_parser("mesma-funcao-de-onda",
+                         help="confere, só lendo, se o estado fundamental de uma saída do ORCA é o mesmo das outras "
+                              "saídas da pasta (energia SCF e energias orbitais), comparando primeiro com a que "
+                              "partiu do zero")
+    wfn.add_argument("alvo", help="saída do ORCA a conferir (ex.: o cálculo de estados excitados)")
+    wfn.add_argument("pasta", help="pasta da mesma cadeia (todas as subpastas; .out do ORCA)")
+    wfn.add_argument("--tol-E-Eh", type=float, required=True, dest="tol_E_Eh",
+                     help="diferença máxima da energia SCF, em Eh (obrigatória, sem padrão)")
+    wfn.add_argument("--tol-orb-eV", type=float, required=True, dest="tol_orb_eV",
+                     help="diferença máxima de cada energia orbital, em eV (obrigatória, sem padrão)")
+    wfn.add_argument("--saida", default=None, help="relatório CSV, fora da pasta procurada (padrão: só na tela)")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
@@ -287,6 +300,44 @@ def main(argv: list[str] | None = None) -> int:
                       file=sys.stderr)
                 return 2
         return 1 if result["falha"] else 0
+
+    if args.command == "mesma-funcao-de-onda":
+        from .pipeline import wavefunction_match as WM
+
+        try:
+            result = WM.scan_chain(args.alvo, args.pasta, args.tol_E_Eh, args.tol_orb_eV)
+        except (WM.WavefunctionMatchError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(f"Alvo: SCF {result['alvo_partida_scf']}; tolerâncias {result['tol_E_Eh']:g} Eh e "
+              f"{result['tol_orb_eV']:g} eV.")
+        for row in result["rows"]:
+            if row["resultado"] == WM.UNREAD:
+                continue
+            mark = "REFERÊNCIA " if row["referencia"] else "           "
+            de = "—" if row["dE_Eh"] is None else f"{row['dE_Eh']:.2e} Eh"
+            dorb = "—" if row["max_dOrb_eV"] is None else f"{row['max_dOrb_eV']:.2e} eV"
+            print(f"  {mark}{row['resultado'].upper():<11} {row['arquivo']} (SCF {row['partida_scf']}): ΔE {de}, "
+                  f"Δorbital máx. {dorb}{'; ' + row['motivo'] if row['motivo'] else ''}")
+        if result["nota"]:
+            print(f"Atenção: {result['nota']}.")
+        if result["truncado"]:
+            print(f"Parei em {WM.MAX_FILES} arquivos .out: o resultado não é completo. Aponte para uma subpasta menor.",
+                  file=sys.stderr)
+        print("Nada foi alterado na pasta.")
+        if args.saida:
+            try:
+                print(f"Relatório: {WM.write_report(result, args.saida)}")
+            except WM.WavefunctionMatchError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            except OSError:
+                print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
+                      file=sys.stderr)
+                return 2
+        if result["mesma"] is None:
+            return 2
+        return 0 if result["mesma"] else 1
 
     if args.command == "check":
         import platform as py_platform

@@ -112,6 +112,50 @@ def extract_scf_ground_energy(text: str) -> float | None:
     return float(found[-1]) if found else None
 
 
+# Como o primeiro SCF da execução começou (pedido 1616, adendo 3): do zero, com o chute do programa, ou de orbitais
+# lidos de outro arquivo (MORead, pedido na entrada ou escolhido sozinho pelo AutoStart, que lê um .gbw de mesmo nome).
+SCF_FROM_SCRATCH, SCF_READ_ORBITALS = "do zero", "orbitais lidos"
+_GUESS_HEADER = re.compile(r"^[ \t]*INITIAL GUESS:[ \t]*([A-Za-z][A-Za-z0-9 ()_-]{0,40}?)[ \t]*$", re.MULTILINE)
+_GUESS_READ = re.compile(r"Guess MOs are being read|Guess is set to MORead", re.IGNORECASE)
+_AUTOSTART_READ = re.compile(r"Guess is set to MORead", re.IGNORECASE)
+_SCF_ITERATIONS = re.compile(r"^[ \t]*SCF ITERATIONS[ \t]*$", re.MULTILINE)
+_INPUT_MOREAD = re.compile(r"(?i)(?:^|[\s!])moread\b|%moinp\b")
+
+
+def scf_start(text: str, input_lines: list[str] | None = None) -> dict | None:
+    """``{"origin", "guess", "autostart"}`` do primeiro SCF da saída; None quando a saída não diz.
+
+    Lê só o trecho antes do primeiro ``SCF ITERATIONS`` (numa otimização, os ciclos seguintes sempre partem dos orbitais
+    do ciclo anterior). ``origin``: ``orbitais lidos`` com ``INITIAL GUESS: MOREAD``, ``Guess MOs are being read`` ou
+    ``Guess is set to MORead`` (o AutoStart, ``autostart`` True); ``do zero`` com outro ``INITIAL GUESS: …`` (o chute
+    do programa, guardado literal em ``guess``). Sem nenhum desses textos, ``MORead`` ou ``%moinp`` no eco da entrada
+    (``input_lines``) ainda conta como orbitais lidos; sem nada, None (nunca um palpite)."""
+
+    first = _SCF_ITERATIONS.search(text)
+    head = text[:first.start()] if first else text
+    header = _GUESS_HEADER.search(head)
+    guess = " ".join(header.group(1).split()) if header else None
+    autostart = bool(_AUTOSTART_READ.search(head))
+    if _GUESS_READ.search(head) or (guess is not None and guess.upper() == "MOREAD"):
+        return {"origin": SCF_READ_ORBITALS, "guess": guess or "MORead", "autostart": autostart}
+    if guess is not None:
+        return {"origin": SCF_FROM_SCRATCH, "guess": guess, "autostart": False}
+    if any(_INPUT_MOREAD.search(line.split("#", 1)[0]) for line in input_lines or []):   # "#" abre comentário
+        return {"origin": SCF_READ_ORBITALS, "guess": "MORead (pedido na entrada)", "autostart": False}
+    return None
+
+
+def scf_start_label(record: dict | None) -> str | None:
+    """``do zero (MODEL POTENTIAL)``, ``orbitais lidos (MOREAD, AutoStart)``; None sem registro."""
+
+    if not isinstance(record, dict) or record.get("origin") not in (SCF_FROM_SCRATCH, SCF_READ_ORBITALS):
+        return None
+    detail = [str(record["guess"])[:60]] if record.get("guess") else []
+    if record.get("autostart"):
+        detail.append("AutoStart")
+    return f"{record['origin']} ({', '.join(detail)})" if detail else str(record["origin"])
+
+
 def _add_energies(result: ParseResult, text: str, path: Path, *, always: bool) -> None:
     """As duas energias, cada uma com o seu nome. ``always``: grava a final mesmo sem valor (o DFT sempre gravou)."""
 
@@ -562,6 +606,8 @@ def parse_orca_dft(path: str | Path, orbital_table: str = "last",
     )
     if record := execution.from_output(text):
         result.metadata["execution"] = record
+    if start := scf_start(text, input_lines):   # pedido 1616, adendo 3: SCF do zero ou de orbitais lidos
+        result.metadata["scf_start"] = start
     _add_energies(result, text, path, always=True)
 
     tables = extract_orbital_sets(text)
@@ -655,6 +701,8 @@ def parse_orca_tddft(path: str | Path, settings: SpectrumSettings = DEFAULT_SETT
     )
     if record := execution.from_output(text):
         result.metadata["execution"] = record
+    if start := scf_start(text, input_lines):   # pedido 1616, adendo 3: SCF do zero ou de orbitais lidos
+        result.metadata["scf_start"] = start
     try:
         states = parse_absorption_table(text)
     except Exception as exc:
