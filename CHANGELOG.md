@@ -6,6 +6,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Partida do SCF e conferência "mesma função de onda"** (pedido 1616, adendo 3): cada cálculo do ORCA registra se o
+  SCF partiu do zero (com o chute inicial literal) ou de orbitais lidos (`MORead`, `%moinp`, AutoStart), na
+  proveniência (`scf_start`) e no `manifesto_calculos.csv` (`scf_partida`). O novo
+  `polycalc mesma-funcao-de-onda ALVO PASTA --tol-E-Eh X --tol-orb-eV Y` compara, só lendo, o estado fundamental de
+  um cálculo com as saídas da mesma cadeia: referência de preferência uma execução que partiu do zero (mesmo
+  interrompida depois do SCF), tipo da função de onda, ocupações, energia SCF e energias orbitais. As duas tolerâncias
+  são obrigatórias, sem padrão (veja [`docs/PRODUCAO.md`](docs/PRODUCAO.md#mesma-função-de-onda-polycalc-mesma-funcao-de-onda)).
 - **Classe de fechamento da otimização do ORCA** (pedido 1616, item 1): além de "convergiu sim/não", a importação
   grava como a otimização fechou, lido da mensagem literal do ORCA (todos os critérios / `overachieved` de gradiente
   ou de passo / tudo menos a energia), e os resíduos do último ciclo de cada critério, em valor e em múltiplo da
