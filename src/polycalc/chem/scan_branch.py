@@ -27,9 +27,9 @@ from typing import Sequence
 
 import numpy as np
 
+from ..constants import GAS_CONSTANT_KCAL_MOL_K as R_KCAL_MOL_K
 from . import torsions as T
 
-R_KCAL_MOL_K = 1.98720425864083e-3  # constante dos gases em kcal/(mol·K)
 ONE_BRANCH = "um ramo"
 MIXED = "ramos misturados"
 UNCHECKED = "ramo não conferido"

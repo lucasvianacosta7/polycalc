@@ -20,6 +20,7 @@ from warnings import catch_warnings, simplefilter
 
 import pytest
 
+from polycalc.constants import HARTREE_TO_KCAL_MOL
 from polycalc.pipeline import gates, inputs
 from polycalc.pipeline.schema import default_config
 from polycalc.pipeline.swap_guard import (DIHEDRAL_BAND_MAX_DEG, DISPLACED_FILE, DISPLACED_RMSD_MAX_A,
@@ -29,7 +30,7 @@ from .conftest import requires_bash
 from .test_portao_freq import _package, _param, biphenyl_like, toluene_like
 from .test_troca_geometria import Geometry, _energy, _xyz, twisted_biphenyl
 
-EH_KCAL = 627.509474
+EH_KCAL = HARTREE_TO_KCAL_MOL
 
 
 

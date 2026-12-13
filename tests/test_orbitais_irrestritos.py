@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from polycalc.parsers import orca, transitions as T
-from polycalc.parsers.orca import HARTREE_TO_EV
+from polycalc.constants import HARTREE_TO_EV
 from polycalc.pipeline import gates
 
 ECHO = "|  1> ! FUNCIONAL BASE UKS\n Multiplicity           Mult            ....    1\n"

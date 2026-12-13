@@ -18,8 +18,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-HARTREE_TO_KCAL = 627.5094740631
-EV_TO_KCAL = 23.0605478306
+from ..constants import EV_TO_KCAL_MOL as EV_TO_KCAL
+from ..constants import HARTREE_TO_KCAL_MOL as HARTREE_TO_KCAL
+
 DEFAULT_ENERGY_JUMP_KCAL_MOL = 5.0
 DEFAULT_TREND_RESIDUAL_EV = 0.15
 MIN_SERIES_POINTS = 3

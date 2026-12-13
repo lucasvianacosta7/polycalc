@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .common import HC_EV_NM
+from ..constants import HC_EV_NM
 
 
 @dataclass(frozen=True)
