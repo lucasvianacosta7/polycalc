@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -114,6 +115,9 @@ def test_start_goes_to_gate_metadata_and_provenance(tmp_path):
     _, checks = gates.gate_scf(out(guess=None))
     assert checks["scf_start"] is None
     assert PROV.start_of_scf(result.metadata) == "orbitais lidos (MOREAD)"
+    prov = PROV.run_provenance(SimpleNamespace(polycalc_version="9.9.9", software={"name": "orca", "version": "x"},
+                                               parameters={}, run_metadata=result.metadata))
+    assert prov["scf_start"] == "orbitais lidos (MOREAD)"
     assert "scf_start" in PROV.FIELDS
     assert PROV.start_of_scf({"scf_start": "texto"}) is None and PROV.start_of_scf(None) is None
 
