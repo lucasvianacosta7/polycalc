@@ -156,6 +156,107 @@ def scf_start_label(record: dict | None) -> str | None:
     return f"{record['origin']} ({', '.join(detail)})" if detail else str(record["origin"])
 
 
+class Located(NamedTuple):
+    """Um número lido da saída e a posição (no texto) de onde ele saiu, para citar ``arquivo:linha``."""
+
+    value: float
+    pos: int
+
+
+# Última iteração do SCF (pedido 2026-12-13, item 1). A energia total do SCF pode trazer, depois da convergência, a
+# reintegração da troca numa grade final ("Exchange energy change after final integration", COSX). Ela varia entre uma
+# execução do zero e outra que leu orbitais mesmo com a mesma solução; a energia da última iteração não a tem.
+_SCF_ITER_ROW = re.compile(r"^[ \t]*\d{1,6}[ \t]+(-?\d{1,9}\.\d{1,15})(?=[ \t]|$)", re.MULTILINE)
+_SCF_ITER_END = re.compile(r"SCF CONVERGED AFTER|SCF NOT CONVERGED|^[ \t]*(?:TOTAL SCF ENERGY|WAVEFUNCTION STABILITY "
+                           r"ANALYSIS|SCF STABILITY ANALYSIS RESULT)[ \t]*$", re.MULTILINE)
+_EXCHANGE_CHANGE = re.compile(r"^[ \t]*Exchange energy change after final integration[ \t]*[:=][ \t]*"
+                              r"(-?\d{1,9}\.\d{1,15}(?:[eE][-+]?\d{1,3})?)", re.MULTILINE)
+
+
+def _final_scf_window(text: str) -> tuple[int, int] | None:
+    """Do título ``SCF ITERATIONS`` do SCF que deu a energia lida (o anterior ao último ``TOTAL SCF ENERGY``; sem esse
+    bloco, o último da saída) até esse bloco (ou o fim)."""
+    blocks = list(_SCF_BLOCK.finditer(text))
+    stop = blocks[-1].start() if blocks else len(text)
+    starts = list(_SCF_ITERATIONS.finditer(text, 0, stop))
+    return (starts[-1].end(), stop) if starts else None
+
+
+def last_scf_iteration(text: str) -> Located | None:
+    """Energia (Eh) da última linha da tabela de iterações desse SCF: a 2ª coluna de uma linha que começa pelo número
+    da iteração, até ``SCF CONVERGED``/``NOT CONVERGED``, a análise de estabilidade ou o bloco da energia total."""
+    window = _final_scf_window(text)
+    if window is None:
+        return None
+    begin, stop = window
+    end = _SCF_ITER_END.search(text, begin, stop)
+    rows = list(_SCF_ITER_ROW.finditer(text, begin, end.start() if end else stop))
+    if not rows:
+        return None
+    value = float(rows[-1].group(1))
+    return Located(value, rows[-1].start(1)) if math.isfinite(value) else None
+
+
+def final_integration_exchange_change(text: str) -> Located | None:
+    """``Exchange energy change after final integration`` (Eh) desse SCF, literal; None quando a saída não traz."""
+    window = _final_scf_window(text)
+    begin, stop = window if window else (0, len(text))
+    found = list(_EXCHANGE_CHANGE.finditer(text, begin, stop))
+    if not found:
+        return None
+    value = float(found[-1].group(1))
+    return Located(value, found[-1].start(1)) if math.isfinite(value) else None
+
+
+# Mesma geometria e mesmo funcional (pedido 2026-12-13, item 2): o funcional é o bloco que o ORCA imprime ao montar o
+# SCF, de "Density Functional  Method  ...." até a linha em branco, comparado literal (espaços normalizados); a carga e
+# a multiplicidade vêm das linhas "Total Charge"/"Multiplicity" ou, sem elas, do "* xyz c m" da entrada.
+_FUNCTIONAL_START = re.compile(r"^[ \t]*Density Functional[ \t]+Method[ \t]+\.{3,}", re.MULTILINE)
+_CHARGE = re.compile(r"^[ \t]*Total Charge[ \t]+Charge[ \t]+\.{3,}[ \t]*(-?\d{1,4})[ \t]*$", re.MULTILINE)
+_MULT = re.compile(r"^[ \t]*Multiplicity[ \t]+Mult[ \t]+\.{3,}[ \t]*(\d{1,4})[ \t]*$", re.MULTILINE)
+_INPUT_CHARGE_MULT = re.compile(r"^\s*\*\s*(?:xyz|xyzfile|int|gzmt|internal|pdbfile)\s+(-?\d{1,4})\s+(\d{1,4})\b",
+                                re.IGNORECASE)
+_EXCITED = re.compile(r"^[ \t]*(?:TD-DFT|CIS)(?:/TDA)?[ \t-]+EXCITED STATES(?:[ \t]*\((SINGLETS|TRIPLETS)\))?",
+                      re.MULTILINE)
+MAX_FUNCTIONAL_LINES = 40
+
+
+def dft_functional(text: str) -> str | None:
+    """O bloco do funcional do primeiro SCF, numa linha (``" | "`` entre as linhas); None sem o bloco."""
+    m = _FUNCTIONAL_START.search(text)
+    if not m:
+        return None
+    start = text.rfind("\n", 0, m.start()) + 1
+    kept = []
+    for line in text[start:start + 200 * MAX_FUNCTIONAL_LINES].split("\n")[:MAX_FUNCTIONAL_LINES]:
+        if not line.strip():
+            break
+        kept.append(" ".join(line.split()))
+    return " | ".join(kept)
+
+
+def charge_multiplicity(text: str, input_lines: list[str] | None = None) -> tuple[int | None, int | None]:
+    """(carga, multiplicidade) do primeiro SCF; sem as linhas do SCF, as da geometria da entrada; None sem nada."""
+    charge, mult = _CHARGE.search(text), _MULT.search(text)
+    if charge and mult:
+        return int(charge.group(1)), int(mult.group(1))
+    for line in input_lines or []:
+        m = _INPUT_CHARGE_MULT.match(line.split("#", 1)[0])
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return (int(charge.group(1)) if charge else None), (int(mult.group(1)) if mult else None)
+
+
+def excited_states(text: str) -> str | None:
+    """``singletos``, ``tripletos``, ``singletos e tripletos`` ou ``sim`` (sem dizer o spin) quando a saída tem a
+    tabela de estados excitados do TD-DFT/CIS; None sem ela."""
+    found = {m.group(1) for m in _EXCITED.finditer(text)}
+    if not found:
+        return None
+    spins = [name for key, name in (("SINGLETS", "singletos"), ("TRIPLETS", "tripletos")) if key in found]
+    return " e ".join(spins) or "sim"
+
+
 def _add_energies(result: ParseResult, text: str, path: Path, *, always: bool) -> None:
     """As duas energias, cada uma com o seu nome. ``always``: grava a final mesmo sem valor (o DFT sempre gravou)."""
 
@@ -333,7 +434,7 @@ def add_frontier(result: ParseResult, orbital_set: dict[str, list[Orbital]], pat
 # "E( 0) =  -0.05000000 Eh" e o veredito "The stability analysis indicates that the wavefunction is unstable" (ou
 # "shows that the wavefunction is stable"); com o reinício, "Restart requested: ..." e um 2º bloco depois do novo SCF.
 # Formato antigo: "SCF STABILITY ANALYSIS RESULT", linhas "0  -0.100000" e "Stability Analysis indicates an UNSTABLE".
-_STAB_TITLE = re.compile(r"^[ \t]*(?:WAVEFUNCTION STABILITY ANALYSIS|SCF STABILITY ANALYSIS RESULT)[ \t]*$", re.MULTILINE)
+STAB_TITLE = re.compile(r"^[ \t]*(?:WAVEFUNCTION STABILITY ANALYSIS|SCF STABILITY ANALYSIS RESULT)[ \t]*$", re.MULTILINE)
 _STAB_ROOT = re.compile(r"^[ \t]*(?:E\([ \t]*\d{1,4}\)[ \t]*=|\d{1,4})[ \t]+([-+]?\d{1,6}\.\d{1,12})(?:[ \t]*Eh)?[ \t]*$",
                         re.MULTILINE)
 _STAB_VERDICT = re.compile(r"(?i)wavefunction is (unstable|stable)\b|stability analysis indicates an? (unstable|stable)\b")
@@ -391,7 +492,7 @@ def extract_stability(text: str, sets: list[dict[str, list[Orbital]]] | None = N
     próximo ``GEOMETRY OPTIMIZATION CYCLE``): a energia de uma geometria posterior não é a do SCF reiniciado, e outra
     análise num passo seguinte não prova reinício."""
 
-    titles = list(_STAB_TITLE.finditer(text))
+    titles = list(STAB_TITLE.finditer(text))
     if not titles:
         return None
     analyses = []

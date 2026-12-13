@@ -205,7 +205,8 @@ def test_coarse_within_rounding_is_undecided_and_beyond_rounding_is_no_match():
     near = GM.parse_xyz("2\n\nC 0.e+00 0.e+00 0.e+00\nH 1.e+00 0.e+00 0.e+00\n")      # desvio 0,4 ≤ arred. 0,5
     far = GM.parse_xyz("2\n\nC 0.e+00 0.e+00 0.e+00\nH 3.e+00 0.e+00 0.e+00\n")       # desvio 1,6 > arred. 0,5
     out = GM.compare(fine, near, tol_A=1e-5)
-    assert out["coarse"] and not out["match"] and out["tolerance_A"] == pytest.approx(1e-5)
+    assert out["coarse"] and not out["match"]
+    assert out["tolerance_A"] == pytest.approx(0.5) == out["rounding_A"]   # informa a tolerância efetiva, a que decidiu
     out = GM.compare(fine, far, tol_A=1e-5)
     assert not out["coarse"] and not out["match"]
 
@@ -232,6 +233,7 @@ def test_scan_survives_odd_files_and_flags_coarse(folder):
     assert by["lote_a/expoente.xyz"]["resultado"] == GM.UNREAD
     assert by["lote_a/grosseiro.xyz"]["resultado"] == GM.COARSE
     assert "poucas casas" in by["lote_a/grosseiro.xyz"]["motivo"]
+    assert by["lote_a/grosseiro.xyz"]["tolerancia_A"] > GM.MAX_ROUNDING_A    # a efetiva, não a pedida (1e-5)
     assert out[GM.COARSE] == 1 and out[GM.MATCH] == 1
 
 

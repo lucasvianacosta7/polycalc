@@ -8,7 +8,7 @@
     polycalc limpar-retornos [--apagar]   # pastas de retorno (.zip extraídos) que nenhum cálculo usa e quanto liberam
     polycalc auditar-identidade PASTA [--unidade C4H2S --terminais H2] [--saida rel.csv]   # fórmula esperada × obtida
     polycalc casar-geometria ALVO PASTA [--tol-A 1e-5] [--saida rel.csv]   # que saída tem esta geometria (conteúdo)
-    polycalc mesma-funcao-de-onda ALVO PASTA --tol-E-Eh X --tol-orb-eV Y [--saida rel.csv]   # SCF de referência × alvo
+    polycalc mesma-funcao-de-onda ALVO PASTA [--tol-E-Eh X] [--tol-E-iter-Eh Z] --tol-orb-eV Y [--saida rel.csv]   # SCF de referência × alvo
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -119,10 +119,16 @@ def main(argv: list[str] | None = None) -> int:
                               "partiu do zero")
     wfn.add_argument("alvo", help="saída do ORCA a conferir (ex.: o cálculo de estados excitados)")
     wfn.add_argument("pasta", help="pasta da mesma cadeia (todas as subpastas; .out do ORCA)")
-    wfn.add_argument("--tol-E-Eh", type=float, required=True, dest="tol_E_Eh",
-                     help="diferença máxima da energia SCF, em Eh (obrigatória, sem padrão)")
+    wfn.add_argument("--tol-E-Eh", type=float, default=None, dest="tol_E_Eh",
+                     help="diferença máxima da energia SCF total, em Eh (sem padrão; esta, --tol-E-iter-Eh ou as duas)")
+    wfn.add_argument("--tol-E-iter-Eh", type=float, default=None, dest="tol_E_iter_Eh",
+                     help="diferença máxima da energia da última iteração do SCF, sem a reintegração pós-SCF, em Eh "
+                          "(sem padrão)")
     wfn.add_argument("--tol-orb-eV", type=float, required=True, dest="tol_orb_eV",
                      help="diferença máxima de cada energia orbital, em eV (obrigatória, sem padrão)")
+    wfn.add_argument("--tol-A", type=float, default=None, dest="tol_A",
+                     help="desvio máximo por coordenada, em Å, na lista de mesma geometria da marca de estabilidade "
+                          "(padrão o do casar-geometria)")
     wfn.add_argument("--saida", default=None, help="relatório CSV, fora da pasta procurada (padrão: só na tela)")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
@@ -352,22 +358,50 @@ def main(argv: list[str] | None = None) -> int:
         from .pipeline import wavefunction_match as WM
 
         try:
-            result = WM.scan_chain(args.alvo, args.pasta, args.tol_E_Eh, args.tol_orb_eV)
+            result = WM.scan_chain(args.alvo, args.pasta, args.tol_E_Eh, args.tol_orb_eV, args.tol_E_iter_Eh,
+                                   args.tol_A)
         except (WM.WavefunctionMatchError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        print(f"Alvo: SCF {result['alvo_partida_scf']}; tolerâncias {result['tol_E_Eh']:g} Eh e "
+
+        def eh(value: float | None) -> str:
+            return "—" if value is None else f"{value:.2e} Eh"
+
+        tols = [f"energia total {result['tol_E_Eh']:g} Eh"] if result["tol_E_Eh"] is not None else []
+        if result["tol_iter_Eh"] is not None:
+            tols.append(f"última iteração do SCF {result['tol_iter_Eh']:g} Eh")
+        print(f"Alvo: SCF {result['alvo_partida_scf']}; tolerâncias: {', '.join(tols)}, orbitais "
               f"{result['tol_orb_eV']:g} eV.")
         for row in result["rows"]:
             if row["resultado"] == WM.UNREAD:
                 continue
             mark = "REFERÊNCIA " if row["referencia"] else "           "
-            de = "—" if row["dE_Eh"] is None else f"{row['dE_Eh']:.2e} Eh"
             dorb = "—" if row["max_dOrb_eV"] is None else f"{row['max_dOrb_eV']:.2e} eV"
-            print(f"  {mark}{row['resultado'].upper():<11} {row['arquivo']} (SCF {row['partida_scf']}): ΔE {de}, "
+            print(f"  {mark}{row['resultado'].upper():<11} {row['arquivo']} (SCF {row['partida_scf']}): "
+                  f"ΔE {eh(row['dE_Eh'])}, ΔE última iteração {eh(row['dE_ultima_iteracao_Eh'])}, "
                   f"Δorbital máx. {dorb}{'; ' + row['motivo'] if row['motivo'] else ''}")
         if result["nota"]:
             print(f"Atenção: {result['nota']}.")
+        print("Reintegração da troca depois do SCF (Exchange energy change after final integration), à parte:")
+        for row in [result["alvo_linha"], *result["rows"]]:
+            if row["resultado"] == WM.UNREAD:
+                continue
+            change = row["reintegracao_pos_scf_Eh"]
+            where = f" ({row['reintegracao_em']})" if row["reintegracao_em"] else ""
+            last = f"; última iteração em {row['ultima_iteracao_em']}" if row["ultima_iteracao_em"] else ""
+            print(f"  {row['arquivo']}{' (alvo)' if row['resultado'] == WM.TARGET else ''}: "
+                  f"{'não impressa' if change is None else f'{change:+.3e} Eh'}{where}{last}")
+        if result["marca_estabilidade"]:
+            family = result["mesma_geometria_e_funcional"]
+            print(f"Marca de estabilidade fechada com {result['marca_estabilidade']}. Saídas com a mesma geometria e o "
+                  f"mesmo funcional: {len(family)}" + ("; confira cada uma com polycalc mesma-funcao-de-onda:"
+                                                        if family else "."))
+            by_file = {r["arquivo"]: r for r in result["rows"]}
+            for name in family:
+                r = by_file[name]
+                charge = "?" if r["carga"] is None else r["carga"]
+                mult = "?" if r["multiplicidade"] is None else r["multiplicidade"]
+                print(f"  {name}: {r['calculo']}, carga {charge}, multiplicidade {mult} (resultado: {r['resultado']})")
         if result["truncado"]:
             print(f"Parei em {WM.MAX_FILES} arquivos .out: o resultado não é completo. Aponte para uma subpasta menor.",
                   file=sys.stderr)
