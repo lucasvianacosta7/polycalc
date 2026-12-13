@@ -17,7 +17,8 @@ Uma execução que leu orbitais (MORead, AutoStart) pode ter herdado a solução
 errada. Por isso a **referência** preferida é uma execução da mesma cadeia que **partiu do zero**, mesmo interrompida
 depois do SCF (basta o SCF ter convergido e a tabela de orbitais estar na saída). Entre as que partiram do zero, vem
 primeiro a que tem teste de estabilidade. Antes de tudo, a referência tem o mesmo número de orbitais por spin que o
-alvo: uma saída de outra molécula ou de outra base na mesma pasta aparece no relatório, mas não decide. Só sem nenhuma do zero a referência é uma que leu orbitais (ou cuja partida
+alvo: uma saída de outra molécula ou de outra base na mesma pasta aparece no relatório, mas não decide (se só houver
+dessas, não há decisão). Só sem nenhuma do zero a referência é uma que leu orbitais (ou cuja partida
 a saída não diz), e o resultado avisa.
 
 Só lê: nada é gravado, movido ou apagado na pasta procurada. Atalho (symlink), arquivo fora da pasta ou maior que o
@@ -37,9 +38,11 @@ from pathlib import Path
 from typing import Any
 
 from ..files import atomic_write_text, is_within, spreadsheet_rows, write_spreadsheet_header
+from ..parsers.orca import _STAB_TITLE as _STABILITY
 from ..parsers.orca import (SCF_FROM_SCRATCH, SCF_READ_ORBITALS, Orbital, extract_input_echo, extract_orbital_sets,
                             extract_scf_ground_energy, final_wavefunction, normal_termination, scf_start,
                             scf_start_label)
+from .diagnose import RULES
 
 MAX_TOL_E_EH = 1.0
 MAX_TOL_ORB_EV = 10.0
@@ -50,9 +53,9 @@ SAME, DIFFERENT, UNDECIDED, UNREAD = "mesma", "diferente", "sem decisão", "não
 REPORT_COLUMNS = ("arquivo", "referencia", "partida_scf", "teste_estabilidade", "terminou_normalmente", "resultado",
                   "dE_Eh", "max_dOrb_eV", "motivo")
 
-_SCF_FAILED = re.compile(r"SCF NOT CONVERGED|wavefunction IS NOT (?:FULLY )?CONVERGED|The SCF did not converge")
-_STABILITY = re.compile(r"(?i)stabperform|^[ \t]*(?:WAVEFUNCTION STABILITY ANALYSIS|SCF STABILITY ANALYSIS RESULT)[ \t]*$",
-                        re.MULTILINE)
+# as mesmas frases que o diagnóstico usa para "SCF do ORCA não convergiu"; teste de estabilidade = o título da análise
+# na saída (``STABPerform`` no eco da entrada não prova que ela rodou)
+_SCF_FAILED = re.compile(next(rule.pattern for rule in RULES if rule.id == "orca_scf"))
 
 
 class WavefunctionMatchError(ValueError):
@@ -252,17 +255,20 @@ def scan_chain(target: str | Path, folder: str | Path, tol_E_Eh: float, tol_orb_
     note = None
     if reference is None:
         note = "nenhuma outra saída da pasta tem o SCF convergido com a tabela de orbitais: nada para comparar"
+    elif _shape(reference) != _shape(alvo):
+        # sem comparação possível: "diferente" afirmaria que a função de onda mudou
+        note = ("nenhuma saída da pasta tem o mesmo número de orbitais por spin que o alvo (outra molécula ou outra "
+                "base): sem decisão")
     else:
         verdict = next(r for r in rows if r.get("referencia"))["resultado"] == SAME
-        if _shape(reference) != _shape(alvo):
-            note = ("nenhuma saída da pasta tem o mesmo número de orbitais por spin que o alvo: outra molécula ou "
-                    "outra base")
-        elif (reference.start or {}).get("origin") != SCF_FROM_SCRATCH:
+        if (reference.start or {}).get("origin") != SCF_FROM_SCRATCH:
             note = ("nenhuma execução da pasta compatível com o alvo partiu do zero: a referência também pode ter "
                     "herdado a solução de outra execução")
     return {"alvo": str(target_path), "alvo_partida_scf": scf_start_label(alvo.start) or "não registrada",
             "pasta": str(root), "tol_E_Eh": tol_e, "tol_orb_eV": tol_o,
-            "referencia": reference.file if reference else None, "mesma": verdict, "nota": note,
+            "referencia": reference.file if reference else None,
+            "referencia_do_zero": bool(reference and (reference.start or {}).get("origin") == SCF_FROM_SCRATCH),
+            "mesma": verdict, "nota": note,
             "truncado": cut[0], "rows": rows}
 
 

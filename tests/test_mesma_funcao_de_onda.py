@@ -29,8 +29,8 @@ def _table(orbs, shift_eV=0.0):
 
 
 def out(*, guess="MODEL POTENTIAL", read_line=False, autostart=False, keywords="! OpcaoX", energy=-100.1234567,
-        orbs=ORBS, shift_eV=0.0, unrestricted=False, stability=False, terminated=True, scf_failed=False,
-        scf_done=True):
+        orbs=ORBS, shift_eV=0.0, unrestricted=False, beta_shift_eV=0.0, stability=False, terminated=True,
+        scf_failed=False, scf_done=True):
     """Saída sintética do ORCA. ``guess=None``: sem o bloco INITIAL GUESS (só o eco da entrada diz algo)."""
     lines = ["                                 * O   R   C   A *", "", "INPUT FILE", "=" * 40,
              f"|  1> {keywords}"]
@@ -56,7 +56,7 @@ def out(*, guess="MODEL POTENTIAL", read_line=False, autostart=False, keywords="
                   "----------------", "ORBITAL ENERGIES", "----------------"]
         if unrestricted:
             lines += ["                 SPIN UP ORBITALS", *_table(orbs, shift_eV), "",
-                      "                 SPIN DOWN ORBITALS", *_table(orbs, shift_eV), ""]
+                      "                 SPIN DOWN ORBITALS", *_table(orbs, shift_eV + beta_shift_eV), ""]
         else:
             lines += ["", *_table(orbs, shift_eV), ""]
     if stability:
@@ -113,8 +113,10 @@ def test_start_goes_to_gate_metadata_and_provenance(tmp_path):
     result = orca.parse_orca_dft(path)
     assert result.metadata["scf_start"]["origin"] == orca.SCF_READ_ORBITALS
     _, checks = gates.gate_scf(out(guess=None))
-    assert checks["scf_start"] is None
+    assert "scf_start" not in checks                     # sem dado, o check não aparece (como ``wavefunction``)
     assert PROV.start_of_scf(result.metadata) == "orbitais lidos (MOREAD)"
+    tddft = orca.parse_orca_tddft(path)                  # o cálculo de estados excitados, alvo do adendo
+    assert tddft.metadata["scf_start"]["origin"] == orca.SCF_READ_ORBITALS
     prov = PROV.run_provenance(SimpleNamespace(polycalc_version="9.9.9", software={"name": "orca", "version": "x"},
                                                parameters={}, run_metadata=result.metadata))
     assert prov["scf_start"] == "orbitais lidos (MOREAD)"
@@ -221,8 +223,10 @@ def test_without_a_run_from_scratch_the_reference_is_flagged(chain):
         if p != target and p.name != "0_outra.out":
             p.unlink()
     res = WM.scan_chain(target, root, 1e-5, 1e-3)
-    assert res["referencia"] == "0_outra.out" and res["mesma"] is False
-    assert "mesmo número de orbitais" in res["nota"]
+    assert res["referencia"] == "0_outra.out" and res["mesma"] is None        # sem comparação possível
+    assert "mesmo número de orbitais" in res["nota"] and "sem decisão" in res["nota"]
+    assert cli.main(["mesma-funcao-de-onda", str(target), str(root), "--tol-E-Eh", "1e-5", "--tol-orb-eV",
+                     "1e-3"]) == 2
 
 
 def test_from_scratch_with_stability_test_comes_first(tmp_path):
@@ -237,6 +241,44 @@ def test_from_scratch_with_stability_test_comes_first(tmp_path):
     (root / "a.out").unlink()
     (root / "b.out").unlink()
     assert WM.scan_chain(target, root, 1e-5, 1e-3)["referencia"] == "c.out"
+
+
+def test_unregistered_start_comes_before_read_orbitals(tmp_path):
+    root = tmp_path / "c"
+    root.mkdir()
+    (root / "a_lidos.out").write_text(out(guess="MOREAD", read_line=True))
+    (root / "b_sem_registro.out").write_text(out(guess=None))
+    target = tmp_path / "alvo.out"
+    target.write_text(out())
+    res = WM.scan_chain(target, root, 1e-5, 1e-3)
+    assert res["referencia"] == "b_sem_registro.out" and res["referencia_do_zero"] is False
+    assert "nenhuma execução da pasta compatível com o alvo partiu do zero" in res["nota"]
+
+
+def test_wavefunction_type_decides_alone():
+    """Mesmas ocupações e contagem, tolerâncias no teto: camada fechada × simetria quebrada ainda é ``diferente``."""
+    closed = run(unrestricted=True, orbs=[(1.0, -0.6), (1.0, -0.4), (0.0, 0.05), (0.0, 0.2)])
+    broken = run(unrestricted=True, orbs=[(1.0, -0.6), (1.0, -0.4), (0.0, 0.05), (0.0, 0.2)], beta_shift_eV=0.1)
+    assert closed.wavefunction == orca.CLOSED_SHELL and broken.wavefunction == orca.BROKEN_SYMMETRY
+    cmp = WM.compare(closed, broken, tol_E_Eh=WM.MAX_TOL_E_EH, tol_orb_eV=WM.MAX_TOL_ORB_EV)
+    assert cmp["same"] is False and "tipo da função de onda" in cmp["reason"]
+
+
+def test_cut_search_without_reference_from_scratch_exits_2(tmp_path, monkeypatch):
+    root = tmp_path / "c"
+    root.mkdir()
+    (root / "a_lidos.out").write_text(out(guess="MOREAD", read_line=True))
+    (root / "b_zero.out").write_text(out())                # depois do corte
+    target = tmp_path / "alvo.out"
+    target.write_text(out(guess="MOREAD", read_line=True))
+    base = ["mesma-funcao-de-onda", str(target), str(root), "--tol-E-Eh", "1e-5", "--tol-orb-eV", "1e-3"]
+    assert cli.main(base) == 0
+    monkeypatch.setattr(WM, "MAX_FILES", 1)
+    res = WM.scan_chain(target, root, 1e-5, 1e-3)
+    assert res["truncado"] and res["referencia"] == "a_lidos.out" and res["mesma"] is True
+    assert cli.main(base) == 2                             # a referência do zero pode estar depois do corte
+    (root / "a_lidos.out").write_text(out())               # agora a 1ª já partiu do zero: o corte não esconde nada melhor
+    assert cli.main(base) == 0
 
 
 def test_scan_reads_only_safe_files_and_reports_cut(chain, tmp_path, monkeypatch):

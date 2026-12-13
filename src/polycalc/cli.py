@@ -382,8 +382,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Não consegui gravar o relatório em {args.saida}. Informe o nome de um arquivo .csv.",
                       file=sys.stderr)
                 return 2
-        if result["mesma"] is None:
-            return 2
+        if result["mesma"] is None or (result["truncado"] and not result["referencia_do_zero"]):
+            return 2   # sem decisão, ou busca cortada antes de achar uma referência do zero (ela pode vir depois)
         return 0 if result["mesma"] else 1
 
     if args.command == "check":

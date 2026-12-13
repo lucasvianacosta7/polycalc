@@ -430,7 +430,8 @@ def gate_scf(text: str, want_charge: int = 0, want_mult: int = 1) -> tuple[list[
     kind = final_wavefunction(text, sets)
     if kind is not None:
         checks["wavefunction"] = kind
-    checks["scf_start"] = scf_start_label(scf_start(text, extract_input_echo(text)))   # do zero ou orbitais lidos
+    if start := scf_start_label(scf_start(text, extract_input_echo(text))):   # do zero ou orbitais lidos
+        checks["scf_start"] = start
     gaps = _orca_ks_gaps_eh(sets) or {}
     gap = gaps.get("gap")
     unrestricted = gaps.get("spin") == "irrestrito"
