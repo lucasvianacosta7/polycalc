@@ -19,7 +19,8 @@ quando tudo bate. Fica **sinalizada, sem marca**, se:
 - a célula não tem saída, ou uma saída não se lê;
 - uma saída discorda da referência (outros átomos, outra ordem, desvio acima da tolerância ou impressão grosseira
   demais para decidir);
-- duas cópias discordam entre si (mesmos critérios) ou trazem marcas diferentes.
+- duas cópias discordam entre si (mesmos critérios) ou trazem marcas diferentes, ou a marca vem só em parte das
+  entradas da célula.
 
 Relatório por célula: referência usada (e o hash dela), desvio máximo contra a referência, desvio máximo entre as
 cópias e o motivo de cada sinalização. Só lê: nada é gravado nas pastas das saídas.
@@ -61,6 +62,7 @@ class _Cell:
     key: tuple[str, str, str]
     outputs: list[str] = field(default_factory=list)
     marks: list[Any] = field(default_factory=list)
+    entries: int = 0
 
 
 def _name(value: Any, what: str, where: str) -> str:
@@ -71,8 +73,8 @@ def _name(value: Any, what: str, where: str) -> str:
 
 
 def _path(value: Any, what: str, where: str) -> str:
-    if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise CellReferenceError(f"{where}: «{what}» precisa ser o caminho de um arquivo.")
+    if not isinstance(value, str) or not value.strip() or any(not c.isprintable() for c in value):
+        raise CellReferenceError(f"{where}: «{what}» precisa ser o caminho de um arquivo (caracteres imprimíveis).")
     return value
 
 
@@ -102,6 +104,16 @@ def _tolerance(value: Any, where: str) -> float:
         raise CellReferenceError(f"{where}: {exc}") from None
 
 
+def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Objeto JSON sem chave repetida: com duas declarações do mesmo nível, uma seria descartada sem aviso."""
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise CellReferenceError(f"Manifesto com a chave «{key}» repetida no mesmo objeto: declare uma vez só.")
+        obj[key] = value
+    return obj
+
+
 def load_manifest(path: str | Path, tol_A: float | None = None) -> dict[str, Any]:
     """Manifesto validado: ``base`` (pasta do manifesto), ``niveis`` {nível: (referência, tolerância)} e
     ``celulas`` (cópias do mesmo trio juntas). ``tol_A`` da linha de comando troca o geral do manifesto."""
@@ -113,9 +125,12 @@ def load_manifest(path: str | Path, tol_A: float | None = None) -> dict[str, Any
     if p.stat().st_size > MAX_MANIFEST_BYTES:
         raise CellReferenceError(f"Manifesto maior que {MAX_MANIFEST_BYTES // (1024 * 1024)} MB.")
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise CellReferenceError(f"Manifesto não é um JSON legível ({exc}).") from None
+        data = json.loads(p.read_text(encoding="utf-8"), object_pairs_hook=_no_repeated_keys)
+    except CellReferenceError:
+        raise
+    except (ValueError, RecursionError) as exc:   # JSON malformado, número gigante, aninhamento sem fim
+        raise CellReferenceError(f"Manifesto não é um JSON legível ({type(exc).__name__}: "
+                                 f"{str(exc)[:200]}).") from None
     if not isinstance(data, dict):
         raise CellReferenceError("Manifesto precisa ser um objeto JSON com «niveis» e «celulas».")
     _unknown(data, _TOP_KEYS, "manifesto")
@@ -155,10 +170,12 @@ def load_manifest(path: str | Path, tol_A: float | None = None) -> dict[str, Any
             raise CellReferenceError(f"{where}: «saidas» precisa ser uma lista de caminhos.")
         cell = cells.setdefault(key, _Cell(key))
         cell.outputs += [_path(o, "saidas", where) for o in outputs]
-        if "marca" in entry:
+        cell.entries += 1
+        if entry.get("marca") is not None:
             cell.marks.append(_mark(entry["marca"], where))
 
-    missing_tol = sorted({c.key[1] for c in cells.values() if levels.get(c.key[1], (None, general))[1] is None})
+    # nível fora de «niveis» não precisa de tolerância: a célula sai sinalizada por falta de referência
+    missing_tol = sorted({c.key[1] for c in cells.values() if c.key[1] in levels and levels[c.key[1]][1] is None})
     if missing_tol:
         raise CellReferenceError(f"Sem tolerância para o(s) nível(is) {', '.join(missing_tol)}: declare «tol_A» no "
                                  "manifesto (geral ou do nível) ou use --tol-A. Não há valor padrão.")
@@ -188,7 +205,7 @@ class _Reader:
         return self.cache[key]
 
 
-def _disagreement(result: dict[str, Any], tol: float) -> str | None:
+def _disagreement(result: dict[str, Any]) -> str | None:
     """Por que duas geometrias não casam (None quando casam)."""
     if result["match"]:
         return None
@@ -206,8 +223,7 @@ def _mark_text(mark: Any) -> str:
 def _check_cell(cell: _Cell, levels: dict[str, tuple[str | None, float | None]], general: float | None,
                 reader: _Reader) -> dict[str, Any]:
     system, level, method = cell.key
-    ref_name, tol = levels.get(level, (None, general))
-    assert tol is not None  # load_manifest recusa nível sem tolerância
+    ref_name, tol = levels.get(level, (None, general))   # tol None só com nível fora de «niveis»
     reasons: list[str] = []
 
     ref_geo: GM.Geometry | None = None
@@ -240,28 +256,32 @@ def _check_cell(cell: _Cell, levels: dict[str, tuple[str | None, float | None]],
             geos.append((name, geo))
 
     dev_ref: float | None = None
-    if ref_geo is not None:
+    if ref_geo is not None and tol is not None:
         for name, geo in geos:
             res = GM.compare(ref_geo, geo, tol)
             if res["max_deviation_A"] is not None:
                 dev_ref = max(dev_ref or 0.0, res["max_deviation_A"])
-            why = _disagreement(res, tol)
+            why = _disagreement(res)
             if why:
                 reasons.append(f"saída «{name}» discorda da referência: {why}")
 
     dev_copies: float | None = None
     for (name_a, a), (name_b, b) in combinations(geos, 2):
+        if tol is None:
+            break
         res = GM.compare(a, b, tol)
         if res["max_deviation_A"] is not None:
             dev_copies = max(dev_copies or 0.0, res["max_deviation_A"])
-        why = _disagreement(res, tol)
+        why = _disagreement(res)
         if why:
             reasons.append(f"cópias «{name_a}» e «{name_b}» discordam entre si: {why}")
 
-    declared = [m for m in cell.marks if m is not None]
+    declared = cell.marks
     distinct = list(dict.fromkeys(_mark_text(m) for m in declared))
     if len(distinct) > 1:
         reasons.append(f"cópias com marcas diferentes ({' × '.join(distinct)})")
+    if declared and len(declared) < cell.entries:
+        reasons.append(f"marca declarada em {len(declared)} de {cell.entries} entradas da célula")
 
     accepted = not reasons
     return {"sistema": system, "nivel": level, "metodo": method, "estado": ACCEPTED if accepted else FLAGGED,

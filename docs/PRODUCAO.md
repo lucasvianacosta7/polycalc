@@ -504,11 +504,15 @@ células. Exemplo com nomes fictícios:
 
 - **Tolerância**: desvio máximo por coordenada, em Å, **sem padrão**. `tol_A` geral no manifesto ou `--tol-A` (que
   troca o geral); o `tol_A` de um nível vale mais que os dois. Nunca fica abaixo do arredondamento das casas
-  impressas. Sem tolerância para algum nível, nada é conferido (código 2).
+  impressas. Sem tolerância para algum nível declarado, nada é conferido (código 2); um nível fora de `niveis`
+  deixa a célula sinalizada por falta de referência.
+- **Manifesto**: campo desconhecido, chave repetida no mesmo objeto (dois níveis com o mesmo nome, por exemplo) ou
+  JSON malformado é recusado (código 2).
 - **Referência**: `.xyz` ou saída do ORCA (vale a última geometria; em bohr, convertida com a constante única).
   Caminhos relativos partem da pasta do manifesto.
 - **Cópias**: `saidas` com mais de um arquivo, ou duas entradas com o mesmo sistema, nível e método, são cópias da
-  mesma célula. Elas precisam bater com a referência **e entre si**. As marcas declaradas precisam ser iguais.
+  mesma célula. Elas precisam bater com a referência **e entre si**. A marca precisa ser a mesma em todas as
+  entradas da célula (ou em nenhuma): marca só em parte das entradas também sinaliza.
 - **Falha fechada**: a célula só sai **aceita**, e só então leva a marca, quando tudo bate. Ela sai **sinalizada,
   sem marca**, com todos os motivos, quando:
   - o nível não tem referência declarada, ou a referência não se lê;

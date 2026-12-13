@@ -422,7 +422,8 @@ def main(argv: list[str] | None = None) -> int:
             if row["referencia_sha256"]:
                 ref += f" (hash {row['referencia_sha256'][:16]}…)"
             numbers = (f"referência {ref}; desvio máximo {angstrom(row['desvio_max_A'])}, entre cópias "
-                       f"{angstrom(row['desvio_entre_copias_A'])}; tolerância {row['tolerancia_A']:g} Å")
+                       f"{angstrom(row['desvio_entre_copias_A'])}; tolerância "
+                       f"{'—' if row['tolerancia_A'] is None else format(row['tolerancia_A'], 'g') + ' Å'}")
             if row["estado"] == CR.ACCEPTED:
                 mark = "" if row["marca"] is None else f"; marca {row['marca']}"
                 print(f"  ACEITA      {cell}: {numbers}{mark}")

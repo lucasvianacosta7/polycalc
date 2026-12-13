@@ -314,3 +314,81 @@ def test_cli_exit_codes_and_text(run, tmp_path, capsys):
     m.write_text(json.dumps(manifest([cell(["a.out"])], tol=None)))
     assert cli.main(["conferir-celulas", str(m)]) == 2
     assert "Não há valor padrão" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- rodada 2 (pareceres do PR #112)
+
+
+def test_max_deviation_is_the_largest_not_the_last(run):
+    # contra a referência: 0,3 / 0,5 / 0,2 tol (o maior no meio); entre cópias: 0,8 / 0,5 / 0,3 tol (o maior antes)
+    row = only(run(manifest([cell(["a.out", "b.out", "c.out"])]),
+                   {**REF, "a.out": orca(shifted(-0.3 * TOL)), "b.out": orca(shifted(0.5 * TOL)),
+                    "c.out": orca(shifted(0.2 * TOL))}))
+    assert row["estado"] == CR.ACCEPTED
+    assert row["desvio_max_A"] == pytest.approx(0.5 * TOL, abs=1e-9)
+    assert row["desvio_entre_copias_A"] == pytest.approx(0.8 * TOL, abs=1e-9)
+
+
+@pytest.mark.parametrize("text", ["[" * 100000, '{"tol_A": ' + "1" * 5000 + "}", "{não é json"])
+def test_malformed_json_is_an_invalid_manifest_exit_2(tmp_path, capsys, text):
+    m = tmp_path / "manifesto.json"
+    m.write_text(text)
+    with pytest.raises(CR.CellReferenceError, match="JSON legível"):
+        CR.check_cells(m)
+    assert cli.main(["conferir-celulas", str(m)]) == 2
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_repeated_key_is_refused(tmp_path):
+    m = tmp_path / "manifesto.json"
+    m.write_text('{"tol_A": 1e-4, "niveis": {"N1": {"referencia": "a.xyz"}, "N1": {"referencia": "b.xyz"}}, '
+                 '"celulas": [{"sistema": "S1", "nivel": "N1", "metodo": "M1", "saidas": ["a.out"]}]}')
+    with pytest.raises(CR.CellReferenceError, match="«N1» repetida"):
+        CR.check_cells(m)
+
+
+@pytest.mark.parametrize("other", [{}, {"marca": None}])
+def test_mark_in_only_part_of_the_entries_is_flagged(run, other):
+    entry = cell(["b.out"])
+    entry.update(other)
+    row = only(run(manifest([cell(["a.out"], mark="estável"), entry]), {**REF, "a.out": orca(), "b.out": orca()}))
+    assert row["estado"] == CR.FLAGGED and row["marca"] is None
+    assert "marca declarada em 1 de 2 entradas da célula" in row["motivo"]
+
+
+def test_undeclared_level_without_general_tolerance_flags_the_cell(run, tmp_path, capsys):
+    data = manifest([cell(["a.out"], mark="x", level="N2"), cell(["a.out"], method="M2")], tol=None)
+    data["niveis"]["N1"]["tol_A"] = TOL
+    res = run(data, {**REF, "a.out": orca()})
+    flagged, accepted = res["rows"]
+    assert flagged["estado"] == CR.FLAGGED and flagged["tolerancia_A"] is None
+    assert flagged["motivo"] == "nível «N2» sem referência declarada"
+    assert accepted["estado"] == CR.ACCEPTED
+    assert cli.main(["conferir-celulas", str(tmp_path / "manifesto.json")]) == 1
+    assert "tolerância —" in capsys.readouterr().out
+
+
+def test_symlinked_manifest_and_report_are_refused(run, tmp_path):
+    res = run(manifest([cell(["a.out"])]), {**REF, "a.out": orca()})
+    (tmp_path / "atalho.json").symlink_to(tmp_path / "manifesto.json")
+    with pytest.raises(CR.CellReferenceError, match="atalho"):
+        CR.check_cells(tmp_path / "atalho.json")
+    (tmp_path / "rel_real.csv").write_text("")
+    (tmp_path / "rel.csv").symlink_to(tmp_path / "rel_real.csv")
+    with pytest.raises(CR.CellReferenceError, match="atalho"):
+        CR.write_report(res, tmp_path / "rel.csv")
+    assert (tmp_path / "rel_real.csv").read_text() == ""
+
+
+def test_cell_cap_and_non_printable_names_and_paths_are_refused(tmp_path, monkeypatch):
+    m = tmp_path / "manifesto.json"
+    monkeypatch.setattr(CR, "MAX_CELLS", 2)
+    m.write_text(json.dumps(manifest([cell(["a.out"], method=f"M{k}") for k in range(3)])))
+    with pytest.raises(CR.CellReferenceError, match="Mais de 2 células"):
+        CR.check_cells(m)
+    m.write_text(json.dumps(manifest([cell(["a.out"], system="S\x1b[31m1")])))
+    with pytest.raises(CR.CellReferenceError, match="«sistema» precisa ser um texto"):
+        CR.check_cells(m)
+    m.write_text(json.dumps(manifest([cell(["o\x1b[31m.out"])])))
+    with pytest.raises(CR.CellReferenceError, match="«saidas» precisa ser o caminho"):
+        CR.check_cells(m)
