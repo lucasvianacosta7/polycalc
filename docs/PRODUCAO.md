@@ -448,6 +448,34 @@ polycalc mesma-funcao-de-onda excitados/saida.out cadeia/ --tol-E-iter-Eh Z --to
   alvo ilegível, nada para comparar, sem saída compatível com o alvo ou busca cortada no teto sem uma referência que
   partiu do zero.
 
+## Ligar o veredito da estabilidade ao alvo: `polycalc ligar-estabilidade`
+
+O nome da pasta não prova que um teste de estabilidade (`STABPerform`) rodou para o mesmo cálculo que o alvo: uma
+pasta renomeada, uma cópia ou um recomeço trocam o nome sem trocar o conteúdo. O comando, **só lendo**, liga o
+veredito da análise ao alvo quando três chaves lidas dos arquivos batem:
+
+```bash
+polycalc ligar-estabilidade estab/saida.out excitados/saida.out --receita estab/entrada_esperada.inp
+polycalc ligar-estabilidade estab/saida.out excitados/saida.out --receita r.inp --tol-A 1e-4 --ignorar MORead
+```
+
+- **Entrada**: o eco da entrada na saída da análise (`|  n> ...`) contra a receita (`--receita`, o `.inp` esperado).
+  Palavras-chave das linhas `!` como conjunto (ordem, maiúsculas e minúsculas não importam); o resto (blocos `%...`,
+  a linha `* xyz carga multiplicidade`) como sequência de palavras: um bloco numa linha ou em várias é o mesmo, e `=`
+  vale um espaço. Não contam: comentários (`#`), a geometria (as coordenadas de `* xyz`, o nome do arquivo de
+  `* xyzfile`, as coordenadas do `%coords`; a carga e a multiplicidade contam) e os recursos da máquina (`PALn`,
+  `%pal`, `%maxcore`). `--ignorar` acrescenta palavras-chave ou blocos (`%nome`) que podem diferir; repita a opção.
+- **Geometria**: a última geometria da saída da análise e a do alvo, pelo conteúdo, como `casar-geometria` (mesmos
+  átomos na mesma ordem, desvio máximo até `--tol-A`, padrão o mesmo, nunca abaixo do arredondamento impresso), com o
+  hash das duas.
+- **Versão**: a versão do ORCA impressa (`Program Version`) é a mesma nas duas saídas.
+- Chave que **não bate** ou que **falta** (sem eco, sem geometria, sem versão, geometria com poucas casas) deixa o
+  veredito **não ligado (sem decisão)**, com o motivo e onde está, como `arquivo:linha` (linhas contadas como o
+  editor). A saída tem de trazer a análise e o veredito: `STABPerform` só na entrada não conta.
+- A tela mostra o veredito de cada análise (com o reinício do SCF, vale o da última), cada chave e o resultado.
+- Código de saída: 0 ligado, 1 alguma chave não bate, 2 chave ou análise faltando ou entrada inválida. Nada é
+  gravado, movido ou apagado.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash

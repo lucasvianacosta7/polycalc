@@ -46,7 +46,10 @@ class EditorLines:
             self._fake.append(newlines + j)
 
     def line(self, text: str, pos: int) -> int:
-        breaks = text.count("\n", 0, pos)
+        return self.line_after(text.count("\n", 0, pos))
+
+    def line_after(self, breaks: int) -> int:
+        """Linha do editor depois de ``breaks`` quebras ``\\n`` do texto traduzido (para contar aos poucos)."""
         return breaks - bisect_left(self._fake, breaks) + 1
 
 

@@ -9,6 +9,7 @@
     polycalc auditar-identidade PASTA [--unidade C4H2S --terminais H2] [--saida rel.csv]   # fórmula esperada × obtida
     polycalc casar-geometria ALVO PASTA [--tol-A 1e-5] [--saida rel.csv]   # que saída tem esta geometria (conteúdo)
     polycalc mesma-funcao-de-onda ALVO PASTA [--tol-E-Eh X] [--tol-E-iter-Eh Z] --tol-orb-eV Y [--saida rel.csv]   # SCF de referência × alvo
+    polycalc ligar-estabilidade ESTAB ALVO --receita estab.inp [--tol-A 1e-5] [--ignorar PALAVRA]   # veredito × alvo (conteúdo)
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -130,6 +131,20 @@ def main(argv: list[str] | None = None) -> int:
                      help="desvio máximo por coordenada, em Å, na lista de mesma geometria da marca de estabilidade "
                           "(padrão o do casar-geometria)")
     wfn.add_argument("--saida", default=None, help="relatório CSV, fora da pasta procurada (padrão: só na tela)")
+
+    lig = sub.add_parser("ligar-estabilidade",
+                         help="liga, só lendo, o veredito de uma análise de estabilidade do SCF ao cálculo-alvo pelo "
+                              "conteúdo (eco da entrada × receita, geometria e versão do ORCA), nunca pelo nome da "
+                              "pasta")
+    lig.add_argument("estabilidade", help="saída do ORCA com a análise de estabilidade (STABPerform)")
+    lig.add_argument("alvo", help="saída do ORCA do cálculo a que o veredito deve valer")
+    lig.add_argument("--receita", required=True,
+                     help="entrada esperada da análise (.inp); a geometria dela não conta (obrigatória)")
+    lig.add_argument("--tol-A", type=float, default=None, dest="tol_A",
+                     help="desvio máximo por coordenada entre as geometrias, em Å (padrão o do casar-geometria)")
+    lig.add_argument("--ignorar", action="append", default=[], metavar="PALAVRA",
+                     help="palavra-chave (ou %%bloco) que pode diferir entre o eco e a receita; repita para várias "
+                          "(PALn, %%pal e %%maxcore já são ignorados)")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
@@ -353,6 +368,29 @@ def main(argv: list[str] | None = None) -> int:
         if result[GM.MATCH]:
             return 0
         return 2 if result["truncado"] else 1
+
+    if args.command == "ligar-estabilidade":
+        from .pipeline import stability_link as SL
+
+        try:
+            result = SL.link(args.estabilidade, args.alvo, args.receita, args.tol_A, tuple(args.ignorar))
+        except (SL.StabilityLinkError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        for k, analysis in enumerate(result["analises"], 1):
+            print(f"Análise de estabilidade {k}: {analysis['veredito'] or 'sem veredito'} ({analysis['em']})")
+        if result["reiniciou"]:
+            print("O ORCA reiniciou o SCF depois da análise: vale o veredito da última.")
+        for key in result["chaves"]:
+            detail = f": {key['motivo']}" if key["motivo"] else ""
+            where = f" ({key['em']})" if key["em"] else ""
+            print(f"  {key['chave']:<9} {key['resultado'].upper():<9}{detail}{where}")
+        if result["ligado"]:
+            print(f"LIGADO: o veredito ({result['veredito_ligado']}) vale para {result['alvo']}.")
+        else:
+            print(f"NÃO LIGADO (sem decisão): {result['motivo']}.")
+        print("Nada foi alterado.")
+        return 0 if result["ligado"] else 1 if result["nao_bate"] else 2
 
     if args.command == "mesma-funcao-de-onda":
         from .pipeline import wavefunction_match as WM

@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Veredito da estabilidade ligado ao alvo pelo conteúdo** (sugestão do Nexus de 13/12, item 2): `polycalc
+  ligar-estabilidade ESTAB ALVO --receita estab.inp` liga o veredito da análise de estabilidade do SCF ao cálculo-alvo
+  por três chaves, nunca pelo nome da pasta: eco da entrada × receita (palavras-chave como conjunto, blocos como
+  sequência de palavras, sem geometria, comentários e recursos da máquina; `--ignorar` para outras), geometria pelo
+  conteúdo e hash (`casar-geometria`, `--tol-A`) e versão do ORCA. Chave que não bate ou falta deixa o veredito
+  "não ligado (sem decisão)", com o motivo e `arquivo:linha`. Só lê. Novo módulo `pipeline/stability_link.py`.
 - **Última iteração do SCF, reintegração à parte e lista da marca de estabilidade** (pedido 2026-12-13):
   `polycalc mesma-funcao-de-onda` lê também a energia da última iteração do SCF (a última linha da tabela de
   iterações do SCF que deu a energia final) e compara com a tolerância própria `--tol-E-iter-Eh`, sem padrão. As
