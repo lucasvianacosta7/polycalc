@@ -11,6 +11,9 @@
     polycalc mesma-funcao-de-onda ALVO PASTA [--tol-E-Eh X] [--tol-E-iter-Eh Z] --tol-orb-eV Y [--saida rel.csv]   # SCF de referência × alvo
     polycalc ligar-estabilidade ESTAB ALVO --receita estab.inp [--tol-A 1e-5] [--ignorar PALAVRA]   # veredito × alvo (conteúdo)
     polycalc conferir-celulas MANIFESTO.json [--tol-A X] [--saida rel.csv]   # geometria de cada célula × referência do nível
+    polycalc manifesto-termino PASTA... [--saida M.json]   # prova de término por cálculo (linha, stderr, código, SHA-256)
+    polycalc recontar PASTA... --antes M.json [--saida novo.json]   # recontagem do conjunto: antes × depois
+    polycalc validar-bandeiras ARQ.csv --coluna C [--coluna D]   # bandeira vazia é erro
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -157,6 +160,22 @@ def main(argv: list[str] | None = None) -> int:
                      help="desvio máximo por coordenada, em Å; troca o tol_A geral do manifesto (o de um nível vale "
                           "mais). Sem padrão: sem tolerância declarada, nada é conferido")
     cel.add_argument("--saida", default=None, help="relatório CSV por célula (padrão: só na tela)")
+
+    mt = sub.add_parser("manifesto-termino",
+                        help="prova de término de cada cálculo de um conjunto de pacotes (linha literal da saída com "
+                             "arquivo:linha, stderr, código de saída, SHA-256 de cada arquivo); só lê")
+    mt.add_argument("pastas", nargs="+", metavar="PASTA", help="pasta de um pacote (com <molécula>/<etapa>)")
+    mt.add_argument("--saida", default=None, help="grava o manifesto em JSON (padrão: só a contagem na tela)")
+    rc = sub.add_parser("recontar",
+                        help="refaz o manifesto de término do conjunto com as mesmas funções e compara com o anterior")
+    rc.add_argument("pastas", nargs="+", metavar="PASTA", help="pastas dos pacotes do conjunto, já com o item novo")
+    rc.add_argument("--antes", required=True, help="manifesto anterior (JSON do manifesto-termino ou do recontar)")
+    rc.add_argument("--saida", default=None, help="grava o manifesto novo em JSON")
+    vb = sub.add_parser("validar-bandeiras",
+                        help="confere as colunas de bandeira de um CSV: vazio ou valor fora de sim/não é erro")
+    vb.add_argument("arquivo", help="tabela CSV")
+    vb.add_argument("--coluna", action="append", required=True, metavar="NOME",
+                    help="coluna de bandeira (convergiu, ajustavel, marcado...); repita para várias")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
@@ -403,6 +422,58 @@ def main(argv: list[str] | None = None) -> int:
             print(f"NÃO LIGADO (sem decisão): {result['motivo']}.")
         print("Nada foi alterado.")
         return 0 if result["ligado"] else 1 if result["nao_bate"] else 2
+
+    if args.command in ("manifesto-termino", "recontar"):
+        from .pipeline import termination_manifest as TM
+
+        try:
+            if args.command == "recontar":
+                report = TM.recount(args.pastas, args.antes)
+                manifest = report["manifesto"]
+            else:
+                manifest, report = TM.build(args.pastas), None
+        except (TM.ManifestError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        for calc in manifest["calculos"]:
+            proof = calc["proof"]
+            where = f"{proof['file']}:{proof['line']} «{proof['text']}»" if proof else "sem linha de término"
+            code = "—" if calc["exit_code"] is None else calc["exit_code"]
+            why = f" — {'; '.join(calc['reasons'])}" if calc["reasons"] else ""
+            print(f"  {calc['verdict'].upper():<10} {calc['id']}: {where}; código {code}; "
+                  f"{len(calc['files'])} arquivo(s), {len(calc['stderr'])} .err{why}")
+        if report is None:
+            print(f"Contagem: {TM.summary(manifest['contagem'])}.")
+        else:
+            print(f"Antes: {TM.summary(report['antes'])}.")
+            print(f"Depois: {TM.summary(report['depois'])}.")
+            for label, key in (("Entraram", "entraram"), ("Saíram", "sairam"), ("Arquivos mudaram", "arquivos_mudaram")):
+                if report[key]:
+                    print(f"{label}: {', '.join(report[key])}")
+            for item in report["mudaram"]:
+                print(f"Mudou: {item['id']}: {item['antes']} → {item['depois']}")
+        print("Nada foi alterado nas pastas.")
+        if args.saida:
+            try:
+                print(f"Manifesto: {TM.write(manifest, args.saida)}")
+            except OSError:
+                print(f"Não consegui gravar o manifesto em {args.saida}.", file=sys.stderr)
+                return 2
+        return 0
+
+    if args.command == "validar-bandeiras":
+        from .services import flags as F
+
+        try:
+            errors = F.check_csv(args.arquivo, args.coluna)
+        except (F.FlagError, OSError, UnicodeDecodeError) as exc:
+            print(str(exc) if isinstance(exc, F.FlagError) else f"Não consegui ler {args.arquivo} como CSV.",
+                  file=sys.stderr)
+            return 2
+        for error in errors:
+            print(f"  ERRO  {error}")
+        print(f"{len(errors)} bandeira(s) com erro." if errors else "Todas as bandeiras preenchidas com sim ou não.")
+        return 1 if errors else 0
 
     if args.command == "conferir-celulas":
         from .pipeline import cell_reference as CR

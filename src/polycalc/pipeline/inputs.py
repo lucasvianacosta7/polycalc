@@ -862,13 +862,15 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   STAGE_NOW="$ROOT/$mol/$dir"   # antes do "running": um sinal a partir daqui marca a etapa como interrompida
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
   rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log" \
-    "$ROOT/$mol/$dir/polycalc_step_failed.log" "$ROOT/$mol/$dir/polycalc_aborted.log"   # avisos da tentativa anterior
+    "$ROOT/$mol/$dir/polycalc_step_failed.log" "$ROOT/$mol/$dir/polycalc_aborted.log" \
+    "$ROOT/$mol/$dir/.polycalc_exit_code"   # avisos e código da tentativa anterior
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
   local t0 rc=0; t0=$(date +%s)
   hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true  # só registro: sem ele, a etapa roda igual
   uname -srm > "$ROOT/$mol/$dir/.polycalc_os" 2>/dev/null || true  # idem (sistema, nos metadados de execução)
   # Fora de "if" e de "||": senão o bash ignora o set -e e uma falha no meio da etapa não a pararia.
   ( cd "$ROOT/$mol/$dir" || exit 1; set -e; $fn ); rc=$?
+  echo "$rc" > "$ROOT/$mol/$dir/.polycalc_exit_code"   # código do programa, para o manifesto de término
   # STAGE_NOW fica até o status final: um sinal durante a conferência do resultado ainda marca a etapa (o aviso de
   # aborto só a marca enquanto ela está "running", então não desfaz um "completed" ou "failed" já gravado)
   echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
