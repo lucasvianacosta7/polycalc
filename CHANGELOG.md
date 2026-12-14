@@ -6,6 +6,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Solvente implícito usado de fato** (pedido 2026-12-13_1845): a importação do ORCA (DFT e TD-DFT/CIS) copia do
+  último bloco `CPCM SOLVATION MODEL` o modelo (CPCM/SMD), o solvente, ε, o índice de refração, Rsolv e a função ε,
+  e do último cabeçalho `LR-CPCM (...)` o regime do TD-DFT (equilíbrio/não equilíbrio), cada um com a linha da saída.
+  Ausente = `não lido (motivo)`, nunca um padrão. Vai para a proveniência (`solvation`), o
+  `manifesto_calculos.csv` (`solvente_implicito`) e os portões D e E/F, sem mudar veredito.
+- **Teste do fechamento da otimização** com o gradiente cumprido além da conta e o passo acima da tolerância: os
+  cinco critérios e as razões valor/tolerância ficam registrados.
 - **Geometria de cada célula contra a referência do nível** (pedido 2026-12-13_1650): `polycalc conferir-celulas
   MANIFESTO.json [--tol-A Å] [--saida rel.csv]` compara, só lendo, a geometria das saídas de cada célula (sistema ×
   nível × método) com a referência declarada do nível e entre as cópias, pelo conteúdo (`geometry_match`, bohr → Å

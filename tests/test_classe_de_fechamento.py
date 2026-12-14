@@ -111,6 +111,24 @@ def test_overachieved_de_gradiente():
     assert grad["converged"] is False and grad["ratio"] == pytest.approx(1.5, rel=1e-9)
 
 
+def test_gradiente_overachieved_com_o_passo_acima_da_tolerancia_guarda_os_cinco_criterios():
+    """O caso que "convergiu" esconde: o ORCA aceita porque o gradiente ficou muito abaixo da tolerância, com os dois
+    critérios de passo acima dela. A classe e as razões valor/tolerância dos 5 critérios do último ciclo ficam gravadas."""
+    last = {**ALL_OK, "RMS step": 0.003, "MAX step": 0.008}    # 1,5 × e 2 × a tolerância
+    rec = O.optimization_closure(_cycles(last, MSG_GRADIENT))
+    assert rec["converged"] is True and rec["closure"] == O.CLOSURE_OVERACHIEVED and rec["overachieved"] == "gradient"
+    assert O.closure_label(rec) == "overachieved (gradiente)"
+    rows = {r["item"]: r for r in rec["criteria"]}
+    assert list(rows) == list(TOL)
+    want = {"Energy change": (0.2, True), "RMS gradient": (0.1, True), "MAX gradient": (0.2, True),
+            "RMS step": (1.5, False), "MAX step": (2.0, False)}
+    for item, (ratio, converged) in want.items():
+        assert rows[item]["value"] == pytest.approx(last[item], abs=1e-15)
+        assert rows[item]["tolerance"] == pytest.approx(TOL[item], abs=1e-15)
+        assert rows[item]["ratio"] == pytest.approx(ratio, rel=1e-9) and rows[item]["converged"] is converged
+    assert O.closure_residuals(rec).endswith("RMS step 0.003 / 0.002 = 1.50× NO; MAX step 0.008 / 0.004 = 2.00× NO")
+
+
 def test_tudo_menos_a_energia():
     rec = O.optimization_closure(_cycles(ENERGY_OUT, MSG_ENERGY))
     assert rec["closure"] == O.CLOSURE_ENERGY and rec["overachieved"] is None
