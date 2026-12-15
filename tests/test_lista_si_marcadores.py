@@ -580,3 +580,115 @@ def test_cli_marcadores_codigos_de_saida(tmp_path, root, capsys):
     write(root / "mau.md", "[vira X quando 1 == 1]\n")
     assert cli_main(["marcadores", str(root / "mau.md")]) == 1
     assert "ILEGÍVEL" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- #
+# rodada 2: .docx estragado (não hostil), regex do LaTeX em tempo linear, defesas
+# --------------------------------------------------------------------------- #
+
+def _plain_docx(tmp_path: Path, name: str = "estragado.docx") -> Path:
+    return make_docx(tmp_path / name, _p("Table S1. Alfa"), styles=None)
+
+
+def _deflate_broken(path: Path) -> Path:
+    """Primeiro byte do fluxo deflate de word/document.xml = 0xFF (bloco de tipo reservado → zlib.error)."""
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(path) as zf:
+        info = zf.getinfo("word/document.xml")
+    off = info.header_offset
+    start = off + 30 + int.from_bytes(data[off + 26:off + 28], "little") + int.from_bytes(data[off + 28:off + 30],
+                                                                                         "little")
+    data[start] = 0xFF
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _central_patch(path: Path, field: int, value: bytes) -> Path:
+    """Troca um campo de todos os cabeçalhos do diretório central (assinatura PK\\x01\\x02)."""
+    data = bytearray(path.read_bytes())
+    i = data.find(b"PK\x01\x02")
+    while i != -1:
+        data[i + field:i + field + len(value)] = value
+        i = data.find(b"PK\x01\x02", i + 4)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _bad_utf8_name(tmp_path: Path) -> Path:
+    path = make_docx(tmp_path / "nome.docx", _p("x"), styles=None, extra={"word/xZ.xml": "x"})
+    data = path.read_bytes().replace(b"word/xZ.xml", b"word/x\xff.xml")
+    path.write_bytes(data)
+    return _central_patch(path, 8, (0x800).to_bytes(2, "little"))    # bit 11: nome em UTF-8
+
+
+@pytest.mark.parametrize("damage, match", [
+    (lambda tp: _deflate_broken(_plain_docx(tp)), "ilegível"),
+    (lambda tp: _central_patch(_plain_docx(tp), 6, (99).to_bytes(2, "little")), "não é um .docx"),  # versão 9.9
+    (_bad_utf8_name, "não é um .docx"),
+])
+def test_docx_estragado_vira_erro_de_documento(tmp_path, damage, match):
+    with pytest.raises(D.DocumentError, match=match):
+        D.read(damage(tmp_path))
+
+
+def test_docx_fuzz_de_bytes_trocados_so_da_erro_de_documento(tmp_path):
+    import random
+
+    rng = random.Random(1621)
+    base = make_docx(tmp_path / "base.docx", _p("Seção", "Heading1") + _p("Table S1. Alfa") + _p("Ver Table S1."),
+                     comments=_comments("[vira X quando data >= 2030-01-01]")).read_bytes()
+    target = tmp_path / "f.docx"
+    for _ in range(200):
+        data = bytearray(base)
+        for _ in range(rng.randint(1, 8)):
+            data[rng.randrange(len(data))] = rng.randrange(256)
+        target.write_bytes(bytes(data))
+        try:
+            D.read(target)
+        except D.DocumentError:
+            pass
+
+
+@pytest.mark.parametrize("command", ["lista-si", "marcadores"])
+def test_cli_docx_estragado_sai_com_2_sem_traceback(tmp_path, capsys, command):
+    path = _deflate_broken(_plain_docx(tmp_path))
+    assert cli_main([command, str(path)]) == 2
+    assert "ilegível" in capsys.readouterr().err
+    path = _central_patch(_plain_docx(tmp_path, "versao.docx"), 6, (99).to_bytes(2, "little"))
+    assert cli_main([command, str(path)]) == 2
+    assert "não é um .docx" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("opener", ["\\section[", "\\captionof{table}[", "\\caption["])
+def test_latex_argumento_opcional_sem_fecho_nao_trava(tmp_path, opener):
+    text = opener * (1_000_000 // len(opener)) + "\n\\section{Fim}\n"
+    t0 = time.perf_counter()
+    doc = D.read(write(tmp_path / "grande.tex", text))
+    assert time.perf_counter() - t0 < 2.0
+    assert [b.text for b in doc.blocks if b.kind == "titulo"] == ["Fim"]
+
+
+def test_latex_argumento_opcional_curto_continua_lido(tmp_path):
+    doc = D.read(write(tmp_path / "a.tex", "\\section[curto]{Longo}\n\\begin{table}\n"
+                                           "\\caption[" + "c" * 300 + "]{Legenda}\n\\end{table}\n"))
+    assert [(b.kind, b.text) for b in doc.blocks if b.kind != "texto"] == [("titulo", "Longo"),
+                                                                           ("legenda", "Legenda")]
+
+
+def test_legenda_citada_so_dentro_da_si_e_nunca_citada(tmp_path):
+    si = _si(tmp_path, "Table S1. a\nTable S2. b\nComo na Table S2.\n")
+    main = D.read(write(tmp_path / "main.md", "Table S1.\n"))
+    problems = L.build(si, [main])["problems"]
+    assert "Nunca citada: Tabela S2 (linha 2 da SI) não aparece no texto principal." in problems
+
+
+def test_existe_com_caminho_absoluto_fica_ilegivel(root):
+    assert _one('[vira X quando existe("/etc")]', root).status == "ilegivel"
+
+
+def test_cli_lista_si_ref_com_sequencia_de_controle_limpa_na_tela(tmp_path, capsys):
+    si = write(tmp_path / "si.tex", "\\begin{table}\n\\caption{Alfa}\\label{tab:a}\n\\end{table}\n"
+                                    "Ver \\ref{tab:\x1b[2Jx}.\n")
+    assert cli_main(["lista-si", str(si)]) == 1
+    out = capsys.readouterr().out
+    assert "PROBLEMA  Sem alvo" in out and "\\ref{tab:" in out and "\x1b" not in out

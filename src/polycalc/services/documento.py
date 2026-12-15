@@ -17,8 +17,10 @@ legenda, texto, comentário), o texto e o lugar (``linha N``, ``parágrafo N``, 
 
 from __future__ import annotations
 
+import lzma
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -167,8 +169,9 @@ def _read_markdown(text: str) -> list[Block]:
 
 
 _TEX_COMMENT = re.compile(r"(?<!\\)%.*$")
-_TEX_SECTION = re.compile(r"\\(section|subsection|subsubsection)\*?\s*(?:\[[^\]]*\])?\s*\{")
-_TEX_CAPTION = re.compile(r"\\caption(?:of\s*\{\s*(table|figure)\s*\})?\s*(?:\[[^\]]*\])?\s*\{")
+# Argumento opcional curto e numa linha só: sem o teto, muitos "\section[" sem "]" deixam a busca quadrática.
+_TEX_SECTION = re.compile(r"\\(section|subsection|subsubsection)\*?\s*(?:\[[^\]\n]{0,300}\])?\s*\{")
+_TEX_CAPTION = re.compile(r"\\caption(?:of\s*\{\s*(table|figure)\s*\})?\s*(?:\[[^\]\n]{0,300}\])?\s*\{")
 _TEX_BEGIN = re.compile(r"\\(begin|end)\s*\{\s*(table|figure|longtable)\*?\s*\}")
 _TEX_LABEL = re.compile(r"\\label\s*\{([^{}]{1,200})\}")
 _TEX_LEVEL = {"section": 1, "subsection": 2, "subsubsection": 3}
@@ -369,13 +372,22 @@ def _paragraph_kind(p: ET.Element, styles: dict[str, str], text: str) -> tuple[s
     return "texto", 0
 
 
+# Um .docx só estragado (não hostil) também tem de virar DocumentError. A abertura pode falhar com versão de zip
+# desconhecida (NotImplementedError) ou nome de entrada inválido (UnicodeDecodeError); a leitura de uma parte, com
+# fluxo deflate/lzma/bzip2 corrompido (zlib.error, LZMAError, EOFError, OSError).
+_ZIP_OPEN_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, UnicodeDecodeError, ValueError,
+                    EOFError, OSError, RuntimeError)
+_ZIP_READ_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, lzma.LZMAError, EOFError, ValueError,
+                    OSError, NotImplementedError, RuntimeError)
+
+
 def _read_docx(path: Path) -> list[Block]:
     name = path.name
     if path.stat().st_size > MAX_DOCX_BYTES:
         raise DocumentError(f"{name}: grande demais (limite de {MAX_DOCX_BYTES // 2**20} MB).")
     try:
         zf = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+    except _ZIP_OPEN_ERRORS as exc:
         raise DocumentError(f"{name}: não é um .docx (zip) válido.") from exc
     with zf:
         infos = zf.infolist()
@@ -386,7 +398,9 @@ def _read_docx(path: Path) -> list[Block]:
             raise DocumentError(f"{name}: caminho estranho dentro do .docx ({ascii(bad[0])[:80]}); recusado.")
         try:
             parts = {part: _part(zf, part, name) for part in DOCX_PARTS}
-        except (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError) as exc:
+        except DocumentError:
+            raise                              # recusas próprias de _part (bomba, cifrada…) mantêm a mensagem
+        except _ZIP_READ_ERRORS as exc:
             raise DocumentError(f"{name}: parte do .docx ilegível.") from exc
     if parts["word/document.xml"] is None:
         raise DocumentError(f"{name}: sem word/document.xml; não é um documento do Word.")
