@@ -6,6 +6,15 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Lista da SI e marcadores vencidos** (pedido 2026-12-14_1621, itens 2 e 3): `polycalc lista-si SI [--principal
+  TEXTO ...] [--formato md|tex] [--saida ARQ]` monta a lista de conteúdo do material suplementar com os títulos de
+  seção e as legendas de tabela e figura, e aponta numeração S repetida, fora de ordem ou com buraco, referência sem
+  alvo (inclusive `\ref` sem `\label`), legenda nunca citada no texto principal e se a última tabela/figura citada
+  no texto principal é a última legenda. `polycalc marcadores ARQ... [--raiz PASTA] [--hoje AAAA-MM-DD]` acha
+  `[vira X quando <condição>]` cuja condição já vale, com condições de lista fechada (`contagem("padrão") <op> N`,
+  `existe("caminho")`, `data <op> AAAA-MM-DD`), sem `eval`, com o padrão preso à raiz. Os dois leem Markdown, LaTeX e
+  `.docx`; o `.docx` é lido da memória com `zipfile` e `xml.etree`, só as partes esperadas, recusando caminho
+  estranho, bomba de compressão e XML com `DOCTYPE`/`ENTITY`. Só leem; a lista sai em Markdown ou LaTeX.
 - **Distância ao S₁ em todo máximo do espectro alargado** (pedido 2026-12-14_1621, item 1): a tabela de espectros do
   `polycalc estagio7` traz, em toda linha de toda série, `band_max_minus_s1_eV` e `global_max_minus_s1_eV` e as
   bandeiras `band_max_far_from_s1` e `global_max_far_from_s1` (|máximo − S₁| > limite), com o limite usado em
