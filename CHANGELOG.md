@@ -6,6 +6,19 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Prova de término por cálculo e recontagem** (pedido 2026-12-13_1905): `polycalc manifesto-termino PASTA...
+  [--saida M.json]` guarda, para cada cálculo (`<molécula>/<etapa>`) de um conjunto de pacotes, a linha literal da
+  saída principal da etapa que prova o término normal com `arquivo:linha` (ORCA e xtb; saída auxiliar não vale; DFTB+
+  e sTDA ficam "sem prova", com o motivo), os
+  `.err` (tamanho, SHA-256 e últimas linhas), o código de saída e o SHA-256 de cada arquivo. "N de M terminaram" sai
+  só do manifesto: conta quem tem a linha **e** código 0 (etapa sem o resultado esperado nunca conta; pasta sem
+  cálculo é erro; varredura fora do dímero é "não se aplica" e fica fora do M; código 1 quando nem tudo foi
+  provado). `polycalc recontar PASTA... --antes M.json` refaz o
+  manifesto com as mesmas funções e mostra o antes e o depois (entraram, saíram, mudaram de veredito ou de arquivos).
+  O run.sh passa a gravar `.polycalc_exit_code` em cada etapa. Só lê as pastas; não segue links.
+- **Bandeira vazia é erro**: `polycalc validar-bandeiras ARQ.csv --coluna C` falha (código 1) com `arquivo:linha`
+  quando uma coluna de bandeira está vazia ou fora de sim/não; o manifesto de término recusa `terminou` vazio ou sem
+  prova.
 - **Solvente implícito usado de fato** (pedido 2026-12-13_1845): a importação do ORCA (DFT e TD-DFT/CIS) copia do
   último bloco `CPCM SOLVATION MODEL` o modelo (CPCM/SMD), o solvente, ε, o índice de refração, Rsolv e a função ε,
   e do último cabeçalho `LR-CPCM (...)` o regime do TD-DFT (equilíbrio/não equilíbrio), cada um com a linha da saída.

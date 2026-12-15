@@ -544,6 +544,40 @@ células. Exemplo com nomes fictícios:
   o manifesto nem um arquivo lido.
 - Código de saída: 0 todas aceitas, 1 alguma sinalizada, 2 manifesto inválido. Nada é gravado nas pastas das saídas.
 
+## Prova de término por cálculo: `polycalc manifesto-termino` e `polycalc recontar`
+
+Quando uma série junta cálculos feitos em máquinas diferentes, "N de M terminaram" não deve sair de uma bandeira
+solta (o `.polycalc_status`, uma coluna "convergiu"). O manifesto de término guarda, **só lendo**, a prova de cada
+cálculo (pasta `<molécula>/<etapa>` de cada pacote):
+
+- a linha literal da saída que prova o término normal, com `arquivo:linha` (linha como o editor conta; a última
+  ocorrência), lida só da saída principal da etapa: `xtb.out`, `md.out`, `scan.out` (xtb, `finished run on ...`) e
+  `dft.out`, `tddft.out` (ORCA, `****ORCA TERMINATED NORMALLY****`). Uma saída auxiliar completa na mesma pasta
+  (`props.out`, `quad.out`, `gxtb_final.out`) não prova nada. DFTB+ e sTDA ficam "sem prova", com o motivo: nada é
+  inventado;
+- cada `.err`: tamanho, SHA-256 e as últimas linhas;
+- o código de saída que o run.sh grava em `.polycalc_exit_code` (pacotes anteriores não têm: "sem prova");
+- o SHA-256 de cada arquivo da pasta (links não são seguidos).
+
+Um cálculo conta como terminado só com a linha **e** o código 0; código diferente de 0 é "falhou". Etapa que o run.sh
+marcou sem o resultado esperado (`polycalc_no_result.log`) nunca conta. A varredura fora do dímero (o run.sh grava
+`.not_applicable`, sai com 0 e não roda o xtb) é "não se aplica": aparece no manifesto, mas fica fora do M. Pasta sem nenhum `<molécula>/<etapa>` (pasta
+errada) é erro, não "0 de 0". Os dois comandos saem com 0 quando todos os cálculos têm prova, 1 quando algum ficou sem
+prova ou falhou, e 2 com pasta ou manifesto anterior ilegível.
+
+```bash
+polycalc manifesto-termino pacote_maquina1 pacote_maquina2 --saida termino.json
+polycalc recontar pacote_maquina1 pacote_maquina2 pacote_novo --antes termino.json --saida termino_novo.json
+```
+
+`recontar` usa as mesmas funções, com o conjunto como parâmetro, e mostra o antes e o depois: os cálculos que
+entraram, saíram, mudaram de veredito ou de arquivos. O manifesto anterior é validado: bandeira `terminou` vazia, ou
+verdadeira sem a linha e o código 0, recusa a recontagem (código 2).
+
+**Bandeira vazia é erro.** Numa tabela com colunas de bandeira, `polycalc validar-bandeiras tabela.csv --coluna
+convergiu --coluna marcado` aceita só sim/não (também true/false, 1/0); célula vazia ou outro valor sai com
+`arquivo:linha` e código 1, em vez de virar "sem bandeira". Coluna de bandeira repetida no cabeçalho também é erro.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash
