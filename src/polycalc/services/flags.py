@@ -54,14 +54,21 @@ def check_csv(path: str | Path, columns: list[str]) -> list[str]:
     errors: list[str] = []
     with open(path, encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
-        header = reader.fieldnames or []
-        missing = [c for c in columns if c not in header]
-        if missing:
-            return [f"{path.name}: falta a coluna de bandeira {', '.join(repr(c) for c in missing)}."]
-        for row in reader:
-            for column in columns:
-                try:
-                    parse_flag(row.get(column), column=column, where=f"{path.name}:{reader.line_num}")
-                except FlagError as exc:
-                    errors.append(str(exc))
+        try:
+            header = reader.fieldnames or []
+            repeated = sorted({c for c in columns if header.count(c) > 1})
+            if repeated:   # o DictReader guardaria só a última coluna com o nome, e uma vazia antes dela sumiria
+                return [f"{path.name}: a coluna de bandeira {', '.join(repr(c) for c in repeated)} aparece mais de "
+                        "uma vez no cabeçalho."]
+            missing = [c for c in columns if c not in header]
+            if missing:
+                return [f"{path.name}: falta a coluna de bandeira {', '.join(repr(c) for c in missing)}."]
+            for row in reader:
+                for column in columns:
+                    try:
+                        parse_flag(row.get(column), column=column, where=f"{path.name}:{reader.line_num}")
+                    except FlagError as exc:
+                        errors.append(str(exc))
+        except csv.Error as exc:   # campo maior que o limite do módulo csv, aspas sem par...
+            raise FlagError(f"{path.name}:{reader.line_num}: não é um CSV legível ({clean_text(exc)}).") from exc
     return errors

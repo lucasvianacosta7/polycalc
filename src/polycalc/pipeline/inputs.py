@@ -881,7 +881,7 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   # Código 0 não basta: sem o arquivo de resultado a etapa não conta como concluída e fica para rodar de novo.
   if [ "$rc" = 0 ] && [ -n "$check" ] && ! ( cd "$ROOT/$mol/$dir" && $check ); then
     echo "POLYCALC_NO_RESULT: a etapa terminou sem erro, mas sem o resultado esperado ($want)." > "$ROOT/$mol/$dir/polycalc_no_result.log"
-    rc=1
+    rc=1; echo "$rc" > "$ROOT/$mol/$dir/.polycalc_exit_code"   # o manifesto nunca vê 0 numa etapa marcada como falha
   fi
   if [ "$rc" = 0 ]; then
     echo "completed" > "$ROOT/$mol/$dir/.polycalc_status"; echo "[$mol] $dir: concluída"

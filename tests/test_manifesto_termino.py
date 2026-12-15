@@ -30,6 +30,9 @@ ORCA_OUT = ("                                 * O   R   C   A *\n"
             "TOTAL RUN TIME: 0 days 0 hours 0 minutes 1 seconds 0 msec\n")
 
 
+XTB_END = "   * finished run on 2000/01/01 at 00:00:00.000"
+
+
 def _calc(root: Path, package: str, mol: str, stage_dir: str, files: dict[str, str | bytes],
           code: str | None = "0") -> Path:
     folder = root / package / mol / stage_dir
@@ -98,13 +101,12 @@ def test_nonzero_exit_code_is_failed_and_the_stderr_tail_is_kept(tmp_path):
     assert calc["stderr"][0]["tail"] == ["linha 5", "linha 6", "linha 7", "linha 8", "erro fictício"]
 
 
-def test_xtb_proof_from_stderr_and_unknown_end_line_programs_stay_unproved(tmp_path):
-    _calc(tmp_path, "pacA", "M_N1", "01_xtb", {"xtb.out": "saída\n", "xtb.err": "normal termination of xtb\n"})
+def test_xtb_proof_from_the_main_output_and_unknown_end_line_programs_stay_unproved(tmp_path):
+    _calc(tmp_path, "pacA", "M_N1", "01_xtb", {"xtb.out": f"saída\n{XTB_END}\n", "xtb.err": "normal termination of xtb\n"})
     _calc(tmp_path, "pacA", "M_N1", "03_dftb", {"detailed.out": "qualquer coisa\n"})
     manifest = TM.build([tmp_path / "pacA"])
     xtb = _one(manifest, "pacA/M_N1/01_xtb")
-    assert xtb["verdict"] == TM.PROVED and xtb["proof"] == {"file": "xtb.err", "line": 1,
-                                                             "text": "normal termination of xtb"}
+    assert xtb["verdict"] == TM.PROVED and xtb["proof"] == {"file": "xtb.out", "line": 2, "text": XTB_END.strip()}
     dftb = _one(manifest, "pacA/M_N1/03_dftb")
     assert dftb["verdict"] == TM.UNPROVED and "não conhece a linha de término normal do DFTB+" in dftb["reasons"][0]
     assert manifest["contagem"] == {"terminaram": 1, "total": 2, "sem_prova": 1, "falharam": 0}
@@ -175,7 +177,7 @@ def test_csv_with_an_empty_flag_fails_with_the_file_line(tmp_path):
     (lambda c: c.update(terminou=None), "vazia"),
     (lambda c: c.update(terminou=""), "vazia"),
     (lambda c: c.update(proof=None), "sem a linha de término"),
-    (lambda c: c.update(exit_code=False), "sem a linha de término"),
+    (lambda c: c.update(exit_code=False), "não é um número inteiro"),
     (lambda c: c.update(verdict=TM.UNPROVED), "não bate com o veredito"),
 ])
 def test_manifest_flag_must_be_filled_and_backed_by_proof(tmp_path, change, message):
@@ -231,7 +233,7 @@ def test_cli_manifest_recount_and_flags(tmp_path, capsys):
     assert json.loads(out.read_text())["schema"] == TM.SCHEMA
 
     _calc(tmp_path, "pacA", "M_N2", "04_dft", {"dft.out": "sem fim\n"})
-    assert cli_main(["recontar", str(tmp_path / "pacA"), "--antes", str(out)]) == 0
+    assert cli_main(["recontar", str(tmp_path / "pacA"), "--antes", str(out)]) == 1   # 1: nem todos com prova
     text = capsys.readouterr().out
     assert "Antes: 1 de 1 terminaram com prova" in text and "Depois: 1 de 2 terminaram com prova" in text
     assert "Entraram: pacA/M_N2/04_dft" in text
@@ -249,3 +251,184 @@ def test_cli_manifest_recount_and_flags(tmp_path, capsys):
     table.write_text("item,convergiu\na,sim\nb,não\n")
     assert cli_main(["validar-bandeiras", str(table), "--coluna", "convergiu"]) == 0
     assert cli_main(["validar-bandeiras", str(tmp_path / "nao_existe.csv"), "--coluna", "convergiu"]) == 2
+
+
+# --------------------------------------------------------------------------- rodada 2 da revisão
+
+def test_auxiliary_outputs_never_prove_the_stage(tmp_path):
+    # C1: o xtb roda outras vezes na mesma pasta; com o xtb.out cortado, props.out e quad.out completos não provam nada
+    end = f"{XTB_END}\n"
+    _calc(tmp_path, "pacA", "M_N1", "01_xtb", {"xtb.out": "otimização cortada no meio\n", "props.out": end,
+                                               "gxtb_final.out": end, "quad.out": end, "xtb.err": "normal termination of xtb\n"})
+    calc = _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/01_xtb")
+    assert calc["verdict"] == TM.UNPROVED and calc["proof"] is None
+    assert any(r.startswith("xtb.out não tem a linha de término normal") for r in calc["reasons"])
+
+
+@pytest.mark.parametrize("stage_dir, name", [("06_md", "md.out"), ("07_scan", "scan.out"), ("05_tddft", "tddft.out")])
+def test_each_stage_reads_only_its_own_main_output(tmp_path, stage_dir, name):
+    end = ORCA_OUT if name == "tddft.out" else f"{XTB_END}\n"
+    _calc(tmp_path, "pacA", "M_N1", stage_dir, {"outra.out": end})
+    calc = _one(TM.build([tmp_path / "pacA"]), f"pacA/M_N1/{stage_dir}")
+    assert calc["verdict"] == TM.UNPROVED and any(f"falta a saída principal {name}" in r for r in calc["reasons"])
+    _calc(tmp_path, "pacA", "M_N1", stage_dir, {name: end})
+    assert _one(TM.build([tmp_path / "pacA"]), f"pacA/M_N1/{stage_dir}")["proof"]["file"] == name
+
+
+def test_symlinked_main_output_is_not_proof(tmp_path):
+    outside = tmp_path / "fora.out"
+    outside.write_text(ORCA_OUT)
+    folder = _calc(tmp_path, "pacA", "M_N1", "04_dft", {})
+    (folder / "dft.out").symlink_to(outside)
+    calc = _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/04_dft")
+    assert calc["verdict"] == TM.UNPROVED and calc["proof"] is None
+
+
+def test_the_last_occurrence_of_the_end_line_is_cited(tmp_path):
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT + "segunda tarefa\n" + ORCA_OUT})
+    assert _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/04_dft")["proof"]["line"] == 12
+
+
+def test_stage_without_the_expected_result_is_never_proved(tmp_path):
+    # C2: pacote antigo (código 0 gravado antes da conferência) com o aviso do run.sh: nunca "provado"
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT, TM.NO_RESULT_LOG: "POLYCALC_NO_RESULT: ...\n"})
+    calc = _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/04_dft")
+    assert calc["verdict"] == TM.UNPROVED and calc["exit_code"] == 0
+    assert any(TM.NO_RESULT_LOG in r for r in calc["reasons"])
+    assert TM.NO_RESULT_LOG == inputs.NO_RESULT_LOG
+
+
+@requires_bash
+def test_run_sh_exit_code_follows_the_result_check_and_is_cleared_each_attempt(tmp_path):
+    header = inputs.RUN_HEADER.format(uid="PIPE-X", version="0", created="agora")
+    for mol in ("A_N1", "B_N1"):
+        (tmp_path / mol / "01_xtb").mkdir(parents=True)
+    (tmp_path / "B_N1/01_xtb" / TM.EXIT_CODE_FILE).write_text("0\n")    # da tentativa anterior
+    body = ("stage_sem_resultado() {\n  echo nada > xtb.out\n}\n"
+            # C5a: a etapa confere que o código da tentativa anterior já sumiu; se não sumiu, sai com 7
+            f"stage_confere() {{\n  [ ! -e {TM.EXIT_CODE_FILE} ] || exit 7\n  echo x > xtbopt.xyz\n}}\n"
+            f"result_xtb() {{ {inputs.STAGE_RESULT['xtb'][1]}; }}\n"
+            'run_stage A_N1 01_xtb "" stage_sem_resultado result_xtb xtbopt.xyz\n'
+            'run_stage B_N1 01_xtb "" stage_confere result_xtb xtbopt.xyz\n')
+    (tmp_path / "run.sh").write_text(header + body + inputs.RUN_FOOTER + "\n")
+    out = subprocess.run(["bash", str(tmp_path / "run.sh")], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert (tmp_path / "A_N1/01_xtb" / TM.EXIT_CODE_FILE).read_text().strip() == "1"
+    assert (tmp_path / "A_N1/01_xtb" / TM.NO_RESULT_LOG).exists()
+    assert (tmp_path / "B_N1/01_xtb" / TM.EXIT_CODE_FILE).read_text().strip() == "0"
+
+
+@pytest.mark.parametrize("sub", ["pacA/M_N1", "pacA/M_N1/04_dft", "."])
+def test_folder_without_calculations_is_an_error(tmp_path, sub, capsys):
+    # C3: pasta errada não entra calada como "0 de 0"
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    with pytest.raises(TM.ManifestError, match="nenhum cálculo"):
+        TM.build([tmp_path / sub])
+    assert cli_main(["manifesto-termino", str(tmp_path / sub)]) == 2
+    assert "nenhum cálculo" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", [
+    "[" * 100000 + "]" * 100000,                                                   # aninhamento sem fim
+    f'{{"schema": "{TM.SCHEMA}", "calculos": [], "x": {"9" * 5000}}}',             # número gigante
+    "\ud800",                                                                      # UTF-8 inválido (bytes abaixo)
+    None,                                                                          # files que não é lista
+])
+def test_malformed_previous_manifest_is_exit_code_2_not_a_traceback(tmp_path, capsys, content):
+    # C4
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    before = tmp_path / "antes.json"
+    if content is None:
+        manifest = TM.build([tmp_path / "pacA"])
+        manifest["calculos"][0]["files"] = 5
+        TM.write(manifest, before)
+    elif content == "\ud800":
+        before.write_bytes(b"\xff\xfe{")
+    else:
+        before.write_text(content)
+    assert cli_main(["recontar", str(tmp_path / "pacA"), "--antes", str(before)]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "antes.json" in err
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda c: c.update(verdict="talvez"), "desconhecido"),                         # C5c
+    (lambda c: c.update(verdict=TM.FAILED, terminou=False), "sem código de saída diferente de 0"),
+    (lambda c: c.update(verdict=TM.UNPROVED, terminou=False, exit_code=3), "não «sem prova»"),
+    (lambda c: c.update(exit_code="0"), "não é um número inteiro"),
+])
+def test_manifest_verdict_must_match_the_exit_code(tmp_path, change, message):
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    manifest = TM.build([tmp_path / "pacA"])
+    change(manifest["calculos"][0])
+    with pytest.raises(TM.ManifestError, match=message):
+        TM.load(TM.write(manifest, tmp_path / "m.json"))
+
+
+def test_exit_code_file_longer_than_the_run_sh_writes_is_unreadable(tmp_path):
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT}, code="0" + " " * 40)
+    calc = _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/04_dft")
+    assert calc["exit_code"] is None and calc["verdict"] == TM.UNPROVED
+
+
+def test_file_cap_stops_at_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(TM, "MAX_FILES", 3)
+    folder = _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT, "b.txt": "b"}, code="0")
+    calc = _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/04_dft")
+    assert len(calc["files"]) == 3 and calc["reasons"] == []             # exatamente no teto: lista completa
+    (folder / "c.txt").write_text("c")
+    calc = _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/04_dft")
+    assert len(calc["files"]) == 3 and any("mais de 3 arquivos" in r for r in calc["reasons"])
+
+
+def test_symlinked_molecule_folder_is_not_followed(tmp_path):
+    _calc(tmp_path, "fora", "M_X", "04_dft", {"dft.out": ORCA_OUT})
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    (tmp_path / "pacA/M_LINK").symlink_to(tmp_path / "fora/M_X")
+    assert [c["id"] for c in TM.build([tmp_path / "pacA"])["calculos"]] == ["pacA/M_N1/04_dft"]
+
+
+def test_manifest_size_cap(tmp_path, monkeypatch):
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    path = TM.write(TM.build([tmp_path / "pacA"]), tmp_path / "m.json")
+    monkeypatch.setattr(TM, "MAX_MANIFEST_BYTES", path.stat().st_size - 1)
+    with pytest.raises(TM.ManifestError, match="maior que"):
+        TM.load(path)
+
+
+@pytest.mark.parametrize("date", ["2000/01/01 \u009b31m", "2000/01/01 \u202eabc", "2000/01/01 \x85x"])
+def test_xtb_end_line_with_control_or_bidi_is_not_proof(tmp_path, date):
+    _calc(tmp_path, "pacA", "M_N1", "01_xtb", {"xtb.out": f"   * finished run on {date}\n"})
+    assert _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/01_xtb")["proof"] is None
+
+
+def test_cli_prints_folder_names_without_terminal_sequences(tmp_path, capsys):
+    _calc(tmp_path, "pacA", "M\x1b[31mN1", "04_dft", {"dft.out": ORCA_OUT})
+    assert cli_main(["manifesto-termino", str(tmp_path / "pacA")]) == 0
+    text = capsys.readouterr().out
+    assert "\x1b" not in text and "1 de 1 terminaram com prova" in text
+
+
+def test_cli_manifest_exit_code_is_1_when_not_everything_is_proved(tmp_path):
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    _calc(tmp_path, "pacA", "M_N2", "04_dft", {"dft.out": ORCA_OUT}, code="2")
+    assert cli_main(["manifesto-termino", str(tmp_path / "pacA")]) == 1
+
+
+def test_csv_with_a_repeated_flag_column_is_refused(tmp_path):
+    table = tmp_path / "t.csv"
+    table.write_text("id,convergiu,convergiu\na,,sim\n")
+    assert F.check_csv(table, ["convergiu"]) == ["t.csv: a coluna de bandeira 'convergiu' aparece mais de uma vez no "
+                                                 "cabeçalho."]
+
+
+def test_csv_with_a_huge_field_is_exit_code_2(tmp_path, capsys, monkeypatch):
+    table = tmp_path / "t.csv"
+    table.write_text("id,convergiu\na," + "x" * 200_000 + "\n")
+    with pytest.raises(F.FlagError, match="não é um CSV legível"):
+        F.check_csv(table, ["convergiu"])
+    assert cli_main(["validar-bandeiras", str(table), "--coluna", "convergiu"]) == 2
+    assert "Traceback" not in capsys.readouterr().err
+    monkeypatch.setattr(F, "MAX_FILE_BYTES", 10)
+    with pytest.raises(F.FlagError, match="maior que"):
+        F.check_csv(table, ["convergiu"])

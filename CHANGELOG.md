@@ -8,9 +8,11 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ### Adicionado
 - **Prova de término por cálculo e recontagem** (pedido 2026-12-13_1905): `polycalc manifesto-termino PASTA...
   [--saida M.json]` guarda, para cada cálculo (`<molécula>/<etapa>`) de um conjunto de pacotes, a linha literal da
-  saída que prova o término normal com `arquivo:linha` (ORCA e xtb; DFTB+ e sTDA ficam "sem prova", com o motivo), os
+  saída principal da etapa que prova o término normal com `arquivo:linha` (ORCA e xtb; saída auxiliar não vale; DFTB+
+  e sTDA ficam "sem prova", com o motivo), os
   `.err` (tamanho, SHA-256 e últimas linhas), o código de saída e o SHA-256 de cada arquivo. "N de M terminaram" sai
-  só do manifesto: conta quem tem a linha **e** código 0. `polycalc recontar PASTA... --antes M.json` refaz o
+  só do manifesto: conta quem tem a linha **e** código 0 (etapa sem o resultado esperado nunca conta; pasta sem
+  cálculo é erro; código 1 quando nem tudo foi provado). `polycalc recontar PASTA... --antes M.json` refaz o
   manifesto com as mesmas funções e mostra o antes e o depois (entraram, saíram, mudaram de veredito ou de arquivos).
   O run.sh passa a gravar `.polycalc_exit_code` em cada etapa. Só lê as pastas; não segue links.
 - **Bandeira vazia é erro**: `polycalc validar-bandeiras ARQ.csv --coluna C` falha (código 1) com `arquivo:linha`

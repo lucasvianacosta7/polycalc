@@ -4,13 +4,15 @@ Uma série pode juntar cálculos feitos em máquinas diferentes. Para cada cálc
 de um pacote do PolyCalc) o manifesto guarda a prova de que ele terminou:
 
 - a linha literal da saída que prova o término normal, com ``arquivo:linha`` (linha como o editor conta: só ``\\n``
-  quebra linha);
+  quebra linha), lida só da saída principal da etapa (``PROOF_FILES``): uma saída auxiliar completa na mesma pasta
+  (``props.out``, ``quad.out``...) nunca prova o cálculo;
 - os arquivos de erro padrão (``.err``): tamanho, SHA-256 e as últimas linhas;
 - o código de saída que o run.sh gravou em ``.polycalc_exit_code``;
 - o SHA-256 de cada arquivo da pasta.
 
 Um cálculo só conta como terminado com as duas provas: a linha de término normal **e** código de saída 0. Faltou uma,
-ele fica "sem prova", com o motivo; código diferente de 0 é "falhou". "N de M terminaram" sai só daqui (``count``),
+ele fica "sem prova", com o motivo; código diferente de 0 é "falhou". Etapa que o run.sh marcou sem o resultado
+esperado (``polycalc_no_result.log``) nunca é "provada". "N de M terminaram" sai só daqui (``count``),
 nunca do ``.polycalc_status`` nem de outra bandeira solta. Programa sem linha de término conhecida (DFTB+, sTDA) fica
 "sem prova": nada é inventado.
 
@@ -39,12 +41,17 @@ VERDICTS = (PROVED, UNPROVED, FAILED)
 FLAG = "terminou"
 
 # Linha inteira (sem os espaços das pontas) que o programa só imprime ao terminar normalmente. O eco da entrada do ORCA
-# ("|  2> ...") nunca casa com a linha inteira.
+# ("|  2> ...") nunca casa com a linha inteira. Na data do xtb não entra controle (C0, C1) nem marca de direção.
 PROOF_LINES: dict[str, re.Pattern[str]] = {
     "ORCA": re.compile(r"\*{4}ORCA TERMINATED NORMALLY\*{4}"),
-    "xtb": re.compile(r"(?:\* )?finished run on [^\x00-\x1f\x7f]{1,80}|normal termination of xtb"),
+    "xtb": re.compile(r"(?:\* )?finished run on [^\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]{1,80}"
+                      r"|normal termination of xtb"),
 }
-PROOF_SUFFIXES = (".out", ".err", ".log")
+# Saída principal de cada etapa, a única que vale como prova (o run.sh a grava com "> arquivo"). A etapa do xtb roda o
+# programa outras vezes na mesma pasta (props.out, quad.out, gxtb_final.out) e junta o stderr de todas no xtb.err:
+# nenhum desses prova a otimização.
+PROOF_FILES = {"xtb": "xtb.out", "md": "md.out", "scan": "scan.out", "dft": "dft.out", "tddft": "tddft.out"}
+NO_RESULT_LOG = "polycalc_no_result.log"
 STDERR_SUFFIX = ".err"
 STDERR_TAIL_LINES = 5
 STDERR_TAIL_BYTES = 4096
@@ -80,25 +87,25 @@ def _lines(path: Path):
             yield number, chunk
 
 
-def _proof(folder: Path, program: str | None) -> tuple[dict | None, str | None]:
-    """Linha de término normal (a última do primeiro arquivo, em ordem de nome, que a tem) ou o motivo de não ter."""
+def _proof(folder: Path, stage: str, program: str | None) -> tuple[dict | None, str | None]:
+    """Linha de término normal (a última ocorrência) na saída principal da etapa, ou o motivo de não ter."""
 
     pattern = PROOF_LINES.get(program or "")
-    if pattern is None:
+    name = PROOF_FILES.get(stage)
+    if pattern is None or name is None:
         return None, (f"o PolyCalc não conhece a linha de término normal do {program}; confira a saída à mão"
                       if program else "etapa sem programa conhecido")
-    candidates = sorted(p for p in folder.iterdir()
-                        if p.suffix in PROOF_SUFFIXES and p.is_file() and not p.is_symlink()
-                        and not p.name.startswith("polycalc_"))
-    for path in candidates:
-        found: tuple[int, str] | None = None
-        for number, raw in _lines(path):
-            text = raw.decode("utf-8", errors="replace").strip()
-            if pattern.fullmatch(text):
-                found = (number, text)
-        if found:
-            return {"file": _rel(path, folder), "line": found[0], "text": found[1]}, None
-    return None, f"nenhuma saída tem a linha de término normal do {program}"
+    path = folder / name
+    if path.is_symlink() or not path.is_file():
+        return None, f"falta a saída principal {name} (ou não é um arquivo comum)"
+    found: tuple[int, str] | None = None
+    for number, raw in _lines(path):
+        text = raw.decode("utf-8", errors="replace").strip()
+        if pattern.fullmatch(text):
+            found = (number, text)
+    if found is None:
+        return None, f"{name} não tem a linha de término normal do {program}"
+    return {"file": name, "line": found[0], "text": found[1]}, None
 
 
 def _tail(path: Path) -> list[str]:
@@ -117,8 +124,9 @@ def _exit_code(folder: Path) -> tuple[int | None, str | None]:
     if path.is_symlink() or not path.is_file():
         return None, f"{EXIT_CODE_FILE} não é um arquivo comum"
     with open(path, "rb") as fh:
-        text = fh.read(32).decode("ascii", errors="replace").strip()
-    if not _EXIT_CODE.fullmatch(text):
+        data = fh.read(33)
+    text = data.decode("ascii", errors="replace").strip()
+    if len(data) > 32 or not _EXIT_CODE.fullmatch(text):   # o run.sh grava só o número: mais que 32 B não é dele
         return None, f"{EXIT_CODE_FILE} ilegível"
     return int(text), None
 
@@ -148,14 +156,16 @@ def prove(folder: str | Path, calc_id: str, stage: str) -> dict:
 
     folder = Path(folder)
     program = STAGE_PROGRAM.get(stage)
-    proof, proof_reason = _proof(folder, program)
+    proof, proof_reason = _proof(folder, stage, program)
     code, code_reason = _exit_code(folder)
     files, stderr, files_reason = _files(folder)
-    reasons = [r for r in (proof_reason, code_reason, files_reason) if r]
+    no_result = (f"o run.sh não achou o resultado esperado ({NO_RESULT_LOG})"
+                 if os.path.lexists(folder / NO_RESULT_LOG) else None)
+    reasons = [r for r in (proof_reason, code_reason, no_result, files_reason) if r]
     if code is not None and code != 0:
         verdict = FAILED
         reasons.insert(0, f"código de saída {code}")
-    elif proof is not None and code == 0:
+    elif proof is not None and code == 0 and no_result is None:
         verdict = PROVED
     else:
         verdict = UNPROVED
@@ -181,7 +191,10 @@ def build(packages: list[str | Path]) -> dict:
         if not package.is_dir():
             raise ManifestError(f"{package}: não é uma pasta de pacote.")
         names.append(package.name)
-        calcs.extend(prove(folder, calc_id, stage) for calc_id, stage, folder in _calc_folders(package))
+        found = [prove(folder, calc_id, stage) for calc_id, stage, folder in _calc_folders(package)]
+        if not found:
+            raise ManifestError(f"{package}: nenhum cálculo (<molécula>/<etapa>) nesta pasta; é a pasta de um pacote?")
+        calcs.extend(found)
     ids = [c["id"] for c in calcs]
     if len(set(ids)) != len(ids):
         raise ManifestError("Dois pacotes do conjunto têm o mesmo nome de pasta; renomeie um deles antes de contar.")
@@ -209,8 +222,14 @@ def count(manifest: dict) -> dict:
         if done != (verdict == PROVED):
             raise ManifestError(f"{where}: a bandeira '{FLAG}' não bate com o veredito «{verdict}».")
         code = calc.get("exit_code")
-        if done and (not isinstance(calc.get("proof"), dict) or type(code) is not int or code != 0):
+        if code is not None and type(code) is not int:
+            raise ManifestError(f"{where}: código de saída que não é um número inteiro.")
+        if done and (not isinstance(calc.get("proof"), dict) or code != 0):
             raise ManifestError(f"{where}: marcado como terminado sem a linha de término ou sem código de saída 0.")
+        if verdict == FAILED and (code is None or code == 0):
+            raise ManifestError(f"{where}: «{FAILED}» sem código de saída diferente de 0.")
+        if verdict == UNPROVED and code not in (None, 0):
+            raise ManifestError(f"{where}: código de saída {code} é «{FAILED}», não «{UNPROVED}».")
         totals[verdict] += 1
     return {"terminaram": totals[PROVED], "total": sum(totals.values()), "sem_prova": totals[UNPROVED],
             "falharam": totals[FAILED]}
@@ -224,12 +243,14 @@ def load(path: str | Path) -> dict:
         raise ManifestError(f"{path.name}: maior que {MAX_MANIFEST_BYTES // (1024 * 1024)} MB; não é um manifesto.")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:   # JSON e UTF-8 inválidos, número gigante, aninhamento sem fim
         raise ManifestError(f"{path.name}: não é um JSON legível ({exc.__class__.__name__}).") from exc
     if not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("calculos"), list):
         raise ManifestError(f"{path.name}: não é um manifesto de término do PolyCalc ({SCHEMA}).")
-    if not all(isinstance(c, dict) and isinstance(c.get("id"), str) for c in data["calculos"]):
-        raise ManifestError(f"{path.name}: cada cálculo do manifesto tem de ser um objeto com id em texto.")
+    if not all(isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("files"), list)
+               for c in data["calculos"]):
+        raise ManifestError(f"{path.name}: cada cálculo do manifesto tem de ser um objeto com id em texto e a lista "
+                            "de arquivos.")
     data["contagem"] = count(data)
     return data
 
@@ -241,7 +262,7 @@ def write(manifest: dict, out: str | Path) -> Path:
 
 
 def _digest(calc: dict) -> list[tuple[Any, Any]]:
-    return sorted((f.get("file"), f.get("sha256")) for f in calc.get("files") or [] if isinstance(f, dict))
+    return sorted((str(f.get("file")), str(f.get("sha256"))) for f in calc["files"] if isinstance(f, dict))
 
 
 def recount(packages: list[str | Path], before: str | Path) -> dict:

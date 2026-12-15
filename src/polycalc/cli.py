@@ -424,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["ligado"] else 1 if result["nao_bate"] else 2
 
     if args.command in ("manifesto-termino", "recontar"):
+        from .parsers.execution import clean_text
         from .pipeline import termination_manifest as TM
 
         try:
@@ -435,12 +436,13 @@ def main(argv: list[str] | None = None) -> int:
         except (TM.ManifestError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        for calc in manifest["calculos"]:
+        for calc in manifest["calculos"]:   # nomes de pasta e texto das saídas: sem sequência de controle na tela
             proof = calc["proof"]
-            where = f"{proof['file']}:{proof['line']} «{proof['text']}»" if proof else "sem linha de término"
+            where = (f"{clean_text(proof['file'])}:{proof['line']} «{clean_text(proof['text'])}»" if proof
+                     else "sem linha de término")
             code = "—" if calc["exit_code"] is None else calc["exit_code"]
-            why = f" — {'; '.join(calc['reasons'])}" if calc["reasons"] else ""
-            print(f"  {calc['verdict'].upper():<10} {calc['id']}: {where}; código {code}; "
+            why = f" — {'; '.join(clean_text(r) or '' for r in calc['reasons'])}" if calc["reasons"] else ""
+            print(f"  {calc['verdict'].upper():<10} {clean_text(calc['id'])}: {where}; código {code}; "
                   f"{len(calc['files'])} arquivo(s), {len(calc['stderr'])} .err{why}")
         if report is None:
             print(f"Contagem: {TM.summary(manifest['contagem'])}.")
@@ -449,9 +451,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Depois: {TM.summary(report['depois'])}.")
             for label, key in (("Entraram", "entraram"), ("Saíram", "sairam"), ("Arquivos mudaram", "arquivos_mudaram")):
                 if report[key]:
-                    print(f"{label}: {', '.join(report[key])}")
+                    print(f"{label}: {', '.join(clean_text(i) or '' for i in report[key])}")
             for item in report["mudaram"]:
-                print(f"Mudou: {item['id']}: {item['antes']} → {item['depois']}")
+                print(f"Mudou: {clean_text(item['id'])}: {item['antes']} → {item['depois']}")
         print("Nada foi alterado nas pastas.")
         if args.saida:
             try:
@@ -459,7 +461,8 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 print(f"Não consegui gravar o manifesto em {args.saida}.", file=sys.stderr)
                 return 2
-        return 0
+        totals = manifest["contagem"]
+        return 0 if totals["terminaram"] == totals["total"] else 1   # 1: algum cálculo sem prova ou que falhou
 
     if args.command == "validar-bandeiras":
         from .services import flags as F
