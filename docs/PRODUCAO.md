@@ -578,6 +578,49 @@ verdadeira sem a linha e o código 0, recusa a recontagem (código 2).
 convergiu --coluna marcado` aceita só sim/não (também true/false, 1/0); célula vazia ou outro valor sai com
 `arquivo:linha` e código 1, em vez de virar "sem bandeira". Coluna de bandeira repetida no cabeçalho também é erro.
 
+## Manuscrito: lista da SI e marcadores vencidos (`polycalc lista-si`, `polycalc marcadores`)
+
+Duas checagens de texto, só de leitura, para Markdown (`.md`), LaTeX (`.tex`) e Word (`.docx`). Nada no documento é
+alterado; a lista sai em Markdown ou LaTeX, nunca em `.docx`.
+
+```bash
+polycalc lista-si si.docx --principal artigo.docx --saida lista_si.md
+polycalc lista-si si.tex --principal artigo.tex --formato tex --saida lista_si.tex
+polycalc marcadores artigo.md si.md --raiz projeto/
+```
+
+**`lista-si`** monta a lista de conteúdo do material suplementar com os títulos de seção (estilos Título/Heading do
+Word, `#` do Markdown, `\section` do LaTeX) e, debaixo de cada um, as legendas de tabela e figura ("Table S1. …",
+"Figura S2: …"; no LaTeX, cada `\caption` ganha o número S pela ordem, por tipo). Problemas, com o lugar
+(`linha N` ou `parágrafo N`):
+
+- numeração das legendas S repetida, fora de ordem ou com buraco;
+- referência sem alvo: "Table S9" sem legenda S9, ou `\ref{rótulo}` sem `\label` em nenhum dos arquivos;
+- com `--principal`: legenda da SI que o texto principal nunca cita, e **a última tabela (e figura) citada no texto
+  principal tem de ser a última legenda da SI**.
+
+Conta como citação "Table S3", "Tables S2 and S5", "Tabelas S2–S4", "Fig. S1", "Figuras S1, S2 e S3" e, no LaTeX,
+`\ref`/`\cref`/`\autoref` com o `\label` da legenda. Cada número da lista precisa do seu S. Comentários do Word e
+do LaTeX não contam. Código 0 sem problema, 1 com problema, 2 se um arquivo não pôde ser lido.
+
+**`marcadores`** acha `[vira X quando <condição>]` cuja condição já vale (o trecho devia ter virado X). A condição é
+de uma lista fechada, sem expressão livre:
+
+| Condição | Vale quando |
+|---|---|
+| `contagem("saidas/*.out") != 12` | o número de arquivos que casam com o padrão (`==`, `!=`, `>=`, `<=`, `>`, `<`) |
+| `existe("tabelas/final.csv")` | o arquivo ou a pasta existe |
+| `data >= 2027-03-01` | a data de hoje (ou `--hoje`) passa a data dada (`==`, `>=`, `<=`, `>`, `<`) |
+
+Caminhos e padrões são relativos a `--raiz` (padrão: a pasta do documento): absoluto, `~`, `..` e barra invertida são
+recusados, e link que aponta para fora da raiz não conta. Aspas curvas e ≥ ≤ ≠ do Word valem. Cada marcador sai como
+vencido, pendente ou ilegível (fora da sintaxe); código 1 com algum vencido ou ilegível. No Word, os marcadores podem
+estar no texto ou nos comentários; no LaTeX, também em comentários `%`.
+
+O `.docx` é lido da memória (`zipfile` + `xml.etree`), só `word/document.xml`, `word/styles.xml` e
+`word/comments.xml`. É recusado o arquivo com caminho estranho dentro do zip, parte repetida ou cifrada, parte grande
+demais ou com razão de compressão de bomba, e XML com `DOCTYPE`/`ENTITY` ou fora de UTF-8.
+
 ## Estágio 7: `polycalc estagio7`
 
 ```bash

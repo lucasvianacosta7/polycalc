@@ -14,6 +14,8 @@
     polycalc manifesto-termino PASTA... [--saida M.json]   # prova de término por cálculo (linha, stderr, código, SHA-256)
     polycalc recontar PASTA... --antes M.json [--saida novo.json]   # recontagem do conjunto: antes × depois
     polycalc validar-bandeiras ARQ.csv --coluna C [--coluna D]   # bandeira vazia é erro
+    polycalc lista-si SI.md|.tex|.docx [--principal TEXTO ...] [--formato md|tex] [--saida LISTA]   # conteúdo da SI + refs
+    polycalc marcadores ARQ... [--raiz PASTA] [--hoje AAAA-MM-DD]   # [vira X quando <condição>] já vencidos
     polycalc portao status|referencia|esquecer   # portão de reprodutibilidade (job 0 antes do 1º lote num perfil)
     polycalc estudo …         # fluxo de um estudo sem a interface (criar, importar, pacote, saídas, exportar)
 """
@@ -176,6 +178,23 @@ def main(argv: list[str] | None = None) -> int:
     vb.add_argument("arquivo", help="tabela CSV")
     vb.add_argument("--coluna", action="append", required=True, metavar="NOME",
                     help="coluna de bandeira (convergiu, ajustavel, marcado...); repita para várias")
+
+    lsi = sub.add_parser("lista-si",
+                         help="lista de conteúdo do material suplementar (títulos de seção, legendas de tabela e figura) "
+                              "e checagem das referências cruzadas; lê Markdown, LaTeX ou .docx, só lê")
+    lsi.add_argument("si", help="material suplementar (.md, .tex ou .docx)")
+    lsi.add_argument("--principal", action="append", default=[], metavar="TEXTO",
+                     help="texto principal (.md, .tex ou .docx); repita se for mais de um arquivo. Com ele, também "
+                          "confere legendas nunca citadas e se a última tabela/figura citada é a última legenda")
+    lsi.add_argument("--formato", choices=("md", "tex"), default="md", help="formato da lista (padrão md)")
+    lsi.add_argument("--saida", default=None, help="grava a lista neste arquivo (padrão: só na tela); nunca .docx")
+    mk = sub.add_parser("marcadores",
+                        help="acha marcadores [vira X quando <condição>] cuja condição já vale (vencidos); só lê")
+    mk.add_argument("arquivos", nargs="+", metavar="ARQ", help="manuscrito (.md, .tex ou .docx)")
+    mk.add_argument("--raiz", default=None,
+                    help="pasta de onde partem os caminhos de contagem(...) e existe(...) (padrão: a pasta de cada "
+                         "arquivo); nada fora dela conta")
+    mk.add_argument("--hoje", default=None, metavar="AAAA-MM-DD", help="data usada em data <op> ... (padrão: hoje)")
 
     e7 = sub.add_parser("estagio7", help="estágio 7: espectro alargado, descritores, J do LED, extrapolação e calibração")
     e7.add_argument("projeto", help="código PRJ-… do projeto")
@@ -497,6 +516,75 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ERRO  {error}")
         print(f"{len(errors)} bandeira(s) com erro." if errors else "Todas as bandeiras preenchidas com sim ou não.")
         return 1 if errors else 0
+
+    if args.command == "lista-si":
+        from pathlib import Path
+
+        from .parsers.execution import clean_text
+        from .services import documento as D
+        from .services import lista_si as L
+
+        try:
+            si_doc = D.read(args.si)
+            main_docs = [D.read(m) for m in args.principal]
+        except (D.DocumentError, OSError) as exc:
+            print(clean_text(str(exc)) if isinstance(exc, D.DocumentError) else "Não consegui ler um dos arquivos.",
+                  file=sys.stderr)
+            return 2
+        si_res = L.build(si_doc, main_docs)
+        lsi_text = (L.render_latex if args.formato == "tex" else L.render_markdown)(si_res["toc"])
+        if args.saida:
+            lsi_out = Path(args.saida)
+            lsi_why = L.output_path_ok(lsi_out, [Path(args.si), *(Path(m) for m in args.principal)])
+            if lsi_why:
+                print(f"Saída recusada: {lsi_why}", file=sys.stderr)
+                return 2
+            try:
+                lsi_out.write_text(lsi_text, encoding="utf-8")
+            except OSError:
+                print("Não consegui gravar a lista.", file=sys.stderr)
+                return 2
+            print(f"Lista gravada ({len(si_res['toc'])} entrada(s)).")
+        else:
+            print(lsi_text, end="")
+        for problem in si_res["problems"]:
+            print(f"  PROBLEMA  {L.printable(problem)}")
+        if not si_res["checked_main"]:
+            print("  Sem --principal: legendas nunca citadas e a última tabela/figura citada não foram conferidas.")
+        n = len(si_res["problems"])
+        print(f"{n} problema(s) nas referências da SI." if n else "Referências da SI sem problemas.")
+        return 1 if n else 0
+
+    if args.command == "marcadores":
+        import datetime as dt
+        from pathlib import Path
+
+        from .parsers.execution import clean_text
+        from .services import documento as D
+        from .services import marcadores as MK
+
+        try:
+            mk_today = dt.date.fromisoformat(args.hoje) if args.hoje else dt.date.today()
+        except ValueError:
+            print("--hoje precisa ser uma data AAAA-MM-DD.", file=sys.stderr)
+            return 2
+        mk_found: list[MK.Marker] = []
+        for arq in args.arquivos:
+            try:
+                mk_doc = D.read(arq)
+                mk_root = MK.check_root(Path(args.raiz) if args.raiz else Path(arq).resolve().parent)
+            except (D.DocumentError, MK.MarkerError, OSError) as exc:
+                print(clean_text(str(exc)) if isinstance(exc, ValueError) else f"Não consegui ler {Path(arq).name}.",
+                      file=sys.stderr)
+                return 2
+            mk_found += MK.check(mk_doc, mk_root, mk_today)
+        mk_label = {"vencido": "VENCIDO ", "pendente": "pendente", "ilegivel": "ILEGÍVEL"}
+        for marker in mk_found:
+            print(f"  {mk_label[marker.status]}  {clean_text(marker.source)} {marker.where}: {clean_text(marker.text)} ({clean_text(marker.detail)})")
+        mk_bad = [marker for marker in mk_found if marker.status != "pendente"]
+        print(f"{len(mk_found)} marcador(es): {sum(marker.status == 'vencido' for marker in mk_found)} vencido(s), "
+              f"{sum(marker.status == 'ilegivel' for marker in mk_found)} ilegível(is).")
+        return 1 if mk_bad else 0
 
     if args.command == "conferir-celulas":
         from .pipeline import cell_reference as CR
