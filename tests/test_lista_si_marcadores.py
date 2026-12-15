@@ -53,9 +53,10 @@ def _comments(*texts: str) -> str:
 
 
 def make_docx(path: Path, body: str | None = None, *, comments: str | None = None, styles: str | None = STYLES,
-              extra: dict[str, bytes | str] | None = None, document: bytes | str | None = None) -> Path:
+              extra: dict[str, bytes | str] | None = None, document: bytes | str | None = None,
+              compression: int = zipfile.ZIP_DEFLATED) -> Path:
     """Um .docx mínimo (o Word abriria com [Content_Types].xml; o leitor não precisa dele)."""
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(path, "w", compression) as zf:
         zf.writestr("[Content_Types].xml", DECL + "<Types/>")
         if document is not None or body is not None:
             zf.writestr("word/document.xml", document if document is not None else _document(body or ""))
@@ -631,12 +632,14 @@ def test_docx_estragado_vira_erro_de_documento(tmp_path, damage, match):
         D.read(damage(tmp_path))
 
 
-def test_docx_fuzz_de_bytes_trocados_so_da_erro_de_documento(tmp_path):
+@pytest.mark.parametrize("compression", [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA,
+                                         zipfile.ZIP_STORED])
+def test_docx_fuzz_de_bytes_trocados_so_da_erro_de_documento(tmp_path, compression):
     import random
 
     rng = random.Random(1621)
     base = make_docx(tmp_path / "base.docx", _p("Seção", "Heading1") + _p("Table S1. Alfa") + _p("Ver Table S1."),
-                     comments=_comments("[vira X quando data >= 2030-01-01]")).read_bytes()
+                     comments=_comments("[vira X quando data >= 2030-01-01]"), compression=compression).read_bytes()
     target = tmp_path / "f.docx"
     for _ in range(200):
         data = bytearray(base)
@@ -692,3 +695,46 @@ def test_cli_lista_si_ref_com_sequencia_de_controle_limpa_na_tela(tmp_path, caps
     assert cli_main(["lista-si", str(si)]) == 1
     out = capsys.readouterr().out
     assert "PROBLEMA  Sem alvo" in out and "\\ref{tab:" in out and "\x1b" not in out
+
+
+# --------------------------------------------------------------------------- #
+# rodada 3: argumento opcional em duas linhas, espaços sem "{", razão só acima de 1 MB
+# --------------------------------------------------------------------------- #
+
+def test_latex_argumento_opcional_em_duas_linhas_e_com_espacos(tmp_path):
+    doc = D.read(write(tmp_path / "a.tex", "\\section[curto\nem duas]{Longo}\n\\section [x] {T}\n\\begin{table}\n"
+                                           "\\caption[resumo\nda tabela]{Legenda}\\label{tab:a}\n\\end{table}\n"))
+    assert [(b.kind, b.text) for b in doc.blocks if b.kind != "texto"] == [("titulo", "Longo"), ("titulo", "T"),
+                                                                           ("legenda", "Legenda")]
+
+
+@pytest.mark.parametrize("opener", ["\\section", "\\caption", "\\captionof{table}"])
+def test_latex_espacos_sem_chave_nao_travam(tmp_path, opener):
+    text = opener + " " * 1_000_000 + "x\n\\section{Fim}\n"
+    t0 = time.perf_counter()
+    doc = D.read(write(tmp_path / "espacos.tex", text))
+    assert time.perf_counter() - t0 < 2.0
+    assert [b.text for b in doc.blocks if b.kind == "titulo"] == ["Fim"]
+
+
+def test_docx_razao_alta_abaixo_de_1_mb_e_aceita(tmp_path):
+    body = _p("Table S1. Alfa") + "<!-- " + " " * 500_000 + " -->"       # ~500 KB que comprime > 100×
+    path = make_docx(tmp_path / "a.docx", body)
+    with zipfile.ZipFile(path) as zf:
+        info = zf.getinfo("word/document.xml")
+    assert info.file_size / info.compress_size > D.MAX_RATIO
+    assert [b.text for b in D.read(path).blocks] == ["Table S1. Alfa"]
+
+
+def test_docx_nome_invalido_so_no_cabecalho_local_vira_ilegivel(tmp_path):
+    """Diretório central íntegro; o cabeçalho local da parte diz UTF-8 e traz byte inválido (UnicodeDecodeError)."""
+    path = _plain_docx(tmp_path)
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(path) as zf:
+        off = zf.getinfo("word/document.xml").header_offset
+    assert data[off:off + 4] == b"PK\x03\x04"
+    data[off + 6:off + 8] = (int.from_bytes(data[off + 6:off + 8], "little") | 0x800).to_bytes(2, "little")
+    data[off + 30 + len("word/")] = 0xFF                      # "word/document.xml" → "word/\xffocument.xml"
+    path.write_bytes(bytes(data))
+    with pytest.raises(D.DocumentError, match="ilegível"):
+        D.read(path)

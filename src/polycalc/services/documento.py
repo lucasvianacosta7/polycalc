@@ -28,7 +28,8 @@ from xml.etree import ElementTree as ET
 MAX_TEXT_BYTES = 20 * 1024 * 1024        # .md/.tex: um manuscrito não chega perto disto
 MAX_DOCX_BYTES = 200 * 1024 * 1024       # o arquivo .docx inteiro
 MAX_PART_BYTES = 32 * 1024 * 1024        # cada parte XML lida, já descomprimida
-MAX_RATIO = 100                          # descomprimido ÷ comprimido de uma parte; acima disso é bomba
+MAX_RATIO = 100                          # descomprimido ÷ comprimido de uma parte; acima disso é bomba…
+RATIO_FLOOR_BYTES = 1024 * 1024          # …só a partir deste tamanho descomprimido (tabela vazia comprime muito)
 MAX_MEMBERS = 5000                       # entradas no zip
 MAX_BLOCKS = 200_000                     # parágrafos/linhas de um documento
 DOCX_PARTS = ("word/document.xml", "word/styles.xml", "word/comments.xml")
@@ -169,9 +170,10 @@ def _read_markdown(text: str) -> list[Block]:
 
 
 _TEX_COMMENT = re.compile(r"(?<!\\)%.*$")
-# Argumento opcional curto e numa linha só: sem o teto, muitos "\section[" sem "]" deixam a busca quadrática.
-_TEX_SECTION = re.compile(r"\\(section|subsection|subsubsection)\*?\s*(?:\[[^\]\n]{0,300}\])?\s*\{")
-_TEX_CAPTION = re.compile(r"\\caption(?:of\s*\{\s*(table|figure)\s*\})?\s*(?:\[[^\]\n]{0,300}\])?\s*\{")
+# Argumento opcional com teto (pode quebrar linha) e um só "\s*" solto antes dele: sem o teto, muitos "\section["
+# sem "]" deixam a busca quadrática; com dois "\s*" seguidos, também uma sequência longa de espaços sem "{".
+_TEX_SECTION = re.compile(r"\\(section|subsection|subsubsection)\*?\s*(?:\[[^\]]{0,300}\]\s*)?\{")
+_TEX_CAPTION = re.compile(r"\\caption(?:of\s*\{\s*(table|figure)\s*\})?\s*(?:\[[^\]]{0,300}\]\s*)?\{")
 _TEX_BEGIN = re.compile(r"\\(begin|end)\s*\{\s*(table|figure|longtable)\*?\s*\}")
 _TEX_LABEL = re.compile(r"\\label\s*\{([^{}]{1,200})\}")
 _TEX_LEVEL = {"section": 1, "subsection": 2, "subsubsection": 3}
@@ -288,7 +290,8 @@ def _part(zf: zipfile.ZipFile, name: str, docx: str) -> bytes | None:
         raise DocumentError(f"{docx}: a parte {name} está cifrada.")
     if info.file_size > MAX_PART_BYTES:
         raise DocumentError(f"{docx}: a parte {name} é grande demais ({info.file_size} bytes descomprimidos).")
-    if info.file_size and (info.compress_size == 0 or info.file_size / info.compress_size > MAX_RATIO):
+    if info.file_size > RATIO_FLOOR_BYTES and (info.compress_size == 0
+                                              or info.file_size / info.compress_size > MAX_RATIO):
         raise DocumentError(f"{docx}: a parte {name} tem razão de compressão de bomba (acima de {MAX_RATIO}×).")
     # O zipfile para no tamanho declarado e confere o CRC: parte que descomprime além dele dá BadZipFile (vira
     # "ilegível" em _read_docx); o teto no read é só mais uma trava.
