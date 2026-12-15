@@ -6,6 +6,12 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Distância ao S₁ em todo máximo do espectro alargado** (pedido 2026-12-14_1621, item 1): a tabela de espectros do
+  `polycalc estagio7` traz, em toda linha de toda série, `band_max_minus_s1_eV` e `global_max_minus_s1_eV` e as
+  bandeiras `band_max_far_from_s1` e `global_max_far_from_s1` (|máximo − S₁| > limite), com o limite usado em
+  `s1_limit_eV`. O limite vem de `--limite-s1-eV` (agora também sem `--janela-eV`) ou do pacote de padrões local
+  (`spectral_flags.s1_distance_limit_eV`); sem nenhum, a distância sai e as bandeiras ficam vazias. O mesmo limite
+  marca `far_from_s1` da janela.
 - **Prova de término por cálculo e recontagem** (pedido 2026-12-13_1905): `polycalc manifesto-termino PASTA...
   [--saida M.json]` guarda, para cada cálculo (`<molécula>/<etapa>`) de um conjunto de pacotes, a linha literal da
   saída principal da etapa que prova o término normal com `arquivo:linha` (ORCA e xtb; saída auxiliar não vale; DFTB+

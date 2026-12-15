@@ -9,9 +9,13 @@ e calibração contra o UV-vis (diretrizes de 30/11/2026).
   quando o máximo global pode trocar de banda entre tamanhos (o máximo da banda de menor energia segue a regra dos 10%).
   Uma subida que só termina na borda da grade (estado acima de 7 eV) não é máximo: as alturas são relativas ao maior
   máximo local interno.
+- Distância ao S₁ (pedido 1621): todo máximo da curva alargada (o da banda de menor energia, o global e, com janela, o
+  da janela), em toda linha de toda série (polímero, variante, protocolo/geometria, tamanho), sai com (máximo − S₁) e
+  uma bandeira |máximo − S₁| > limite. O limite não tem padrão: vem da opção ou do pacote de padrões local
+  (``spectral_flags.s1_distance_limit_eV``); sem ele, a distância sai e a bandeira fica vazia.
 - Janela (opcional, sem padrão): o máximo do espectro alargado dentro de uma faixa de energia escolhida por quem usa,
   a transição dominante na mesma faixa (maior força do oscilador ali, não entre todas as raízes), a diferença entre o
-  máximo e o S₁ e, se for dado um limite, a bandeira de máximo longe do S₁. A janela é uma só para o espectro e para os
+  máximo e o S₁ e, se houver limite, a bandeira de máximo longe do S₁ (``far_from_s1``). A janela é uma só para o espectro e para os
   estados (``in_window``). Também a razão entre o 2º e o 1º máximo local dentro da janela (quase empate) e, entre
   tamanhos vizinhos da mesma série, a variação de (máximo da janela − S₁), com bandeira de troca de banda acima de um
   limiar escolhido por quem usa.
@@ -340,22 +344,48 @@ def _finite(v: object) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def check_s1_limit(s1_limit_eV: float | None) -> None:
+    """Limite da distância ao S₁: opcional, sem padrão; quando dado, um número em eV, zero ou maior."""
+    if s1_limit_eV is not None and (not _finite(s1_limit_eV) or s1_limit_eV < 0):
+        raise ValueError("O limite de distância ao S₁ precisa ser um número em eV, zero ou maior.")
+
+
 def check_window(window_eV: tuple[float, float] | None, s1_limit_eV: float | None = None,
                  switch_limit_eV: float | None = None) -> None:
     """Janela em eV (mínimo < máximo, ambos positivos), limite da distância ao S₁ (≥ 0) e limiar de troca de banda entre
-    tamanhos vizinhos (≥ 0). Todos são opcionais e não têm padrão: quem usa escolhe. Limite ou limiar sem janela é
-    recusado (não há o que comparar)."""
+    tamanhos vizinhos (≥ 0). Todos são opcionais e não têm padrão: quem usa escolhe. O limite ao S₁ vale também sem
+    janela (máximos da banda e global); o limiar de troca sem janela é recusado (não há o que comparar)."""
     if window_eV is not None:
         if len(window_eV) != 2 or not all(_finite(v) for v in window_eV) or not 0 < window_eV[0] < window_eV[1]:
             raise ValueError("A janela precisa de dois valores em eV, positivos, o primeiro menor que o segundo.")
-    for value, what, opt in ((s1_limit_eV, "O limite de distância ao S₁", "--limite-s1-eV"),
-                             (switch_limit_eV, "O limiar de troca de banda", "--limiar-troca-eV")):
-        if value is None:
-            continue
+    check_s1_limit(s1_limit_eV)
+    if switch_limit_eV is not None:
         if window_eV is None:
-            raise ValueError(f"{what} ({opt}) só vale com uma janela (--janela-eV).")
-        if not _finite(value) or value < 0:
-            raise ValueError(f"{what} precisa ser um número em eV, zero ou maior.")
+            raise ValueError("O limiar de troca de banda (--limiar-troca-eV) só vale com uma janela (--janela-eV).")
+        if not _finite(switch_limit_eV) or switch_limit_eV < 0:
+            raise ValueError("O limiar de troca de banda precisa ser um número em eV, zero ou maior.")
+
+
+# Cada máximo da curva alargada que ``band_descriptors`` devolve; o da janela tem as suas colunas (``WINDOW_KEYS``).
+BROADENED_MAXIMA = ("band_max", "global_max")
+S1_KEYS = ("s1_limit_eV", *(f"{m}_{k}" for m in BROADENED_MAXIMA for k in ("minus_s1_eV", "far_from_s1")))
+
+
+def s1_distances(row: dict, s1_limit_eV: float | None = None) -> dict:
+    """Para cada máximo da curva alargada (``band_max_eV``, ``global_max_eV``): ``<máximo>_minus_s1_eV`` = máximo − S₁
+    e, só com ``s1_limit_eV``, ``<máximo>_far_from_s1`` = |máximo − S₁| > limite. Sem S₁ ou sem o máximo, os dois ficam
+    vazios; sem limite, a distância sai e a bandeira fica vazia. ``s1_limit_eV`` vai junto, para a tabela dizer qual
+    limite marcou."""
+    check_s1_limit(s1_limit_eV)
+    out: dict = {"s1_limit_eV": s1_limit_eV}
+    s1 = row.get("s1_eV")
+    for name in BROADENED_MAXIMA:
+        peak = row.get(f"{name}_eV")
+        diff = float(peak) - float(s1) if isinstance(peak, (int, float)) and isinstance(s1, (int, float)) \
+            and _finite(peak) and _finite(s1) else None
+        out[f"{name}_minus_s1_eV"] = diff
+        out[f"{name}_far_from_s1"] = None if diff is None or s1_limit_eV is None else abs(diff) > s1_limit_eV
+    return out
 
 
 # Folga de arredondamento da borda: a grade (0,5 + k·0,002 eV) não cai exatamente em 2,4 etc.; sem ela, um estado em
@@ -447,8 +477,9 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
                    switch_limit_eV: float | None = None) -> dict:
     """Três tabelas: espectros (uma linha por cálculo com estados), extrapolação e calibração contra λmax medido.
 
-    Com ``window_eV``, a tabela de espectros ganha o descritor de janela (``window_descriptors``) e a comparação entre
-    tamanhos vizinhos (``band_switches``, bandeira só com ``switch_limit_eV``); sem ela, nada muda."""
+    Toda linha da tabela de espectros traz a distância de cada máximo da curva alargada ao S₁ (``s1_distances``),
+    com bandeira só com ``s1_limit_eV``. Com ``window_eV``, ganha também o descritor de janela (``window_descriptors``)
+    e a comparação entre tamanhos vizinhos (``band_switches``, bandeira só com ``switch_limit_eV``)."""
     _check_tie_ratio(tie_ratio)
     check_window(window_eV, s1_limit_eV, switch_limit_eV)
     from sqlalchemy import select
@@ -482,6 +513,7 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
                "run_uid": run.uid, "n_states": len(states), "fwhm_eV": fwhm_eV,
                "highest_state_eV": max(st["energy_eV"] for st in states), **lowest_state(states),
                **band_descriptors(energy, spec, tie_ratio=tie_ratio)}
+        row.update(s1_distances(row, s1_limit_eV))
         if window_eV is not None:
             row.update(window_descriptors(energy, spec, states, window_eV, row["s1_eV"], s1_limit_eV))
         for name, (lam, val) in loaded.items():
@@ -536,6 +568,7 @@ def project_report(s, project, *, out_dir: str | Path, fwhm_eV: float = DEFAULT_
     return {"n_spectra": len(spectra), "n_series": len(extrap), "n_calibrations": len(calib),
             "n_tied": sum(1 for r in spectra if r["tied_bands"]),
             "n_far_from_s1": sum(1 for r in spectra if r.get("far_from_s1")),
+            **{f"n_{m}_far_from_s1": sum(1 for r in spectra if r.get(f"{m}_far_from_s1")) for m in BROADENED_MAXIMA},
             "n_window_edge": sum(1 for r in spectra if r.get("window_max_at_edge")),
             "n_band_switch": sum(1 for r in spectra if r.get("band_switch")),
             "n_identity_failed": sum(1 for r in prov if r["identity"] == "falha"),

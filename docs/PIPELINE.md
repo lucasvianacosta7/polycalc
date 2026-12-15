@@ -26,7 +26,9 @@ O código traz só padrões neutros (`src/polycalc/pipeline/schema.py`). Um grup
 em cada computador com `polycalc presets install arquivo.json` (ou apontar `POLYCALC_PRESETS_FILE`). O arquivo só
 muda o padrão, a origem, a ajuda e as opções de parâmetros que já existem, e os critérios da comparação de padrões
 conformacionais (`torsion_patterns`: `threshold_deg` acima de 0 e até 180, `band_deg` de 0 a 45; padrões genéricos 30°
-e 5°, veja `tabela-torcoes --comparar` em [`CLI.md`](CLI.md#comparação-entre-padrões-conformacionais)); etapa ou
+e 5°, veja `tabela-torcoes --comparar` em [`CLI.md`](CLI.md#comparação-entre-padrões-conformacionais)) e o limite
+da distância entre os máximos do espectro alargado e o S₁ no estágio 7 (`spectral_flags`: `s1_distance_limit_eV`,
+zero ou maior; sem padrão, veja [`PRODUCAO.md`](PRODUCAO.md#estágio-7-polycalc-estagio7)); etapa ou
 parâmetro desconhecido invalida o pacote inteiro e o PolyCalc continua com os padrões neutros.
 
 ## Etapas

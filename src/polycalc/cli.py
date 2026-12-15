@@ -191,8 +191,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="descritor de janela: máximo do espectro alargado entre MIN e MAX eV e a transição dominante "
                     "na mesma faixa (sem padrão; sem a opção, não sai)")
     e7.add_argument("--limite-s1-eV", type=float, default=None, metavar="EV",
-                    help="com --janela-eV: marca far_from_s1 quando o máximo da janela fica a mais que EV do S₁ "
-                    "(sem padrão)")
+                    help="marca cada máximo da curva alargada (banda, global e, com --janela-eV, o da janela) que fica "
+                    "a mais que EV do S₁ (sem padrão; sem a opção, vale spectral_flags.s1_distance_limit_eV do pacote "
+                    "de padrões local; sem nenhum dos dois, a distância sai e a bandeira fica vazia)")
     e7.add_argument("--limiar-troca-eV", type=float, default=None, metavar="EV",
                     help="com --janela-eV: marca band_switch quando (máximo da janela − S₁) varia mais que EV entre "
                     "tamanhos vizinhos da mesma série (sem padrão)")
@@ -277,6 +278,16 @@ def main(argv: list[str] | None = None) -> int:
         from .services.errors import ServiceError
 
         settings = load_settings(Path(args.home)) if args.home else load_settings()
+        s1_limit, s1_origin = args.limite_s1_eV, "opção --limite-s1-eV"
+        if s1_limit is None:
+            from . import presets
+            from .parsers.execution import clean_text
+            from .services.updates import source_root
+
+            s1_limit, origin, note = presets.spectral_s1_limit(settings.home, repo_root=source_root())
+            s1_origin = "pacote de padrões" if origin == "pacote" else ""
+            if note:
+                print(clean_text(note), file=sys.stderr)
         db = Database(settings.db_url)
         sources = dict(item.split("=", 1) for item in args.fonte if "=" in item)
         try:
@@ -285,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
                 res = estagio7.project_report(s, project, out_dir=args.saida, fwhm_eV=args.fwhm, sources=sources,
                                               n_min_linear=args.n_min_linear, tie_ratio=args.limiar_empate,
                                               window_eV=tuple(args.janela_eV) if args.janela_eV else None,
-                                              s1_limit_eV=args.limite_s1_eV, switch_limit_eV=args.limiar_troca_eV,
+                                              s1_limit_eV=s1_limit, switch_limit_eV=args.limiar_troca_eV,
                                               source_kind="photon_flux" if args.fluxo_fotons else "irradiance")
         except (ServiceError, ValueError, OSError) as exc:
             print(f"Recusado: {exc}", file=sys.stderr)
@@ -297,6 +308,15 @@ def main(argv: list[str] | None = None) -> int:
         if res["n_window_edge"]:
             print(f"  {res['n_window_edge']} espectro(s) com o máximo na borda da janela (window_max_at_edge): a banda "
                   "continua fora da janela.")
+        if s1_limit is None:
+            print("  Distância ao S₁: sem limite (bandeiras vazias); use --limite-s1-eV ou "
+                  "spectral_flags.s1_distance_limit_eV no pacote de padrões local.")
+        else:
+            print(f"  Limite de distância ao S₁: {s1_limit:g} eV ({s1_origin}).")
+        for key, what in (("band_max", "da banda de menor energia"), ("global_max", "global")):
+            if res[f"n_{key}_far_from_s1"]:
+                print(f"  {res[f'n_{key}_far_from_s1']} espectro(s) com o máximo {what} longe do S₁ "
+                      f"({key}_far_from_s1); veja {key}_minus_s1_eV e local_maxima.")
         if res["n_far_from_s1"]:
             print(f"  {res['n_far_from_s1']} espectro(s) com o máximo da janela longe do S₁ (far_from_s1); veja "
                   "window_max_minus_s1_eV e dominant_state.")
