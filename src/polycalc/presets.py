@@ -19,6 +19,10 @@ padrão, o grupo de funcionais recomendados e os critérios de comparação de p
 (``torsion_patterns``, lidos por :func:`torsion_patterns` sem aplicar nada). Etapa ou parâmetro desconhecido invalida o
 pacote inteiro.
 
+Opcional: ``spectral_flags`` (``{"s1_distance_limit_eV": <número ≥ 0>}``), o limite da distância entre cada máximo do
+espectro alargado e o S₁ nas tabelas do estágio 7 (``services/estagio7.py``), lido por :func:`spectral_s1_limit` sem
+aplicar nada. Sem ele, a distância sai e a bandeira fica vazia.
+
 Opcional: ``experimental_target_scale`` (``{"escala_referencia": "<rótulo>", "ref_vs_vacuo_eV": <número < 0>}``), a
 escala-alvo para comparar HOMO/LUMO experimentais absolutos (``services/experimental.py``). Sem ela, nada é convertido.
 """
@@ -40,13 +44,15 @@ FORMAT = "polycalc-presets/1"
 FILENAME = "presets.json"
 PARAM_FIELDS = {"default", "source", "help", "options"}
 TOP_FIELDS = {"format", "name", "version", "description", "default_basis", "functionals", "params",
-              "experimental_target_scale", "torsion_patterns"}
+              "experimental_target_scale", "torsion_patterns", "spectral_flags"}
 SCALE_FIELDS = {"escala_referencia", "ref_vs_vacuo_eV"}
 # Comparação de padrões conformacionais (``chem.conformer_patterns``): padrões genéricos e faixas aceitas no pacote.
 # threshold_deg: |Δφ| acima disso, a torção mudou; band_deg: φ a até isso de 0°/±180° (ou de 90°) não tem lado (ou
 # quadrante), então +178° → -178° não conta como troca de sinal.
 TORSION_PATTERNS_NEUTRAL = {"threshold_deg": 30.0, "band_deg": 5.0}
 TORSION_PATTERNS_RANGE = {"threshold_deg": (0.0, 180.0, False), "band_deg": (0.0, 45.0, True)}  # (mín, máx, aceita mín)
+# Bandeiras dos descritores do espectro alargado (``services.estagio7``): só o limite da distância ao S₁, sem padrão.
+SPECTRAL_FLAGS_FIELDS = {"s1_distance_limit_eV"}
 MAX_SIZE = 2 * 1024 * 1024
 # Valor de opção vindo do pacote: as mesmas regras de um valor de diretiva do escalonador (revisão de segurança B4), sem
 # espaço nem quebra de linha, para nunca chegar cru a um #SBATCH/#PBS ou a um .inp.
@@ -125,6 +131,20 @@ def validate(doc: dict) -> None:
         _target_scale(doc["experimental_target_scale"])
     if "torsion_patterns" in doc:
         _validate_torsion_patterns(doc["torsion_patterns"])
+    if "spectral_flags" in doc:
+        _validate_spectral_flags(doc["spectral_flags"])
+
+
+def _validate_spectral_flags(sf: object) -> None:
+    if not isinstance(sf, dict) or set(sf) - SPECTRAL_FLAGS_FIELDS:
+        raise PresetsError(f"'spectral_flags' só aceita {', '.join(sorted(SPECTRAL_FLAGS_FIELDS))}.")
+    for key, value in sf.items():
+        try:   # inteiro do JSON grande demais para float: recusar, nunca derrubar
+            number = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else math.nan
+        except OverflowError:
+            number = math.nan
+        if not (math.isfinite(number) and number >= 0):
+            raise PresetsError(f"'spectral_flags.{key}' deve ser um número em eV, zero ou maior.")
 
 
 def _validate_torsion_patterns(tp: object) -> None:
@@ -289,6 +309,22 @@ def torsion_patterns(home: Path, *, repo_root: Path | None = None) -> tuple[dict
     given = doc.get("torsion_patterns") or {}
     values.update({k: float(v) for k, v in given.items()})
     return values, ("pacote" if given else "generico"), None
+
+
+def spectral_s1_limit(home: Path, *, repo_root: Path | None = None) -> tuple[float | None, str, str | None]:
+    """Limite da distância ao S₁ das bandeiras do espectro alargado: o do pacote que vale (sem aplicar nada nem criar
+    pastas) ou nenhum. Devolve ``(limite, origem, nota)``: origem ``pacote`` ou ``nenhum``; nota só quando o pacote foi
+    recusado (aí não há limite: a distância sai e a bandeira fica vazia)."""
+    found = _active_file(home, repo_root)
+    if found is None:
+        return None, "nenhum", None
+    try:
+        _, doc = _read(found[0])
+        validate(doc)
+    except (PresetsError, OSError) as exc:
+        return None, "nenhum", f"Pacote de padrões recusado: {exc} Sem limite de distância ao S₁."
+    value = (doc.get("spectral_flags") or {}).get("s1_distance_limit_eV")
+    return (None, "nenhum", None) if value is None else (float(value), "pacote", None)
 
 
 def install(src: Path, home: Path) -> dict:

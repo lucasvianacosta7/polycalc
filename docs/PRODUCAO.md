@@ -597,12 +597,19 @@ Gera quatro tabelas:
   altura chega a `--limiar-empate` × a maior (padrão 0,90): com duas bandas assim, o máximo global (`global_max_eV`)
   pode trocar de banda entre tamanhos; o máximo da banda de menor energia (`band_max_eV`) segue a regra dos 10% e não
   muda por isso. Compare N com N pela mesma banda.
+  Distância ao S₁ em todo máximo da curva alargada, em toda linha de toda série (polímero, variante,
+  protocolo/geometria, tamanho): `band_max_minus_s1_eV` e `global_max_minus_s1_eV` (máximo − S₁, com sinal) saem
+  sempre; `band_max_far_from_s1` e `global_max_far_from_s1` marcam |máximo − S₁| > limite, e `s1_limit_eV` diz qual
+  limite marcou. O limite não tem padrão no código: vem de `--limite-s1-eV X` ou, sem a opção, do pacote de padrões
+  local (`spectral_flags.s1_distance_limit_eV` no `presets.json`, fora do git); sem nenhum dos dois, a distância sai e
+  as bandeiras ficam vazias. A tela do comando diz qual limite valeu e de onde veio.
   Descritor de janela (opcional, sem padrão): `--janela-eV MIN MAX` acrescenta o máximo do espectro alargado dentro
   dessa faixa (`window_max_eV`, `window_max_nm`; empate fica com a menor energia), `window_max_at_edge` quando o
   máximo cai na borda da janela (a banda continua fora dela), a transição dominante na mesma faixa (`dominant_state`,
   `dominant_eV`, `dominant_nm`, `dominant_f`: o estado de maior força do oscilador dentro da janela, não entre todas
-  as raízes) e `window_max_minus_s1_eV` (máximo da janela − S₁). Com `--limite-s1-eV X`, `far_from_s1` marca
-  |máximo da janela − S₁| > X; sem o limite, a coluna fica vazia. A janela e o limite são escolha de quem usa.
+  as raízes) e `window_max_minus_s1_eV` (máximo da janela − S₁). Com limite (opção ou pacote, como acima),
+  `far_from_s1` marca |máximo da janela − S₁| > limite; sem ele, a coluna fica vazia. A janela e o limite são escolha
+  de quem usa.
   A janela é uma só para o espectro e para os estados: bordas incluídas, com a mesma folga de arredondamento (1e-9 eV)
   nos dois. Quase empate: `window_n_maxima` (máximos locais do espectro dentro da janela) e `window_peak_ratio`
   (altura do 2º ÷ altura do 1º; 1,0 = empate; vazio com pico único). Troca de banda entre tamanhos: em cada série

@@ -83,7 +83,7 @@ def test_estados_escuros_invalidos_e_espectro_vazio():
 
 @pytest.mark.parametrize(("window", "limit", "msg"), [
     ((2.0, 1.0), None, "janela"), ((0.0, 1.0), None, "janela"), ((1.0, math.nan), None, "janela"),
-    ((1.0, 2.0, 3.0), None, "janela"), ((True, 2.0), None, "janela"), (None, 0.2, "só vale com uma janela"),
+    ((1.0, 2.0, 3.0), None, "janela"), ((True, 2.0), None, "janela"), (None, -0.2, "zero ou maior"),
     ((1.0, 2.0), -0.1, "zero ou maior"), ((1.0, 2.0), math.inf, "zero ou maior")])
 def test_janela_e_limite_invalidos_sao_recusados(window, limit, msg):
     with pytest.raises(ValueError, match=msg):
@@ -277,8 +277,8 @@ def test_cli_escreve_o_descritor_de_janela(client, settings, tmp_path, capsys):
     assert "máximo na borda da janela (window_max_at_edge)" in capsys.readouterr().out
     assert _rows(out / "estagio7_espectros.csv")[0]["far_from_s1"] == ""
 
-    assert cli_main(["estagio7", uid, "--saida", str(out), "--home", home, "--limite-s1-eV", "0.1"]) == 1
-    assert "só vale com uma janela" in capsys.readouterr().err
+    assert cli_main(["estagio7", uid, "--saida", str(out), "--home", home, "--limite-s1-eV", "-0.1"]) == 1
+    assert "zero ou maior" in capsys.readouterr().err
     assert cli_main(["estagio7", uid, "--saida", str(out), "--home", home, "--limiar-troca-eV", "0.1"]) == 1
     assert "--limiar-troca-eV) só vale com uma janela" in capsys.readouterr().err
 
