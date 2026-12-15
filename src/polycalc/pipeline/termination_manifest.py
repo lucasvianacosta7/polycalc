@@ -12,7 +12,8 @@ de um pacote do PolyCalc) o manifesto guarda a prova de que ele terminou:
 
 Um cálculo só conta como terminado com as duas provas: a linha de término normal **e** código de saída 0. Faltou uma,
 ele fica "sem prova", com o motivo; código diferente de 0 é "falhou". Etapa que o run.sh marcou sem o resultado
-esperado (``polycalc_no_result.log``) nunca é "provada". "N de M terminaram" sai só daqui (``count``),
+esperado (``polycalc_no_result.log``) nunca é "provada". A varredura fora do dímero (``.not_applicable``, código 0 e sem
+``scan.out``) é "não se aplica" e fica fora do M. "N de M terminaram" sai só daqui (``count``),
 nunca do ``.polycalc_status`` nem de outra bandeira solta. Programa sem linha de término conhecida (DFTB+, sTDA) fica
 "sem prova": nada é inventado.
 
@@ -36,8 +37,8 @@ from .inputs import RUN_ORDER, STAGE_DIRS
 
 SCHEMA = "polycalc.manifesto_termino/1"
 EXIT_CODE_FILE = ".polycalc_exit_code"
-PROVED, UNPROVED, FAILED = "provado", "sem prova", "falhou"
-VERDICTS = (PROVED, UNPROVED, FAILED)
+PROVED, UNPROVED, FAILED, NOT_APPLICABLE = "provado", "sem prova", "falhou", "não se aplica"
+VERDICTS = (PROVED, UNPROVED, FAILED, NOT_APPLICABLE)
 FLAG = "terminou"
 
 # Linha inteira (sem os espaços das pontas) que o programa só imprime ao terminar normalmente. O eco da entrada do ORCA
@@ -52,6 +53,10 @@ PROOF_LINES: dict[str, re.Pattern[str]] = {
 # nenhum desses prova a otimização.
 PROOF_FILES = {"xtb": "xtb.out", "md": "md.out", "scan": "scan.out", "dft": "dft.out", "tddft": "tddft.out"}
 NO_RESULT_LOG = "polycalc_no_result.log"
+# Etapa que o run.sh registra como "não se aplica" (a varredura só roda no dímero, N = 2) com este arquivo, sem rodar
+# o programa. Só vale nas etapas daqui: noutra, o arquivo não tira o cálculo da conta.
+NOT_APPLICABLE_FILE = ".not_applicable"
+NOT_APPLICABLE_STAGES = frozenset({"scan"})
 STDERR_SUFFIX = ".err"
 STDERR_TAIL_LINES = 5
 STDERR_TAIL_BYTES = 4096
@@ -156,6 +161,9 @@ def prove(folder: str | Path, calc_id: str, stage: str) -> dict:
 
     folder = Path(folder)
     program = STAGE_PROGRAM.get(stage)
+    marker = folder / NOT_APPLICABLE_FILE
+    skipped = (stage in NOT_APPLICABLE_STAGES and marker.is_file() and not marker.is_symlink()
+               and not os.path.lexists(folder / PROOF_FILES[stage]))
     proof, proof_reason = _proof(folder, stage, program)
     code, code_reason = _exit_code(folder)
     files, stderr, files_reason = _files(folder)
@@ -165,6 +173,10 @@ def prove(folder: str | Path, calc_id: str, stage: str) -> dict:
     if code is not None and code != 0:
         verdict = FAILED
         reasons.insert(0, f"código de saída {code}")
+    elif skipped and code == 0 and no_result is None:
+        verdict = NOT_APPLICABLE   # o programa não rodou de propósito: sem linha de término a provar
+        reasons = [f"o run.sh registrou que a etapa não se aplica ({NOT_APPLICABLE_FILE})",
+                   *(r for r in (files_reason,) if r)]
     elif proof is not None and code == 0 and no_result is None:
         verdict = PROVED
     else:
@@ -228,11 +240,13 @@ def count(manifest: dict) -> dict:
             raise ManifestError(f"{where}: marcado como terminado sem a linha de término ou sem código de saída 0.")
         if verdict == FAILED and (code is None or code == 0):
             raise ManifestError(f"{where}: «{FAILED}» sem código de saída diferente de 0.")
+        if verdict == NOT_APPLICABLE and code != 0:
+            raise ManifestError(f"{where}: «{NOT_APPLICABLE}» sem código de saída 0.")
         if verdict == UNPROVED and code not in (None, 0):
             raise ManifestError(f"{where}: código de saída {code} é «{FAILED}», não «{UNPROVED}».")
         totals[verdict] += 1
-    return {"terminaram": totals[PROVED], "total": sum(totals.values()), "sem_prova": totals[UNPROVED],
-            "falharam": totals[FAILED]}
+    return {"terminaram": totals[PROVED], "total": totals[PROVED] + totals[UNPROVED] + totals[FAILED],
+            "sem_prova": totals[UNPROVED], "falharam": totals[FAILED], "nao_se_aplica": totals[NOT_APPLICABLE]}
 
 
 def load(path: str | Path) -> dict:
@@ -251,6 +265,9 @@ def load(path: str | Path) -> dict:
                for c in data["calculos"]):
         raise ManifestError(f"{path.name}: cada cálculo do manifesto tem de ser um objeto com id em texto e a lista "
                             "de arquivos.")
+    ids = [c["id"] for c in data["calculos"]]
+    if len(set(ids)) != len(ids):
+        raise ManifestError(f"{path.name}: o mesmo cálculo aparece mais de uma vez no manifesto.")
     data["contagem"] = count(data)
     return data
 
@@ -287,5 +304,6 @@ def recount(packages: list[str | Path], before: str | Path) -> dict:
 
 
 def summary(totals: dict) -> str:
+    skipped = totals.get("nao_se_aplica") or 0
     return (f"{totals['terminaram']} de {totals['total']} terminaram com prova ({totals['sem_prova']} sem prova, "
-            f"{totals['falharam']} falharam)")
+            f"{totals['falharam']} falharam)" + (f"; {skipped} não se aplica(m), fora da conta" if skipped else ""))

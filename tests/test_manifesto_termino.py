@@ -68,7 +68,7 @@ def test_proof_cites_the_literal_line_stderr_exit_code_and_sha_of_each_file(tmp_
     listed = {f["file"]: f["sha256"] for f in calc["files"]}
     for name in ("dft.out", "dft.err", "dft.inp", "sub/extra.txt", TM.EXIT_CODE_FILE):
         assert listed[name] == hashlib.sha256((folder / name).read_bytes()).hexdigest()
-    assert manifest["contagem"] == {"terminaram": 1, "total": 1, "sem_prova": 0, "falharam": 0}
+    assert manifest["contagem"] == {"terminaram": 1, "total": 1, "sem_prova": 0, "falharam": 0, "nao_se_aplica": 0}
 
 
 def test_line_number_is_the_editor_line_even_with_lone_cr_and_a_huge_line(tmp_path):
@@ -109,7 +109,7 @@ def test_xtb_proof_from_the_main_output_and_unknown_end_line_programs_stay_unpro
     assert xtb["verdict"] == TM.PROVED and xtb["proof"] == {"file": "xtb.out", "line": 2, "text": XTB_END.strip()}
     dftb = _one(manifest, "pacA/M_N1/03_dftb")
     assert dftb["verdict"] == TM.UNPROVED and "não conhece a linha de término normal do DFTB+" in dftb["reasons"][0]
-    assert manifest["contagem"] == {"terminaram": 1, "total": 2, "sem_prova": 1, "falharam": 0}
+    assert manifest["contagem"] == {"terminaram": 1, "total": 2, "sem_prova": 1, "falharam": 0, "nao_se_aplica": 0}
 
 
 @pytest.mark.parametrize("content", ["", "abc", "1;rm", "99999"])
@@ -198,8 +198,8 @@ def test_recount_reports_before_and_after_with_the_same_functions(tmp_path):
     _calc(tmp_path, "pacA", "M_N2", "04_dft", {"dft.out": ORCA_OUT})                 # refeito: agora termina
     _calc(tmp_path, "pacB", "M_N3", "04_dft", {"dft.out": ORCA_OUT}, code="1")       # item novo, de outra máquina
     report = TM.recount([tmp_path / "pacA", tmp_path / "pacB"], before)
-    assert report["antes"] == {"terminaram": 1, "total": 2, "sem_prova": 1, "falharam": 0}
-    assert report["depois"] == {"terminaram": 2, "total": 3, "sem_prova": 0, "falharam": 1}
+    assert report["antes"] == {"terminaram": 1, "total": 2, "sem_prova": 1, "falharam": 0, "nao_se_aplica": 0}
+    assert report["depois"] == {"terminaram": 2, "total": 3, "sem_prova": 0, "falharam": 1, "nao_se_aplica": 0}
     assert report["entraram"] == ["pacB/M_N3/04_dft"] and report["sairam"] == []
     assert report["mudaram"] == [{"id": "pacA/M_N2/04_dft", "antes": TM.UNPROVED, "depois": TM.PROVED}]
     assert report["arquivos_mudaram"] == ["pacA/M_N2/04_dft"]
@@ -432,3 +432,79 @@ def test_csv_with_a_huge_field_is_exit_code_2(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(F, "MAX_FILE_BYTES", 10)
     with pytest.raises(F.FlagError, match="maior que"):
         F.check_csv(table, ["convergiu"])
+
+
+# --------------------------------------------------------------------------- rodada 3 da revisão
+
+def test_scan_outside_the_dimer_is_not_applicable_and_left_out_of_the_count(tmp_path, capsys):
+    # C6: a varredura só roda no dímero; nos outros N o run.sh grava .not_applicable e sai com 0, sem scan.out
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    _calc(tmp_path, "pacA", "M_N1", "07_scan", {".not_applicable": "varredura só no dímero (N = 2)\n"})
+    manifest = TM.build([tmp_path / "pacA"])
+    scan = _one(manifest, "pacA/M_N1/07_scan")
+    assert scan["verdict"] == TM.NOT_APPLICABLE and scan["terminou"] is False
+    assert scan["reasons"] == ["o run.sh registrou que a etapa não se aplica (.not_applicable)"]
+    assert manifest["contagem"] == {"terminaram": 1, "total": 1, "sem_prova": 0, "falharam": 0, "nao_se_aplica": 1}
+    assert TM.load(TM.write(manifest, tmp_path / "m.json"))["contagem"] == manifest["contagem"]
+    assert cli_main(["manifesto-termino", str(tmp_path / "pacA")]) == 0
+    assert "1 de 1 terminaram com prova (0 sem prova, 0 falharam); 1 não se aplica(m)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("stage_dir, files, code, verdict", [
+    ("07_scan", {".not_applicable": "x\n", "scan.out": "cortada\n"}, "0", TM.UNPROVED),   # rodou: precisa de prova
+    ("07_scan", {".not_applicable": "x\n"}, "1", TM.FAILED),
+    ("07_scan", {".not_applicable": "x\n"}, None, TM.UNPROVED),                         # sem código: não sai da conta
+    ("04_dft", {".not_applicable": "x\n"}, "0", TM.UNPROVED),                           # só vale na varredura
+])
+def test_not_applicable_needs_the_scan_stage_exit_zero_and_no_output(tmp_path, stage_dir, files, code, verdict):
+    _calc(tmp_path, "pacA", "M_N1", stage_dir, files, code=code)
+    assert _one(TM.build([tmp_path / "pacA"]), f"pacA/M_N1/{stage_dir}")["verdict"] == verdict
+
+
+def test_symlinked_not_applicable_marker_does_not_count(tmp_path):
+    outside = tmp_path / "fora"
+    outside.write_text("x\n")
+    folder = _calc(tmp_path, "pacA", "M_N1", "07_scan", {})
+    (folder / ".not_applicable").symlink_to(outside)
+    assert _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/07_scan")["verdict"] == TM.UNPROVED
+
+
+def test_not_applicable_with_a_nonzero_exit_code_is_refused_on_load(tmp_path):
+    _calc(tmp_path, "pacA", "M_N1", "07_scan", {".not_applicable": "x\n"})
+    manifest = TM.build([tmp_path / "pacA"])
+    manifest["calculos"][0]["exit_code"] = 2
+    with pytest.raises(TM.ManifestError, match="não se aplica"):
+        TM.load(TM.write(manifest, tmp_path / "m.json"))
+
+
+def test_previous_manifest_with_a_repeated_id_is_refused(tmp_path):
+    # O5
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    manifest = TM.build([tmp_path / "pacA"])
+    manifest["calculos"].append(dict(manifest["calculos"][0]))
+    with pytest.raises(TM.ManifestError, match="mais de uma vez"):
+        TM.load(TM.write(manifest, tmp_path / "m.json"))
+
+
+def test_xtb_end_line_with_a_c0_control_is_not_proof(tmp_path):
+    # O6: a faixa C0 da data do xtb também tem teste
+    _calc(tmp_path, "pacA", "M_N1", "01_xtb", {"xtb.out": "   * finished run on 2000/01/01 \x1b[31m\n"})
+    assert _one(TM.build([tmp_path / "pacA"]), "pacA/M_N1/01_xtb")["proof"] is None
+
+
+def test_cli_recount_lists_forged_ids_and_reasons_without_terminal_sequences(tmp_path, capsys):
+    # O6: ids de um --antes forjado (Saíram, Mudou) e motivos com nome de pasta passam por clean_text na tela
+    _calc(tmp_path, "pacA", "M_N1", "04_dft", {"dft.out": ORCA_OUT})
+    _calc(tmp_path, "pacA", "M\x1b]0;x\x07N2", "05_tddft", {}, code="0\n")
+    manifest = TM.build([tmp_path / "pacA"])
+    gone = dict(manifest["calculos"][0], id="pacA/\x1b[31mFORJADO\u202e/04_dft")
+    changed = next(c for c in manifest["calculos"] if c["verdict"] == TM.PROVED)
+    odd = next(c for c in manifest["calculos"] if "\x1b" in c["id"])      # pasta com OSC no nome: muda de veredito
+    manifest["calculos"] = [gone, dict(changed, verdict=TM.UNPROVED, terminou=False),
+                            dict(odd, verdict=TM.FAILED, exit_code=1)]
+    before = TM.write(manifest, tmp_path / "antes.json")
+    cli_main(["recontar", str(tmp_path / "pacA"), "--antes", str(before)])
+    text = capsys.readouterr().out
+    assert "FORJADO" in text and "Mudou: pacA/M_N1/04_dft" in text and "Saíram:" in text
+    assert "Mudou: pacA/M]0;xN2/05_tddft: falhou → sem prova" in text
+    assert not any(ch in text for ch in "\x1b\x07\u202e")

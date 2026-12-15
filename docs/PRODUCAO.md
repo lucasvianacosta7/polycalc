@@ -560,7 +560,8 @@ cálculo (pasta `<molécula>/<etapa>` de cada pacote):
 - o SHA-256 de cada arquivo da pasta (links não são seguidos).
 
 Um cálculo conta como terminado só com a linha **e** o código 0; código diferente de 0 é "falhou". Etapa que o run.sh
-marcou sem o resultado esperado (`polycalc_no_result.log`) nunca conta. Pasta sem nenhum `<molécula>/<etapa>` (pasta
+marcou sem o resultado esperado (`polycalc_no_result.log`) nunca conta. A varredura fora do dímero (o run.sh grava
+`.not_applicable`, sai com 0 e não roda o xtb) é "não se aplica": aparece no manifesto, mas fica fora do M. Pasta sem nenhum `<molécula>/<etapa>` (pasta
 errada) é erro, não "0 de 0". Os dois comandos saem com 0 quando todos os cálculos têm prova, 1 quando algum ficou sem
 prova ou falhou, e 2 com pasta ou manifesto anterior ilegível.
 

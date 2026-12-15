@@ -12,7 +12,8 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   e sTDA ficam "sem prova", com o motivo), os
   `.err` (tamanho, SHA-256 e últimas linhas), o código de saída e o SHA-256 de cada arquivo. "N de M terminaram" sai
   só do manifesto: conta quem tem a linha **e** código 0 (etapa sem o resultado esperado nunca conta; pasta sem
-  cálculo é erro; código 1 quando nem tudo foi provado). `polycalc recontar PASTA... --antes M.json` refaz o
+  cálculo é erro; varredura fora do dímero é "não se aplica" e fica fora do M; código 1 quando nem tudo foi
+  provado). `polycalc recontar PASTA... --antes M.json` refaz o
   manifesto com as mesmas funções e mostra o antes e o depois (entraram, saíram, mudaram de veredito ou de arquivos).
   O run.sh passa a gravar `.polycalc_exit_code` em cada etapa. Só lê as pastas; não segue links.
 - **Bandeira vazia é erro**: `polycalc validar-bandeiras ARQ.csv --coluna C` falha (código 1) com `arquivo:linha`
