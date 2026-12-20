@@ -6,6 +6,14 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Manifesto de tempo por etapa** (pedido 2026-12-20_0242): `polycalc manifesto-tempo PASTA... [--saida T.json]`
+  guarda, para cada cálculo de um conjunto de pacotes, o tempo de parede lido da saída do programa com
+  `arquivo:linha` (ORCA `TOTAL RUN TIME`, xtb `total:` / `* wall-time`), os núcleos do programa e os alocados
+  (`.polycalc_cores`, novo no run.sh), a máquina, o programa com a versão e onde ficaram os temporários. O custo soma
+  todas as tentativas e execuções auxiliares (cópia idêntica conta uma vez), com o número de tentativas; as rodadas
+  anteriores do run.sh ficam em `.polycalc_runs`, separadas do custo. sTDA e DFTB+ ficam "sem tempo" (linha de tempo
+  desconhecida, nada inventado). Só lê. A etapa sTDA roda no disco local do nó quando o perfil define
+  `POLYCALC_LOCAL_TMP`, e traz as saídas de volta.
 - **Lista da SI e marcadores vencidos** (pedido 2026-12-14_1621, itens 2 e 3): `polycalc lista-si SI [--principal
   TEXTO ...] [--formato md|tex] [--saida ARQ]` monta a lista de conteúdo do material suplementar com os títulos de
   seção e as legendas de tabela e figura, e aponta numeração S repetida, fora de ordem ou com buraco, referência sem

@@ -578,6 +578,44 @@ verdadeira sem a linha e o código 0, recusa a recontagem (código 2).
 convergiu --coluna marcado` aceita só sim/não (também true/false, 1/0); célula vazia ou outro valor sai com
 `arquivo:linha` e código 1, em vez de virar "sem bandeira". Coluna de bandeira repetida no cabeçalho também é erro.
 
+## Tempo por cálculo: `polycalc manifesto-tempo`
+
+O custo de uma etapa sai da própria saída do programa, não de uma estimativa. O manifesto de tempo usa as mesmas
+pastas do manifesto de término (`<molécula>/<etapa>` de cada pacote) e, **só lendo**, guarda por cálculo:
+
+- o **tempo de parede** de cada execução, com `arquivo:linha` (a última ocorrência): `TOTAL RUN TIME: … days … hours …
+  minutes … seconds … msec` do ORCA e o bloco `total:` / `* wall-time: … d, … h, … min, … sec` do xtb. A linha tem
+  de ser a linha inteira: um eco no meio do texto não conta. **sTDA (`stda`, `xtb4stda`) e DFTB+ ficam "sem
+  tempo"**: o PolyCalc não conhece a linha de tempo total deles e nada é inventado;
+- os **núcleos** que o programa diz ter usado (processos MPI do ORCA, `omp threads` do xtb) e os **núcleos
+  alocados** pelo computador de cálculo, que o run.sh grava em `.polycalc_cores` com o nome da fonte
+  (`SLURM_CPUS_ON_NODE`, `PBS_NP`, `NCPUS` ou `nproc`);
+- a **máquina** (o que a saída imprime ou, sem isso, o `.polycalc_host` do run.sh) e o **programa** com a versão;
+- **onde ficaram os temporários** (`.polycalc_tmp`): `POLYCALC_LOCAL_TMP`, `POLYCALC_SCRATCH` ou `etapa` (a pasta).
+
+**Custo e tentativas.** `custo_s` soma todas as execuções do programa na pasta: as tentativas da otimização
+(`xtb_<i>.out`), a reotimização e a troca recusada (`troca_recusada/`), e as execuções auxiliares (pré-otimização,
+hessiana, propriedades, teste de sensibilidade). Cópia idêntica (mesmo SHA-256, como o `xtb.out` copiado da última
+tentativa ou `geometria_anterior/`) conta uma vez. `tentativas` conta as execuções distintas do cálculo principal;
+tentativa numerada acima do número que o run.sh registrou (`.polycalc_attempts`) é de uma rodada anterior e fica de
+fora, com o motivo. O run.sh também acrescenta uma linha por rodada da etapa em `.polycalc_runs` (`wall_s=N rc=N`,
+relógio do run.sh): rodadas anteriores aparecem em `relogio_run_sh`, separadas do `custo_s` e nunca somadas a ele.
+
+Cada cálculo fica "com tempo", "tempo parcial" (alguma saída sem a linha de tempo), "sem tempo" ou "não se aplica"
+(varredura fora do dímero, fora da conta). O comando sai com 0 quando todos têm tempo, 1 quando algum ficou parcial ou
+sem tempo e 2 com pasta ilegível.
+
+```bash
+polycalc manifesto-tempo pacote_maquina1 pacote_maquina2 --saida tempo.json
+```
+
+**Temporários das etapas curtas no disco local.** Num cálculo de segundos, escrever os temporários no disco de rede
+pesa no tempo. Com `POLYCALC_LOCAL_TMP` nas variáveis do perfil do computador de cálculo (`env_exports`, por exemplo
+`POLYCALC_LOCAL_TMP=$TMPDIR`; o caminho real fica só na configuração local), a etapa sTDA copia `geom.xyz` para uma
+pasta própria nesse disco, roda lá e traz tudo de volta para a pasta da etapa, também quando falha; depois apaga a
+pasta local e repassa o código. Sem a variável, ou com uma pasta que não existe ou não aceita escrita (aviso no
+stderr), a etapa roda na própria pasta, como antes.
+
 ## Manuscrito: lista da SI e marcadores vencidos (`polycalc lista-si`, `polycalc marcadores`)
 
 Duas checagens de texto, só de leitura, para Markdown (`.md`), LaTeX (`.tex`) e Word (`.docx`). Nada no documento é
