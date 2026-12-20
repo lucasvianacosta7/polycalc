@@ -13,6 +13,7 @@
     polycalc conferir-celulas MANIFESTO.json [--tol-A X] [--saida rel.csv]   # geometria de cada célula × referência do nível
     polycalc manifesto-termino PASTA... [--saida M.json]   # prova de término por cálculo (linha, stderr, código, SHA-256)
     polycalc recontar PASTA... --antes M.json [--saida novo.json]   # recontagem do conjunto: antes × depois
+    polycalc manifesto-tempo PASTA... [--saida T.json]   # tempo de parede, tentativas, núcleos e máquina por cálculo
     polycalc validar-bandeiras ARQ.csv --coluna C [--coluna D]   # bandeira vazia é erro
     polycalc lista-si SI.md|.tex|.docx [--principal TEXTO ...] [--formato md|tex] [--saida LISTA]   # conteúdo da SI + refs
     polycalc marcadores ARQ... [--raiz PASTA] [--hoje AAAA-MM-DD]   # [vira X quando <condição>] já vencidos
@@ -173,6 +174,11 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("pastas", nargs="+", metavar="PASTA", help="pastas dos pacotes do conjunto, já com o item novo")
     rc.add_argument("--antes", required=True, help="manifesto anterior (JSON do manifesto-termino ou do recontar)")
     rc.add_argument("--saida", default=None, help="grava o manifesto novo em JSON")
+    mtt = sub.add_parser("manifesto-tempo",
+                         help="tempo de parede de cada cálculo de um conjunto de pacotes, lido da saída do programa "
+                              "(arquivo:linha), com a soma das tentativas, os núcleos, a máquina e os temporários; só lê")
+    mtt.add_argument("pastas", nargs="+", metavar="PASTA", help="pasta de um pacote (com <molécula>/<etapa>)")
+    mtt.add_argument("--saida", default=None, help="grava o manifesto em JSON (padrão: só a contagem na tela)")
     vb = sub.add_parser("validar-bandeiras",
                         help="confere as colunas de bandeira de um CSV: vazio ou valor fora de sim/não é erro")
     vb.add_argument("arquivo", help="tabela CSV")
@@ -502,6 +508,39 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
         totals = manifest["contagem"]
         return 0 if totals["terminaram"] == totals["total"] else 1   # 1: algum cálculo sem prova ou que falhou
+
+    if args.command == "manifesto-tempo":
+        from .parsers.execution import clean_text
+        from .pipeline import termination_manifest as TM
+        from .pipeline import time_manifest as TT
+
+        try:
+            manifest = TT.build(args.pastas)
+        except (TM.ManifestError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        for calc in manifest["calculos"]:   # nomes de pasta e texto das saídas: sem sequência de controle na tela
+            cost = "—" if calc["custo_s"] is None else f"{calc['custo_s']:g} s"
+            used = "/".join(str(n) for n in calc["nucleos_programa"]) or "—"
+            given = calc["nucleos_alocados"]
+            given_text = f"{given['valor']} ({given['fonte']})" if given else "—"
+            machine = calc["maquina"]
+            machine_text = ", ".join(clean_text(h) or "" for h in machine["valor"]) if machine else "—"
+            why = f" — {'; '.join(clean_text(r) or '' for r in calc['reasons'])}" if calc["reasons"] else ""
+            print(f"  {calc['verdict'].upper():<13} {clean_text(calc['id'])}: {calc['program'] or '—'}, custo {cost} "
+                  f"em {calc['tentativas']} tentativa(s), {len(calc['execucoes'])} execução(ões); núcleos "
+                  f"{used} no programa, {given_text} alocados; máquina {machine_text}; temporários "
+                  f"{calc['temporarios'] or '—'}{why}")
+        print(f"Contagem: {TT.summary(manifest['contagem'])}.")
+        print("Nada foi alterado nas pastas.")
+        if args.saida:
+            try:
+                print(f"Manifesto: {TM.write(manifest, args.saida)}")
+            except OSError:
+                print(f"Não consegui gravar o manifesto em {args.saida}.", file=sys.stderr)
+                return 2
+        totals = manifest["contagem"]
+        return 0 if totals["com_tempo"] == totals["total"] else 1   # 1: algum cálculo sem tempo ou com tempo parcial
 
     if args.command == "validar-bandeiras":
         from .services import flags as F
