@@ -119,7 +119,7 @@ function control(prm, values, onChange) {
     case "textarea":
       return h("textarea", { rows: 3, class: "mono", spellcheck: "false", placeholder: prm.placeholder || "", oninput: (e) => set(e.target.value) }, value ?? "");
     case "toggle":
-      return switchEl(!!value, (v) => set(v));
+      return switchEl(!!value, (v) => set(v), { label: prm.label });
     case "chips-multi": {
       const current = new Set(value || []);
       return h("div", { class: "chips" }, prm.options.map((o) => h("button", { type: "button",

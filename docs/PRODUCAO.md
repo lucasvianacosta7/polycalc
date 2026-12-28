@@ -59,10 +59,10 @@ seu padrão ("2 unidades · syn"); no plano de trabalho, a célula do oligômero
 
 **Girar só o diedro na segunda conformação** (opção do `anti+syn`, desligada por padrão; no `--config`,
 `rotate_second: true` nos parâmetros da etapa `ff`): a geometria syn é a anti já pronta, com cada diedro entre unidades
-girado até o ângulo de partida do syn, e sem nova minimização. Comprimentos e ângulos de ligação e a geometria interna
+girado para o ângulo de partida do syn (15°), e sem nova minimização. Comprimentos e ângulos de ligação e a geometria interna
 de cada unidade ficam iguais nas duas, então a diferença entre elas é só o diedro. Desligada, a syn é construída e
 minimizada do zero, e a geometria das unidades pode mudar um pouco junto. Se o giro encostar átomos (abaixo de 1,2 Å
-entre não ligados), a syn daquele N é recusada com aviso. No `manifest.json`, a girada sai com `source: "girada"` e o
+entre não ligados), a syn daquele N é recusada com aviso; se for em todos os N, o pacote não é gerado. No `manifest.json`, a girada sai com `source: "girada"` e o
 hash da anti de onde veio (`parent_sha256`); ela tem receita própria no estudo e não substitui uma syn já guardada.
 
 **Portão A**: o grafo do XYZ é comparado ao do SMILES do oligômero e o número de elétrons precisa ser par, além da
@@ -98,8 +98,8 @@ completar:
 | `polycalc estudo pacote ESTUDO --selecao REGRA.json …` | gera pacote só para os selecionados; cada pacote leva a regra em `selecao` no `manifest.json` e a tabela em `selecao.csv` |
 | `polycalc estudo conferir-selecao REGRA.json --tabela T.csv --coluna NOME` | diz quais selecionados faltam na tabela |
 
-A conferência também é automática: `estudo pacote --selecao` avisa o selecionado que ficou sem pacote, e
-`estudo exportar` avisa o selecionado que não tem resultado das etapas pedidas nos pacotes da seleção. Nos três casos o
+A conferência também é automática: `estudo pacote --selecao` aponta o selecionado que ficou sem pacote, e
+`estudo exportar` aponta o selecionado que não tem resultado das etapas pedidas nos pacotes da seleção. Nos três casos o
 aviso traz o nome e o comando sai com código 3. Se a mesma medida teve mais de uma regra no estudo, `exportar` confere a
 do pacote mais recente.
 

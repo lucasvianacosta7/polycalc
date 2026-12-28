@@ -1168,7 +1168,7 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
         lines += [f"  FALTA na tabela: {name}, selecionado por «{check['regra']}», sem resultado de {module}"
                   for module, names in check["faltando"].items() for name in names]
         if check["nao_conferidos"]:
-            lines.append(f"  Seleção «{check['regra']}» sem conferir em {', '.join(check['nao_conferidos'])} "
+            lines.append(f"  Seleção «{check['regra']}» ficou sem conferir em {', '.join(check['nao_conferidos'])} "
                          "(fora do --modulo pedido)")
     return _emit(args, data, lines, EXIT_PARCIAL if any(c["faltando"] for c in checks) else EXIT_OK)
 

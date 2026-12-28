@@ -132,9 +132,9 @@ def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | Non
     rows = parent.dihedrals or []
     if len(rows) != n_units - 1 or any(len(row.get("atoms") or ()) != 4 for row in rows):
         raise GeometryError(f"Para girar só o diedro, a geometria de partida precisa registrar os {n_units - 1} diedros "
-                            f"entre unidades (há {len(rows)}): use a construção por unidades.")
+                            f"entre unidades (há {len(rows)}): use a construção por unidades (o GAFF não a faz).")
     target = DIHEDRAL_TARGETS[pattern]
-    way_out = "Desligue a opção para construir esta conformação do zero."
+    way_out = "Desligue a opção «Girar só o diedro na segunda conformação» para construir esta conformação do zero."
     try:
         geo = T.read_xyz(parent.xyz.encode("utf-8"))
         requests = [T.Request(cast(tuple[int, int, int, int], tuple(int(i) for i in row["atoms"])), target) for row in rows]
@@ -146,7 +146,7 @@ def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | Non
     closest = min_nonbonded_distance(_bond_graph(geo.symbols, T.bond_set(geo.adj)), np.asarray(coords),
                                      min_topo_distance=MIN_NONBONDED_TOPO_DISTANCE)
     if closest is not None and closest < MIN_ATOM_DISTANCE_A:
-        raise GeometryError(f"Girar só o diedro até {target:g}° deixaria átomos não ligados a {closest:.2f} Å (mínimo "
+        raise GeometryError(f"Girar só o diedro para {target:g}° deixaria átomos não ligados a {closest:.2f} Å (mínimo "
                             f"{MIN_ATOM_DISTANCE_A:g} Å). {way_out}")
     dihedrals = []
     for row, done in zip(rows, turned):
