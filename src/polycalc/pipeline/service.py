@@ -2082,7 +2082,11 @@ def run_descriptors(db: Database, settings: Settings, uid: str, ctx: JobContext)
                              f"de {monomer.name}. Os descritores usam sempre a cadeia completa."]
             return
         n_units = pipe.config["stages"]["oligomer"]["params"]["n_units"]
-        oligomers = S.generate_oligomers(s, full.templates[0], n_units)
+        try:
+            oligomers = S.generate_oligomers(s, full.templates[0], n_units)
+        except ServiceError as exc:  # descritores não derrubam o pipeline
+            pipe.warnings = [*(pipe.warnings or []), f"Descritores não calculados: {exc}"]
+            return
         uids = [o.uid for o in oligomers if o.smiles]
     try:
         task_descriptors(db, settings)(ctx, {"oligomer_uids": uids, "modules": modules})

@@ -456,6 +456,13 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
   (…), motivo: …"), não pelo nome interno. No modo pacote, os botões dizem "Corrigir e gerar o pacote".
 
 ### Corrigido
+- **H na ponta escrita entre colchetes** (pedido 2026-12-28_1818, item 1): numa unidade como
+  `[*:1]CC[Si](C)(C)[*:2]`, o oligômero saía sem o hidrogênio da extremidade (radical), e com `n` aromático na ponta a
+  montagem falhava. Agora a ponta recebe o H que falta no SMILES, na unidade cadastrada, na geometria 3D, no corte e na
+  extensão. Quando a valência do átomo deixa dúvida (metal, vizinho faltando), a montagem para e diz qual átomo
+  conferir. O centro quiral ligado à unidade vizinha também não inverte mais. A contagem de H das pontas sem colchete
+  não muda. Oligômero salvo por versão antiga com a molécula errada não é reaproveitado: o aviso pede para cadastrar o
+  material com outro nome.
 - **`mesma-funcao-de-onda` sem "diferente" entre sistemas diferentes** (pareceres do #109): saída com outro número de
   orbitais por spin (outra base) ou átomos diferentes ou em outra ordem (outra molécula, quando as duas trazem a geometria)
   fica "sem decisão" e não serve de referência; sem nenhuma compatível, não há linha `REFERÊNCIA` na tela nem
