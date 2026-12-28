@@ -28,7 +28,8 @@ pelo diário (``fonte``). O relógio do run.sh aparece à parte (``relogio_run_s
 Quando se sabe que falta custo, o cálculo nunca fica "com tempo": rodada interrompida (por sinal ou sem ``fim``),
 rodada sem saída registrada, tentativa sem a saída, diário ilegível ou lista de saídas cortada dão "tempo parcial". Não
 são custo perdido: o código 75 (computador ocupado, o programa não rodou) e a geometria liberada à mão (a rodada
-reaproveita a saída). Máquina, núcleos alocados e temporários são os da última rodada que calculou.
+reaproveita a saída). Máquina, núcleos alocados e temporários são os da última rodada que calculou. O ``g98.out`` do xtb
+(lista de modos da hessiana) não é a saída de uma execução e fica de fora.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ RUNS_FILE = ".polycalc_runs"
 CORES_FILE = ".polycalc_cores"
 HOST_FILE = ".polycalc_host"
 OUTPUT_SUFFIX = ".out"
+NOT_A_RUN = "g98.out"        # lista de modos que o xtb grava na hessiana: não é a saída de uma execução
 # Saída do cálculo principal de cada etapa (as tentativas numeradas são <nome>_<i>.out ao lado dela). Só na pasta da
 # etapa e nas pastas da troca de geometria: o xtb.out de sens/ é do teste de sensibilidade, uma execução auxiliar.
 MAIN_OUTPUT = {**PROOF_FILES, "stda": "stda.out", "dftb": "dftb.out"}
@@ -154,7 +156,7 @@ def _outputs(folder: Path) -> tuple[list[Path], str | None]:
         dirs.sort()
         for name in sorted(names):
             path = Path(current) / name
-            if not name.endswith(OUTPUT_SUFFIX) or path.is_symlink() or not path.is_file():
+            if not name.endswith(OUTPUT_SUFFIX) or name == NOT_A_RUN or path.is_symlink() or not path.is_file():
                 continue
             if len(found) >= MAX_OUTPUTS:
                 return found, f"mais de {MAX_OUTPUTS} saídas: a lista parou na {MAX_OUTPUTS}ª"
@@ -184,6 +186,8 @@ def _runs(folder: Path) -> tuple[dict[int, dict], str | None]:
         if m := _START_LINE.fullmatch(line):
             entry(m.group(1))
         elif m := _OUTPUT_LINE.fullmatch(line):
+            if PurePosixPath(m.group(3)).name == NOT_A_RUN:
+                continue
             entry(m.group(1))["saidas"].append({"sha256": m.group(2), "file": m.group(3), "line": int(m.group(4)),
                                                 "text": m.group(5).strip()})
         elif m := _END_LINE.fullmatch(line):
@@ -266,6 +270,18 @@ def _drop_refused(by_sha: dict[str, dict], rounds: dict[int, dict]) -> None:
                 del by_sha[untimed[0]]
 
 
+def _logged_attempts(rounds: dict[int, dict], stage: str, program: str | None) -> set[int]:
+    """Tentativas numeradas que o diário tem da última rodada que calculou, a mesma do ``.polycalc_attempts``. As das
+    rodadas anteriores não entram: elas não provam que a tentativa de mesmo número da última foi registrada."""
+
+    for data in reversed(rounds.values()):
+        found = {n: _wall(out["text"], program) is not None for out in data["saidas"]
+                 if "/" not in out["file"] and (n := _is_attempt(PurePosixPath(out["file"]), stage)) is not None}
+        if any(found.values()):   # sem tempo em nenhuma: computador ocupado, ou já dito em "sem a linha de tempo"
+            return {n for n in found if n}
+    return set()
+
+
 def _lost_rounds(by_sha: dict[str, dict], rounds: dict[int, dict]) -> tuple[list[str], int]:
     """Motivos de custo que falta por rodada e o número de tentativas sem nenhuma saída registrada."""
 
@@ -322,9 +338,11 @@ def measure(folder: str | Path, calc_id: str, stage: str) -> dict:
     if recorded is not None:
         numbered = {n: path.name for path in paths if path.parent == folder
                     and (n := _is_attempt(PurePosixPath(path.name), stage))}
-        if len(numbered) < recorded:
-            missing.append(f"o run.sh registrou {recorded} tentativa(s), mas só {len(numbered)} saída(s) numerada(s) "
-                           "estão na pasta")
+        # a busca padrão dos resultados traz o xtb.out e o diário, mas não as saídas numeradas
+        seen = {n for n in {*numbered, *_logged_attempts(rounds, stage, program)} if n <= recorded}
+        if len(seen) < recorded:
+            missing.append(f"o run.sh registrou {recorded} tentativa(s), mas só {len(seen)} saída(s) numerada(s) "
+                           "estão na pasta ou no diário")
         older = [name for n, name in sorted(numbered.items()) if n > recorded]
         if older and not rounds:   # com o diário, a rodada de cada saída é conhecida
             missing.append(f"{', '.join(older)}: de uma rodada anterior (o run.sh registrou {recorded} tentativa(s) na "

@@ -6,6 +6,7 @@ moléculas fictícios, máquina "no-sintetico-01" e programas de mentira no run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -165,6 +166,75 @@ def test_missing_numbered_attempt_makes_the_time_partial(tmp_path):
     _write(folder / ".polycalc_attempts", "2\n")
     calc = _measure(folder, "xtb")
     assert calc["verdict"] == TT.PARTIAL and "registrou 2 tentativa(s), mas só 1" in calc["reasons"][0]
+
+
+def test_numbered_attempts_that_only_the_log_has_are_not_missing(tmp_path):
+    """A busca padrão dos resultados traz o xtb.out e o diário, mas não as saídas numeradas."""
+    last = xtb_out(4.0)
+    folder = _stage(tmp_path, "01_xtb")
+    _write(folder / "xtb.out", last)
+    _write(folder / ".polycalc_attempts", "2\n")
+    sha = hashlib.sha256(last.encode()).hexdigest()
+    first = _out_line(1, SHA[0], "xtb_1.out", XTB_LINE.format(9.0))
+    copies = [_out_line(1, sha, name, XTB_LINE.format(4.0)) for name in ("xtb.out", "xtb_2.out")]
+    end = "fim rodada=1 wall_s=14 rc=0 reaproveitou=0"
+    _write(folder / ".polycalc_runs", _log("inicio rodada=1", copies[0], first, copies[1], end))
+    calc = _measure(folder, "xtb")
+    assert calc["verdict"] == TT.WITH_TIME and calc["reasons"] == []
+    assert calc["custo_s"] == pytest.approx(13.0, abs=1e-9) and calc["tentativas"] == 2
+    _write(folder / ".polycalc_runs", _log("inicio rodada=1", *copies, end))
+    calc = _measure(folder, "xtb")
+    assert calc["verdict"] == TT.PARTIAL and "registrou 2 tentativa(s), mas só 1" in calc["reasons"][0]
+
+
+@pytest.mark.parametrize(("second", "lost"), [
+    ([("xtb.out", 5.0), ("xtb_2.out", 5.0)], True),          # a xtb_1 da rodada 2 não foi registrada; a da 1 não a prova
+    ([("xtb_1.out", 3.0), ("xtb_2.out", 5.0)], False),
+    ([("troca_recusada/xtb_1.out", 3.0), ("xtb_2.out", 5.0)], True),
+])
+def test_attempts_of_an_older_round_do_not_hide_a_lost_one(tmp_path, second, lost):
+    _write(_stage(tmp_path, "01_xtb") / ".polycalc_attempts", "2\n")
+    calc = _with_log(tmp_path, "inicio rodada=1", _out_line(1, SHA[0], "xtb_1.out", XTB_LINE.format(30.0)),
+                     _out_line(1, SHA[1], "xtb_2.out", XTB_LINE.format(20.0)),
+                     "fim rodada=1 wall_s=50 rc=1 reaproveitou=0", "inicio rodada=2",
+                     *(_out_line(2, SHA[2 + int(sec)], name, XTB_LINE.format(sec)) for name, sec in second),
+                     "fim rodada=2 wall_s=9 rc=0 reaproveitou=0")
+    assert calc["verdict"] == (TT.PARTIAL if lost else TT.WITH_TIME), calc["reasons"]
+    assert any("registrou 2 tentativa(s), mas só 1" in r for r in calc["reasons"]) == lost
+
+
+def test_attempt_count_stays_with_the_round_that_ran_before_a_busy_one(tmp_path):
+    _write(_stage(tmp_path, "01_xtb") / ".polycalc_attempts", "2\n")
+    calc = _with_log(tmp_path, "inicio rodada=1", _out_line(1, SHA[0], "xtb_1.out", XTB_LINE.format(30.0)),
+                     _out_line(1, SHA[1], "xtb_2.out", XTB_LINE.format(20.0)),
+                     "fim rodada=1 wall_s=50 rc=1 reaproveitou=0", "inicio rodada=2", _out_line(2, SHA[2], "xtb_1.out"),
+                     "fim rodada=2 wall_s=1 rc=75 reaproveitou=0")
+    assert calc["verdict"] == TT.WITH_TIME, calc["reasons"]
+    assert calc["custo_s"] == pytest.approx(54.0, abs=1e-9)
+
+
+def test_an_older_numbered_output_does_not_stand_for_a_missing_attempt(tmp_path):
+    folder = _stage(tmp_path, "01_xtb")
+    _write(folder / "xtb_2.out", xtb_out(5.0))
+    _write(folder / ".polycalc_attempts", "1\n")
+    calc = _measure(folder, "xtb")
+    assert calc["verdict"] == TT.PARTIAL and "registrou 1 tentativa(s), mas só 0" in calc["reasons"][0]
+
+
+def test_the_mode_list_of_the_hessian_is_not_an_execution(tmp_path):
+    folder = _stage(tmp_path, "01_xtb")
+    for name, text in (("xtb.out", xtb_out(4.0)), ("hess/hess.out", xtb_out(3.0)), ("hess/g98.out", "modos\n"),
+                       ("hess2/g98.out", "outros modos\n")):
+        _write(folder / name, text)
+    calc = _measure(folder, "xtb")
+    assert calc["verdict"] == TT.WITH_TIME and calc["reasons"] == []
+    assert [e["file"] for e in calc["execucoes"]] == ["xtb.out", "hess/hess.out"]
+    # também num diário que a tenha: na rodada ocupada, a única saída sem tempo é a do programa que não rodou
+    _write(folder / ".polycalc_runs", _log(
+        "inicio rodada=1", _out_line(1, SHA[0], "hess/g98.out"), _out_line(1, SHA[1], "props.out"),
+        "fim rodada=1 wall_s=9 rc=75 reaproveitou=0", "inicio rodada=2", "fim rodada=2 wall_s=7 rc=0 reaproveitou=0"))
+    calc = _measure(folder, "xtb")
+    assert calc["verdict"] == TT.WITH_TIME and calc["custo_s"] == pytest.approx(7.0, abs=1e-9), calc["reasons"]
 
 
 def test_reoptimization_and_rejected_swap_are_attempts_and_auxiliaries_count_in_the_cost(tmp_path):
@@ -486,7 +556,8 @@ def _real_package(tmp_path: Path, stage: str, calls: list[tuple[str, str]], **pa
         _write(folder / "dft.inp", "! SP\n")
         body = inputs.orca_stage_script("dft", prm)
     else:
-        prm.update(hessian_max_n=0, vipea=False, quad_centered=False, gfnff_preopt_min_n=0, sensitivity_shift_deg=0)
+        prm.update({"hessian_max_n": 0, "vipea": False, "quad_centered": False, "gfnff_preopt_min_n": 0,
+                    "sensitivity_shift_deg": 0, **params})
         body = inputs.xtb_stage_script(prm)
     _write(root / "MOL_N1" / "00_ff" / "geom.xyz", "2\nficticia\nH 0 0 0\nH 0 0 0.74\n")
     result = inputs.STAGE_RESULT[stage]
@@ -572,18 +643,100 @@ def test_busy_machine_then_a_good_round_is_complete(tmp_path):
     assert calc["verdict"] == TT.WITH_TIME and calc["tentativas"] == 1 and calc["custo_s"] == pytest.approx(10.0)
 
 
+MACHINE_A = {".polycalc_host": "maquina-a", ".polycalc_os": "sistema-a", ".polycalc_tmp": "POLYCALC_SCRATCH"}
+
+
+def _on_machine_a(stage: Path) -> None:
+    for name, value in MACHINE_A.items():
+        _write(stage / name, value + "\n")
+
+
+def _records(stage: Path) -> dict[str, str]:
+    return {name: (stage / name).read_text().strip() for name in MACHINE_A}
+
+
+@requires_bash
+def test_busy_round_keeps_the_machine_of_the_round_that_ran(tmp_path):
+    root, stage, env = _real_package(tmp_path, "dft", [(_failed_orca(40), "exit 1"), ("", "exit 75"),
+                                                       (orca_out((0, 0, 0, 10, 0)), "")])
+    _run(root, {**env, "SLURM_CPUS_ON_NODE": "16"})
+    _on_machine_a(stage)
+    _run(root, {**env, "SLURM_CPUS_ON_NODE": "2"})
+    assert (stage / ".polycalc_exit_code").read_text().strip() == "75" and _records(stage) == MACHINE_A
+    calc = _measure(stage, "dft")
+    assert calc["verdict"] == TT.WITH_TIME and calc["custo_s"] == pytest.approx(40.0), calc["reasons"]
+    assert calc["nucleos_alocados"] == {"valor": 16, "fonte": "SLURM_CPUS_ON_NODE"}
+    assert [r["situacao"] for r in calc["relogio_run_sh"]["execucoes"]] == [TT.FAILED, TT.BUSY]
+    _run(root, {**env, "SLURM_CPUS_ON_NODE": "2"})   # a rodada que calcula grava a máquina dela
+    calc = _measure(stage, "dft")
+    assert calc["nucleos_alocados"]["valor"] == 2 and calc["maquina"]["valor"] != ["maquina-a"]
+    assert calc["custo_s"] == pytest.approx(50.0)
+
+
+@requires_bash
+def test_busy_first_round_has_no_machine_and_one_that_calculated_before_the_wait_keeps_its_own(tmp_path):
+    root, stage, env = _real_package(tmp_path, "xtb", [
+        ("", "exit 75"), (xtb_out(5.0).replace("OPTIMIZATION CONVERGED", "SEM CONVERGIR"), ""), ("", "exit 75")],
+        max_restarts=3)
+    _run(root, {**env, "SLURM_CPUS_ON_NODE": "16"})
+    assert not any((stage / f".polycalc_{name}").exists() for name in ("host", "os", "cores", "tmp"))
+    _on_machine_a(stage)
+    _write(stage / ".polycalc_cores", "SLURM_CPUS_ON_NODE=16\n")
+    _run(root, {**env, "SLURM_CPUS_ON_NODE": "2"})   # a 1ª tentativa rodou aqui; a 2ª achou o computador ocupado
+    calc = _measure(stage, "xtb")
+    assert (stage / ".polycalc_exit_code").read_text().strip() == "75"
+    assert calc["nucleos_alocados"]["valor"] == 2 and calc["temporarios"] == "etapa"
+    assert calc["verdict"] == TT.WITH_TIME and calc["custo_s"] == pytest.approx(5.0), calc["reasons"]
+
+
+@requires_bash
+def test_released_xtb_geometry_keeps_the_machine_and_the_hessian_is_complete(tmp_path):
+    modes = 'echo " Frequencies --  -50.0  10.0  20.0" > g98.out'
+    root, stage, env = _real_package(tmp_path, "xtb", [(xtb_out(10.0, tag="opt", host=None), ""),
+                                                       (xtb_out(3.0, tag="hess", host=None), modes)], hessian_max_n=2)
+    _run(root, {**env, "SLURM_CPUS_ON_NODE": "16"})
+    assert (stage / ".polycalc_status").read_text().strip() == "failed"   # modo imaginário: espera a decisão
+    assert "g98.out" not in (stage / ".polycalc_runs").read_text()
+    _on_machine_a(stage)
+    _write(stage / ".polycalc_freq_release", "motivo=sintético\nimaginary_cm=-50.0\n")
+    out = _run(root, {**env, "SLURM_CPUS_ON_NODE": "2"})
+    assert (stage / ".polycalc_status").read_text().strip() == "completed", out
+    calc = _measure(stage, "xtb")
+    assert _records(stage) == MACHINE_A and calc["maquina"] == {"valor": ["maquina-a"], "fonte": FROM_JOB}
+    assert calc["nucleos_alocados"] == {"valor": 16, "fonte": "SLURM_CPUS_ON_NODE"}
+    assert calc["verdict"] == TT.WITH_TIME and calc["custo_s"] == pytest.approx(13.0), calc["reasons"]
+    assert [r["situacao"] for r in calc["relogio_run_sh"]["execucoes"]] == [TT.FAILED, TT.REUSED]
+
+
+ORCA_TWICE = orca_out((0, 0, 0, 7, 0)) + "\neco\n" + orca_out((1, 2, 3, 4, 567)) + "\nfim\n"
+XTB_PARTS = xtb_out(8.0) + "\n total:\n\n * wall-time:     1 d,  2 h,  3 min,  4.567 sec\n SCC:\n" + (
+    " * wall-time:     0 d,  0 h,  7 min,  7.000 sec\n")
+
+
+@requires_bash
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+@pytest.mark.parametrize(("stage", "program", "text", "seconds"), [
+    ("dft", "ORCA", ORCA_TWICE, 93784.567), ("xtb", "xtb", XTB_PARTS, 93784.567),
+    ("dft", "ORCA", orca_out(None), None), ("xtb", "xtb", xtb_out(None), None)])
+def test_run_sh_and_the_manifest_read_the_same_time_and_line(tmp_path, stage, program, text, seconds, ending):
+    root, folder, env = _real_package(tmp_path, stage, [(text.replace("\n", ending), "")])
+    _run(root, env)
+    read = TT.read_output(folder / f"{stage}.out", program)
+    logged = TT._runs(folder)[0][1]["saidas"][0]
+    assert logged["file"] == f"{stage}.out" and read["wall_s"] == seconds
+    assert (TT._wall(logged["text"], program), logged["line"] or None) == (read["wall_s"], read["line"])
+
+
 @requires_bash
 def test_released_geometry_keeps_the_machine_cores_and_place_of_the_round_that_ran(tmp_path):
     root, stage, env = _real_package(tmp_path, "dft", [(orca_out((0, 0, 0, 10, 0)), "")])
     _run(root, {**env, "SLURM_CPUS_ON_NODE": "16"})
-    kept = {".polycalc_host": "maquina-a", ".polycalc_os": "sistema-a", ".polycalc_tmp": "POLYCALC_SCRATCH"}
-    for name, value in kept.items():
-        _write(stage / name, value + "\n")
+    _on_machine_a(stage)
     _write(stage / ".polycalc_freq_release", "motivo=sintético\n")
     _write(stage / ".polycalc_status", "failed\n")
     _run(root, {**env, "SLURM_CPUS_ON_NODE": "2"})
     assert (stage / ".polycalc_status").read_text().strip() == "completed"
-    assert {name: (stage / name).read_text().strip() for name in kept} == kept
+    assert _records(stage) == MACHINE_A
     calc = _measure(stage, "dft")
     assert calc["maquina"] == {"valor": ["maquina-a"], "fonte": FROM_JOB}
     assert calc["nucleos_alocados"] == {"valor": 16, "fonte": "SLURM_CPUS_ON_NODE"}
@@ -596,13 +749,14 @@ def test_log_survives_a_cut_line_old_outputs_and_odd_file_names(tmp_path):
     root, stage, env = _real_package(tmp_path, "dft", [(orca_out((0, 0, 0, 10, 0)).replace("\n", "\r\n"), "")])
     _write(stage / "dft.out", orca_out((0, 0, 0, 5, 0)))   # de antes do diário: a rodada 1 sobrescreve
     _write(stage / "nome com espaço.out", orca_out((0, 0, 0, 2, 0)))
+    _write(stage / "a=1.out", orca_out((0, 0, 0, 3, 0)))   # o awk do run.sh não pode ler o nome como atribuição
     (stage / ".polycalc_runs").write_text("saida rodada=0 sha2")   # cortada no meio
     _run(root, env)
     lines = (stage / ".polycalc_runs").read_text().splitlines()
     assert lines[0] == "saida rodada=0 sha2" and "inicio rodada=1" in lines
     assert any(" arquivo=nome_com_espa" in line for line in lines)
     calc = _measure(stage, "dft")
-    assert calc["custo_s"] == pytest.approx(17.0, abs=1e-9) and calc["verdict"] == TT.PARTIAL
+    assert calc["custo_s"] == pytest.approx(20.0, abs=1e-9) and calc["verdict"] == TT.PARTIAL
     assert ".polycalc_runs: 1 linha(s) ilegível(is); pode faltar rodada" in calc["reasons"]
 
 

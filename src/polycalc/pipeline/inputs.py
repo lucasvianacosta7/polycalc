@@ -850,10 +850,11 @@ polycalc_cores() {{   # núcleos que o computador de cálculo deu ao job, com o 
 
 # Diário da etapa (.polycalc_runs, só acrescenta), para o manifesto de tempo somar também as rodadas cujas saídas uma
 # rodada seguinte sobrescreveu: "inicio", uma "saida" por arquivo .out novo (SHA-256 e a linha de tempo total que o
-# programa imprimiu, com o número dela) e "fim". "inicio" sem "fim" = rodada interrompida.
+# programa imprimiu, com o número dela) e "fim". "inicio" sem "fim" = rodada interrompida. O g98.out do xtb fica de
+# fora: é a lista de modos da hessiana, não a saída de uma execução.
 round_outputs() {{   # $1 = pasta da etapa, $2 = rodada
   ( cd "$1" || exit 0
-    find . -name '*.out' -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+    find . -name '*.out' ! -name g98.out -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
       f="${{f#./}}"
       n="$(printf '%s' "$f" | LC_ALL=C tr -c 'A-Za-z0-9_./-' _)"   # nome numa palavra só, para a linha do diário
       h="$( {{ sha256sum < "$f" || shasum -a 256 < "$f"; }} 2>/dev/null | cut -c1-64)"
@@ -865,7 +866,7 @@ round_outputs() {{   # $1 = pasta da etapa, $2 = rodada
         /^[ \\t]*total:[ \\t]*$/ {{ after = 1 }}
         /^[ \\t]*TOTAL RUN TIME:/ {{ n = NR; l = $0 }}
         END {{ gsub(/[^ -~]/, " ", l); sub(/^ +/, "", l); sub(/ +$/, "", l); printf "linha=%d tempo=%s", n, substr(l, 1, 160) }}
-      ' "$f" 2>/dev/null)"
+      ' 2>/dev/null < "$f")"   # pela entrada: como argumento, um nome com "=" seria uma atribuição do awk
       echo "saida rodada=$2 sha256=$h arquivo=$n ${{t:-linha=0 tempo=}}" >> .polycalc_runs
     done )
 }}
@@ -887,15 +888,21 @@ round_end() {{   # $1 = pasta da etapa, $2 = código, $3 = segundos no relógio 
   round_outputs "$1" "$n"
   if [ -e "$1/.polycalc_reused" ]; then reused=1; rm -f "$1/.polycalc_reused"; fi
   echo "fim rodada=$n wall_s=$3 rc=$2 reaproveitou=$reused" >> "$1/.polycalc_runs"
+  # Computador ocupado antes de qualquer execução com tempo: nada foi calculado nesta rodada
+  if [ "$2" = 75 ] && ! grep -q "^saida rodada=$n .* tempo=." "$1/.polycalc_runs"; then ( cd "$1" && keep_records ); fi
 }}
 
-stage_reused() {{   # na pasta da etapa: geometria liberada à mão, o cálculo não é refeito nesta rodada
+keep_records() {{   # na pasta da etapa: esta rodada não calculou
   # máquina, núcleos e temporários continuam os da rodada que calculou (KEPT_*: o que havia antes desta rodada)
   local f v
   for f in host os cores tmp; do
     v="KEPT_$f"; v="${{!v:-}}"
     if [ -n "$v" ]; then echo "$v" > ".polycalc_$f"; else rm -f ".polycalc_$f"; fi
   done
+}}
+
+stage_reused() {{   # na pasta da etapa: geometria liberada à mão, o cálculo não é refeito nesta rodada
+  keep_records
   : > .polycalc_reused
 }}
 
@@ -974,7 +981,7 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   round_start "$ROOT/$mol/$dir"
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
   local f wall rc=0
-  for f in host os cores tmp; do   # os registros da rodada anterior, para o stage_reused
+  for f in host os cores tmp; do   # os registros da rodada anterior, para o keep_records
     printf -v "KEPT_$f" '%s' "$(head -c 256 "$ROOT/$mol/$dir/.polycalc_$f" 2>/dev/null)"
   done
   hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true  # só registro: sem ele, a etapa roda igual

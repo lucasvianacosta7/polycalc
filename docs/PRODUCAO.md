@@ -609,7 +609,9 @@ diário, e o campo `fonte` de cada execução diz se o tempo veio da pasta ou de
 Quando se sabe que falta custo, o cálculo fica "tempo parcial", com o motivo: rodada interrompida (por sinal ou sem
 `fim`, como numa queda do nó), rodada sem saída registrada, tentativa sem a saída, diário ilegível ou lista de saídas
 cortada. Não são custo perdido o código 75 (computador ocupado, o programa não rodou) nem a geometria liberada à mão (a
-rodada reaproveita a saída). Máquina, núcleos alocados e temporários são os da última rodada que calculou.
+rodada reaproveita a saída). Máquina, núcleos alocados e temporários são os da última rodada que calculou: uma rodada que
+achou o computador ocupado não os troca. O `g98.out` do xtb (lista de modos da hessiana) não é a saída de uma execução e
+fica de fora.
 
 Cada cálculo fica "com tempo", "tempo parcial" (alguma saída sem a linha de tempo ou custo que se sabe que falta), "sem tempo" ou "não se aplica"
 (varredura fora do dímero, fora da conta). O comando sai com 0 quando todos têm tempo, 1 quando algum ficou parcial ou
