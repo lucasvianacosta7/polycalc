@@ -41,6 +41,9 @@ KEY_RE = re.compile(r"^[0-9a-f]{16}$")
 ELEMENT_RE = re.compile(r"^[A-Z][a-z]?$")
 RECIPE_FIELDS = ("template", "builder", "method", "fallback_uff", "dihedral", "dihedral_table", "same_unit_conformer",
                  "n_conformers", "max_iters", "seed")
+# Só entram na chave quando existem: a chave das receitas de sempre não muda. ``rotated_from``: padrão da geometria
+# que foi girada (só o diedro entre unidades) em vez de construir a conformação do zero.
+OPTIONAL_RECIPE_FIELDS = ("rotated_from",)
 
 
 class GeometryStoreError(ValueError):
@@ -99,7 +102,8 @@ def recipe(template: str, ff_params: dict) -> dict:
 
 
 def recipe_key(rec: dict) -> str:
-    canonical = json.dumps({k: rec.get(k) for k in RECIPE_FIELDS}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    fields = (*RECIPE_FIELDS, *(k for k in OPTIONAL_RECIPE_FIELDS if rec.get(k) is not None))
+    canonical = json.dumps({k: rec.get(k) for k in fields}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 

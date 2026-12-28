@@ -7,6 +7,9 @@ Com o diedro entre unidades ``anti+syn`` (construção por unidades), cada olig�
 Nenhum padrão pedido pode sair sem tarefa: sem N ≥ 2 a configuração é recusada, e um padrão cuja geometria de partida
 falhou em todos os N trava o pacote antes de gravar qualquer arquivo.
 
+Com ``rotate_second`` na pré-otimização, a geometria syn não é construída do zero: é a anti do mesmo N com cada diedro
+entre unidades girado, e nada mais (``geometry.rotate_between_units``).
+
 No manifesto, as torções entre anéis do esqueleto (``chem.torsions``) saem com sinal, átomos na base 1: na geometria
 de partida (``00_ff/geom.xyz``) e, nas mesmas quatro posições, depois de cada otimização (xTB e DFT).
 """
@@ -33,6 +36,13 @@ def requested(config: dict) -> tuple[str, ...]:
     """Os padrões do pacote, quando ele pede os dois; ``()`` num pacote de um padrão só."""
     enabled, prm = _ff(config)
     return PATTERNS if enabled and prm.get("builder") == "units" and prm.get("dihedral") == BOTH else ()
+
+
+def rotated_from(pattern: str | None, config: dict) -> str | None:
+    """Padrão cuja geometria é girada para dar a deste (``rotate_second``: só o diedro entre unidades muda); ``None``
+    quando este padrão é construído do zero."""
+    first, *others = requested(config) or (None,)
+    return first if pattern in others and _ff(config)[1].get("rotate_second") is True else None
 
 
 def molecule_dirs(base: str, oligomers: Iterable[tuple[int, str]], patterns: tuple[str, ...]) -> dict[str, str]:

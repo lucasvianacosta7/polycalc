@@ -4,6 +4,7 @@ Layout do pacote (um diretório por oligômero):
 
     PIPE-XXXX/
       manifest.json         configuração, origem de cada parâmetro, estruturas, versões
+      selecao.csv           (com seleção por regra) medida, limiar, valor e situação de cada caso
       run.sh                executa todas as etapas ligadas, em ordem, para todos os oligômeros
       submit_slurm.sh / submit_pbs.sh   (modo cluster)
       tools/xyz2gen.py      conversor XYZ → GEN (DFTB+)

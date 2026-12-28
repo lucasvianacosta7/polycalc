@@ -193,6 +193,11 @@ STAGES: list[dict] = [
               help="Diedro de partida em torno da ligação nova entre unidades, medido entre os heteroátomos de referência dos dois "
                    "anéis (S antes de N, de O). 165° e 15° evitam a partida plana exata. A pré-otimização é livre; o PolyCalc confere "
                    "se o diedro final ficou no mesmo quadrante."),
+            p("rotate_second", "Girar só o diedro na segunda conformação", "toggle", False, "sugestão",
+              show_if={"builder": ["units"], "dihedral": ["anti+syn"]},
+              help="Ligado: a syn é a anti pronta com cada diedro entre unidades girado para 15°, sem nova minimização; "
+                   "ligações, ângulos e unidades não mudam. Se o giro encostar átomos, a syn daquele N falha com aviso "
+                   "(em todos os N, não há pacote). Desligado: a syn é feita e minimizada do zero."),
             p("dihedral_table", "Tabela de ligações", "textarea", "", None, optional=True,
               show_if={"builder": ["units"], "dihedral": ["tabela"]},
               placeholder='{"tiofeno|tiofeno": "anti", "fundido:benzeno+tiofeno|tiofeno": "syn"}',
@@ -795,6 +800,10 @@ def validate_config(config: dict) -> tuple[dict, list[str], list[str]]:
     elif _both_patterns(normalized) and max(int(n) for n in normalized["stages"]["oligomer"]["params"]["n_units"]) < 2:
         errors.append("Pré-otimização: os dois padrões (anti e syn) precisam de algum N a partir de 2. Com N = 1 não há "
                       "ligação entre unidades, e nenhum padrão teria cálculo. Inclua um N a partir de 2 ou escolha anti ou syn.")
+    ff = normalized["stages"]["ff"]["params"]
+    if _both_patterns(normalized) and ff.get("rotate_second") is True and ff.get("method") == "GAFF":
+        errors.append("Pré-otimização: «Girar só o diedro na segunda conformação» precisa da construção por unidades, que o "
+                      "GAFF não faz. Desligue a opção ou escolha outro campo de força.")
     return normalized, errors, warnings
 
 
