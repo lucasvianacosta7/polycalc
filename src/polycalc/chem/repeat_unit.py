@@ -316,7 +316,8 @@ def end_hydrogens(template: "Chem.Mol", n_units: int) -> dict[int, int]:
             raise StructureError(
                 f"Não dá para saber quantos hidrogênios pôr no {atom.GetSymbol()} ligado a [*:{label}] na ponta da "
                 f"cadeia (N={n_units}): ele tem valência {valence} na unidade repetitiva. Confira as ligações e os "
-                "hidrogênios escritos nos colchetes desse átomo.",
+                "hidrogênios escritos nos colchetes desse átomo. Se estiverem certos, ponha [*:1] e [*:2] em outra "
+                "ligação, para a ponta não cair nele.",
                 code="END_VALENCE",
             )
         out[label] = int(order)

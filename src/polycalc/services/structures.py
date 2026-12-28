@@ -289,13 +289,15 @@ def _refuse_outdated_oligomer(saved: Oligomer, smiles: str | None, message: str)
     if smiles and Chem.CanonSmiles(saved.smiles) == Chem.CanonSmiles(smiles):
         return
     if smiles:
-        reason = "a molécula salva é diferente da que se monta hoje (faltava hidrogênio na ponta ou um centro quiral saiu trocado)"
-    else:
-        reason = message.rstrip(".")
+        reason = ("A molécula salva é diferente da que se monta hoje (faltava hidrogênio na ponta ou um centro quiral "
+                  "saiu invertido).")
+        next_step = "cadastre o material com outro nome"
+    else:  # hoje a montagem recusa a unidade: só trocar o nome repetiria o erro
+        reason = f"{message.rstrip('.')}."
+        next_step = "corrija a unidade repetitiva e cadastre o material com outro nome"
     raise ServiceError(
         f"O oligômero N={saved.n_units} deste material foi montado por uma versão antiga do PolyCalc e não pode ser "
-        f"reaproveitado: {reason}. Os cálculos antigos continuam guardados. Para calcular de novo, cadastre o material "
-        "com outro nome.",
+        f"reaproveitado. {reason} Os cálculos antigos continuam guardados. Para calcular de novo, {next_step}.",
         code="OUTDATED_OLIGOMER",
     )
 
