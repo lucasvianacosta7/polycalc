@@ -274,7 +274,7 @@ def xtb_stage_script(prm: dict) -> str:
         lines += [
             "reuse=0",
             "if [ -s .polycalc_freq_release ] && [ -s xtbopt.xyz ] && [ -s .polycalc_hessian ]; then",
-            '  reuse=1; echo "xTB: geometria liberada à mão; reaproveitando a otimização e a hessiana"',
+            '  reuse=1; echo "xTB: geometria liberada à mão; reaproveitando a otimização e a hessiana"; stage_reused',
             "fi",
             'if [ "$reuse" != 1 ]; then',
         ]
@@ -466,6 +466,49 @@ def scan_stage_script(prm: dict) -> str:
 # sTDA
 # --------------------------------------------------------------------------- #
 
+# Onde ficaram os temporários da etapa (lido pelo manifesto de tempo): a variável de disco usada ou "etapa" (a pasta).
+TMP_FILE = ".polycalc_tmp"   # o run_stage grava "etapa" (a própria pasta); a etapa que usa outro disco regrava
+# Disco local do nó para as etapas curtas (perfil do computador de cálculo, NOME=valor; o caminho real fica só na
+# configuração local). Sem ela, ou com uma pasta que não existe ou não aceita escrita, a etapa roda na própria pasta.
+LOCAL_TMP_VAR = "POLYCALC_LOCAL_TMP"
+
+
+def local_tmp_script(name: str, copy_in: str, body: list[str]) -> list[str]:
+    """Corpo de uma etapa curta com os temporários no disco local do nó (``POLYCALC_LOCAL_TMP``), não no disco de rede
+    da pasta da etapa: num cálculo de segundos, a escrita dos temporários na rede pesa no tempo medido.
+
+    ``copy_in`` (já na pasta da etapa) vai para o disco local, ``body`` roda lá com ``set -e`` e tudo volta à pasta da
+    etapa, também quando um comando da etapa falha; depois o disco local é limpo e o código é repassado."""
+    var = LOCAL_TMP_VAR
+    return [
+        "w=",
+        f'if [ -n "${{{var}:-}}" ] && [ -d "${var}" ] && [ -w "${var}" ]; then',
+        f'  w="${var}/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
+        # pasta nova e só do dono (sem -p: link ou pasta já criados por outro com este nome param a etapa)
+        '  rm -rf "$w"; mkdir -m 700 "$w" || exit 1',
+        f'  cp {copy_in} "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco local
+        f"  echo {var} > {TMP_FILE}",
+        f'elif [ -n "${{{var}:-}}" ]; then',
+        f'  echo "disco local: ${var} não existe ou não aceita escrita; a etapa roda na própria pasta" >&2',
+        "fi",
+        "set +e  # o código fica guardado: as saídas voltam à pasta da etapa e o disco local é limpo antes de sair",
+        "(",
+        '  if [ -n "$w" ]; then cd "$w" || exit 1; fi',
+        "  set -e",
+        *(f"  {line}" for line in body),
+        ")",
+        "rc=$?",
+        "set -e",
+        'if [ -n "$w" ]; then',
+        # sem -p: a pasta da etapa mantém a permissão e o grupo dela, não os da pasta local
+        '  if ! cp -R "$w"/. .; then echo "disco local: as saídas não voltaram inteiras à pasta da etapa" >&2; '
+        '[ "$rc" != 0 ] || rc=1; fi',
+        '  rm -rf "$w"',
+        "fi",
+        'if [ "$rc" != 0 ]; then exit "$rc"; fi',
+    ]
+
+
 def stda_stage_script(prm: dict, charge: int) -> str:
     geom = f"../{STAGE_DIRS[prm['geometry']]}/{GEOMETRY_OUTPUT[prm['geometry']]}"
     flags = ["-xtb", "-e", f"{prm['energy_window']:g}"]
@@ -475,22 +518,24 @@ def stda_stage_script(prm: dict, charge: int) -> str:
         f'export OMP_NUM_THREADS={int(prm.get("threads") or 1)}', "export OMP_STACKSIZE=${POLYCALC_OMP_STACKSIZE:-4G}",
         STACK_UNLIMITED,
         f"cp {geom} geom.xyz",
-        f'"$XTB4STDA" geom.xyz -chrg {int(charge)} > xtb4stda.out 2> stda.err {BUSY_OR_FAIL}',
     ]
+    run = [f'"$XTB4STDA" geom.xyz -chrg {int(charge)} > xtb4stda.out 2> stda.err {BUSY_OR_FAIL}']
     if prm["method"] == "both":  # mesma função de onda (wfn.xtb): sTDA e sTD-DFT, cada um com o seu tda.dat
-        return "\n".join(head + [
+        run += [
             f'"$STDA" {" ".join(flags)} > stda_tda.out 2>> stda.err {BUSY_OR_FAIL}',
             "test -s tda.dat", "mv tda.dat tda_stda.dat",
             f'"$STDA" {" ".join(flags + ["-rpa"])} > stda_rpa.out 2>> stda.err {BUSY_OR_FAIL}',
             "test -s tda.dat", "mv tda.dat tda_rpa.dat",
             "cp tda_stda.dat stda_spectrum.dat", "cp stda_tda.out stda.out",
-        ])
-    if prm["method"] == "rpa":
-        flags.append("-rpa")
-    return "\n".join(head + [
-        f'"$STDA" {" ".join(flags)} > stda.out 2>> stda.err {BUSY_OR_FAIL}',
-        "test -s tda.dat", "cp tda.dat stda_spectrum.dat",
-    ])
+        ]
+    else:
+        if prm["method"] == "rpa":
+            flags.append("-rpa")
+        run += [
+            f'"$STDA" {" ".join(flags)} > stda.out 2>> stda.err {BUSY_OR_FAIL}',
+            "test -s tda.dat", "cp tda.dat stda_spectrum.dat",
+        ]
+    return "\n".join(head + local_tmp_script("stda", "geom.xyz", run))
 
 
 # --------------------------------------------------------------------------- #
@@ -700,7 +745,7 @@ def orca_stage_script(stage: str, prm: dict) -> str:
     keep = " ".join(f'"$w"/{pattern}' for pattern in ORCA_KEEP)
     reuse = [  # geometria liberada à mão: a otimização e as frequências já feitas valem; não refaz o DFT
         f"if [ -s .polycalc_freq_release ] && grep -q 'ORCA TERMINATED NORMALLY' {name}.out 2>/dev/null; then",
-        '  echo "DFT: geometria liberada à mão; reaproveitando a saída do ORCA"',
+        '  echo "DFT: geometria liberada à mão; reaproveitando a saída do ORCA"; stage_reused',
         "else",
     ] if stage == "dft" else []
     return "\n".join([
@@ -709,7 +754,7 @@ def orca_stage_script(stage: str, prm: dict) -> str:
         start,
         'if [ -n "${POLYCALC_SCRATCH:-}" ] && scratch_fits "$POLYCALC_SCRATCH"; then',
         f'  w="$POLYCALC_SCRATCH/polycalc_${{PBS_JOBID:-${{SLURM_JOB_ID:-$$}}}}_$(basename "$(dirname "$PWD")")_{name}"',
-        '  rm -rf "$w"; mkdir -p "$w"',
+        f'  rm -rf "$w"; mkdir -p "$w"; echo POLYCALC_SCRATCH > {TMP_FILE}',
         f'  cp {name}.inp geom.xyz "$w"/ || {{ rm -rf "$w"; exit 1; }}',  # não deixa cópia parcial no disco do nó
         # o código fica guardado: mesmo morto por sinal, a saída volta à pasta da etapa (o diagnóstico lê a causa) e o
         # disco do nó é limpo antes de sair; o término normal é conferido abaixo
@@ -770,6 +815,8 @@ ROOT="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
 echo "running" > "$ROOT/.polycalc_status"
 STAGE_NOW=""   # pasta da etapa que está rodando (para o aviso de aborto)
 ABORTS=0       # etapas interrompidas por sinal nesta rodada
+ROUND_N=""     # rodada da etapa ainda sem "fim" em .polycalc_runs (vazio: nenhuma)
+ROUND_T0=0
 
 stage_aborted() {{   # $1 = pasta da etapa, $2 = código de saída (128 + número do sinal)
   local sig; sig="$(kill -l $(( $2 - 128 )) 2>/dev/null || echo "?")"
@@ -785,12 +832,79 @@ package_aborted() {{   # $1 = sinal recebido pelo próprio run.sh (TERM, INT, HU
     stage_aborted "$STAGE_NOW" "$code"
   fi
   echo "aborted" > "$ROOT/.polycalc_status"   # nunca "completed": a retomada e a fila não o tratam como concluído
+  if [ -n "$ROUND_N" ]; then round_end "$STAGE_NOW" "$code" $(( $(date +%s) - ROUND_T0 )); fi   # depois dos status
   echo "PolyCalc: pacote INTERROMPIDO pelo sinal $1 $(date '+%F %T'); não terminou. Rode bash run.sh de novo para refazer o que ficou."
   exit "$code"
 }}
 trap 'package_aborted TERM' TERM
 trap 'package_aborted INT' INT
 trap 'package_aborted HUP' HUP
+
+polycalc_cores() {{   # núcleos que o computador de cálculo deu ao job, com o nome da fonte (só registro)
+  if [ -n "${{SLURM_CPUS_ON_NODE:-}}" ]; then echo "SLURM_CPUS_ON_NODE=$SLURM_CPUS_ON_NODE"
+  elif [ -n "${{PBS_NP:-}}" ]; then echo "PBS_NP=$PBS_NP"
+  elif [ -n "${{NCPUS:-}}" ]; then echo "NCPUS=$NCPUS"
+  elif command -v nproc >/dev/null 2>&1; then echo "nproc=$(nproc)"
+  fi
+}}
+
+# Diário da etapa (.polycalc_runs, só acrescenta), para o manifesto de tempo somar também as rodadas cujas saídas uma
+# rodada seguinte sobrescreveu: "inicio", uma "saida" por arquivo .out novo (SHA-256 e a linha de tempo total que o
+# programa imprimiu, com o número dela) e "fim". "inicio" sem "fim" = rodada interrompida. O g98.out do xtb fica de
+# fora: é a lista de modos da hessiana, não a saída de uma execução.
+round_outputs() {{   # $1 = pasta da etapa, $2 = rodada
+  ( cd "$1" || exit 0
+    find . -name '*.out' ! -name g98.out -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+      f="${{f#./}}"
+      n="$(printf '%s' "$f" | LC_ALL=C tr -c 'A-Za-z0-9_./-' _)"   # nome numa palavra só, para a linha do diário
+      h="$( {{ sha256sum < "$f" || shasum -a 256 < "$f"; }} 2>/dev/null | cut -c1-64)"
+      [ "${{#h}}" = 64 ] || continue   # sem programa de SHA-256: a rodada sai sem saída registrada, e o manifesto diz
+      if grep -qF " sha256=$h arquivo=$n " .polycalc_runs 2>/dev/null; then continue; fi   # já registrada
+      t="$(LC_ALL=C awk '
+        {{ sub(/\\r$/, "") }}
+        after && NF {{ if ($0 ~ /^[ \\t]*[*][ \\t]*wall-time:/) {{ n = NR; l = $0 }} after = 0 }}
+        /^[ \\t]*total:[ \\t]*$/ {{ after = 1 }}
+        /^[ \\t]*TOTAL RUN TIME:/ {{ n = NR; l = $0 }}
+        END {{ gsub(/[^ -~]/, " ", l); sub(/^ +/, "", l); sub(/ +$/, "", l); printf "linha=%d tempo=%s", n, substr(l, 1, 160) }}
+      ' 2>/dev/null < "$f")"   # pela entrada: como argumento, um nome com "=" seria uma atribuição do awk
+      echo "saida rodada=$2 sha256=$h arquivo=$n ${{t:-linha=0 tempo=}}" >> .polycalc_runs
+    done )
+}}
+
+round_start() {{   # $1 = pasta da etapa
+  local log="$1/.polycalc_runs" n
+  if [ -s "$log" ] && [ -n "$(tail -c 1 "$log")" ]; then echo >> "$log"; fi   # linha cortada por uma queda do nó
+  n="$(grep -c '^inicio ' "$log" 2>/dev/null)"; n="${{n:-0}}"
+  # Rodada anterior sem fim (SIGKILL, queda do nó), ou saídas de antes deste diário (rodada 0): registra antes de a
+  # rodada nova as sobrescrever.
+  if ! grep -q "^fim rodada=$n " "$log" 2>/dev/null; then round_outputs "$1" "$n"; fi
+  rm -f "$1/.polycalc_reused"
+  ROUND_N=$(( n + 1 )); ROUND_T0=$(date +%s)
+  echo "inicio rodada=$ROUND_N" >> "$log"
+}}
+
+round_end() {{   # $1 = pasta da etapa, $2 = código, $3 = segundos no relógio do run.sh
+  local n="$ROUND_N" reused=0; ROUND_N=""
+  round_outputs "$1" "$n"
+  if [ -e "$1/.polycalc_reused" ]; then reused=1; rm -f "$1/.polycalc_reused"; fi
+  echo "fim rodada=$n wall_s=$3 rc=$2 reaproveitou=$reused" >> "$1/.polycalc_runs"
+  # Computador ocupado antes de qualquer execução com tempo: nada foi calculado nesta rodada
+  if [ "$2" = 75 ] && ! grep -q "^saida rodada=$n .* tempo=." "$1/.polycalc_runs"; then ( cd "$1" && keep_records ); fi
+}}
+
+keep_records() {{   # na pasta da etapa: esta rodada não calculou
+  # máquina, núcleos e temporários continuam os da rodada que calculou (KEPT_*: o que havia antes desta rodada)
+  local f v
+  for f in host os cores tmp; do
+    v="KEPT_$f"; v="${{!v:-}}"
+    if [ -n "$v" ]; then echo "$v" > ".polycalc_$f"; else rm -f ".polycalc_$f"; fi
+  done
+}}
+
+stage_reused() {{   # na pasta da etapa: geometria liberada à mão, o cálculo não é refeito nesta rodada
+  keep_records
+  : > .polycalc_reused
+}}
 
 polycalc_size_mb() {{   # $1 = MB inteiros; acima de 1024 MB, em GB com uma casa
   awk -v m="$1" 'BEGIN {{ if (m >= 1024) printf "%.1f GB", m / 1024; else printf "%d MB", m }}'
@@ -863,17 +977,25 @@ run_stage() {{   # $1 = pasta do oligômero, $2 = pasta da etapa, $3 = pré-requ
   echo "running" > "$ROOT/$mol/$dir/.polycalc_status"
   rm -f "$ROOT/$mol/$dir/polycalc_busy.log" "$ROOT/$mol/$dir/polycalc_no_result.log" \
     "$ROOT/$mol/$dir/polycalc_step_failed.log" "$ROOT/$mol/$dir/polycalc_aborted.log" \
-    "$ROOT/$mol/$dir/.polycalc_exit_code"   # avisos e código da tentativa anterior
+    "$ROOT/$mol/$dir/.polycalc_exit_code"   # avisos e código da rodada anterior
+  round_start "$ROOT/$mol/$dir"
   echo "[$mol] $dir: iniciando $(date '+%F %T')"
-  local t0 rc=0; t0=$(date +%s)
+  local f wall rc=0
+  for f in host os cores tmp; do   # os registros da rodada anterior, para o keep_records
+    printf -v "KEPT_$f" '%s' "$(head -c 256 "$ROOT/$mol/$dir/.polycalc_$f" 2>/dev/null)"
+  done
   hostname > "$ROOT/$mol/$dir/.polycalc_host" 2>/dev/null || true  # só registro: sem ele, a etapa roda igual
   uname -srm > "$ROOT/$mol/$dir/.polycalc_os" 2>/dev/null || true  # idem (sistema, nos metadados de execução)
+  polycalc_cores > "$ROOT/$mol/$dir/.polycalc_cores" 2>/dev/null || true  # idem (núcleos alocados, manifesto de tempo)
+  echo etapa > "$ROOT/$mol/$dir/.polycalc_tmp"   # onde ficam os temporários; a etapa que usa outro disco regrava
   # Fora de "if" e de "||": senão o bash ignora o set -e e uma falha no meio da etapa não a pararia.
   ( cd "$ROOT/$mol/$dir" || exit 1; set -e; $fn ); rc=$?
   echo "$rc" > "$ROOT/$mol/$dir/.polycalc_exit_code"   # código do programa, para o manifesto de término
   # STAGE_NOW fica até o status final: um sinal durante a conferência do resultado ainda marca a etapa (o aviso de
   # aborto só a marca enquanto ela está "running", então não desfaz um "completed" ou "failed" já gravado)
-  echo $(( $(date +%s) - t0 )) > "$ROOT/$mol/$dir/.polycalc_wall_s"
+  wall=$(( $(date +%s) - ROUND_T0 ))
+  echo "$wall" > "$ROOT/$mol/$dir/.polycalc_wall_s"
+  round_end "$ROOT/$mol/$dir" "$rc" "$wall"
   if [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; then  # morta por sinal: marcador de aborto, nunca "completed" nem resultado
     stage_aborted "$ROOT/$mol/$dir" "$rc"; echo "[$mol] $dir: INTERROMPIDA por sinal (código $rc); fica para refazer"
     return
