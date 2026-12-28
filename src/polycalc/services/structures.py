@@ -278,13 +278,37 @@ def create_monomer(
     return monomer
 
 
+def _refuse_outdated_oligomer(saved: Oligomer, smiles: str | None, message: str) -> None:
+    """Oligômero salvo por um gerador antigo só é reaproveitado se a molécula for a mesma que se monta hoje.
+
+    Os cálculos já feitos ficam ligados à molécula salva; por isso ela não é trocada em silêncio.
+    """
+
+    from ..chem._rdkit import Chem
+
+    if smiles and Chem.CanonSmiles(saved.smiles) == Chem.CanonSmiles(smiles):
+        return
+    if smiles:
+        reason = ("A molécula salva é diferente da que se monta hoje (faltava hidrogênio na ponta ou um centro quiral "
+                  "saiu invertido).")
+        next_step = "cadastre o material com outro nome"
+    else:  # hoje a montagem recusa a unidade: só trocar o nome repetiria o erro
+        reason = f"{message.rstrip('.')}."
+        next_step = "corrija a unidade repetitiva e cadastre o material com outro nome"
+    raise ServiceError(
+        f"O oligômero N={saved.n_units} deste material foi montado por uma versão antiga do PolyCalc e não pode ser "
+        f"reaproveitado. {reason} Os cálculos antigos continuam guardados. Para calcular de novo, {next_step}.",
+        code="OUTDATED_OLIGOMER",
+    )
+
+
 def generate_oligomers(s: Session, template: RepeatUnitTemplate, n_values: list[int]) -> list[Oligomer]:
     """Gera (ou reaproveita) oligômeros para cada N; calcula InChIKey antes de qualquer cálculo."""
 
     require_rdkit()
     from ..chem._rdkit import Chem
     from ..chem.identity import compute_identity
-    from ..chem.oligomer import build_oligomer
+    from ..chem.oligomer import GENERATOR, build_oligomer
     from ..chem.structure import summarize
 
     out = []
@@ -295,10 +319,21 @@ def generate_oligomers(s: Session, template: RepeatUnitTemplate, n_values: list[
             select(Oligomer).where(Oligomer.template_id == template.id, Oligomer.n_units == n,
                                    Oligomer.end_group_treatment == "hydrogen")
         )
-        if existing:
+        if existing and existing.generator == GENERATOR:
             out.append(existing)
             continue
         build = build_oligomer(template.template_smiles, n)
+        if existing and existing.smiles:
+            _refuse_outdated_oligomer(existing, build.smiles, build.message)
+            out.append(existing)
+            continue
+        if existing and existing.runs:
+            out.append(existing)
+            continue
+        if existing:  # a versão antiga não conseguiu montar e nada foi calculado: tenta de novo
+            s.delete(existing)
+            s.flush()
+            s.expire(template, ["oligomers"])
         identity = compute_identity(build.smiles) if build.smiles else None
         summary = summarize(Chem.MolFromSmiles(build.smiles)) if build.smiles else None
         oligomer = Oligomer(

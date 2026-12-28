@@ -42,6 +42,7 @@ from .geometry import (
     _guard_valence,
     _reference_neighbor,
     _ring_label,
+    add_end_hydrogens,
     bond_type_key,
     center_xyz_block,
 )
@@ -131,6 +132,7 @@ def _build_indexed_oligomer(template: str, n_units: int) -> dict[str, Any]:
     editable = Chem.RWMol(combined)
     for u in range(n_units - 1):
         editable.AddBond(tail_u + u * n_unit_atoms, head_u + (u + 1) * n_unit_atoms, bt_head)
+    add_end_hydrogens(editable, template, n_units, head_u, tail_u + (n_units - 1) * n_unit_atoms)
     for w in wildcards:
         editable.RemoveAtom(w)
     mol = editable.GetMol()

@@ -401,6 +401,20 @@ def _reference_neighbor(mol, atom_idx: int, partner: int) -> int | None:
     return min(ring_nbs, key=lambda nb: (-nb.GetAtomicNum(), nb.GetIdx())).GetIdx()
 
 
+def add_end_hydrogens(editable, template: str, n_units: int, first_head: int, last_tail: int) -> None:
+    """Marca nas duas pontas os H que o ``AddHs`` não poria (átomo entre colchetes, ``n`` aromático)."""
+    from ..chem.repeat_unit import end_hydrogens
+    from ..chem.structure import StructureError, parse_smiles
+
+    try:
+        end_hs = end_hydrogens(parse_smiles(template), n_units)
+    except StructureError as exc:
+        raise GeometryError(str(exc)) from exc
+    for idx, count in ((first_head, end_hs[1]), (last_tail, end_hs[2])):
+        atom = editable.GetAtomWithIdx(idx)
+        atom.SetNumExplicitHs(atom.GetNumExplicitHs() + count)
+
+
 def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformers: int = UNIT_CONFORMERS,
                    max_iters: int = 2000, seed: int = 42, title: str = "", *, dihedral: str = "none",
                    dihedral_table: dict | None = None, unit_conformer: int | None = None,
@@ -503,6 +517,7 @@ def build_3d_units(template: str, n_units: int, method: str = "UFF", n_conformer
             conformer.SetAtomPosition(i, [float(v) for v in xyz])
         editable.AddConformer(conformer, assignId=True)
         before = float(np.linalg.norm(positions[first_head] - positions[last_tail]))
+        add_end_hydrogens(editable, template, n_units, first_head, last_tail)
         for idx in wildcards:
             editable.RemoveAtom(idx)
         mol = editable.GetMol()

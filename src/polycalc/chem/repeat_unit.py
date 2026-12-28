@@ -290,17 +290,94 @@ def build_template_from_selection(monomer: "Chem.Mol", tail_idx: int, head_idx: 
     return parse_smiles(canonical_smiles(template))
 
 
-def strip_wildcards(template: "Chem.Mol") -> tuple["Chem.Mol", dict[int, int]]:
-    """Remove ``[*:1]``/``[*:2]`` e devolve (monômero, {rótulo: índice do átomo de conexão})."""
+def end_hydrogens(template: "Chem.Mol", n_units: int) -> dict[int, int]:
+    """Quantos H explícitos cada ponta da cadeia precisa no lugar do wildcard: ``{rótulo: H}``.
+
+    O RDKit completa sozinho os H de um átomo escrito sem colchetes (``0`` aqui). Num átomo entre colchetes
+    (``[Si]``, ``[N+]``) ou num heteroátomo aromático (``n``) ele não completa, e a ponta sairia sem o H. Esses recebem
+    a ordem da ligação cortada, o que devolve a valência que o átomo tem dentro da cadeia.
+
+    Só vale quando não há dúvida: a valência na cadeia é uma das usuais do elemento e a do átomo já cortado não é.
+    Fora disso (metal, átomo com vizinho faltando, enxofre que ficaria com valência 4) levanta ``StructureError``.
+    """
+
+    sites = identify_wildcards(template)
+    same_atom = n_units == 1 and sites[1].neighbor_idx == sites[2].neighbor_idx
+    out: dict[int, int] = {}
+    for label, site in sites.items():
+        atom = template.GetAtomWithIdx(site.neighbor_idx)
+        if not atom.GetNoImplicit() and not (atom.GetIsAromatic() and atom.GetAtomicNum() != 6):
+            out[label] = 0
+            continue
+        order = template.GetBondBetweenAtoms(site.dummy_idx, site.neighbor_idx).GetBondTypeAsDouble()
+        valence = atom.GetTotalValence()
+        usual = _usual_valences(atom)
+        if valence not in usual or valence - order * (2 if same_atom else 1) in usual or not order.is_integer():
+            raise StructureError(
+                f"Não dá para saber quantos hidrogênios pôr no {atom.GetSymbol()} ligado a [*:{label}] na ponta da "
+                f"cadeia (N={n_units}): ele tem valência {valence} na unidade repetitiva. Confira as ligações e os "
+                "hidrogênios escritos nos colchetes desse átomo. Se estiverem certos, ponha [*:1] e [*:2] em outra "
+                "ligação, para a ponta não cair nele.",
+                code="END_VALENCE",
+            )
+        out[label] = int(order)
+    return out
+
+
+def _usual_valences(atom: "Chem.Atom") -> tuple[int, ...]:
+    """Valências usuais do elemento; com carga, as do elemento isoeletrônico (N⁺ como C, B⁻ como C)."""
+
+    z = atom.GetAtomicNum() - atom.GetFormalCharge()
+    if z in (6, 14, 32, 50):  # Sn(II) também está na lista do RDKit, mas numa cadeia covalente o Sn é tetravalente
+        return (4,)
+    if z < 1 or z > 118:
+        return ()
+    return tuple(v for v in Chem.GetPeriodicTable().GetValenceList(z) if v > 0)
+
+
+def cap_wildcard(rw: "Chem.RWMol", dummy_idx: int, neighbor_idx: int, n_hydrogens: int) -> bool:
+    """Põe os H da ponta. ``True``: o próprio wildcard virou o H e não deve ser removido (mantém a quiralidade)."""
+
+    if n_hydrogens == 1:
+        dummy = rw.GetAtomWithIdx(dummy_idx)
+        dummy.SetAtomicNum(1)
+        dummy.SetAtomMapNum(0)
+        return True
+    atom = rw.GetAtomWithIdx(neighbor_idx)
+    atom.SetNumExplicitHs(atom.GetNumExplicitHs() + n_hydrogens)
+    return False
+
+
+def remove_end_hydrogens(mol: "Chem.Mol") -> "Chem.Mol":
+    """Devolve à forma implícita os H que ``cap_wildcard`` pôs como átomos (inclusive os de ``[H]/N=C``)."""
+
+    params = Chem.RemoveHsParameters()
+    params.removeDefiningBondStereo = True
+    return Chem.RemoveHs(mol, params)
+
+
+def strip_wildcards(
+    template: "Chem.Mol", hydrogens: dict[int, int] | None = None
+) -> tuple["Chem.Mol", dict[int, int]]:
+    """Troca ``[*:1]``/``[*:2]`` por H e devolve (monômero, {rótulo: índice do átomo de conexão}).
+
+    ``hydrogens``: H explícitos de cada ponta; sem ele vale :func:`end_hydrogens`, que recusa o caso duvidoso.
+    """
 
     require_rdkit()
+    if hydrogens is None:
+        hydrogens = end_hydrogens(template, 1)
     sites = identify_wildcards(template)
     dummy_indices = sorted(site.dummy_idx for site in sites.values())
     rw = Chem.RWMol(template)
-    for idx in sorted(dummy_indices, reverse=True):
+    kept = {s.dummy_idx for label, s in sites.items()
+            if cap_wildcard(rw, s.dummy_idx, s.neighbor_idx, hydrogens[label])}
+    for idx in sorted(set(dummy_indices) - kept, reverse=True):
         rw.RemoveAtom(idx)
     monomer = rw.GetMol()
     Chem.SanitizeMol(monomer)
+    if kept:
+        monomer = remove_end_hydrogens(monomer)
 
     def shifted(old: int) -> int:
         return old - sum(1 for d in dummy_indices if d < old)
@@ -358,7 +435,18 @@ def repeat_unit_from_wildcard_smiles(wildcard_smiles: str) -> RepeatUnit:
     template = parse_smiles(wildcard_smiles)
     template, warnings = normalize_unlabeled_wildcards(template)
     sites = identify_wildcards(template)
-    monomer, neighbor_map = strip_wildcards(template)
+    try:
+        monomer, neighbor_map = strip_wildcards(template)
+    except StructureError as exc:
+        if exc.code != "END_VALENCE":
+            raise
+        template = parse_smiles(canonical_smiles(template))  # como a unidade é salva, sem os colchetes supérfluos
+        try:
+            monomer, neighbor_map = strip_wildcards(template)
+        except StructureError as doubt:
+            # A unidade ainda pode servir com N maior; se não servir, a montagem para com o mesmo motivo.
+            monomer, neighbor_map = strip_wildcards(template, {TAIL_LABEL: 0, HEAD_LABEL: 0})
+            warnings = [*warnings, str(doubt)]
     canon_monomer, index_map = smiles_with_atom_map(monomer)
     return RepeatUnit(
         input_smiles=wildcard_smiles,
