@@ -57,8 +57,51 @@ configuração, e um padrão cuja geometria de partida falhou em todos os N trav
 arquivo. Falha em parte dos N segue com aviso, como num pacote de um padrão só. No andamento, cada pasta aparece com o
 seu padrão ("2 unidades · syn"); no plano de trabalho, a célula do oligômero fica com o padrão menos adiantado.
 
+**Girar só o diedro na segunda conformação** (opção do `anti+syn`, desligada por padrão; no `--config`,
+`rotate_second: true` nos parâmetros da etapa `ff`): a geometria syn é a anti já pronta, com cada diedro entre unidades
+girado até o ângulo de partida do syn, e sem nova minimização. Comprimentos e ângulos de ligação e a geometria interna
+de cada unidade ficam iguais nas duas, então a diferença entre elas é só o diedro. Desligada, a syn é construída e
+minimizada do zero, e a geometria das unidades pode mudar um pouco junto. Se o giro encostar átomos (abaixo de 1,2 Å
+entre não ligados), a syn daquele N é recusada com aviso. No `manifest.json`, a girada sai com `source: "girada"` e o
+hash da anti de onde veio (`parent_sha256`); ela tem receita própria no estudo e não substitui uma syn já guardada.
+
 **Portão A**: o grafo do XYZ é comparado ao do SMILES do oligômero e o número de elétrons precisa ser par, além da
 guarda de valência que já existia.
+
+## Seleção por regra: quem recebe o segundo cálculo
+
+Quando uma medida com limiar escolhe os casos que vão para outro cálculo, a regra fica num arquivo JSON de quem usa e
+vai inteira para o manifesto. O PolyCalc não tem limiar padrão nem sugere um: sem ele, a regra é recusada. Modelo, a
+completar:
+
+```json
+{
+  "medida": {"nome": "NOME DA MEDIDA", "definicao": "COMO ELA É CALCULADA", "unidade": "UNIDADE"},
+  "limiar": SEU_NUMERO,
+  "comparacao": "abaixo | abaixo_ou_igual | acima | acima_ou_igual",
+  "casos": [
+    {"nome": "POLIMERO_1", "valor": VALOR_DO_CASO},
+    {"nome": "POLIMERO_2", "sem_valor": "MOTIVO DE NÃO HAVER A MEDIDA"}
+  ],
+  "manuais": [{"nome": "POLIMERO_2", "data": "AAAA-MM-DD", "motivo": "POR QUE ENTRA FORA DA REGRA"}]
+}
+```
+
+- **Valor igual ao limiar:** quem decide é a `comparacao`. Entra com `abaixo_ou_igual` e `acima_ou_igual`; não entra
+  com `abaixo` e `acima`. A tabela marca esses casos em `igual_ao_limiar`.
+- **Caso sem a medida:** aparece como "sem valor", com o motivo, e nunca como "não selecionado".
+- **Inclusão fora da regra:** só em `manuais`, com data e motivo; aparece como "incluído à mão".
+
+| Comando | O que faz |
+|---|---|
+| `polycalc estudo selecionar REGRA.json --saida SELECAO.json --tabela SELECAO.csv` | aplica a regra e grava a seleção e a tabela pronta |
+| `polycalc estudo pacote ESTUDO --selecao REGRA.json …` | gera pacote só para os selecionados; cada pacote leva a regra em `selecao` no `manifest.json` e a tabela em `selecao.csv` |
+| `polycalc estudo conferir-selecao REGRA.json --tabela T.csv --coluna NOME` | diz quais selecionados faltam na tabela |
+
+A conferência também é automática: `estudo pacote --selecao` avisa o selecionado que ficou sem pacote, e
+`estudo exportar` avisa o selecionado que não tem resultado das etapas pedidas nos pacotes da seleção. Nos três casos o
+aviso traz o nome e o comando sai com código 3. Se a mesma medida teve mais de uma regra no estudo, `exportar` confere a
+do pacote mais recente.
 
 ## Estágio 2b: *Varredura torsional do dímero*
 

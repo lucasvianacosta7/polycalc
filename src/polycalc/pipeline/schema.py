@@ -193,6 +193,11 @@ STAGES: list[dict] = [
               help="Diedro de partida em torno da ligação nova entre unidades, medido entre os heteroátomos de referência dos dois "
                    "anéis (S antes de N, de O). 165° e 15° evitam a partida plana exata. A pré-otimização é livre; o PolyCalc confere "
                    "se o diedro final ficou no mesmo quadrante."),
+            p("rotate_second", "Girar só o diedro na segunda conformação", "toggle", False, "sugestão",
+              show_if={"builder": ["units"], "dihedral": ["anti+syn"]},
+              help="Ligado: a geometria syn é a anti já pronta, com cada diedro entre unidades girado até 15°, sem nova "
+                   "minimização. Ligações, ângulos e a geometria de cada unidade ficam iguais nas duas. Se o giro encostar "
+                   "átomos, a pasta syn daquele N sai com falha e aviso. Desligado: a syn é construída e minimizada do zero."),
             p("dihedral_table", "Tabela de ligações", "textarea", "", None, optional=True,
               show_if={"builder": ["units"], "dihedral": ["tabela"]},
               placeholder='{"tiofeno|tiofeno": "anti", "fundido:benzeno+tiofeno|tiofeno": "syn"}',

@@ -38,12 +38,14 @@ from ..services.errors import NotFound, ServiceError
 from . import environment as env
 from . import admission, gates, inputs, notify, powershell, repro_gate, scratch, sizing
 from . import patterns as CP
+from . import rule_selection as RS
 from . import characterization as CH
 from . import identity as ID
 from . import sensitivity as SENS
 from .schema import STAGES, parameter_sources, validate_config
 
 EXEC_STAGES = inputs.RUN_ORDER
+SELECTION_CSV = "selecao.csv"  # tabela da seleção por regra, na raiz do pacote
 CHARGE_STAGES: dict[str, tuple[str, str]] = {
     "xtb": ("charge", "uhf"),
     "dft": ("charge", "multiplicity"),
@@ -419,6 +421,15 @@ def preflight(settings: Settings, payload: dict) -> dict:
             errors.extend(gc_errors)
             if gc_clean:
                 config["geometry_check"] = gc_clean
+    if raw_config.get("selection") is not None:  # seleção por regra: a regra inteira fica guardada com o cálculo
+        try:
+            config["selection"] = RS.validate(raw_config["selection"])
+            chosen = RS.evaluate(config["selection"])["selecionados"]
+            if payload.get("name") and str(payload["name"]).strip() not in chosen:
+                errors.append(f"'{payload['name']}' não está entre os selecionados pela regra. Para calculá-lo mesmo "
+                              "assim, inclua-o em «manuais», com data e motivo.")
+        except RS.SelectionError as exc:
+            errors.append(f"Seleção por regra: {exc}")
     if not payload.get("name"):
         errors.append("Dê um nome/código ao material.")
     if not payload.get("smiles"):
@@ -692,7 +703,8 @@ def _write_run_script(root: Path, uid: str, mode: str, created: str, config: dic
 
 def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | None = None) -> Path:
     from . import geometry_store as G
-    from .geometry import FreeValenceError, GeometryError, UnitConformerSwitchError, build_3d, from_saved
+    from .geometry import (FreeValenceError, GeometryError, UnitConformerSwitchError, build_3d, from_saved,
+                           rotate_between_units)
     from ..chem.structure import smiles_electron_count
 
     with db.session() as s:
@@ -742,11 +754,15 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         for item in olig.items():
             groups.setdefault(CP.dir_pattern(item[0], config) or (both[0] if both else None), []).append(item)
         to_save: list[dict] = []
-        for pattern, items in groups.items():
+        first_by_n: dict[int, tuple[str, Any]] = {}  # geometrias do 1º padrão, para o 2º que só gira o diedro
+        for pattern, items in sorted(groups.items(), key=lambda kv: both.index(kv[0]) if kv[0] in both else 0):
+            source_pattern = CP.rotated_from(pattern, config)
             prm = {**ff_prm, "dihedral": pattern} if pattern else ff_prm
             table = json.loads(prm.get("dihedral_table") or "{}") if prm.get("dihedral") == "tabela" else None
             series_conformer: int | None = None
             rec = G.recipe(mon_info["template_smiles"], prm)
+            if source_pattern:
+                rec["rotated_from"] = source_pattern
             can_save = True
             try:
                 entry = G.load_entry(settings.home, project_uid, G.recipe_key(rec)) or G.new_entry(rec)
@@ -760,8 +776,16 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
             for mol_dir, (_ouid, smiles, _formula, _inchikey, n) in sorted(items, key=lambda kv: -(kv[1][4] or 0)):
                 title = f"{mol_dir} PolyCalc {uid} {prm['method']}"
                 saved = entry["oligomers"].get(str(int(n or 0)))
+                parent_dir, parent = first_by_n.get(int(n or 0), ("", None)) if source_pattern else ("", None)
                 try:
-                    if reuse and saved is not None:
+                    if source_pattern:  # nunca do arquivo: sempre da geometria do 1º padrão que está neste pacote
+                        if parent is None or isinstance(parent, GeometryError):
+                            raise GeometryError(f"sem a geometria {source_pattern} deste N, não há o que girar.")
+                        if ctx:
+                            ctx.log(f"{mol_dir}: diedros entre unidades de {parent_dir} girados para {pattern}")
+                        geo = rotate_between_units(parent, cast(str, pattern), cast(str, smiles), int(n or 0), title,
+                                                   charge=primary_charge)
+                    elif reuse and saved is not None:
                         if ctx:
                             ctx.log(f"{mol_dir}: geometria de partida salva no estudo ({saved['sha256'][:12]})")
                         geo = from_saved(saved["xyz"], saved.get("report") or {}, cast(str, smiles), title,
@@ -787,10 +811,15 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                         series_conformer = geo.unit_conformer_id
                     saved_prov = (saved.get("provenance") or {}) if saved is not None else {}
                     saved_unit_sha = saved_prov.get("unit_sha256") or (entry.get("unit") or {}).get("sha256")
+                    parent_prov = geo_records.get(parent_dir) or {}
                     prov = G.provenance(
                         geo, rec, int(n or 0), env=env_now,
-                        unit_sha256=saved_unit_sha if geo.source == "reutilizada" else None,
+                        unit_sha256=(parent_prov.get("unit_sha256") if source_pattern else
+                                     saved_unit_sha if geo.source == "reutilizada" else None),
                         origin=saved_prov if geo.source == "reutilizada" and saved_prov else None,
+                        parent_sha256=parent_prov.get("coords_sha256"),
+                        parent_n_units=int(n or 0) if source_pattern else None,
+                        derived_meta={"dihedral_target": pattern} if source_pattern else None,
                     )
                     if saved is not None and geo.source != "reutilizada":
                         cmp = G.compare(saved, geo.xyz, env_now)
@@ -808,6 +837,8 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                     raise
                 except (GeometryError, G.GeometryStoreError) as exc:
                     geometries[mol_dir] = exc if isinstance(exc, GeometryError) else GeometryError(str(exc))
+                if both and not source_pattern:
+                    first_by_n[int(n or 0)] = (mol_dir, geometries[mol_dir])
             if dirty and can_save:
                 to_save.append(entry)
         # Nenhum padrão pedido sai com zero cálculos: se um deles falhou em todos os N, nada é gravado.
@@ -919,15 +950,20 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         scheduler = profile.get("scheduler") or "slurm"
         if scheduler in ("slurm", "pbs"):
             atomic_write_text(root / f"submit_{scheduler}.sh", inputs.submit_script(scheduler, uid, profile))
+    selection = RS.evaluate(config["selection"]) if config.get("selection") else None
+    if selection:
+        atomic_write_text(root / SELECTION_CSV, RS.table_csv(selection))
     manifest = {
         "pipeline_uid": uid, "polycalc_version": __version__, "rdkit_version": rdkit_version(), "created": created,
         "mode": mode, "monomer": mon_info,
         "oligomers": [{"dir": d, "uid": v[0], "n_units": v[4], "smiles": v[1], "inchikey": v[3], "formula": v[2],
                        "conformer_pattern": CP.pattern_label(d, config)} for d, v in olig.items()],
         "conformer_patterns": list(CP.requested(config)),
-        "config": config, "parameter_sources": parameter_sources(config),
+        **({"selecao": selection} if selection else {}),  # a regra inteira está aqui, não se repete em config
+        "config": {k: v for k, v in config.items() if k != "selection"}, "parameter_sources": parameter_sources(config),
         "stage_dirs": inputs.STAGE_DIRS,
         "geometries": {d: {"key": r["key"], "n_units": r["n_units"], "sha256": r["coords_sha256"], "source": r["source"],
+                           **({"parent_sha256": r["parent_sha256"]} if r.get("parent_sha256") else {}),
                            "divergent": bool((r.get("comparison") or {}).get("divergent")),
                            "unit_conformer_requested": r.get("unit_conformer_requested"),
                            "unit_conformer_switched": bool(r.get("unit_conformer_switched"))}
@@ -1217,7 +1253,7 @@ RETURNED_GONE = ("A pasta que voltou do cálculo não pode ser usada: sumiu dest
 # O que é do pacote (Custos, #68 O5): o .zip refeito, a árvore e a leitura de arquivo só tocam nestes nomes do topo
 # da pasta, mais as pastas dos oligômeros (``molecule_dirs``, que guardam também as ``tentativas/``). Um arquivo alheio
 # deixado na pasta indicada (anotação, planilha, chave) não vai para o .zip nem aparece na tela.
-PACKAGE_FILES = frozenset({"run.sh", "run.ps1", "run.log", "LEIA-ME.txt", "manifest.json", "manifesto_calculos.csv",
+PACKAGE_FILES = frozenset({"run.sh", "run.ps1", "run.log", "LEIA-ME.txt", "manifest.json", "manifesto_calculos.csv", SELECTION_CSV,
                            "submit_slurm.sh", "submit_pbs.sh", ".polycalc_status"})
 PACKAGE_DIRS = frozenset({"tools", "lumerical"})
 # Teto da varredura de uma pasta (Custos, #68 O2): arquivos e pastas; o .zip aceita ZIP_MAX_FILES itens, mais as

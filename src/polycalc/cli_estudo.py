@@ -4,6 +4,9 @@
     polycalc estudo listar
     polycalc estudo importar-polimeros ESTUDO arquivo.csv [--n 1 2 3]
     polycalc estudo pacote ESTUDO [--config config.json] [--n 1 2 3] [--variante full] [--nome A --nome B]
+    polycalc estudo selecionar REGRA.json --saida SELECAO.json [--tabela SELECAO.csv]  # quem recebe o 2º cálculo
+    polycalc estudo pacote ESTUDO --selecao REGRA.json …  # só os selecionados; a regra vai no manifesto
+    polycalc estudo conferir-selecao REGRA.json --tabela T.csv --coluna NOME  # todo selecionado está na tabela?
     polycalc estudo importar-saidas ESTUDO PASTA_DO_PACOTE
     polycalc estudo exportar ESTUDO --saida PASTA [--formato csv|xlsx|ambos] [--modulo xtb]
     polycalc estudo geometrias exportar|importar|conferir …   # geometrias de partida (reprodutíveis entre máquinas)
@@ -23,8 +26,9 @@ fora (``bash run.sh`` ou fila do cluster) e a pasta com as saídas volta por ``i
 
 ``--json`` imprime um único objeto JSON no stdout (erro: ``{"ok": false, "erro": ...}`` no stderr).
 Códigos de saída: 0 sucesso · 1 recusado ou erro (nada ou quase nada feito) · 2 uso incorreto · 3 concluído com
-pendências (linhas recusadas, pacotes que falharam, etapas importadas com falha) · 4 geometria de partida diferente
-da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``) ou execuções comparadas diferentes.
+pendências (linhas recusadas, pacotes que falharam, etapas importadas com falha, selecionado fora da tabela) ·
+4 geometria de partida diferente da salva no estudo (``pacote --regerar-geometrias`` ou ``geometrias conferir``)
+ou execuções comparadas diferentes.
 """
 
 from __future__ import annotations
@@ -95,6 +99,9 @@ def add_parser(sub: Any) -> None:
     pac.add_argument("--n", type=int, nargs="+", default=None, metavar="N", help="tamanhos N dos oligômeros")
     pac.add_argument("--variante", default="full", help="full, truncated ou truncated_h (padrão: full)")
     pac.add_argument("--nome", action="append", default=None, help="só estes polímeros (repita a opção)")
+    pac.add_argument("--selecao", default=None, metavar="REGRA.json",
+                     help="seleção por regra: gera pacote só para os selecionados e grava a medida, o limiar e o valor de "
+                          "cada caso no manifesto (formato em 'estudo selecionar --help'); não combina com --nome")
     pac.add_argument("--regerar-geometrias", action="store_true",
                      help="gera as geometrias de partida de novo em vez de usar as salvas no estudo e compara com elas "
                           "(código 4 se alguma diferir)")
@@ -105,6 +112,26 @@ def add_parser(sub: Any) -> None:
                      help="confirma a carga e a multiplicidade das etapas quânticas no --config; exigida quando o "
                           "SMILES tem átomos com carga formal")
     json_flag(pac)
+
+    regra = ("Regra em JSON: medida {nome, definicao, unidade}; limiar (número, sempre informado por quem usa); "
+             "comparacao (abaixo, abaixo_ou_igual, acima ou acima_ou_igual: diz também se o valor igual ao limiar "
+             "entra); casos [{nome, valor} ou {nome, sem_valor: motivo}]; e, se houver inclusão fora da regra, "
+             "manuais [{nome, data AAAA-MM-DD, motivo}].")
+    sel = est_sub.add_parser("selecionar", help="aplica uma regra com limiar e diz quais casos recebem o segundo cálculo",
+                             description=regra)
+    sel.add_argument("regra", help="arquivo JSON da regra")
+    sel.add_argument("--saida", required=True, help="grava a seleção em JSON (a mesma que vai no manifesto do pacote)")
+    sel.add_argument("--tabela", default=None, help="grava também a tabela pronta em CSV, uma linha por caso")
+    sel.add_argument("--sobrescrever", action="store_true", help="substitui os arquivos de saída que já existirem")
+    json_flag(sel)
+
+    cse = est_sub.add_parser("conferir-selecao", help="confere se todo selecionado pela regra aparece numa tabela de saída",
+                             description="Compara os selecionados com os nomes de uma coluna da tabela CSV. Se faltar "
+                                         "algum, avisa com o nome e sai com código 3. " + regra)
+    cse.add_argument("regra", help="arquivo JSON da regra")
+    cse.add_argument("--tabela", required=True, help="tabela de saída em CSV")
+    cse.add_argument("--coluna", required=True, help="coluna da tabela com o nome do caso")
+    json_flag(cse)
 
     sai = est_sub.add_parser("importar-saidas", help="importa as saídas de um pacote já executado")
     sai.add_argument("estudo", help=ESTUDO_HELP)
@@ -507,7 +534,7 @@ def _study_row(p: Any) -> dict:
 
 # Comandos que só leem arquivos: não criam a pasta --home nem abrem o banco
 _SEM_BANCO = frozenset({"comparar-execucoes", "andamento-tddft", "girar-diedros", "tabela-torcoes", "mapa-fragmentos",
-                        "conferir-mapa-aneis", "partida-da-referencia"})
+                        "conferir-mapa-aneis", "partida-da-referencia", "selecionar", "conferir-selecao"})
 
 
 def run(args: argparse.Namespace) -> int:
@@ -525,6 +552,7 @@ def run(args: argparse.Namespace) -> int:
             ensure_schema(settings, db.engine)
         handler = {"criar": _criar, "listar": _listar, "importar-polimeros": _importar_polimeros, "pacote": _pacote,
                    "importar-saidas": _importar_saidas, "exportar": _exportar,
+                   "selecionar": _selecionar, "conferir-selecao": _conferir_selecao,
                    "geometrias": _geometrias, "tabelas": _tabelas, "envio": _envio,
                    "comparar-execucoes": _comparar_execucoes, "andamento-tddft": _andamento_tddft,
                    "girar-diedros": _girar_diedros,
@@ -607,8 +635,68 @@ def _load_config(path: str | None) -> dict:
     return doc.get("config", doc) if isinstance(doc.get("config"), dict) else doc
 
 
+def _rule(source: Any) -> dict[str, Any]:
+    """Regra de seleção conferida: do arquivo (``str``) ou do campo ``selection`` de uma configuração."""
+    from .pipeline import rule_selection as RS
+
+    try:
+        return RS.load_rule(source) if isinstance(source, str) else RS.validate(source)
+    except RS.SelectionError as exc:
+        raise Recusado(str(exc)) from exc
+
+
+def _selecionar(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .files import atomic_write_text
+    from .pipeline import rule_selection as RS
+
+    selection = RS.evaluate(_rule(args.regra))
+    out = _output_file(args.saida, args.sobrescrever, [args.regra])
+    table = _output_file(args.tabela, args.sobrescrever, [args.regra, args.saida], "A tabela") if args.tabela else None
+    if table is not None and str(table.resolve()).casefold() == str(out.resolve()).casefold():
+        raise Recusado("--saida e --tabela apontam para o mesmo arquivo.")
+    atomic_write_text(out, json.dumps(selection, ensure_ascii=False, indent=2) + "\n")
+    if table is not None:
+        atomic_write_text(table, RS.table_csv(selection))
+    lines = _selection_lines(selection)
+    lines += [f"  gravado: {p}" for p in (out, table) if p is not None]
+    return _emit(args, {"selecao": selection, "arquivos": [str(p) for p in (out, table) if p is not None]}, lines)
+
+
+def _selection_lines(selection: dict[str, Any]) -> list[str]:
+    from .pipeline import rule_selection as RS
+
+    count = selection["contagem"]
+    ties = [c["nome"] for c in selection["casos"] if c["igual_ao_limiar"]]
+    lines = [f"Regra: {selection['regra']}. {len(selection['selecionados'])} selecionado(s) de {count['casos']} caso(s): "
+             f"{count[RS.BY_RULE]} pela regra, {count[RS.BY_HAND]} à mão. {count[RS.NO_VALUE]} sem valor."]
+    lines += [f"  selecionado: {c['nome']}" + (f" (à mão em {c['data_inclusao']}: {c['motivo_inclusao']})"
+                                             if c["situacao"] == RS.BY_HAND else "")
+              for c in selection["casos"] if c["selecionado"]]
+    lines += [f"  sem valor: {c['nome']} ({c['motivo_sem_valor']})" for c in selection["casos"]
+              if c["situacao"] == RS.NO_VALUE]
+    if ties:
+        lines.append(f"  valor igual ao limiar ({selection['valor_igual_ao_limiar']} por esta comparação): {', '.join(ties)}")
+    return lines
+
+
+def _conferir_selecao(args: argparse.Namespace, settings: Any, db: Any) -> int:
+    from .pipeline import rule_selection as RS
+
+    selection = RS.evaluate(_rule(args.regra))
+    try:
+        gone = RS.missing(selection["selecionados"], RS.table_names(args.tabela, args.coluna))
+    except RS.SelectionError as exc:
+        raise Recusado(str(exc)) from exc
+    total = len(selection["selecionados"])
+    lines = [f"{total - len(gone)} de {total} selecionado(s) na coluna «{args.coluna}» de {Path(args.tabela).name}."]
+    lines += [f"  FALTA na tabela: {name}" for name in gone]
+    return _emit(args, {"selecionados": selection["selecionados"], "faltando": gone,
+                        "regra_sha256": selection["regra_sha256"]}, lines, EXIT_PARCIAL if gone else EXIT_OK)
+
+
 def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     from . import presets
+    from .pipeline import rule_selection as RS
     from .pipeline import service as P
     from .runners import InlineRunner
     from .services.updates import source_root
@@ -622,10 +710,23 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
         config["allow_unit_conformer_switch"] = True
     if args.carga_declarada:
         config["charge_declared"] = True
+    if args.selecao:
+        if args.nome:
+            raise Recusado("Use --selecao ou --nome, não os dois. Para incluir um caso fora da regra, use «manuais» no "
+                           "arquivo da regra, com data e motivo.")
+        config["selection"] = _rule(args.selecao)
+    selection = RS.evaluate(_rule(config["selection"])) if config.get("selection") is not None else None
+    names = args.nome
+    if selection is not None and not names:
+        names = selection["selecionados"]
+        if not names:
+            raise Recusado(f"Nenhum caso selecionado pela regra ({selection['regra']}): nenhum pacote gerado.")
     with db.session() as s:
-        project_uid = _study(s, args.estudo).uid
+        study = _study(s, args.estudo)
+        project_uid = study.uid
+        outside = [] if selection is None else _names_outside_rule(s, study, args.variante, selection)
     payload = {"project_uid": project_uid, "variant": args.variante, "mode": "package", "config": config,
-               "names": args.nome}
+               "names": names}
     result = P.start_batch(db, settings, InlineRunner(db), payload)
     pacotes: list[dict[str, Any]] = []
     falhas = list(result["failed"])
@@ -651,10 +752,31 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
     divergent = [f"{p['nome']}/{d}" for p in pacotes for d, g in p["geometrias"].items() if g.get("divergent")]
     data["divergencias"] = divergent
     lines += [f"  DIVERGE {d}: geometria de partida diferente da salva (veja os avisos do pacote)" for d in divergent]
+    gone: list[str] = []
+    if selection is not None:
+        # Selecionado conta como presente só com geometria de partida: pacote sem ela não calcula nada.
+        gone = RS.missing(names, [p["nome"] for p in pacotes if p["geometrias"]])
+        data["selecao"] = {**selection, "faltando": gone, "fora_da_regra": outside}
+        lines += _selection_lines(selection)
+        lines += [f"  FALTA pacote do selecionado: {name}" for name in gone]
+        if outside:
+            lines.append(f"  AVISO: no estudo, mas não em «casos» da regra: {', '.join(outside)}")
     if pacotes:
         lines.append("Rode 'bash run.sh' em cada pasta (ou envie ao cluster) e depois: polycalc estudo importar-saidas")
-    code = EXIT_ERRO if not pacotes else (EXIT_PARCIAL if falhas else (EXIT_DIVERGENTE if divergent else EXIT_OK))
+    code = EXIT_ERRO if not pacotes else (EXIT_PARCIAL if falhas or gone else (EXIT_DIVERGENTE if divergent else EXIT_OK))
     return _emit(args, data, lines, code)
+
+
+def _names_outside_rule(s: Any, study: Any, variant: str, selection: dict[str, Any]) -> list[str]:
+    """Polímeros do estudo (na variante) que a regra não avaliou: nem valor, nem «sem_valor»."""
+    from sqlalchemy import select
+
+    from .db import MonomerUnit
+
+    evaluated = {c["nome"] for c in selection["casos"]}
+    return [name for name in s.scalars(select(MonomerUnit.name).where(
+        MonomerUnit.project_id == study.id, MonomerUnit.variant == variant).order_by(MonomerUnit.name))
+        if name not in evaluated]
 
 
 def _package_geometries(root: Path) -> dict:
@@ -1033,15 +1155,68 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
         series_alerts = ((dataset.report or {}).get("alerts") or {}).get("series") or {"energy": [], "trend": []}
         series_msgs = [a["message"] for a in (*series_alerts.get("energy", []), *series_alerts.get("trend", []))]
         info = {"dataset": dataset.uid, "linhas": dataset.n_rows, "colunas": dataset.n_columns, "estudo": project.uid}
+        checks = _selection_checks(s, project, dataset, files["csv"], modules, bool(args.modulo))
     out.mkdir(parents=True, exist_ok=True)
     for fmt, target in targets.items():
         shutil.copyfile(files[fmt], target)
     data = {**info, "modulos": modules, "arquivos": {fmt: str(t) for fmt, t in targets.items()},
-            "avisos_serie": series_msgs}
+            "avisos_serie": series_msgs, "selecoes": checks}
     lines = [f"{info['estudo']}: {info['linhas']} linha(s) × {info['colunas']} coluna(s) ({', '.join(modules)})"]
     lines += [f"  {fmt}: {t}" for fmt, t in targets.items()]
     lines += [f"  SERIE: {m}" for m in series_msgs]
-    return _emit(args, data, lines)
+    for check in checks:
+        lines += [f"  FALTA na tabela: {name}, selecionado por «{check['regra']}», sem resultado de {module}"
+                  for module, names in check["faltando"].items() for name in names]
+        if check["nao_conferidos"]:
+            lines.append(f"  Seleção «{check['regra']}» sem conferir em {', '.join(check['nao_conferidos'])} "
+                         "(fora do --modulo pedido)")
+    return _emit(args, data, lines, EXIT_PARCIAL if any(c["faltando"] for c in checks) else EXIT_OK)
+
+
+def _selection_checks(s: Any, project: Any, dataset: Any, table: Path, modules: list[str],
+                      chosen_modules: bool) -> list[dict[str, Any]]:
+    """Cada seleção por regra do estudo contra a tabela exportada: todo selecionado precisa ter resultado das etapas
+    pedidas nos pacotes dela. Regra revista (mesma medida, na mesma variante) vale a do pacote mais recente."""
+    import csv
+
+    from sqlalchemy import select
+
+    from .db import MonomerUnit, PipelineRun
+    from .modules.registry import MODULES
+    from .pipeline import rule_selection as RS
+    from .pipeline.service import EXEC_STAGES
+
+    latest: dict[tuple[str, str], tuple[dict[str, Any], set[str]]] = {}
+    for pipe, variant in s.execute(select(PipelineRun, MonomerUnit.variant).join(
+            MonomerUnit, PipelineRun.monomer_id == MonomerUnit.id).where(PipelineRun.project_id == project.id)
+            .order_by(PipelineRun.created_at, PipelineRun.id)):
+        rule = (pipe.config or {}).get("selection")
+        if not rule:
+            continue
+        selection = RS.evaluate(rule)
+        key = (rule["medida"]["nome"], variant)
+        asked = pipe.config.get("stages") or {}
+        stages = {sid for sid in EXEC_STAGES if (asked.get(sid) or {}).get("enabled")
+                  and sid in MODULES and MODULES[sid].mode != "planned"}
+        before = latest.get(key)
+        same = before is not None and before[0]["regra_sha256"] == selection["regra_sha256"]
+        latest[key] = (selection, stages | (before[1] if same and before else set()))
+    if not latest:
+        return []
+    with table.open(encoding="utf-8-sig", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    prefixes = {m["module"]: m["prefix"] for m in (dataset.report or {}).get("modules") or []}
+    out = []
+    for (_measure, variant), (selection, stages) in sorted(latest.items()):
+        checked = sorted(m for m in stages if m in modules or not chosen_modules)
+        gone = {m: RS.missing(selection["selecionados"],
+                              [r["polymer"] for r in rows if r["variant"] == variant and r.get(f"{prefixes.get(m)}run_uid")])
+                for m in checked}
+        out.append({"regra": selection["regra"], "regra_sha256": selection["regra_sha256"], "variante": variant,
+                    "selecionados": selection["selecionados"], "conferidos": checked,
+                    "nao_conferidos": sorted(stages - set(checked)),
+                    "faltando": {m: names for m, names in gone.items() if names}})
+    return out
 
 
 # --------------------------------------------------------------------------- #

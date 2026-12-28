@@ -6,6 +6,17 @@ Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 ## [Não lançado]
 
 ### Adicionado
+- **Seleção por regra no manifesto** (pedido 2026-12-28_1622): quando uma medida com limiar escolhe quais polímeros
+  recebem um segundo cálculo, `polycalc estudo pacote --selecao REGRA.json` gera pacote só para os selecionados e grava
+  no `manifest.json` (`selecao`) a medida com a definição, o limiar, a comparação, o valor e a situação de cada caso, e
+  a tabela pronta em `selecao.csv`. Limiar e comparação são obrigatórios, sem padrão; a comparação diz se o valor igual
+  ao limiar entra. Caso sem a medida aparece como "sem valor", com o motivo; inclusão fora da regra tem campo próprio
+  (`manuais`), com data e motivo. `estudo selecionar` só aplica a regra; `estudo conferir-selecao`, `estudo pacote` e
+  `estudo exportar` avisam pelo nome (código 3) o selecionado que falta na saída.
+- **Girar só o diedro na segunda conformação** (pedido 2026-12-28_1622, item 4): com `anti+syn`, a opção
+  `rotate_second` (desligada por padrão) faz a syn a partir da anti já pronta, girando cada diedro entre unidades sem
+  nova minimização: ligações, ângulos e a geometria de cada unidade não mudam. O manifesto registra a geometria de
+  origem, e o giro que encosta átomos é recusado.
 - **Manifesto de tempo por etapa** (pedido 2026-12-20_0242): `polycalc manifesto-tempo PASTA... [--saida T.json]`
   guarda, para cada cálculo de um conjunto de pacotes, o tempo de parede lido da saída do programa com
   `arquivo:linha` (ORCA `TOTAL RUN TIME`, xtb `total:` / `* wall-time`), os núcleos do programa e os alocados

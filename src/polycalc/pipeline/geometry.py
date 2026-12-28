@@ -15,7 +15,7 @@ Devolve o conformero de menor energia e um relatório para o manifesto.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, cast
 
 from ..chem._rdkit import Chem, require_rdkit
@@ -71,7 +71,7 @@ class GeometryResult:
     # Unidade embutida que gerou a série (símbolos, coordenadas em precisão total, confôrmero): é o que se guarda para
     # reconstruir a mesma geometria sem novo embedding. Fica fora do relatório (é grande e vai para o arquivo do estudo).
     unit: dict | None = None
-    source: str = "gerada"  # gerada | reconstruida (unidade salva) | reutilizada (XYZ salvo)
+    source: str = "gerada"  # gerada | reconstruida (unidade salva) | reutilizada (XYZ salvo) | girada (só o diedro)
 
     def report(self) -> dict:
         data = asdict(self)
@@ -118,6 +118,60 @@ def build_3d(smiles: str, method: str = "MMFF94", n_conformers: int = 10, max_it
                                    "usado o oligômero inteiro.")
     result = _guard_valence(result, title, _expected_formula(smiles))
     return _check_identity(result, smiles, charge=charge)
+
+
+def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | None, n_units: int, title: str = "", *,
+                         charge: int = 0) -> GeometryResult:
+    """A outra conformação a partir da geometria pronta ``parent``: cada diedro entre unidades é girado até o ângulo de
+    ``pattern`` (``DIHEDRAL_TARGETS``) e nada mais muda. Ligações, ângulos e a geometria de cada unidade ficam os mesmos,
+    porque a rotação é rígida e não há campo de força depois. Recusa se a rotação encostar átomos."""
+    import numpy as np
+
+    from ..chem import torsions as T
+
+    rows = parent.dihedrals or []
+    if len(rows) != n_units - 1 or any(len(row.get("atoms") or ()) != 4 for row in rows):
+        raise GeometryError(f"Para girar só o diedro, a geometria de partida precisa registrar os {n_units - 1} diedros "
+                            f"entre unidades (há {len(rows)}): use a construção por unidades.")
+    target = DIHEDRAL_TARGETS[pattern]
+    way_out = "Desligue a opção para construir esta conformação do zero."
+    try:
+        geo = T.read_xyz(parent.xyz.encode("utf-8"))
+        requests = [T.Request(cast(tuple[int, int, int, int], tuple(int(i) for i in row["atoms"])), target) for row in rows]
+        text, turned = T.rotated_xyz(geo, requests, title or geo.title)
+    except T.TorsionError as exc:
+        raise GeometryError(f"Não consegui girar só o diedro: {exc} {way_out}") from exc
+    xyz = center_xyz_block(text)
+    _, coords = read_xyz_block(xyz)
+    closest = min_nonbonded_distance(_bond_graph(geo.symbols, T.bond_set(geo.adj)), np.asarray(coords),
+                                     min_topo_distance=MIN_NONBONDED_TOPO_DISTANCE)
+    if closest is not None and closest < MIN_ATOM_DISTANCE_A:
+        raise GeometryError(f"Girar só o diedro até {target:g}° deixaria átomos não ligados a {closest:.2f} Å (mínimo "
+                            f"{MIN_ATOM_DISTANCE_A:g} Å). {way_out}")
+    dihedrals = []
+    for row, done in zip(rows, turned):
+        final = float(done["depois_graus"])
+        dihedrals.append({"atoms": list(row["atoms"]), "bond_type": row.get("bond_type"), "target": pattern,
+                          "start_deg": round(float(done["antes_graus"]), 1), "final_deg": round(final, 1),
+                          "folded_deg": round(min(abs(final), 180 - abs(final)), 1),
+                          "quadrant_ok": (abs(final) > 90) == (pattern == "anti")})
+    result = replace(
+        parent, xyz=xyz, energy=None, warnings=[f"Na geometria que foi girada: {w}" for w in parent.warnings],
+        end_to_end_before_A=None, end_to_end_after_A=None, dihedral_mode=pattern, dihedrals=dihedrals,
+        min_nonbonded_distance_A=None if closest is None else round(closest, 3), unit=None, source="girada")
+    result = _guard_valence(result, title, _expected_formula(smiles))
+    return _check_identity(result, smiles, charge=charge)
+
+
+def _bond_graph(symbols: list[str], bonded: set[tuple[int, int]]) -> Any:
+    """Molécula só com átomos e ligações simples, na ordem do XYZ: serve para contar quantas ligações separam dois átomos."""
+    require_rdkit()
+    mol = Chem.RWMol()
+    for symbol in symbols:
+        mol.AddAtom(Chem.Atom(symbol))
+    for a, b in sorted(bonded):
+        mol.AddBond(a, b, Chem.BondType.SINGLE)
+    return mol
 
 
 def _check_identity(result: GeometryResult, smiles: str | None, *, charge: int = 0) -> GeometryResult:
