@@ -26,12 +26,12 @@ _HEADER = (
     ("host", re.compile(r"^[ \t]*(?:hostname|host name|host)[ \t]*[:=][ \t]*(\S+)[ \t]*$", _M)),
     ("os", re.compile(r"^[ \t]*(?:[Oo]perating [Ss]ystem|OS)[ \t]*[:=][ \t]*(\S.*)$", re.MULTILINE)),
     ("numeric_library", re.compile(r"^[ \t]*(?:BLAS/LAPACK|BLAS|LAPACK|math library)[ \t]*[:=][ \t]*(\S.*)$", _M)),
-    ("processes", re.compile(r"^[ \t]*(?:MPI[ -]processes|number of processes)[ \t]*[:=][ \t]*(\d+)[ \t]*$", _M)),
+    ("processes", re.compile(r"^[ \t]*(?:MPI[ -]processes|number of processes)[ \t]*[:=][ \t]*(\d{1,9})[ \t]*$", _M)),
     ("threads_per_process",
-     re.compile(r"^[ \t]*(?:omp threads|OpenMP threads|number of threads)[ \t]*[:=][ \t]*(\d+)[ \t]*$", _M)),
+     re.compile(r"^[ \t]*(?:omp threads|OpenMP threads|number of threads)[ \t]*[:=][ \t]*(\d{1,9})[ \t]*$", _M)),
 )
 # ORCA imprime o número de processos numa moldura, às vezes depois do eco da entrada.
-_RUNNING_WITH = re.compile(r"running with\s+(\d+)\s+parallel MPI-processes", re.IGNORECASE)
+_RUNNING_WITH = re.compile(r"running with\s+(\d{1,9})\s+parallel MPI-processes", re.IGNORECASE)
 _INTS = ("processes", "threads_per_process")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 

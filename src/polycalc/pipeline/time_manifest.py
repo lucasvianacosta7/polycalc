@@ -14,17 +14,21 @@ manifesto guarda, **só lendo**:
   com a versão que a saída imprime;
 - **onde ficaram os temporários** (``.polycalc_tmp``: a variável de disco local usada ou ``etapa``, a própria pasta).
 
-**Custo e tentativas.** O custo da etapa (``custo_s``) soma o tempo de **todas** as execuções do programa cujas saídas
-estão na pasta: as tentativas da otimização (``xtb_<i>.out``), a reotimização (``xtb.out`` diferente da última
-tentativa, ``troca_recusada/``) e as execuções auxiliares (pré-otimização, hessiana, propriedades, teste de
-sensibilidade). Cópia idêntica (mesmo SHA-256: ``xtb.out`` copiado da última tentativa, ``geometria_anterior/``) conta
-uma vez só. ``tentativas`` conta as execuções distintas do cálculo principal da etapa; tentativa numerada acima do
-número que o run.sh registrou (``.polycalc_attempts``) é de uma rodada anterior e fica de fora, com o motivo.
+**Custo e tentativas.** O custo da etapa (``custo_s``) soma o tempo de **todas** as execuções do programa: as
+tentativas da otimização (``xtb_<i>.out``), a reotimização (``xtb.out`` diferente da última tentativa,
+``troca_recusada/``), as execuções auxiliares (pré-otimização, hessiana, propriedades, teste de sensibilidade) e as das
+**rodadas anteriores** da etapa (reinício). Cópia idêntica (mesmo SHA-256: ``xtb.out`` copiado da última tentativa,
+``geometria_anterior/``) conta uma vez só. ``tentativas`` conta as execuções distintas do cálculo principal da etapa.
 
-Quando o run.sh rodou a etapa mais de uma vez (``.polycalc_runs``, uma linha por rodada com o relógio do run.sh), as
-saídas das rodadas anteriores em geral foram sobrescritas: o tempo delas aparece em ``relogio_run_sh`` (relógio do
-run.sh, não do programa), separado do ``custo_s``, sem somar os dois (numa geometria liberada à mão a mesma saída
-pode valer para duas rodadas).
+**Rodadas.** Uma rodada nova sobrescreve as saídas da anterior. Por isso o run.sh mantém um diário por etapa
+(``.polycalc_runs``): ``inicio``, uma linha ``saida`` por saída nova, com o SHA-256 e a linha de tempo total copiada do
+programa, e ``fim`` com o código e o relógio do run.sh. A execução cuja saída não está mais na pasta entra na soma
+pelo diário (``fonte``). O relógio do run.sh aparece à parte (``relogio_run_sh``) e nunca entra no custo.
+
+Quando se sabe que falta custo, o cálculo nunca fica "com tempo": rodada interrompida (por sinal ou sem ``fim``),
+rodada sem saída registrada, tentativa sem a saída, diário ilegível ou lista de saídas cortada dão "tempo parcial". Não
+são custo perdido: o código 75 (computador ocupado, o programa não rodou) e a geometria liberada à mão (a rodada
+reaproveita a saída). Máquina, núcleos alocados e temporários são os da última rodada que calculou.
 """
 
 from __future__ import annotations
@@ -57,14 +61,22 @@ ATTEMPT_DIRS = frozenset({OLD_DIR, REJECTED_DIR})
 CORE_SOURCES = ("SLURM_CPUS_ON_NODE", "PBS_NP", "NCPUS", "nproc")
 TMP_PLACES = (LOCAL_TMP_VAR, "POLYCALC_SCRATCH", "etapa")
 MAX_OUTPUTS = 2000           # saídas lidas por cálculo; acima disso o manifesto para e diz que parou
-MAX_RUNS_BYTES = 64 * 1024   # .polycalc_runs: uma linha curta por rodada
+MAX_RUNS_BYTES = 1024 * 1024  # .polycalc_runs: uma linha curta por saída nova de cada rodada
 MAX_SMALL_BYTES = 256        # registros de uma linha do run.sh
 
 _ORCA_TIME = re.compile(r"TOTAL RUN TIME:\s+(\d{1,9}) days\s+(\d{1,9}) hours\s+(\d{1,9}) minutes\s+(\d{1,9}) seconds"
                         r"\s+(\d{1,9}) msec")
 _XTB_TIME = re.compile(r"\*\s*wall-time:\s+(\d{1,9}) d,\s+(\d{1,9}) h,\s+(\d{1,9}) min,\s+(\d{1,9}(?:\.\d{1,9})?) sec")
 TIME_PROGRAMS = frozenset({"ORCA", "xtb"})
-_RUN_LINE = re.compile(r"wall_s=(\d{1,9}) rc=(-?\d{1,3})")
+# Linhas do diário da etapa (round_start, round_outputs e round_end do run.sh).
+_START_LINE = re.compile(r"inicio rodada=([0-9]{1,6})")
+_OUTPUT_LINE = re.compile(r"saida rodada=([0-9]{1,6}) sha256=([0-9a-f]{64}) arquivo=([A-Za-z0-9_./-]{1,300}) "
+                          r"linha=([0-9]{1,9}) tempo=([ -~]{0,160})")
+_END_LINE = re.compile(r"fim rodada=([0-9]{1,6}) wall_s=([0-9]{1,9}) rc=([0-9]{1,3}) reaproveitou=([01])")
+FROM_FILE, FROM_LOG = "saída na pasta", f"diário da etapa ({RUNS_FILE})"
+BUSY_CODE = 75               # EX_TEMPFAIL: computador de cálculo ocupado, o programa não rodou
+DONE, FAILED, INTERRUPTED, BUSY, REUSED = ("terminou", "falhou", "interrompida", "computador ocupado, não rodou",
+                                           "reaproveitou a saída")
 _CORES = re.compile(rf"({'|'.join(CORE_SOURCES)})=(\d{{1,6}})")
 _COUNT = re.compile(r"\d{1,9}")
 
@@ -84,6 +96,18 @@ def _small(path: Path) -> tuple[str | None, str | None]:
     return (text or None), None   # vazio (o computador não deu a informação) vale como ausente
 
 
+def _wall(text: str, program: str | None) -> float | None:
+    """Segundos da linha de tempo total (a linha inteira, sem os espaços das pontas) do ORCA ou do xtb."""
+
+    if program == "ORCA" and (m := _ORCA_TIME.fullmatch(text)):
+        d, h, mi, s, ms = (int(x) for x in m.groups())
+        return d * 86400 + h * 3600 + mi * 60 + s + ms / 1000
+    if program == "xtb" and (m := _XTB_TIME.fullmatch(text)):
+        d, h, mi = (int(x) for x in m.groups()[:3])
+        return d * 86400 + h * 3600 + mi * 60 + float(m.group(4))
+    return None
+
+
 def read_output(path: Path, program: str | None) -> dict:
     """Tempo de parede (a última ocorrência, com a linha), núcleos, máquina e versão que uma saída imprime."""
 
@@ -97,17 +121,12 @@ def read_output(path: Path, program: str | None) -> dict:
             head.append(text)
         elif processes is None and "parallel MPI-processes" in text:   # o ORCA pode imprimir depois do eco da entrada
             processes = execution.from_output(text).get("processes")
-        if program == "ORCA" and (m := _ORCA_TIME.fullmatch(text)):
-            d, h, mi, s, ms = (int(x) for x in m.groups())
-            wall = (d * 86400 + h * 3600 + mi * 60 + s + ms / 1000, number)
-        elif program == "xtb":
-            if text == "total:":
-                after_total = True
-            elif text:
-                if after_total and (m := _XTB_TIME.fullmatch(text)):
-                    d, h, mi = (int(x) for x in m.groups()[:3])
-                    wall = (d * 86400 + h * 3600 + mi * 60 + float(m.group(4)), number)
-                after_total = False
+        if program == "xtb" and not after_total:   # no xtb só vale o wall-time logo depois de "total:"
+            after_total = text == "total:"
+        elif text:
+            if (seconds := _wall(text, program)) is not None:
+                wall = (seconds, number)
+            after_total = text == "total:"
     head_text = "\n".join(head)
     record = execution.from_output(head_text)
     processes = record.get("processes") or processes
@@ -143,29 +162,131 @@ def _outputs(folder: Path) -> tuple[list[Path], str | None]:
     return found, None
 
 
-def _runs(folder: Path) -> tuple[dict | None, str | None]:
+def _runs(folder: Path) -> tuple[dict[int, dict], str | None]:
+    """Diário da etapa: ``{rodada: {"fim": {...} | None, "saidas": [...]}}`` (rodada 0: saídas de antes do diário)."""
+
     path = folder / RUNS_FILE
     if not os.path.lexists(path):
-        return None, None
+        return {}, None
     if path.is_symlink() or not path.is_file():
-        return None, f"{RUNS_FILE} não é um arquivo comum"
+        return {}, f"{RUNS_FILE} não é um arquivo comum"
     with open(path, "rb") as fh:
         data = fh.read(MAX_RUNS_BYTES + 1)
     if len(data) > MAX_RUNS_BYTES:
-        return None, f"{RUNS_FILE} ilegível (maior que {MAX_RUNS_BYTES // 1024} KB)"
-    runs = []
-    for line in data.decode("ascii", errors="replace").splitlines():
-        if not line.strip():
+        return {}, f"{RUNS_FILE} ilegível (maior que {MAX_RUNS_BYTES // 1024} KB)"
+    rounds: dict[int, dict] = {}
+    bad = 0
+
+    def entry(number: str) -> dict:
+        return rounds.setdefault(int(number), {"fim": None, "saidas": []})
+
+    for line in data.decode("ascii", errors="replace").split("\n"):
+        if m := _START_LINE.fullmatch(line):
+            entry(m.group(1))
+        elif m := _OUTPUT_LINE.fullmatch(line):
+            entry(m.group(1))["saidas"].append({"sha256": m.group(2), "file": m.group(3), "line": int(m.group(4)),
+                                                "text": m.group(5).strip()})
+        elif m := _END_LINE.fullmatch(line):
+            entry(m.group(1))["fim"] = {"wall_s": int(m.group(2)), "rc": int(m.group(3)), "reused": m.group(4) == "1"}
+        elif line.strip():
+            bad += 1
+    return dict(sorted(rounds.items())), f"{RUNS_FILE}: {bad} linha(s) ilegível(is)" if bad else None
+
+
+def _situation(end: dict | None) -> str:
+    if end is None or 128 < end["rc"] <= 192:   # sem "fim" (SIGKILL, queda do nó) ou morta por sinal
+        return INTERRUPTED
+    if end["rc"] == BUSY_CODE:
+        return BUSY
+    if end["reused"]:
+        return REUSED
+    return DONE if end["rc"] == 0 else FAILED
+
+
+def _clock(rounds: dict[int, dict]) -> dict | None:
+    listed = [{"rodada": n, "situacao": _situation(r["fim"]), "rc": r["fim"]["rc"] if r["fim"] else None,
+               "wall_s": r["fim"]["wall_s"] if r["fim"] else None} for n, r in rounds.items() if n > 0]
+    if not listed:
+        return None
+    return {"rodadas": len(listed), "total_s": sum(r["wall_s"] or 0 for r in listed), "execucoes": listed}
+
+
+def _from_folder(folder: Path, stage: str, program: str | None, paths: list[Path]) -> dict[str, dict]:
+    """Execuções distintas (por SHA-256) das saídas que estão na pasta."""
+
+    by_sha: dict[str, dict] = {}
+    for path in paths:
+        rel = PurePosixPath(path.relative_to(folder).as_posix())
+        attempt = _is_attempt(rel, stage) is not None
+        digest = sha256_file(path)
+        if digest in by_sha:
+            by_sha[digest]["copias"].append(str(rel))
+            if attempt:   # a cópia de uma tentativa (xtb.out da última, geometria_anterior/) é tentativa
+                by_sha[digest]["tipo"] = "tentativa"
             continue
-        m = _RUN_LINE.fullmatch(line.strip())
-        if not m:
-            return None, f"{RUNS_FILE} ilegível (linha fora do formato wall_s=N rc=N)"
-        runs.append({"wall_s": int(m.group(1)), "rc": int(m.group(2))})
-    if not runs:
-        return None, None
-    return {"rodadas": len(runs), "ultima_s": runs[-1]["wall_s"],
-            "anteriores_s": sum(r["wall_s"] for r in runs[:-1]), "total_s": sum(r["wall_s"] for r in runs),
-            "execucoes": runs}, None
+        read = read_output(path, program)
+        by_sha[digest] = {"file": str(rel), "line": read["line"], "wall_s": read["wall_s"], "cores": read["cores"],
+                          "host": read["host"], "version": read["version"], "sha256": digest,
+                          "tipo": "tentativa" if attempt else "auxiliar", "copias": [], "rodada": None,
+                          "fonte": FROM_FILE}
+    return by_sha
+
+
+def _add_rounds(by_sha: dict[str, dict], rounds: dict[int, dict], stage: str, program: str | None) -> None:
+    """Junta as execuções do diário: a rodada de cada saída da pasta e as saídas que uma rodada seguinte sobrescreveu."""
+
+    for number, data in rounds.items():
+        for out in data["saidas"]:
+            attempt = _is_attempt(PurePosixPath(out["file"]), stage) is not None
+            known = by_sha.get(out["sha256"])
+            if known is None:
+                wall = _wall(out["text"], program)
+                by_sha[out["sha256"]] = {
+                    "file": out["file"], "line": out["line"] if wall is not None else None,
+                    "wall_s": round(wall, 3) if wall is not None else None, "cores": None, "host": None,
+                    "version": None, "sha256": out["sha256"], "tipo": "tentativa" if attempt else "auxiliar",
+                    "copias": [], "rodada": number, "fonte": FROM_LOG}
+                continue
+            if known["rodada"] is None:
+                known["rodada"] = number
+            if known["fonte"] == FROM_LOG and out["file"] not in (known["file"], *known["copias"]):
+                known["copias"].append(out["file"])
+            if attempt:
+                known["tipo"] = "tentativa"
+
+
+def _drop_refused(by_sha: dict[str, dict], rounds: dict[int, dict]) -> None:
+    """Tira a saída do programa que não rodou (código 75). A etapa para nele: numa rodada assim, a única saída sem
+    tempo é a dele; com mais de uma, não dá para saber qual é, e todas ficam (o cálculo sai "tempo parcial")."""
+
+    for number, data in rounds.items():
+        if _situation(data["fim"]) == BUSY:
+            untimed = [sha for sha, e in by_sha.items() if e["rodada"] == number and e["wall_s"] is None]
+            if len(untimed) == 1:
+                del by_sha[untimed[0]]
+
+
+def _lost_rounds(by_sha: dict[str, dict], rounds: dict[int, dict]) -> tuple[list[str], int]:
+    """Motivos de custo que falta por rodada e o número de tentativas sem nenhuma saída registrada."""
+
+    reasons: list[str] = []
+    silent = 0
+    last = max(rounds, default=0)
+    unlogged = any(e["rodada"] is None for e in by_sha.values())   # saídas da pasta que só podem ser da última rodada
+    for number, data in rounds.items():
+        if number == 0:
+            reasons.append("a etapa já tinha saídas antes do diário das rodadas: só elas entram, e pode faltar rodada")
+            continue
+        situation = _situation(data["fim"])
+        empty = not data["saidas"] and not (number == last and unlogged)
+        if situation == INTERRUPTED:
+            how = f"por sinal (código {data['fim']['rc']})" if data["fim"] else "sem fim registrado, ou ainda rodando"
+            reasons.append(f"rodada {number} interrompida ({how}): o tempo do programa que parou não está no custo")
+        elif empty and situation in (DONE, FAILED):
+            reasons.append(f"rodada {number} ({situation}) sem saída registrada: o tempo dela não está no custo")
+        if empty and situation in (DONE, FAILED, INTERRUPTED):
+            silent += 1
+    return reasons, silent
 
 
 def measure(folder: str | Path, calc_id: str, stage: str) -> dict:
@@ -173,10 +294,24 @@ def measure(folder: str | Path, calc_id: str, stage: str) -> dict:
 
     folder = Path(folder)
     program = STAGE_PROGRAM.get(stage)
-    reasons: list[str] = []
+    reasons: list[str] = []    # avisos
+    missing: list[str] = []    # custo que se sabe que falta: o cálculo não fica "com tempo"
     marker = folder / NOT_APPLICABLE_FILE
     skipped = (stage in NOT_APPLICABLE_STAGES and marker.is_file() and not marker.is_symlink()
                and not os.path.lexists(folder / MAIN_OUTPUT[stage]))
+
+    paths, cap = _outputs(folder)
+    if cap:
+        missing.append(cap)
+    by_sha = _from_folder(folder, stage, program, paths)
+    rounds, why = _runs(folder)
+    if why:
+        missing.append(f"{why}; pode faltar rodada")
+    _add_rounds(by_sha, rounds, stage, program)
+    _drop_refused(by_sha, rounds)
+    lost, silent = _lost_rounds(by_sha, rounds)
+    missing += lost
+    executions = list(by_sha.values())
 
     text, why = _small(folder / ATTEMPTS_FILE)
     recorded = int(text) if text is not None and _COUNT.fullmatch(text) else None
@@ -184,60 +319,34 @@ def measure(folder: str | Path, calc_id: str, stage: str) -> dict:
         why = f"{ATTEMPTS_FILE} ilegível"
     if why:
         reasons.append(why)
-
-    paths, cap = _outputs(folder)
-    executions: list[dict] = []
-    by_sha: dict[str, dict] = {}
-    stale: list[str] = []
-    numbered: set[int] = set()   # tentativas numeradas na pasta da etapa, cópias incluídas
-    for path in paths:
-        rel = PurePosixPath(path.relative_to(folder).as_posix())
-        attempt = _is_attempt(rel, stage)
-        if attempt and len(rel.parts) == 1:
-            if recorded is not None and attempt > recorded:
-                stale.append(str(rel))
-                continue
-            numbered.add(attempt)
-        digest = sha256_file(path)
-        if digest in by_sha:
-            by_sha[digest]["copias"].append(str(rel))
-            if attempt is not None:   # a cópia de uma tentativa (xtb.out da última, geometria_anterior/) é tentativa
-                by_sha[digest]["tipo"] = "tentativa"
-            continue
-        read = read_output(path, program)
-        entry = {"file": str(rel), "line": read["line"], "wall_s": read["wall_s"], "cores": read["cores"],
-                 "host": read["host"], "version": read["version"], "sha256": digest,
-                 "tipo": "tentativa" if attempt is not None else "auxiliar", "copias": []}
-        by_sha[digest] = entry
-        executions.append(entry)
-    if stale:
-        reasons.append(f"{len(stale)} tentativa(s) acima das {recorded} que o run.sh registrou ({', '.join(stale)}): "
-                       "de uma rodada anterior, fora da conta")
-    if cap:
-        reasons.append(cap)
-
-    attempts = sum(1 for e in executions if e["tipo"] == "tentativa")
-    if recorded is not None and len(numbered) < recorded:
-        reasons.append(f"o run.sh registrou {recorded} tentativa(s), mas só {len(numbered)} saída(s) numerada(s) "
-                       "estão na pasta")
+    if recorded is not None:
+        numbered = {n: path.name for path in paths if path.parent == folder
+                    and (n := _is_attempt(PurePosixPath(path.name), stage))}
+        if len(numbered) < recorded:
+            missing.append(f"o run.sh registrou {recorded} tentativa(s), mas só {len(numbered)} saída(s) numerada(s) "
+                           "estão na pasta")
+        older = [name for n, name in sorted(numbered.items()) if n > recorded]
+        if older and not rounds:   # com o diário, a rodada de cada saída é conhecida
+            missing.append(f"{', '.join(older)}: de uma rodada anterior (o run.sh registrou {recorded} tentativa(s) na "
+                           "última); entra(m) na soma, mas o resto daquela rodada foi sobrescrito")
 
     timed = [e for e in executions if e["wall_s"] is not None]
     if skipped:
         verdict = NOT_APPLICABLE
-        reasons.insert(0, f"o run.sh registrou que a etapa não se aplica ({NOT_APPLICABLE_FILE})")
+        missing = [f"o run.sh registrou que a etapa não se aplica ({NOT_APPLICABLE_FILE})"]
     elif program not in TIME_PROGRAMS:
         verdict = NO_TIME
-        reasons.insert(0, f"o PolyCalc não conhece a linha de tempo total do {program}; nada foi inventado"
+        missing.insert(0, f"o PolyCalc não conhece a linha de tempo total do {program}; nada foi inventado"
                        if program else "etapa sem programa conhecido")
     elif not executions:
         verdict = NO_TIME
-        reasons.insert(0, "nenhuma saída do programa (.out) na pasta")
-    elif len(timed) == len(executions):
-        verdict = WITH_TIME
+        missing.insert(0, "nenhuma saída do programa (.out) na pasta")
     else:
-        missing = [e["file"] for e in executions if e["wall_s"] is None]
-        verdict = PARTIAL if timed else NO_TIME
-        reasons.insert(0, f"sem a linha de tempo total do {program}: {', '.join(missing)}")
+        untimed = [e["file"] + (f" (rodada {e['rodada']})" if e["fonte"] == FROM_LOG else "")
+                   for e in executions if e["wall_s"] is None]
+        if untimed:
+            missing.insert(0, f"sem a linha de tempo total do {program}: {', '.join(untimed)}")
+        verdict = NO_TIME if not timed else PARTIAL if missing else WITH_TIME
 
     cores = sorted({e["cores"] for e in executions if e["cores"]})
     text, why = _small(folder / CORES_FILE)
@@ -264,19 +373,12 @@ def measure(folder: str | Path, calc_id: str, stage: str) -> dict:
     if why:
         reasons.append(why)
 
-    clock, why = _runs(folder)
-    if why:
-        reasons.append(why)
-    elif clock and clock["rodadas"] > 1:
-        reasons.append(f"o run.sh rodou a etapa {clock['rodadas']} vezes; o tempo das {clock['rodadas'] - 1} "
-                       f"rodada(s) anterior(es) ({clock['anteriores_s']} s) é do relógio do run.sh, fora do custo_s")
-
     versions = sorted({v for e in executions if (v := e["version"])})
     return {"id": calc_id, "stage": stage, "program": program, "versao": versions, "verdict": verdict,
             "custo_s": round(sum(e["wall_s"] for e in timed), 3) if timed and not skipped else None,
-            "tentativas": attempts, "execucoes": executions, "nucleos_programa": cores,
-            "nucleos_alocados": allocated, "maquina": machine, "temporarios": temporaries,
-            "relogio_run_sh": clock, "reasons": reasons}
+            "tentativas": sum(1 for e in executions if e["tipo"] == "tentativa") + silent, "execucoes": executions,
+            "nucleos_programa": cores, "nucleos_alocados": allocated, "maquina": machine, "temporarios": temporaries,
+            "relogio_run_sh": _clock(rounds), "reasons": missing + reasons}
 
 
 def build(packages: list[str | Path]) -> dict:
