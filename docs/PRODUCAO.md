@@ -99,10 +99,14 @@ completar:
 | `polycalc estudo pacote ESTUDO --selecao REGRA.json …` | gera pacote só para os selecionados; cada pacote leva a regra em `selecao` no `manifest.json` e a tabela em `selecao.csv` |
 | `polycalc estudo conferir-selecao REGRA.json --tabela T.csv --coluna NOME` | diz quais selecionados faltam na tabela |
 
+**Atenção ao enviar ou publicar:** cada pacote leva, no `manifest.json` e no `selecao.csv`, os nomes e os valores de
+todos os casos da regra, inclusive os não selecionados. O `LEIA-ME.txt` do pacote repete este aviso.
+
 A conferência também é automática: `estudo pacote --selecao` aponta o selecionado que ficou sem pacote, e
-`estudo exportar` aponta o selecionado que não tem resultado das etapas pedidas nos pacotes da seleção. Nos três casos o
-aviso traz o nome e o comando sai com código 3. Se a mesma medida teve mais de uma regra no estudo, `exportar` confere a
-do pacote mais recente.
+`estudo exportar` aponta o selecionado que não tem, vindo de um pacote da seleção, resultado das etapas pedidas nela; o
+resultado de um pacote anterior, sem a regra, não conta. Nos três casos o aviso traz o nome e o comando sai com código 3.
+Se a mesma medida teve mais de uma regra no estudo, `exportar` confere a do pacote mais recente. A conferência é por
+polímero: com `anti+syn`, basta o resultado de uma das duas conformações.
 
 ## Estágio 2b: *Varredura torsional do dímero*
 

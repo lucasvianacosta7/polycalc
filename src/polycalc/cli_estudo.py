@@ -635,12 +635,12 @@ def _load_config(path: str | None) -> dict:
     return doc.get("config", doc) if isinstance(doc.get("config"), dict) else doc
 
 
-def _rule(source: Any) -> dict[str, Any]:
-    """Regra de seleção conferida: do arquivo (``str``) ou do campo ``selection`` de uma configuração."""
+def _rule(source: Any, *, from_file: bool = True) -> dict[str, Any]:
+    """Regra de seleção conferida: do arquivo ou do campo ``selection`` de uma configuração (só o objeto, nunca um caminho)."""
     from .pipeline import rule_selection as RS
 
     try:
-        return RS.load_rule(source) if isinstance(source, str) else RS.validate(source)
+        return RS.load_rule(source) if from_file else RS.validate(source)
     except RS.SelectionError as exc:
         raise Recusado(str(exc)) from exc
 
@@ -715,7 +715,8 @@ def _pacote(args: argparse.Namespace, settings: Any, db: Any) -> int:
             raise Recusado("Use --selecao ou --nome, não os dois. Para incluir um caso fora da regra, use «manuais» no "
                            "arquivo da regra, com data e motivo.")
         config["selection"] = _rule(args.selecao)
-    selection = RS.evaluate(_rule(config["selection"])) if config.get("selection") is not None else None
+    selection = (RS.evaluate(_rule(config["selection"], from_file=False)) if config.get("selection") is not None
+                 else None)
     names = args.nome
     if selection is not None and not names:
         names = selection["selecionados"]
@@ -1165,7 +1166,7 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
     lines += [f"  {fmt}: {t}" for fmt, t in targets.items()]
     lines += [f"  SERIE: {m}" for m in series_msgs]
     for check in checks:
-        lines += [f"  FALTA na tabela: {name}, selecionado por «{check['regra']}», sem resultado de {module}"
+        lines += [f"  FALTA na tabela: {name}, selecionado por «{check['regra']}», sem resultado de {module} vindo dos pacotes dela"
                   for module, names in check["faltando"].items() for name in names]
         if check["nao_conferidos"]:
             lines.append(f"  Seleção «{check['regra']}» ficou sem conferir em {', '.join(check['nao_conferidos'])} "
@@ -1176,24 +1177,28 @@ def _exportar(args: argparse.Namespace, settings: Any, db: Any) -> int:
 def _selection_checks(s: Any, project: Any, dataset: Any, table: Path, modules: list[str],
                       chosen_modules: bool) -> list[dict[str, Any]]:
     """Cada seleção por regra do estudo contra a tabela exportada: todo selecionado precisa ter resultado das etapas
-    pedidas nos pacotes dela. Regra revista (mesma medida, na mesma variante) vale a do pacote mais recente."""
+    pedidas vindo de um pacote dela (o de um pacote anterior, sem a regra, não conta). Regra revista (mesma medida, na
+    mesma variante) vale a do pacote mais recente."""
     import csv
 
     from sqlalchemy import select
 
-    from .db import MonomerUnit, PipelineRun
+    from .db import CalculationRun, MonomerUnit, Oligomer, PipelineRun, RepeatUnitTemplate
     from .modules.registry import MODULES
     from .pipeline import rule_selection as RS
     from .pipeline.service import EXEC_STAGES
+    from .services.datasets import VALID_RUN_STATUS
 
     latest: dict[tuple[str, str], tuple[dict[str, Any], set[str]]] = {}
-    for pipe, variant in s.execute(select(PipelineRun, MonomerUnit.variant).join(
+    packages: dict[str, tuple[str, str, str]] = {}   # pacote com seleção → regra, variante e polímero
+    for pipe, variant, polymer in s.execute(select(PipelineRun, MonomerUnit.variant, MonomerUnit.name).join(
             MonomerUnit, PipelineRun.monomer_id == MonomerUnit.id).where(PipelineRun.project_id == project.id)
             .order_by(PipelineRun.created_at, PipelineRun.id)):
         rule = (pipe.config or {}).get("selection")
         if not rule:
             continue
         selection = RS.evaluate(rule)
+        packages[pipe.uid] = (selection["regra_sha256"], variant, polymer)
         key = (rule["medida"]["nome"], variant)
         asked = pipe.config.get("stages") or {}
         stages = {sid for sid in EXEC_STAGES if (asked.get(sid) or {}).get("enabled")
@@ -1203,15 +1208,28 @@ def _selection_checks(s: Any, project: Any, dataset: Any, table: Path, modules: 
         latest[key] = (selection, stages | (before[1] if same and before else set()))
     if not latest:
         return []
+    # Substituída também vale: a tabela mostra a execução mais recente do polímero, que pode ser de outro pacote.
+    ran: dict[tuple[str, str, str], set[str]] = {}
+    for module, params in s.execute(
+            select(CalculationRun.module, CalculationRun.parameters)
+            .join(Oligomer, CalculationRun.oligomer_id == Oligomer.id)
+            .join(RepeatUnitTemplate, Oligomer.template_id == RepeatUnitTemplate.id)
+            .join(MonomerUnit, RepeatUnitTemplate.monomer_id == MonomerUnit.id)
+            .where(MonomerUnit.project_id == project.id, CalculationRun.status.in_(VALID_RUN_STATUS))):
+        if (package := packages.get(str((params or {}).get("pipeline")))) is not None:
+            ran.setdefault((package[0], package[1], module), set()).add(package[2])
     with table.open(encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))
     prefixes = {m["module"]: m["prefix"] for m in (dataset.report or {}).get("modules") or []}
     out = []
     for (_measure, variant), (selection, stages) in sorted(latest.items()):
         checked = sorted(m for m in stages if m in modules or not chosen_modules)
-        gone = {m: RS.missing(selection["selecionados"],
-                              [r["polymer"] for r in rows if r["variant"] == variant and r.get(f"{prefixes.get(m)}run_uid")])
-                for m in checked}
+        gone = {}
+        for m in checked:
+            shown = [r["polymer"] for r in rows if r["variant"] == variant and r.get(f"{prefixes.get(m)}run_uid")]
+            absent = {*RS.missing(selection["selecionados"], shown),
+                      *RS.missing(selection["selecionados"], ran.get((selection["regra_sha256"], variant, m), ()))}
+            gone[m] = [name for name in selection["selecionados"] if name in absent]
         out.append({"regra": selection["regra"], "regra_sha256": selection["regra_sha256"], "variante": variant,
                     "selecionados": selection["selecionados"], "conferidos": checked,
                     "nao_conferidos": sorted(stages - set(checked)),

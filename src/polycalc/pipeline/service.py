@@ -783,8 +783,8 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                             raise GeometryError(f"sem a geometria {source_pattern} deste N, não há o que girar.")
                         if ctx:
                             ctx.log(f"{mol_dir}: diedros entre unidades de {parent_dir} girados para {pattern}")
-                        geo = rotate_between_units(parent, cast(str, pattern), cast(str, smiles), int(n or 0), title,
-                                                   charge=primary_charge)
+                        geo = rotate_between_units(parent, cast(str, pattern), cast(str, smiles),
+                                                   mon_info["template_smiles"], int(n or 0), title, charge=primary_charge)
                     elif reuse and saved is not None:
                         if ctx:
                             ctx.log(f"{mol_dir}: geometria de partida salva no estudo ({saved['sha256'][:12]})")
@@ -977,7 +977,9 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
         f"Pacote PolyCalc {uid}\n\nExecute:  bash run.sh\n"
         "Variáveis opcionais: XTB, GXTB, XTB4STDA, STDA, DFTBPLUS, ORCA (caminhos dos executáveis).\n"
         "Depois, na tela do PolyCalc, use 'Importar resultados' apontando para esta pasta.\n"
-        "manifest.json registra a configuração e a origem de cada parâmetro.\n")
+        "manifest.json registra a configuração e a origem de cada parâmetro.\n"
+        + (f"\nAtenção: manifest.json e {SELECTION_CSV} levam os nomes e os valores de todos os casos da regra de seleção, "
+           "inclusive os não selecionados. Confira antes de enviar ou publicar este pacote.\n" if selection else ""))
     with db.session() as s:
         pipe = get_pipeline(s, uid)
         pipe.package_dir = str(root)

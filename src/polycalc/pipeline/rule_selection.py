@@ -56,6 +56,10 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 class SelectionError(ValueError):
     """Regra de seleção inválida, com mensagem para quem chamou."""
 
+    def __init__(self, message: str) -> None:
+        # O texto pode citar campos e colunas do arquivo: caractere de controle não chega ao terminal.
+        super().__init__("".join(c if c.isprintable() else "\N{REPLACEMENT CHARACTER}" for c in message))
+
 
 # --------------------------------------------------------------------------- #
 # Leitura estrita
@@ -174,9 +178,16 @@ def _refuse_constant(text: str) -> Any:
                          "motivo.")
 
 
+def _path(path: str | Path) -> Path:
+    try:
+        return Path(path).expanduser()
+    except RuntimeError:  # «~nome» de usuário que não existe
+        raise SelectionError(f"Pasta pessoal não encontrada no caminho {path}") from None
+
+
 def load_rule(path: str | Path) -> dict[str, Any]:
     """Regra lida do arquivo e conferida (``validate``)."""
-    p = Path(path).expanduser()
+    p = _path(path)
     if p.is_symlink():
         raise SelectionError(f"A regra não pode ser um atalho (symlink): {p}")
     if not p.is_file():
@@ -267,7 +278,7 @@ def missing(selected: Iterable[str], present: Iterable[Any]) -> list[str]:
 
 def table_names(path: str | Path, column: str) -> list[str]:
     """Valores da coluna ``column`` de uma tabela CSV (separador vírgula ou ponto e vírgula)."""
-    p = Path(path).expanduser()
+    p = _path(path)
     if not p.is_file():
         raise SelectionError(f"Tabela não encontrada: {p}")
     if p.stat().st_size > MAX_TABLE_BYTES:

@@ -120,26 +120,37 @@ def build_3d(smiles: str, method: str = "MMFF94", n_conformers: int = 10, max_it
     return _check_identity(result, smiles, charge=charge)
 
 
-def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | None, n_units: int, title: str = "", *,
-                         charge: int = 0) -> GeometryResult:
+def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | None, template: str, n_units: int,
+                         title: str = "", *, charge: int = 0) -> GeometryResult:
     """A outra conformação a partir da geometria pronta ``parent``: cada diedro entre unidades é girado até o ângulo de
     ``pattern`` (``DIHEDRAL_TARGETS``) e nada mais muda. Ligações, ângulos e a geometria de cada unidade ficam os mesmos,
-    porque a rotação é rígida e não há campo de força depois. Recusa se a rotação encostar átomos."""
+    porque a rotação é rígida e não há campo de força depois. Recusa se a rotação encostar átomos.
+
+    Os átomos de cada diedro vêm do modelo da unidade (``template``) com ``n_units``, nunca do registro de ``parent``,
+    que pode ter sido importado: registro ou XYZ que não bata com o modelo é recusado."""
     import numpy as np
 
     from ..chem import torsions as T
+    from .geometry_neighbor import _build_indexed_oligomer
 
-    rows = parent.dihedrals or []
-    if len(rows) != n_units - 1 or any(len(row.get("atoms") or ()) != 4 for row in rows):
-        raise GeometryError(f"Para girar só o diedro, a geometria de partida precisa registrar os {n_units - 1} diedros "
-                            f"entre unidades (há {len(rows)}): use a construção por unidades (o GAFF não a faz).")
     target = DIHEDRAL_TARGETS[pattern]
     way_out = "Desligue a opção «Girar só o diedro na segunda conformação» para construir esta conformação do zero."
     try:
         geo = T.read_xyz(parent.xyz.encode("utf-8"))
-        requests = [T.Request(cast(tuple[int, int, int, int], tuple(int(i) for i in row["atoms"])), target) for row in rows]
+        model = _build_indexed_oligomer(template, n_units)
+        rows, mol = model["dihedral_quads"], model["mol"]
+        if len(rows) != n_units - 1:
+            raise GeometryError("nem toda ligação entre unidades tem um diedro definido.")
+        saved = parent.dihedrals if isinstance(parent.dihedrals, list) else []
+        if [row.get("atoms") if isinstance(row, dict) else None for row in saved] != [row["atoms"] for row in rows]:
+            raise GeometryError(f"os diedros entre unidades registrados na geometria de partida não são os {n_units - 1} "
+                                "desta unidade.")
+        bonds = {(min(pair), max(pair)) for pair in ((b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds())}
+        if list(geo.symbols) != [a.GetSymbol() for a in mol.GetAtoms()] or T.bond_set(geo.adj) != bonds:
+            raise GeometryError("os átomos ou as ligações da geometria de partida não são os desta unidade, na mesma ordem.")
+        requests = [T.Request(cast(tuple[int, int, int, int], tuple(row["atoms"])), target) for row in rows]
         text, turned = T.rotated_xyz(geo, requests, title or geo.title)
-    except T.TorsionError as exc:
+    except (T.TorsionError, GeometryError) as exc:
         raise GeometryError(f"Não consegui girar só o diedro: {exc} {way_out}") from exc
     xyz = center_xyz_block(text)
     _, coords = read_xyz_block(xyz)
@@ -151,7 +162,7 @@ def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | Non
     dihedrals = []
     for row, done in zip(rows, turned):
         final = float(done["depois_graus"])
-        dihedrals.append({"atoms": list(row["atoms"]), "bond_type": row.get("bond_type"), "target": pattern,
+        dihedrals.append({"atoms": list(row["atoms"]), "bond_type": row["bond_type"], "target": pattern,
                           "start_deg": round(float(done["antes_graus"]), 1), "final_deg": round(final, 1),
                           "folded_deg": round(min(abs(final), 180 - abs(final)), 1),
                           "quadrant_ok": (abs(final) > 90) == (pattern == "anti")})

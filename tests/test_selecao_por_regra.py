@@ -9,6 +9,8 @@ import csv
 import io
 import itertools
 import json
+import math
+import shutil
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +31,7 @@ from polycalc.pipeline import rule_selection as RS
 from polycalc.pipeline import service as P
 from polycalc.pipeline.schema import STAGES, validate_config
 from polycalc.runners import InlineRunner
+from polycalc.services import datasets
 from polycalc.services import structures as S
 
 pytest.importorskip("rdkit")
@@ -157,6 +160,16 @@ def test_arquivo_da_regra_e_lido_com_rigor(tmp_path):
         RS.load_rule(link)
     with pytest.raises(RS.SelectionError, match="não encontrada"):
         RS.load_rule(tmp_path / "nada.json")
+
+
+def test_mensagem_sem_caractere_de_controle_e_pasta_pessoal_inexistente(tmp_path):
+    with pytest.raises(RS.SelectionError) as info:
+        RS.validate(rule(**{"cam\x1b[31mpo\n": 1}))
+    assert str(info.value).isprintable() and "cam\ufffd[31mpo\ufffd" in str(info.value)
+    missing_home = "~usuario-que-nao-existe-aqui/x"
+    for call in (lambda: RS.load_rule(missing_home), lambda: RS.table_names(missing_home, "nome")):
+        with pytest.raises(RS.SelectionError, match="Pasta pessoal não encontrada"):
+            call()
 
 
 def test_nomes_da_tabela_de_saida(tmp_path):
@@ -292,6 +305,8 @@ def test_pacote_so_dos_selecionados_com_a_regra_no_manifesto(study, capsys):
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["selecao"] == RS.evaluate(RS.validate(rule())) and "selection" not in manifest["config"]
     assert (root / "selecao.csv").read_text(encoding="utf-8") == RS.table_csv(manifest["selecao"])
+    assert "todos os casos da regra de seleção, inclusive os não selecionados" in (
+        root / "LEIA-ME.txt").read_text(encoding="utf-8")
     # o .zip refeito depois e a árvore da tela só levam o que está na lista do pacote
     assert {p.name for p in root.iterdir()} <= P.package_members([o["dir"] for o in manifest["oligomers"]])
     with zipfile.ZipFile(package["zip"]) as z:
@@ -329,6 +344,10 @@ def test_pacote_recusa_regra_com_nome_sem_selecionado_ou_invalida(study, capsys)
     bad.write_text(json.dumps({**_config([1], dihedral="anti"), "selection": {"limiar": 1}}), encoding="utf-8")
     code, _, err = cli(capsys, *base, "pacote", "SINT", "--config", str(bad))
     assert code == 1 and "falta" in err
+    # dentro da configuração só vale o objeto: um texto não vira caminho a abrir
+    bad.write_text(json.dumps({**_config([1], dihedral="anti"), "selection": write_rule(limiar=None)}), encoding="utf-8")
+    code, _, err = cli(capsys, *base, "pacote", "SINT", "--config", str(bad))
+    assert code == 1 and "objeto" in err and "falta limiar" not in err
 
 
 def test_exportar_avisa_selecionado_fora_da_tabela(study, capsys):
@@ -367,6 +386,72 @@ def test_exportar_vale_a_regra_mais_recente_da_mesma_medida(study, capsys):
     assert code == 0 and [c["selecionados"] for c in data["selecoes"]] == [["TH"]]
 
 
+def test_exportar_nao_conta_resultado_de_pacote_anterior_sem_a_regra(study, capsys):
+    base, config, write_rule, tmp_path = study
+
+    def run(package: dict) -> None:
+        _write_xtb(package["pasta"])
+        assert cli(capsys, *base, "importar-saidas", "SINT", package["pasta"])[0] == 0
+
+    def gone() -> tuple[int, list]:
+        code, data, _ = cli(capsys, *base, "exportar", "SINT", "--saida", str(tmp_path / "t"), "--sobrescrever", "--json")
+        return code, [c["faltando"] for c in data["selecoes"]]
+
+    for package in cli(capsys, *base, "pacote", "SINT", *config, "--json")[1]["pacotes"]:
+        run(package)
+    assert gone() == (0, [])
+    both = write_rule(casos=[{"nome": "TH", "valor": 1}, {"nome": "FUR", "valor": 2}])
+    chosen = {p["nome"]: p for p in cli(capsys, *base, "pacote", "SINT", *config, "--selecao", both, "--json")[1]["pacotes"]}
+    assert gone() == (3, [{"xtb": ["TH", "FUR"]}])   # os dois estão na tabela, mas com o resultado de antes da regra
+    run(chosen["TH"])
+    assert gone() == (3, [{"xtb": ["FUR"]}])
+    run(chosen["FUR"])
+    assert gone() == (0, [{}])
+    for package in cli(capsys, *base, "pacote", "SINT", *config, "--json")[1]["pacotes"]:
+        run(package)   # um pacote posterior sem a regra substitui a linha, não o fato de a seleção ter sido calculada
+    assert gone() == (0, [{}])
+
+
+def test_exportar_confere_cada_variante_com_a_dela(study, capsys, monkeypatch):
+    base, config, write_rule, tmp_path = study
+    polymers = tmp_path / "p2.csv"
+    polymers.write_text(f"mol_name,smiles_F*,smiles_T*\nDUAS,{THIOPHENE},[*:1]c1ccc([*:2])o1\n", encoding="utf-8")
+    assert cli(capsys, *base, "importar-polimeros", "SINT", str(polymers))[0] == 0
+    path = write_rule(casos=[{"nome": "DUAS", "valor": 1}])
+    packages = {}
+    for variant in ("full", "truncated"):
+        code, data, _ = cli(capsys, *base, "pacote", "SINT", *config, "--selecao", path, "--variante", variant, "--json")
+        assert code == 0, data
+        (packages[variant],) = data["pacotes"]
+
+    def gone() -> tuple[int, dict]:
+        code, data, _ = cli(capsys, *base, "exportar", "SINT", "--saida", str(tmp_path / "t"), "--sobrescrever", "--json")
+        return code, {c["variante"]: c["faltando"] for c in data["selecoes"]}
+
+    only_truncated = (3, {"full": {}, "truncated": {"xtb": ["DUAS"]}})
+    for variant, expected in (("full", only_truncated), ("truncated", (0, {"full": {}, "truncated": {}}))):
+        _write_xtb(packages[variant]["pasta"])
+        assert cli(capsys, *base, "importar-saidas", "SINT", packages[variant]["pasta"])[0] == 0
+        assert gone() == expected
+
+    # calculado, mas fora da tabela: a linha da mesma molécula na outra variante não vale por ela
+    real = datasets.export_dataset
+
+    def without_truncated(*args, **kwargs):
+        dataset = real(*args, **kwargs)
+        table = Path(dataset.files["csv"])
+        with table.open(encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        with table.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, list(rows[0]))
+            writer.writeheader()
+            writer.writerows(r for r in rows if r["variant"] != "truncated")
+        return dataset
+
+    monkeypatch.setattr(datasets, "export_dataset", without_truncated)
+    assert gone() == only_truncated
+
+
 # --------------------------------------------------------------------------- pacote direto e rotação
 
 
@@ -378,9 +463,9 @@ def lab(tmp_path: Path):
     with db.session() as s:
         project_uid = S.create_project(s, {"name": "EstudoSintetico", "code": "SR1"}).uid
 
-    def start(config: dict, name: str = "Tio"):
+    def start(config: dict, name: str = "Tio", smiles: str = THIOPHENE):
         pipe = P.start_pipeline(db, settings, InlineRunner(db), {
-            "project_uid": project_uid, "name": name, "smiles": THIOPHENE, "mode": "package", "config": config})
+            "project_uid": project_uid, "name": name, "smiles": smiles, "mode": "package", "config": config})
         with db.session() as s:
             stored = P.get_pipeline(s, pipe["uid"])
             return SimpleNamespace(status=stored.status, errors=list(stored.errors or []),
@@ -403,6 +488,7 @@ def test_pacote_sem_regra_nao_muda(lab):
     start, _, _ = lab
     root = start(_config([1], dihedral="anti")).root
     assert "selecao" not in json.loads((root / "manifest.json").read_text()) and not (root / "selecao.csv").exists()
+    assert "Atenção" not in (root / "LEIA-ME.txt").read_text(encoding="utf-8")
 
 
 def _xyz(root: Path, folder: str) -> T.Geometry:
@@ -532,7 +618,7 @@ ROTATE_LABEL = next(p for p in next(s for s in STAGES if s["id"] == "ff")["param
 def test_giro_que_encosta_atomos_e_recusado(template):
     parent, smiles = _dimer(template)
     with pytest.raises(GEOM.GeometryError, match=f"Desligue a opção «{ROTATE_LABEL}»"):
-        GEOM.rotate_between_units(parent, "syn", smiles, 2)
+        GEOM.rotate_between_units(parent, "syn", smiles, template, 2)
 
 
 @pytest.mark.parametrize(("target", "name", "value", "message"), [
@@ -548,7 +634,7 @@ def test_cada_recusa_do_giro_diz_o_que_fazer_e_so_derruba_este_n(monkeypatch, ta
 
     monkeypatch.setattr(target, name, refuse if isinstance(value, Exception) else value)
     with pytest.raises(GEOM.GeometryError, match=f"{message}.*Desligue a opção «{ROTATE_LABEL}»") as info:
-        GEOM.rotate_between_units(parent, "syn", smiles, 2)
+        GEOM.rotate_between_units(parent, "syn", smiles, THIOPHENE, 2)
     assert not isinstance(info.value, GEOM.FreeValenceError)   # essa pararia o pacote inteiro
 
 
@@ -575,10 +661,77 @@ def test_giro_com_gaff_e_recusado_na_configuracao(change, refused):
     assert any(ROTATE_LABEL in e and "GAFF" in e for e in validate_config(config)[1]) is refused
 
 
+ETHYL = "[*:1]c1cc(CC)c([*:2])s1"
+
+
+def _side_chain(row: dict, geo: T.Geometry) -> list:
+    """Um diedro da cadeia lateral: gira em torno da ligação entre os dois carbonos sp3 da etila."""
+    b, c = next((b, c) for b, c in sorted(T.bond_set(geo.adj)) if len(geo.adj[b]) == len(geo.adj[c]) == 4)
+    return [{**row, "atoms": [min(set(geo.adj[b]) - {c}), b, c, min(set(geo.adj[c]) - {b})]}]
+
+
+def _other_reference(row: dict, geo: T.Geometry) -> list:
+    """A mesma ligação central, com o outro vizinho do anel como referência."""
+    a, b, c, d = row["atoms"]
+    return [{**row, "atoms": [next(iter(set(geo.adj[b]) - {a, c})), b, c, d]}]
+
+
+def _row(change) -> object:
+    return lambda row, _geo: [{**row, "atoms": [change, *row["atoms"][1:]]}]
+
+
+@pytest.mark.parametrize("tamper", [
+    _side_chain, _other_reference, _row(None), _row("x"), _row(math.inf), _row(10**6), _row([]),
+    lambda *_: [1], lambda *_: "z", lambda *_: None, lambda *_: {"0": 1}, lambda *_: [None], lambda *_: [{}], lambda *_: []])
+def test_registro_importado_com_outros_diedros_derruba_so_a_syn_daquele_n(lab, tmp_path, tamper):
+    start, settings, project_uid = lab
+    first = start(_config([1, 2, 3], dihedral="anti"), smiles=ETHYL)
+    assert first.status == "ready", first.errors
+    bundle = G.export_bundle(settings.home, project_uid)
+    (entry,) = bundle["entries"]
+    item = entry["oligomers"]["2"]
+    item["report"]["dihedrals"] = tamper(item["report"]["dihedrals"][0], T.read_xyz(item["xyz"].encode()))
+    path = tmp_path / "geometrias.json"
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    shutil.rmtree(G.study_dir(settings.home, project_uid))
+    G.import_bundle(settings.home, project_uid, G.read_bundle(path))   # o hash só cobre as coordenadas
+
+    pipe = start(_config([1, 2, 3], rotate=True), smiles=ETHYL)
+    assert pipe.status == "ready", pipe.errors
+    geometries = json.loads((pipe.root / "manifest.json").read_text(encoding="utf-8"))["geometries"]
+    assert {d: g["source"] for d, g in geometries.items()} == {
+        "Tio_N1": "reutilizada", "Tio_N2_anti": "reutilizada", "Tio_N3_anti": "reutilizada", "Tio_N3_syn": "girada"}
+    assert not (pipe.root / "Tio_N2_syn" / "00_ff" / "geom.xyz").exists()
+    (warning,) = [w for w in pipe.warnings if "Tio_N2_syn" in w]
+    assert "registrados na geometria de partida não são os 1 desta unidade" in warning and ROTATE_LABEL in warning
+
+
+def test_giro_recusa_geometria_com_os_atomos_em_outra_ordem():
+    parent, smiles = _dimer(THIOPHENE)
+    lines = parent.xyz.splitlines()
+    hydrogens = [i for i, line in enumerate(lines) if line.split()[:1] == ["H"]]
+    first, last = hydrogens[0], hydrogens[-1]
+    lines[first], lines[last] = lines[last], lines[first]   # mesmos símbolos em cada linha, outra molécula por índice
+    parent.xyz = "\n".join(lines) + "\n"
+    with pytest.raises(GEOM.GeometryError, match="na mesma ordem.*Desligue"):
+        GEOM.rotate_between_units(parent, "syn", smiles, THIOPHENE, 2)
+
+
+@pytest.mark.parametrize("n", [2, 4])
+@pytest.mark.parametrize("template", [
+    THIOPHENE, "[*:1]c1ccc([*:2])o1", ETHYL, "[*:1]c1cc(F)c([*:2])s1", "[*:1]c1cc2sc([*:2])cc2s1", "[*:1]c1ccc([*:2])cc1"])
+def test_giro_aceita_o_registro_que_o_proprio_construtor_faz(template, n):
+    smiles = str(build_oligomer(template, n).smiles)
+    parent = GEOM.build_3d(smiles, "UFF", n_conformers=2, template=template, n_units=n, builder="units", dihedral="anti")
+    turned = GEOM.rotate_between_units(parent, "syn", smiles, template, n)
+    assert [r["atoms"] for r in turned.dihedrals] == [r["atoms"] for r in parent.dihedrals]
+    assert [r["final_deg"] for r in turned.dihedrals] == [GEOM.DIHEDRAL_TARGETS["syn"]] * (n - 1)
+
+
 def test_giro_pede_um_diedro_registrado_por_ligacao_entre_unidades():
     parent, smiles = _dimer(THIOPHENE)
     before = parent.xyz
-    assert GEOM.rotate_between_units(parent, "syn", smiles, 2).source == "girada" and parent.xyz == before
+    assert GEOM.rotate_between_units(parent, "syn", smiles, THIOPHENE, 2).source == "girada" and parent.xyz == before
     parent.dihedrals = []
-    with pytest.raises(GEOM.GeometryError, match="1 diedros"):
-        GEOM.rotate_between_units(parent, "syn", smiles, 2)
+    with pytest.raises(GEOM.GeometryError, match="não são os 1 desta unidade"):
+        GEOM.rotate_between_units(parent, "syn", smiles, THIOPHENE, 2)
