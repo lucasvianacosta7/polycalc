@@ -518,21 +518,61 @@ def test_opcao_so_vale_com_os_dois_padroes(change, expected):
     assert CP.rotated_from("anti", config) is None and CP.rotated_from(None, config) is None
 
 
-# Anéis genéricos com terc-butila: os grupos encostam quando o anel vizinho vira.
-BULKY = [("[*:1]c1cc(C(C)(C)C)c([*:2])n1C", "átomos não ligados"),
-         ("[*:1]c1c(C(C)(C)C)c(C(C)(C)C)c([*:2])s1", "sobrepostos")]
-
-
 def _dimer(template: str) -> tuple[GEOM.GeometryResult, str]:
     smiles = str(build_oligomer(template, 2).smiles)
     return GEOM.build_3d(smiles, "UFF", n_conformers=4, template=template, n_units=2, builder="units", dihedral="anti"), smiles
 
 
-@pytest.mark.parametrize(("template", "message"), BULKY)
-def test_giro_que_encosta_atomos_e_recusado(template, message):
+ROTATE_LABEL = next(p for p in next(s for s in STAGES if s["id"] == "ff")["params"] if p["key"] == "rotate_second")["label"]
+
+
+# Anéis genéricos com terc-butila: os grupos encostam quando o anel vizinho vira. Qual das conferências recusa depende da
+# versão do RDKit; que o giro é recusado e o que fazer, não.
+@pytest.mark.parametrize("template", ["[*:1]c1cc(C(C)(C)C)c([*:2])n1C", "[*:1]c1c(C(C)(C)C)c(C(C)(C)C)c([*:2])s1"])
+def test_giro_que_encosta_atomos_e_recusado(template):
     parent, smiles = _dimer(template)
-    with pytest.raises(GEOM.GeometryError, match=f"{message}.*Desligue a opção"):
+    with pytest.raises(GEOM.GeometryError, match=f"Desligue a opção «{ROTATE_LABEL}»"):
         GEOM.rotate_between_units(parent, "syn", smiles, 2)
+
+
+@pytest.mark.parametrize(("target", "name", "value", "message"), [
+    (GEOM, "MIN_ATOM_DISTANCE_A", 100.0, "átomos não ligados"),
+    (T, "rotated_xyz", T.TorsionError("recusa inventada."), "recusa inventada"),
+    (GEOM, "_guard_valence", GEOM.FreeValenceError("valência inventada."), "valência inventada"),
+    (GEOM, "_check_identity", GEOM.GeometryError("grafo inventado."), "grafo inventado")])
+def test_cada_recusa_do_giro_diz_o_que_fazer_e_so_derruba_este_n(monkeypatch, target, name, value, message):
+    parent, smiles = _dimer(THIOPHENE)
+
+    def refuse(*_args, **_kwargs):
+        raise value
+
+    monkeypatch.setattr(target, name, refuse if isinstance(value, Exception) else value)
+    with pytest.raises(GEOM.GeometryError, match=f"{message}.*Desligue a opção «{ROTATE_LABEL}»") as info:
+        GEOM.rotate_between_units(parent, "syn", smiles, 2)
+    assert not isinstance(info.value, GEOM.FreeValenceError)   # essa pararia o pacote inteiro
+
+
+def test_giro_recusado_em_todos_os_n_manda_desligar_a_opcao(lab, monkeypatch):
+    start, _, _ = lab
+    real = GEOM.rotate_between_units
+
+    def clash(*args, **kwargs):
+        monkeypatch.setattr(GEOM, "MIN_ATOM_DISTANCE_A", 100.0)   # só no giro: a anti é construída com o limite normal
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(GEOM, "rotate_between_units", clash)
+    pipe = start(_config([1, 2], rotate=True))
+    text = " ".join(pipe.errors)
+    assert pipe.status == "failed" and "O padrão syn ficou sem nenhuma geometria" in text
+    assert text.endswith(f"Desligue a opção «{ROTATE_LABEL}» para construir o syn do zero ou escolha só o outro padrão.")
+    assert "semente" not in text
+
+
+@pytest.mark.parametrize(("change", "refused"), [({}, True), ({"rotate": False}, False), ({"dihedral": "syn"}, False)])
+def test_giro_com_gaff_e_recusado_na_configuracao(change, refused):
+    config = _config([1, 2], **{"rotate": True, **change})
+    config["stages"]["ff"]["params"]["method"] = "GAFF"
+    assert any(ROTATE_LABEL in e and "GAFF" in e for e in validate_config(config)[1]) is refused
 
 
 def test_giro_pede_um_diedro_registrado_por_ligacao_entre_unidades():

@@ -848,9 +848,12 @@ def build_package(db: Database, settings: Settings, uid: str, ctx: JobContext | 
                                  if CP.dir_pattern(d, config) in empty and isinstance(geometries.get(d), GeometryError))
             which = (f"O padrão {empty[0]} ficou" if len(empty) == 1
                      else f"Os padrões {' e '.join(empty)} ficaram")
+            turned = len(empty) == 1 and CP.rotated_from(empty[0], config)
+            way_out = (f"Desligue a opção «Girar só o diedro na segunda conformação» para construir o {empty[0]} do zero"
+                       if turned else "Troque a semente aleatória da pré-otimização")
             raise ServiceError(f"{which} sem nenhuma geometria de partida, e o pacote sairia sem cálculo "
                                f"{'desse padrão' if len(empty) == 1 else 'desses padrões'}. Nada foi gravado. "
-                               f"Falhas: {failures or 'nenhuma pasta desse padrão'}. Troque a semente aleatória da pré-otimização"
+                               f"Falhas: {failures or 'nenhuma pasta desse padrão'}. {way_out}"
                                f"{' ou escolha só o outro padrão' if len(empty) == 1 else ''}.",
                                code="PATTERN_WITHOUT_TASKS")
         for entry in to_save:

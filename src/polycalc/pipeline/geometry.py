@@ -159,8 +159,10 @@ def rotate_between_units(parent: GeometryResult, pattern: str, smiles: str | Non
         parent, xyz=xyz, energy=None, warnings=[f"Na geometria que foi girada: {w}" for w in parent.warnings],
         end_to_end_before_A=None, end_to_end_after_A=None, dihedral_mode=pattern, dihedrals=dihedrals,
         min_nonbonded_distance_A=None if closest is None else round(closest, 3), unit=None, source="girada")
-    result = _guard_valence(result, title, _expected_formula(smiles))
-    return _check_identity(result, smiles, charge=charge)
+    try:
+        return _check_identity(_guard_valence(result, title, _expected_formula(smiles)), smiles, charge=charge)
+    except GeometryError as exc:  # a de partida já passou por aqui: foi o giro. Só este N cai, não o pacote inteiro
+        raise GeometryError(f"Não consegui girar só o diedro: {exc} {way_out}") from exc
 
 
 def _bond_graph(symbols: list[str], bonded: set[tuple[int, int]]) -> Any:

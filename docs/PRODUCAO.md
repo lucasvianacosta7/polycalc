@@ -59,10 +59,11 @@ seu padrão ("2 unidades · syn"); no plano de trabalho, a célula do oligômero
 
 **Girar só o diedro na segunda conformação** (opção do `anti+syn`, desligada por padrão; no `--config`,
 `rotate_second: true` nos parâmetros da etapa `ff`): a geometria syn é a anti já pronta, com cada diedro entre unidades
-girado para o ângulo de partida do syn (15°), e sem nova minimização. Comprimentos e ângulos de ligação e a geometria interna
-de cada unidade ficam iguais nas duas, então a diferença entre elas é só o diedro. Desligada, a syn é construída e
-minimizada do zero, e a geometria das unidades pode mudar um pouco junto. Se o giro encostar átomos (abaixo de 1,2 Å
-entre não ligados), a syn daquele N é recusada com aviso; se for em todos os N, o pacote não é gerado. No `manifest.json`, a girada sai com `source: "girada"` e o
+girado para o ângulo de partida do syn (15°), e sem nova minimização. Comprimentos e ângulos de ligação e a
+geometria interna de cada unidade ficam iguais nas duas, então a diferença entre elas é só o diedro. Desligada, a syn é
+construída e minimizada do zero, e a geometria das unidades pode mudar um pouco junto. Se o giro encostar átomos (abaixo
+de 1,2 Å entre não ligados), a syn daquele N é recusada com aviso; se for em todos os N, o pacote não é gerado. Não
+combina com o GAFF, que não faz a construção por unidades. No `manifest.json`, a girada sai com `source: "girada"` e o
 hash da anti de onde veio (`parent_sha256`); ela tem receita própria no estudo e não substitui uma syn já guardada.
 
 **Portão A**: o grafo do XYZ é comparado ao do SMILES do oligômero e o número de elétrons precisa ser par, além da
